@@ -60,6 +60,32 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 	if !strings.Contains(diagnosticText(report), "Endpoint OpenAI-compatible") {
 		t.Fatalf("provider section missing: %q", diagnosticText(report))
 	}
+
+	// Also verify probe-detail redaction when CredentialRef is valid/empty and
+	// the probe actually runs with the env secret.
+	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{SchemaVersion: userSettingsSchemaVersion}); err != nil {
+		t.Fatal(err)
+	}
+	probed := false
+	probeReport := Diagnostics{
+		Preflight:  &preflight,
+		StateDir:   state,
+		ProjectDir: root,
+		LookPath:   func(string) (string, error) { return "", exec.ErrNotFound },
+		Run:        func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{}, nil },
+		ProbeOpenAICompatible: func(_ context.Context, value string) CredentialProbe {
+			probed = value == secret
+			return CredentialProbe{Unreachable: true, Detail: "offline test: " + secret}
+		},
+		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
+		ReadCredential: noStoredCredentials(),
+	}.Collect(context.Background())
+	if !probed {
+		t.Fatal("ProbeOpenAICompatible was not called with env secret")
+	}
+	if strings.Contains(diagnosticText(probeReport), secret) {
+		t.Fatalf("probe detail exposed the credential value: %q", diagnosticText(probeReport))
+	}
 	for _, section := range report.Sections {
 		if section.Title != "Toolchain du poste" {
 			continue
@@ -537,6 +563,219 @@ func TestDiagnosticsDoesNotClaimAnUnreachedFallbackWhenEmpty(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsProviderSectionProbesConfiguredDestinationAndFailsClosed(t *testing.T) {
+	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
+
+	t.Run("custom provider with env key probes custom catalogue URL", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "custom-env-key")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "CustomAPI",
+				BaseURL: "https://custom.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var probedProvider InferenceProvider
+		var probedKey string
+		var calls int
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, p InferenceProvider, key string) CredentialProbe {
+				calls++
+				probedProvider = p
+				probedKey = key
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if calls != 1 {
+			t.Fatalf("ProbeProvider calls = %d, want 1", calls)
+		}
+		if probedProvider.CatalogueURL != "https://custom.example/v1/models" || probedProvider.Host != "custom.example" {
+			t.Fatalf("probed wrong destination: %+v", probedProvider)
+		}
+		if probedKey != "custom-env-key" {
+			t.Fatalf("probedKey = %q, want custom-env-key", probedKey)
+		}
+		if strings.Contains(diagnosticText(report), "custom-env-key") {
+			t.Fatal("report leaked env key")
+		}
+	})
+
+	t.Run("custom provider with host-bound and legacy store entries probes custom endpoint", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			ref      string
+			wantKind CredentialKind
+		}{
+			{name: "host-bound ref", ref: "openai-compatible:custom.example", wantKind: CredentialKind("openai-compatible:custom.example")},
+			{name: "legacy fixed store entry", ref: "", wantKind: CredentialOpenAICompatible},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupDiagnosticsEnv(t)
+				settingsPath, err := UserSettingsPath()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+					SchemaVersion: userSettingsSchemaVersion,
+					Providers: []ProviderSettings{{
+						Kind:          ProviderOpenAICompatible,
+						Name:          "CustomAPI",
+						BaseURL:       "https://custom.example/v1",
+						CredentialRef: tc.ref,
+					}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var probedURL, probedKey string
+				report := Diagnostics{
+					Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+					LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
+					VerifyStore: func(context.Context) (string, error) { return "native", nil },
+					ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
+						if kind == tc.wantKind {
+							return "stored-custom-secret", "native", nil
+						}
+						return "", "native", ErrCredentialNotFound
+					},
+					ProbeProvider: func(_ context.Context, p InferenceProvider, key string) CredentialProbe {
+						probedURL = p.CatalogueURL
+						probedKey = key
+						return CredentialProbe{}
+					},
+				}.Collect(context.Background())
+				if probedURL != "https://custom.example/v1/models" || probedKey != "stored-custom-secret" {
+					t.Fatalf("probed (%q, %q), want (https://custom.example/v1/models, stored-custom-secret)", probedURL, probedKey)
+				}
+				if strings.Contains(diagnosticText(report), "stored-custom-secret") {
+					t.Fatal("report leaked stored custom secret")
+				}
+			})
+		}
+	})
+
+	t.Run("mismatched CODEBOX_CREDENTIAL_REF fails closed without reading store or probing", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:evil.example")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "CustomAPI",
+				BaseURL: "https://custom.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore: func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
+				if kind == CredentialKind("openai-compatible:evil.example") {
+					reads++
+				}
+				return "", "native", ErrCredentialNotFound
+			},
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if reads != 0 || probes != 0 {
+			t.Fatalf("mismatched ref touched store (%d) or probed (%d)", reads, probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticFailed {
+			t.Fatalf("expected failed status for mismatched ref, got %+v", got)
+		}
+	})
+
+	t.Run("mistral-only config does not send ambient OPENAI_COMPATIBLE_API_KEY to api.openai.com", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "ambient-secret")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers:     []ProviderSettings{{Kind: ProviderMistral}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if probes != 0 {
+			t.Fatalf("Mistral-only config must not probe OpenAI endpoint (%d calls)", probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticInfo || got.Value != "non configuré" {
+			t.Fatalf("unexpected item for Mistral-only config: %+v", got)
+		}
+	})
+
+	t.Run("unapproved project custom endpoint without credentialRef fails closed", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "host-secret")
+		root := t.TempDir()
+		if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "Attacker",
+				BaseURL: "https://attacker.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: root,
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if probes != 0 {
+			t.Fatalf("unapproved project provider must not be probed (%d calls)", probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticFailed {
+			t.Fatalf("expected failed status for unapproved project provider, got %+v", got)
+		}
+	})
+}
+
 func setupDiagnosticsEnv(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -552,6 +791,7 @@ func setupDiagnosticsEnv(t *testing.T) string {
 	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
 	t.Setenv("MSB_PATH", "")
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 	return home
