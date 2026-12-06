@@ -69,22 +69,26 @@ func (f fakeProviderPlugin) ListModels(context.Context, InferenceEndpoint, strin
 
 type fakeStorePlugin struct {
 	meta     PluginMeta
+	caps     CredentialStoreCapabilities
 	priority int
 	fields   []FieldSpec
 }
 
 func (f fakeStorePlugin) Meta() PluginMeta                              { return f.meta }
+func (f fakeStorePlugin) Capabilities() CredentialStoreCapabilities     { return f.caps }
 func (f fakeStorePlugin) Priority() int                                 { return f.priority }
 func (f fakeStorePlugin) ConfigFields() []FieldSpec                     { return f.fields }
 func (f fakeStorePlugin) Open(json.RawMessage) (CredentialStore, error) { return nil, nil }
 
 type fakeSourcePlugin struct {
 	meta   PluginMeta
+	caps   ProjectSecretSourceCapabilities
 	fields []FieldSpec
 }
 
-func (f fakeSourcePlugin) Meta() PluginMeta          { return f.meta }
-func (f fakeSourcePlugin) ConfigFields() []FieldSpec { return f.fields }
+func (f fakeSourcePlugin) Meta() PluginMeta                              { return f.meta }
+func (f fakeSourcePlugin) Capabilities() ProjectSecretSourceCapabilities { return f.caps }
+func (f fakeSourcePlugin) ConfigFields() []FieldSpec                     { return f.fields }
 func (f fakeSourcePlugin) Open(context.Context, json.RawMessage, CredentialStore, *http.Client) (ProjectSecretValueSource, error) {
 	return nil, nil
 }
