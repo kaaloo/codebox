@@ -38,15 +38,16 @@ type ModelChoice struct {
 }
 
 // DefaultOpenAICompatibleModels is the built-in default model set for the
-// default OpenAI-compatible endpoint (https://api.openai.com/v1). Availability
-// is determined separately from the live or cached catalogue.
+// default OpenAI-compatible endpoint (https://api.openai.com/v1). Every model
+// listed here supports the Chat Completions API used by OpenCode and Pi.
+// Availability is determined separately from the live or cached catalogue.
 func DefaultOpenAICompatibleModels() []ModelChoice {
 	return []ModelChoice{
-		{ID: "gpt-5.3-codex", OpenCodeID: "gpt-5.3-codex", Name: "GPT-5.3 Codex", Description: "orienté code et tâches agentiques", Context: 400000, Output: 128000},
+		{ID: "gpt-4o", OpenCodeID: "gpt-4o", Name: "GPT-4o", Description: "généraliste multimodal", Context: 128000, Output: 16384, Vision: true},
 		{ID: "gpt-4.1", OpenCodeID: "gpt-4.1", Name: "GPT-4.1", Description: "spécialisé code et raisonnement", Context: 1047576, Output: 32768, Default: true, Vision: true},
 		{ID: "o4-mini", OpenCodeID: "o4-mini", Name: "o4-mini", Description: "raisonnement rapide pour les tâches complexes", Context: 200000, Output: 100000, Vision: true},
 		{ID: "gpt-4.1-mini", OpenCodeID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", Description: "modèle léger et rapide, sait lire des images", Context: 1047576, Output: 32768, Vision: true},
-		{ID: "gpt-4o", OpenCodeID: "gpt-4o", Name: "GPT-4o", Description: "généraliste multimodal", Context: 128000, Output: 16384, Vision: true},
+		{ID: "gpt-4o-mini", OpenCodeID: "gpt-4o-mini", Name: "GPT-4o Mini", Description: "modèle léger et économique, sait lire des images", Context: 128000, Output: 16384, Vision: true},
 	}
 }
 

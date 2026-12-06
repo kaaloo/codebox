@@ -39,7 +39,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 			return errors.New("simulated offline endpoint")
 		},
 	}).Plan(InitAnswers{
-		Root: root, Model: "openai-compatible/gpt-5.3-codex", GitHubWorkflow: true,
+		Root: root, Model: "openai-compatible/gpt-4o", GitHubWorkflow: true,
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
 		Skills:       []string{"official/securite-developpement", "official/rgaa"}, SkillsSet: true,
 		MCPConnectors: []string{"data-gouv", "chrome-devtools"}, MCPsSet: true,
@@ -56,7 +56,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
 		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
 		"L'initialisation ne démarre ni ne redémarre de sandbox.",
-		"Agent        OpenCode, modèle GPT-5.3 Codex",
+		"Agent        OpenCode, modèle GPT-4o",
 		"+ .codebox/project.json",
 		"+ .codebox/lock.json",
 		"~ AGENTS.md",

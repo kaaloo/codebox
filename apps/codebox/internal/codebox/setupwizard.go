@@ -424,18 +424,23 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 		if provider.Kind == ProviderOpenAICompatible {
 			ref := strings.TrimSpace(provider.CredentialRef)
 			if ref == "" {
-				ref = string(CredentialOpenAICompatible)
+				if hostRef := ProviderCredentialRef(provider); ContainsCredentialKind(j.CredentialKinds, hostRef) {
+					ref = hostRef
+				}
 			}
-			if ContainsCredentialKind(j.CredentialKinds, ref) {
+			// Never promote the legacy fixed "openai-compatible" store entry
+			// into an explicit CredentialRef: ValidateProviderCredentialRef
+			// requires host-bound "<kind>:<host>" references on launch.
+			if ref != "" && ValidateProviderCredentialRef(provider, ref) == nil && ContainsCredentialKind(j.CredentialKinds, ref) {
 				openAICompatRef = ref
 			}
 			break
 		}
 	}
 	if strings.TrimSpace(us.CredentialRef) == "" && openAICompatRef != "" {
-		// Setup and runtime must agree on priority: a key the user stored or
-		// entered manually wins over OPENAI_COMPATIBLE_API_KEY. Preserve any
-		// explicit custom credentialRef already chosen by the user (#308).
+		// Setup and runtime must agree on priority: a host-bound key the user
+		// stored or entered manually wins over OPENAI_COMPATIBLE_API_KEY.
+		// Preserve any explicit custom credentialRef already chosen by the user (#308).
 		us.CredentialRef = openAICompatRef
 	}
 	us.StatsEnabled = statsEnabled

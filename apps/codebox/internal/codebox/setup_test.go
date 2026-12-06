@@ -442,6 +442,52 @@ func TestSetupSaveSettingsUsesStoredOpenAICompatibleBeforeEnvironment(t *testing
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
+	hostRef := ProviderCredentialRef(providers[0])
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{hostRef}}
+	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
+	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+		t.Fatal(err)
+	}
+	path, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := ReadUserSettings(DefaultFS, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if us.CredentialRef != hostRef {
+		t.Fatalf("credentialRef = %q, want %q", us.CredentialRef, hostRef)
+	}
+	value, source, _, _, err := resolveProviderWith(func(context.Context, CredentialKind, string) (string, string, error) {
+		return "stored-secret", "file", nil
+	}, context.Background(), Config{APIKey: "environment-secret", CredentialRef: us.CredentialRef}, providers[0], "")
+	if err != nil || value != "stored-secret" || source != bindingSourceStore {
+		t.Fatalf("resolution = %q from %q, err %v; want the stored replacement", value, source, err)
+	}
+}
+
+func TestSetupSaveSettingsKeepsLegacyStoreEntryOutOfCredentialRef(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	providers, err := ResolveProviders([]ProviderSettings{{
+		Kind:    ProviderOpenAICompatible,
+		Name:    "CustomAPI",
+		BaseURL: "https://custom.example/v1",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	// Rerunning setup with an existing custom provider using the legacy fixed
+	// "openai-compatible" store entry records only that legacy kind in the journal.
 	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialOpenAICompatible)}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
@@ -458,14 +504,18 @@ func TestSetupSaveSettingsUsesStoredOpenAICompatibleBeforeEnvironment(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.CredentialRef != string(CredentialOpenAICompatible) {
-		t.Fatalf("credentialRef = %q, want openai-compatible", us.CredentialRef)
+	if us.CredentialRef != "" {
+		t.Fatalf("legacy store entry was promoted to explicit credentialRef = %q, want empty", us.CredentialRef)
 	}
-	value, source, _, _, err := resolveOpenAICompatibleWith(func(context.Context, CredentialKind, string) (string, string, error) {
-		return "stored-secret", "file", nil
-	}, context.Background(), Config{APIKey: "environment-secret", CredentialRef: us.CredentialRef}, "")
-	if err != nil || value != "stored-secret" || source != bindingSourceStore {
-		t.Fatalf("resolution = %q from %q, err %v; want the stored replacement", value, source, err)
+	// Subsequent launches must still resolve the legacy store entry cleanly.
+	value, source, _, _, err := resolveProviderWith(func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		if kind == CredentialOpenAICompatible {
+			return "legacy-stored-secret", "file", nil
+		}
+		return "", "", ErrCredentialNotFound
+	}, context.Background(), Config{CredentialRef: us.CredentialRef}, providers[0], "")
+	if err != nil || value != "legacy-stored-secret" || source != bindingSourceStore {
+		t.Fatalf("legacy launch resolution failed: value=%q source=%q err=%v", value, source, err)
 	}
 }
 
@@ -488,7 +538,7 @@ func TestSetupSaveSettingsPreservesCustomCredentialRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialOpenAICompatible)}}
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{ProviderCredentialRef(providers[0])}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +574,8 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialOpenAICompatible)}}
+	hostRef := ProviderCredentialRef(providers[0])
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{hostRef}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +587,7 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.CredentialRef != string(CredentialOpenAICompatible) {
-		t.Fatalf("whitespace credentialRef = %q, want openai-compatible so runtime cannot fall back to the environment", us.CredentialRef)
+	if us.CredentialRef != hostRef {
+		t.Fatalf("whitespace credentialRef = %q, want %q so runtime cannot fall back to the environment", us.CredentialRef, hostRef)
 	}
 }

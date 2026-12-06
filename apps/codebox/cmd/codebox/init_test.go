@@ -1288,7 +1288,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	input := strings.Join([]string{
 		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
-		"gpt-5.3-codex", // main-model override
+		"gpt-4o", // main-model override
 	}, "\n") + "\n"
 	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	if code != 0 || err != nil {
@@ -1301,7 +1301,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
-	if manifest.Model != "openai-compatible/gpt-5.3-codex" || manifest.CredentialRef != "" {
+	if manifest.Model != "openai-compatible/gpt-4o" || manifest.CredentialRef != "" {
 		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }

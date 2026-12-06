@@ -54,13 +54,16 @@ func TestDefaultOpenAICompatibleModelDefaultsAndIDs(t *testing.T) {
 	if len(models) != 5 {
 		t.Fatalf("curated model count = %d, want 5", len(models))
 	}
-	if models[4].Ref() != "openai-compatible/gpt-4o" || models[4].ID != "gpt-4o" || models[4].Default {
+	if models[4].Ref() != "openai-compatible/gpt-4o-mini" || models[4].ID != "gpt-4o-mini" || models[4].Default {
 		t.Fatalf("curated choice[4] = %+v", models[4])
 	}
 	var defaults []string
 	for _, model := range models {
 		if model.Default {
 			defaults = append(defaults, model.Name)
+		}
+		if model.ID == "gpt-5.3-codex" {
+			t.Fatalf("Responses-only model %q must not be advertised for Chat Completions", model.ID)
 		}
 	}
 	if len(defaults) != 1 || defaults[0] != "GPT-4.1" {
