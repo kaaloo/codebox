@@ -4,6 +4,8 @@
 package openaihttp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -52,8 +54,9 @@ func NormalizeHTTPSBaseURL(raw string) (baseURL, host string, err error) {
 	if !plugin.IsDNSName(host) {
 		return "", "", fmt.Errorf("%q n'est pas un nom DNS que le proxy de secrets peut autoriser", host)
 	}
-	// Strip explicit :443 and lowercase the host for canonical comparisons.
-	canonical := strings.TrimRight("https://"+host+u.Path, "/")
+	// Strip explicit :443 and lowercase the host while preserving percent-encoded
+	// path segments so reserved characters (%23, %2F, %3F) are not decoded.
+	canonical := strings.TrimRight("https://"+host+u.EscapedPath(), "/")
 	return canonical, host, nil
 }
 
@@ -94,6 +97,14 @@ func NormalizeLocalBaseURL(raw string) (baseURL string, port int, err error) {
 		return "", 0, fmt.Errorf("l'URL de base locale doit se terminer par /v1")
 	}
 	return fmt.Sprintf("http://localhost:%d/v1", port), port, nil
+}
+
+// CatalogCacheKey derives a filesystem-safe cache key scoped to both the
+// instance ID and the normalized endpoint URL, so changing an instance's base
+// URL or local port never falls back to another endpoint's cached models.
+func CatalogCacheKey(instanceID, endpointURL string) string {
+	sum := sha256.Sum256([]byte(instanceID + "\x00" + NormalizeBaseURL(endpointURL)))
+	return "provider-" + instanceID + "-" + hex.EncodeToString(sum[:8])
 }
 
 // GuestEnvForInstance derives the guest environment variable name holding a

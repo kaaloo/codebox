@@ -115,3 +115,73 @@ func TestOpenAICompatVerifyAndListModels(t *testing.T) {
 		t.Fatalf("unexpected models: %+v", models)
 	}
 }
+
+type memCache struct {
+	data map[string][]byte
+}
+
+func (m *memCache) Read(_ context.Context, key string) ([]byte, bool, error) {
+	v, ok := m.data[key]
+	return v, ok, nil
+}
+
+func (m *memCache) Write(_ context.Context, key string, data []byte) error {
+	if m.data == nil {
+		m.data = make(map[string][]byte)
+	}
+	m.data[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func TestOpenAICompatCatalogCacheScopedToEndpoint(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	cache := &memCache{}
+
+	epOld, err := p.Resolve(plugin.ProviderInstanceConfig{
+		ID:      "gw",
+		Kind:    ID,
+		Name:    "Old GW",
+		BaseURL: "https://old.example.org/v1",
+	})
+	if err != nil {
+		t.Fatalf("Resolve old: %v", err)
+	}
+	epNew, err := p.Resolve(plugin.ProviderInstanceConfig{
+		ID:      "gw",
+		Kind:    ID,
+		Name:    "New GW",
+		BaseURL: "https://new.example.org/v1",
+	})
+	if err != nil {
+		t.Fatalf("Resolve new: %v", err)
+	}
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "old.example.org" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"old-model"}]}`)),
+					Header:     make(http.Header),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Body:       io.NopCloser(strings.NewReader("down")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	models, err := p.ListModels(context.Background(), epOld, "synthetic-key", cache, client)
+	if err != nil || len(models) != 1 || models[0].APIModelID != "old-model" {
+		t.Fatalf("ListModels old = (%+v, %v)", models, err)
+	}
+
+	// Same InstanceID ("gw") but different BaseURL must NOT return old.example.org's cached models.
+	if got, err := p.ListModels(context.Background(), epNew, "synthetic-key", cache, client); err == nil {
+		t.Fatalf("expected error for unavailable new endpoint, got stale cached models from old endpoint: %+v", got)
+	}
+}

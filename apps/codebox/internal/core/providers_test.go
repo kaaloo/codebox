@@ -312,6 +312,30 @@ func TestValidateProjectProvidersPreventsCredentialAndLoopbackHijack(t *testing.
 	if err == nil || !strings.Contains(err.Error(), "port 9999") {
 		t.Fatalf("expected unapproved local port rejection, got %v", err)
 	}
+
+	// Regression (P1): a named user instance without explicit credentialRef uses
+	// host-bound "openai-compatible:<host>", NOT the legacy unpinned
+	// "openai-compatible" credential. It must NOT authorize a project's default
+	// unpinned "openai-compatible" instance for that host.
+	namedUserConfigs := []plugin.ProviderInstanceConfig{
+		{
+			ID:      "openrouter",
+			Kind:    openaicompat.ID,
+			Name:    "OpenRouter",
+			BaseURL: "https://openrouter.ai/api/v1",
+		},
+	}
+	err = core.ValidateProjectProviders(reg, []plugin.ProviderInstanceConfig{
+		{
+			ID:      openaicompat.ID,
+			Kind:    openaicompat.ID,
+			Name:    "DefaultHijack",
+			BaseURL: "https://openrouter.ai/api/v1",
+		},
+	}, namedUserConfigs)
+	if err == nil || !strings.Contains(err.Error(), "openai-compatible:openrouter.ai") {
+		t.Fatalf("named user instance must not authorize default unpinned project credential, got %v", err)
+	}
 }
 
 func TestBuildProviderSecretBindingsDisjointnessAndPlaceholderPropagation(t *testing.T) {

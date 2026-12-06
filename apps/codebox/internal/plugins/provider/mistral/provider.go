@@ -93,7 +93,7 @@ func (Plugin) VerifyCredential(ctx context.Context, ep plugin.InferenceEndpoint,
 }
 
 func (Plugin) ListModels(ctx context.Context, ep plugin.InferenceEndpoint, apiKey string, cache plugin.CatalogCache, httpClient *http.Client) ([]plugin.ModelSpec, error) {
-	return openaihttp.FetchModels(ctx, httpClient, BaseURL+"/models", apiKey, cache, "provider-"+ID)
+	return openaihttp.FetchModels(ctx, httpClient, BaseURL+"/models", apiKey, cache, openaihttp.CatalogCacheKey(ID, BaseURL))
 }
 
 func rejectExtraConfig(raw json.RawMessage) error {

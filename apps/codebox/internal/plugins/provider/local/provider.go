@@ -155,7 +155,7 @@ func (Plugin) ListModels(ctx context.Context, ep plugin.InferenceEndpoint, _ str
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	return openaihttp.FetchModels(probeCtx, httpClient, ep.HostBaseURL+"/models", "", cache, "provider-"+ep.InstanceID)
+	return openaihttp.FetchModels(probeCtx, httpClient, ep.HostBaseURL+"/models", "", cache, openaihttp.CatalogCacheKey(ep.InstanceID, ep.HostBaseURL))
 }
 
 // DetectServers probes the configured local ports concurrently and returns all

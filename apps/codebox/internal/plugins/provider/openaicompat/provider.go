@@ -150,7 +150,7 @@ func (Plugin) ListModels(ctx context.Context, ep plugin.InferenceEndpoint, apiKe
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
 		return nil, fmt.Errorf("URL de base manquante pour le catalogue de %q", ep.InstanceID)
 	}
-	return openaihttp.FetchModels(ctx, httpClient, ep.HostBaseURL+"/models", apiKey, cache, "provider-"+ep.InstanceID)
+	return openaihttp.FetchModels(ctx, httpClient, ep.HostBaseURL+"/models", apiKey, cache, openaihttp.CatalogCacheKey(ep.InstanceID, ep.HostBaseURL))
 }
 
 func parseOptions(raw json.RawMessage) (plugin.WireProtocol, error) {

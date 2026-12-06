@@ -108,3 +108,62 @@ func TestLocalDetectServersAndDiscoverOptions(t *testing.T) {
 		t.Fatalf("discover options = %+v", opts)
 	}
 }
+
+type memCache struct {
+	data map[string][]byte
+}
+
+func (m *memCache) Read(_ context.Context, key string) ([]byte, bool, error) {
+	v, ok := m.data[key]
+	return v, ok, nil
+}
+
+func (m *memCache) Write(_ context.Context, key string, data []byte) error {
+	if m.data == nil {
+		m.data = make(map[string][]byte)
+	}
+	m.data[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func TestLocalCatalogCacheScopedToPort(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	cache := &memCache{}
+
+	ep11434, err := p.Resolve(plugin.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:11434/v1"})
+	if err != nil {
+		t.Fatalf("Resolve 11434: %v", err)
+	}
+	ep1234, err := p.Resolve(plugin.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:1234/v1"})
+	if err != nil {
+		t.Fatalf("Resolve 1234: %v", err)
+	}
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "localhost:11434" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"ollama-model"}]}`)),
+					Header:     make(http.Header),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader("offline")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	models, err := p.ListModels(context.Background(), ep11434, "", cache, client)
+	if err != nil || len(models) != 1 || models[0].APIModelID != "ollama-model" {
+		t.Fatalf("ListModels 11434 = (%+v, %v)", models, err)
+	}
+
+	if got, err := p.ListModels(context.Background(), ep1234, "", cache, client); err == nil {
+		t.Fatalf("expected error for offline port 1234, got stale cached models from port 11434: %+v", got)
+	}
+}

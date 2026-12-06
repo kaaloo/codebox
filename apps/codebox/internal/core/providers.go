@@ -211,7 +211,7 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 	}
 
 	approvedLocalPorts := make(map[int]bool)
-	approvedUnpinnedHosts := make(map[string]bool)
+	approvedUnpinnedCreds := make(map[string]bool)
 	for _, us := range userConfigs {
 		p, perr := reg.Provider(us.Kind)
 		if perr != nil {
@@ -230,8 +230,15 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 		if !ep.RequiresKey || p.Capabilities().FixedEndpoint || strings.TrimSpace(ep.CredentialRef) != "" {
 			continue
 		}
+		credKind := effectiveCredentialKind(ep)
+		// Only a user instance that actually uses the unpinned kind credential
+		// (default instance ID == kind) approves the legacy credential chain for
+		// its host; named instances resolve to host-bound "<kind>:<host>" keys.
+		if credKind != plugin.CredentialKind(ep.Kind) {
+			continue
+		}
 		for _, host := range ep.AllowHosts {
-			approvedUnpinnedHosts[ep.Kind+"\x00"+strings.ToLower(host)] = true
+			approvedUnpinnedCreds[string(credKind)+"\x00"+strings.ToLower(host)] = true
 		}
 	}
 
@@ -253,8 +260,9 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 		if !ep.RequiresKey || caps.FixedEndpoint || strings.TrimSpace(ep.CredentialRef) != "" {
 			continue
 		}
+		credKind := effectiveCredentialKind(ep)
 		for _, host := range ep.AllowHosts {
-			if !approvedUnpinnedHosts[ep.Kind+"\x00"+strings.ToLower(host)] {
+			if !approvedUnpinnedCreds[string(credKind)+"\x00"+strings.ToLower(host)] {
 				ref := CanonicalCredentialRef(ep)
 				return fmt.Errorf(
 					"le fournisseur du projet %q (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",

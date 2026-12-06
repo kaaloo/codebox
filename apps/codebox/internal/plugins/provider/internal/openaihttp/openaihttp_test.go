@@ -37,6 +37,24 @@ func TestNormalizeHTTPSBaseURL(t *testing.T) {
 		t.Fatalf("got (%q, %q), want (https://openrouter.ai/api/v1, openrouter.ai)", base, host)
 	}
 
+	for _, tc := range []struct {
+		raw      string
+		wantBase string
+		wantHost string
+	}{
+		{"https://api.example.org/tenant%23name/v1/", "https://api.example.org/tenant%23name/v1", "api.example.org"},
+		{"https://api.example.org/a%2Fb/v1", "https://api.example.org/a%2Fb/v1", "api.example.org"},
+		{"https://api.example.org/a%3Fb/v1", "https://api.example.org/a%3Fb/v1", "api.example.org"},
+	} {
+		gotBase, gotHost, err := NormalizeHTTPSBaseURL(tc.raw)
+		if err != nil {
+			t.Fatalf("NormalizeHTTPSBaseURL(%q): %v", tc.raw, err)
+		}
+		if gotBase != tc.wantBase || gotHost != tc.wantHost {
+			t.Errorf("NormalizeHTTPSBaseURL(%q) = (%q, %q), want (%q, %q)", tc.raw, gotBase, gotHost, tc.wantBase, tc.wantHost)
+		}
+	}
+
 	for _, bad := range []string{
 		"",
 		"http://api.example.com/v1",
