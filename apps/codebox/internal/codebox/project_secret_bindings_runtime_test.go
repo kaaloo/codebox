@@ -135,7 +135,7 @@ func TestResolveBindingsFailsClosedOnLockedProjectStore(t *testing.T) {
 
 func TestStaleProjectBindingsAreNamedForRemoval(t *testing.T) {
 	desired := []msbSecretBinding{
-		{Kind: CredentialAlbert, GuestEnv: msbAPISecretEnv, HostEnv: "CODEBOX_HOST_ALBERT_API_KEY", AllowHosts: []string{msbAllowHost}},
+		{Kind: CredentialOpenAICompatible, GuestEnv: msbAPISecretEnv, HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{msbAllowHost}},
 		{Kind: CredentialKind("JC_KEPT"), GuestEnv: "JC_KEPT", HostEnv: "CODEBOX_HOST_PROJECT_JC_KEPT", AllowHosts: []string{"api.example.com"}},
 	}
 	stale := staleBindingGuestEnvs(desired, []string{"JC_KEPT", "JC_DROPPED"})
@@ -151,9 +151,9 @@ func TestStaleProjectBindingsAreNamedForRemoval(t *testing.T) {
 	}
 	// With nothing previously applied the result must equal the old behavior:
 	// only registered built-ins absent from the desired set.
-	onlyAlbert := []msbSecretBinding{desired[0]}
-	got := staleBindingGuestEnvs(onlyAlbert, nil)
-	if strings.Join(got, ",") != "CONTEXT7_API_KEY,GITHUB_TOKEN,MISTRAL_API_KEY,OPENAI_COMPATIBLE_API_KEY" {
+	onlyPrimary := []msbSecretBinding{desired[0]}
+	got := staleBindingGuestEnvs(onlyPrimary, nil)
+	if strings.Join(got, ",") != "CONTEXT7_API_KEY,GITHUB_TOKEN,MISTRAL_API_KEY" {
 		t.Fatalf("built-in inventory changed: %v", got)
 	}
 }

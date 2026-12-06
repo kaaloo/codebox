@@ -7,7 +7,7 @@ import (
 )
 
 func TestComposeConfigContentOverridesModelOnly(t *testing.T) {
-	content, err := ComposeConfigContent(ManagedOverlay{Model: "albert/gpt-oss-120b"})
+	content, err := ComposeConfigContent(ManagedOverlay{Model: "openai-compatible/gpt-oss-120b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -15,7 +15,7 @@ func TestComposeConfigContentOverridesModelOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		t.Fatalf("composed content must be valid JSON: %v\n%s", err, content)
 	}
-	if parsed["model"] != "albert/gpt-oss-120b" {
+	if parsed["model"] != "openai-compatible/gpt-oss-120b" {
 		t.Fatalf("model = %v", parsed["model"])
 	}
 	if _, hasSmall := parsed["small_model"]; hasSmall {
@@ -26,15 +26,15 @@ func TestComposeConfigContentOverridesModelOnly(t *testing.T) {
 	if !ok {
 		t.Fatalf("provider block lost: %v", parsed["providers"])
 	}
-	albert, ok := provider["albert"].(map[string]any)
-	if !ok || albert["package"] != "@ai-sdk/openai-compatible" {
-		t.Fatalf("albert provider lost: %v", provider)
+	openAI, ok := provider["openai-compatible"].(map[string]any)
+	if !ok || openAI["package"] != "@ai-sdk/openai-compatible" {
+		t.Fatalf("openai-compatible provider lost: %v", provider)
 	}
 	if _, ok := parsed["permissions"]; !ok {
 		t.Fatal("permissions block lost")
 	}
 	// The API key reference survives (never a literal).
-	if !strings.Contains(content, "{env:ALBERT_API_KEY}") {
+	if !strings.Contains(content, "{env:OPENAI_COMPATIBLE_API_KEY}") {
 		t.Fatal("the api key env reference must survive the compose")
 	}
 }
@@ -95,15 +95,15 @@ func TestComposeConfigContentRestrictsProvidersAndConnectPolicy(t *testing.T) {
 		}
 	}
 
-	t.Run("default allows only albert", func(t *testing.T) {
+	t.Run("default allows only openai-compatible", func(t *testing.T) {
 		content, err := ComposeConfigContent(ManagedOverlay{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertAllowedProviders(t, extractPolicies(t, content), "albert")
+		assertAllowedProviders(t, extractPolicies(t, content), "openai-compatible")
 	})
 
-	t.Run("non-albert provider only denies albert", func(t *testing.T) {
+	t.Run("mistral-only provider denies default openai-compatible", func(t *testing.T) {
 		content, err := ComposeConfigContent(ManagedOverlay{
 			Model: "mistral/mistral-large-latest",
 			Providers: []ProviderOverlay{{
@@ -119,8 +119,8 @@ func TestComposeConfigContentRestrictsProvidersAndConnectPolicy(t *testing.T) {
 
 	t.Run("multiple configured providers stay sorted", func(t *testing.T) {
 		content, err := ComposeConfigContent(ManagedOverlay{
-			AlbertEnabled: true,
-			Model:         "albert/deepseek-v4-flash",
+			OpenAICompatibleEnabled: true,
+			Model:                   "openai-compatible/deepseek-v4-flash",
 			Providers: []ProviderOverlay{
 				{
 					Kind: "mistral", Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: MistralAPIKeyEnv,
@@ -135,15 +135,15 @@ func TestComposeConfigContentRestrictsProvidersAndConnectPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertAllowedProviders(t, extractPolicies(t, content), "albert", "local", "mistral")
+		assertAllowedProviders(t, extractPolicies(t, content), "local", "mistral", "openai-compatible")
 	})
 }
 
-func TestComposeConfigContentRestrictsAlbertModelsToSelection(t *testing.T) {
-	choice := CuratedAlbertModels()[1]
+func TestComposeConfigContentRestrictsOpenAICompatibleModelsToSelection(t *testing.T) {
+	choice := DefaultOpenAICompatibleModels()[1]
 	content, err := ComposeConfigContent(ManagedOverlay{
 		Model:  choice.Ref(),
-		Models: []AlbertModelConfig{choice.AlbertModelConfig()},
+		Models: []OpenAICompatibleModelConfig{choice.ModelConfig()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestComposeConfigContentRestrictsAlbertModelsToSelection(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	provider := parsed["providers"].(map[string]any)["albert"].(map[string]any)
+	provider := parsed["providers"].(map[string]any)["openai-compatible"].(map[string]any)
 	models := provider["models"].(map[string]any)
 	if len(models) != 1 {
 		t.Fatalf("models = %v; unselected base models must not remain visible", models)
@@ -165,7 +165,7 @@ func TestComposeConfigContentRestrictsAlbertModelsToSelection(t *testing.T) {
 		t.Fatalf("DeepSeek output token limit was lost: %v", deepseek["limit"])
 	}
 	if deepseek["modelID"] != choice.ID {
-		t.Fatalf("Albert API model ID = %v, want %s", deepseek["modelID"], choice.ID)
+		t.Fatalf("OpenAI-compatible model ID = %v, want %s", deepseek["modelID"], choice.ID)
 	}
 	if deepseek["body"].(map[string]any)["tool_choice"] != "auto" {
 		t.Fatalf("DeepSeek tool_choice must be forced to auto: %v", deepseek)
@@ -176,10 +176,10 @@ func TestComposeConfigContentRestrictsAlbertModelsToSelection(t *testing.T) {
 }
 
 func TestComposeConfigContentMarksGemmaAsVisionCapable(t *testing.T) {
-	choice := CuratedAlbertModels()[3]
+	choice := DefaultOpenAICompatibleModels()[3]
 	content, err := ComposeConfigContent(ManagedOverlay{
 		Model:  choice.Ref(),
-		Models: []AlbertModelConfig{choice.AlbertModelConfig()},
+		Models: []OpenAICompatibleModelConfig{choice.ModelConfig()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestComposeConfigContentMarksGemmaAsVisionCapable(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	provider := parsed["providers"].(map[string]any)["albert"].(map[string]any)
+	provider := parsed["providers"].(map[string]any)["openai-compatible"].(map[string]any)
 	gemma := provider["models"].(map[string]any)[choice.OpenCodeID].(map[string]any)
 	inputs := gemma["capabilities"].(map[string]any)["input"].([]any)
 	if len(inputs) != 2 || inputs[0] != "text" || inputs[1] != "image" {
@@ -197,11 +197,11 @@ func TestComposeConfigContentMarksGemmaAsVisionCapable(t *testing.T) {
 }
 
 func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
-	for _, choice := range CuratedAlbertModels() {
+	for _, choice := range DefaultOpenAICompatibleModels() {
 		t.Run(choice.OpenCodeID, func(t *testing.T) {
 			content, err := ComposeConfigContent(ManagedOverlay{
 				Model:  choice.Ref(),
-				Models: []AlbertModelConfig{choice.AlbertModelConfig()},
+				Models: []OpenAICompatibleModelConfig{choice.ModelConfig()},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -213,7 +213,7 @@ func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
 			if config["model"] != choice.Ref() {
 				t.Fatalf("model selection = %v, want %s", config["model"], choice.Ref())
 			}
-			models := config["providers"].(map[string]any)["albert"].(map[string]any)["models"].(map[string]any)
+			models := config["providers"].(map[string]any)["openai-compatible"].(map[string]any)["models"].(map[string]any)
 			if len(models) != 1 || models[choice.OpenCodeID] == nil {
 				t.Fatalf("an unselected model survived selection: %v", models)
 			}
@@ -277,20 +277,20 @@ func assertValidModelLimits(t *testing.T, models map[string]any) {
 }
 
 func TestDetectOverlayConflicts(t *testing.T) {
-	overlay := ManagedOverlay{Model: "albert/gpt-oss-120b"}
+	overlay := ManagedOverlay{Model: "openai-compatible/gpt-oss-120b"}
 	project := map[string]any{
-		"model":               "albert/deepseek-v4-flash",
+		"model":               "openai-compatible/deepseek-v4-flash",
 		"totally_unknown_key": "kept",
 	}
 	conflicts := DetectOverlayConflicts(project, overlay)
 	if len(conflicts) != 1 || conflicts[0].Field != "model" {
 		t.Fatalf("conflicts = %+v", conflicts)
 	}
-	if conflicts[0].ProjectValue != "albert/deepseek-v4-flash" || conflicts[0].ManagedValue != "albert/gpt-oss-120b" {
+	if conflicts[0].ProjectValue != "openai-compatible/deepseek-v4-flash" || conflicts[0].ManagedValue != "openai-compatible/gpt-oss-120b" {
 		t.Fatalf("conflict values = %+v", conflicts[0])
 	}
 	// Matching values are not conflicts; unknown keys are ignored.
-	agreeing := map[string]any{"model": "albert/gpt-oss-120b", "other": 1}
+	agreeing := map[string]any{"model": "openai-compatible/gpt-oss-120b", "other": 1}
 	if conflicts := DetectOverlayConflicts(agreeing, overlay); len(conflicts) != 0 {
 		t.Fatalf("agreeing project must not conflict: %+v", conflicts)
 	}
@@ -318,20 +318,20 @@ func TestFormatConflictsNamesBothValues(t *testing.T) {
 
 func TestDeepMergeMaps(t *testing.T) {
 	dst := map[string]any{
-		"provider": map[string]any{"albert": map[string]any{"npm": "x", "name": "Albert"}},
+		"provider": map[string]any{"openai-compatible": map[string]any{"npm": "x", "name": "OpenAI Compatible"}},
 		"model":    "old",
 	}
 	src := map[string]any{
-		"provider": map[string]any{"albert": map[string]any{"npm": "y"}},
+		"provider": map[string]any{"openai-compatible": map[string]any{"npm": "y"}},
 		"model":    "new",
 	}
 	merged := deepMergeMaps(dst, src)
 	if merged["model"] != "new" {
 		t.Fatalf("scalar override = %v", merged["model"])
 	}
-	albert := merged["provider"].(map[string]any)["albert"].(map[string]any)
-	if albert["npm"] != "y" || albert["name"] != "Albert" {
-		t.Fatalf("nested merge = %v", albert)
+	openAI := merged["provider"].(map[string]any)["openai-compatible"].(map[string]any)
+	if openAI["npm"] != "y" || openAI["name"] != "OpenAI Compatible" {
+		t.Fatalf("nested merge = %v", openAI)
 	}
 	// Inputs are not mutated.
 	if dst["model"] != "old" {
@@ -353,7 +353,7 @@ func TestManagedConfigDoesNotRelyOnAutoupdate(t *testing.T) {
 	}
 	// The positive half: the composed config is real and reachable, so the
 	// negative assertion below is not passing on an empty document.
-	if !strings.Contains(content, `"albert"`) {
+	if !strings.Contains(content, `"openai-compatible"`) {
 		t.Fatalf("composed config lost the provider block: %s", content)
 	}
 	if strings.Contains(content, "autoupdate") {

@@ -18,10 +18,10 @@ import (
 // requires explicit consent. The secret is never accepted through argv,
 // never printed, and never written to a project file.
 //
-//	auth add [albert|mistral|openai-compatible|github|context7] [--stdin] [--fallback]
+//	auth add [openai-compatible|mistral|github|context7] [--stdin] [--fallback]
 //	auth status
-//	auth remove [albert] [--fallback]
-//	auth use-fallback [albert]
+//	auth remove [openai-compatible] [--fallback]
+//	auth use-fallback [openai-compatible]
 func authCmd(args []string) (int, error) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage : codebox auth add|status|remove [kind] [--stdin] [--fallback] | auth use-fallback [kind]")
@@ -42,13 +42,13 @@ func authCmd(args []string) (int, error) {
 }
 
 // parseAuthArgs returns the credential kind, the --stdin flag and the
-// --fallback flag. The kind defaults to albert; the known optional kinds
-// (github, context7) are accepted, and unknown kinds are rejected so a typo
-// does not store a credential nothing will ever read. Host-bound provider
+// --fallback flag. The kind defaults to openai-compatible; the known optional
+// kinds (github, context7) are accepted, and unknown kinds are rejected so a
+// typo does not store a credential nothing will ever read. Host-bound provider
 // references (<kind>:<host>) are accepted so setup-created keys can be rotated
 // and revoked through the same auth commands.
 func parseAuthArgs(args []string) (codebox.CredentialKind, bool, bool, error) {
-	kind := codebox.CredentialAlbert
+	kind := codebox.CredentialOpenAICompatible
 	stdin, fallback := false, false
 	for _, a := range args {
 		switch a {
@@ -58,10 +58,10 @@ func parseAuthArgs(args []string) (codebox.CredentialKind, bool, bool, error) {
 			fallback = true
 		default:
 			if strings.HasPrefix(a, "-") {
-				return kind, stdin, fallback, fmt.Errorf("type d'identifiant ou option inconnu : %s (attendu : albert, mistral, openai-compatible, github, context7, --stdin ou --fallback)", a)
+				return kind, stdin, fallback, fmt.Errorf("type d'identifiant ou option inconnu : %s (attendu : openai-compatible, mistral, github, context7, --stdin ou --fallback)", a)
 			}
 			if !codebox.IsKnownCredentialKind(a) && !codebox.IsProviderCredentialRef(a) {
-				return kind, stdin, fallback, fmt.Errorf("type d'identifiant inconnu : %s (attendu : albert, mistral, openai-compatible, github, context7 ou une référence <kind>:<host>)", a)
+				return kind, stdin, fallback, fmt.Errorf("type d'identifiant inconnu : %s (attendu : openai-compatible, mistral, github, context7 ou une référence <kind>:<host>)", a)
 			}
 			kind = codebox.CredentialKind(a)
 		}
@@ -273,9 +273,10 @@ func authStatusCmd() (int, error) {
 }
 
 // resolveCredentialRefForAuth applies the same precedence as the run path
-// (environment > effective Albert provider reference > legacy project > legacy
-// user settings), from the discovered project root. Discovery or read failures
-// mean "no reference", preserving auth's existing best-effort behavior.
+// (environment > effective OpenAI-compatible provider reference > legacy
+// project > legacy user settings), from the discovered project root. Discovery
+// or read failures mean "no reference", preserving auth's existing best-effort
+// behavior.
 func resolveCredentialRefForAuth() string {
 	if v := strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")); v != "" {
 		return v
@@ -293,7 +294,7 @@ func resolveCredentialRefForAuth() string {
 	}
 	if err == nil {
 		for _, provider := range settings {
-			if provider.Kind == codebox.ProviderAlbert && strings.TrimSpace(provider.CredentialRef) != "" {
+			if provider.Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(provider.CredentialRef) != "" {
 				return strings.TrimSpace(provider.CredentialRef)
 			}
 		}
@@ -332,11 +333,11 @@ func authRemoveCmd(args []string) (int, error) {
 	if fallback {
 		storeName = "file"
 	}
-	// The project's credentialRef decides which store entry feeds the Albert
-	// binding here. auth runs before project/config resolution in main, so it
-	// is read explicitly: without it, removing a differently-named entry that
-	// feeds Albert would look harmless while an agent-vm guest still
-	// holds the readable credential.
+	// The project's credentialRef decides which store entry feeds the
+	// OpenAI-compatible binding here. auth runs before project/config resolution
+	// in main, so it is read explicitly: without it, removing a
+	// differently-named entry that feeds OpenAI-compatible would look harmless
+	// while an agent-vm guest still holds the readable credential.
 	report, err := codebox.RevokeCredential(context.Background(), string(kind), storeName, resolveCredentialRefForAuth())
 	if err != nil {
 		return 1, err

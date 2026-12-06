@@ -75,7 +75,7 @@ case_g1_pi_guest_prep() {
 			cmp -s "$HOME/.pi/agent/mcp.json" /fixtures/pi-mcp.json
 
 			# Managed config must reference the env variable, never embed a secret.
-			grep -F "\"\$ALBERT_API_KEY\"" "$HOME/.pi/agent/models.json" >/dev/null
+			grep -F "\"\$OPENAI_COMPATIBLE_API_KEY\"" "$HOME/.pi/agent/models.json" >/dev/null
 
 			test -f /var/lib/codebox/pi-config-ready
 			test "$(cat /var/lib/codebox/pi-config-ready)" = "$CODEBOX_PI_CONFIG_FINGERPRINT"
@@ -254,20 +254,20 @@ const assert = require("node:assert/strict");
 const lab = process.argv[2];
 const readJSON = (name) => JSON.parse(fs.readFileSync(path.join(lab, name), "utf8"));
 
-const albertModels = readJSON("pi-models.json");
-assert.ok(albertModels.providers?.albert, "default Pi models.json must declare albert provider");
-assert.equal(albertModels.providers.albert.api, "openai-completions");
-assert.equal(albertModels.providers.albert.apiKey, "$ALBERT_API_KEY");
-assert.ok(Array.isArray(albertModels.providers.albert.models) && albertModels.providers.albert.models.length > 0);
+const defaultModels = readJSON("pi-models.json");
+assert.ok(defaultModels.providers?.["openai-compatible"], "default Pi models.json must declare openai-compatible provider");
+assert.equal(defaultModels.providers["openai-compatible"].api, "openai-completions");
+assert.equal(defaultModels.providers["openai-compatible"].apiKey, "$OPENAI_COMPATIBLE_API_KEY");
+assert.ok(Array.isArray(defaultModels.providers["openai-compatible"].models) && defaultModels.providers["openai-compatible"].models.length > 0);
 assert.ok(
-  !albertModels.providers.albert.models.some((m) => /qwen3-coder/i.test(m.id)),
+  !defaultModels.providers["openai-compatible"].models.some((m) => /qwen3-coder/i.test(m.id)),
   "unsupported qwen3-coder must stay excluded from managed Pi models.json"
 );
 
 const mistralModels = readJSON("pi-models-mistral.json");
 assert.ok(mistralModels.providers?.mistral, "Mistral Pi models.json must declare mistral provider");
 assert.equal(mistralModels.providers.mistral.apiKey, "$MISTRAL_API_KEY");
-assert.equal(mistralModels.providers.albert, undefined, "Mistral-only overlay must not include Albert");
+assert.equal(mistralModels.providers["openai-compatible"], undefined, "Mistral-only overlay must not include openai-compatible");
 
 const settings = readJSON("pi-settings.json");
 assert.equal(settings.enableInstallTelemetry, false, "Pi install telemetry must remain disabled");

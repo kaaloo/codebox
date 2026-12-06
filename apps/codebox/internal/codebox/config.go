@@ -94,15 +94,16 @@ type Config struct {
 	// not read.
 	AgentVMResourcesErr error
 	APIKey              string
-	// CredentialRef names the stored credential that provides the Albert key
-	// (P08/P09): a reference, never a value. Precedence at resolution time is
-	// CODEBOX_CREDENTIAL_REF > project manifest credentialRef > user
-	// settings credentialRef; empty means the legacy chain (ALBERT_API_KEY
-	// environment, then the default stored albert credential).
+	// CredentialRef names the stored credential that provides the default
+	// OpenAI-compatible key (P08/P09): a reference, never a value. Precedence
+	// at resolution time is CODEBOX_CREDENTIAL_REF > project manifest
+	// credentialRef > user settings credentialRef; empty means the default
+	// chain (OPENAI_COMPATIBLE_API_KEY environment, then the stored
+	// openai-compatible credential).
 	CredentialRef string
 	// Providers are the resolved inference platforms this run may use, in
-	// display order. Empty means the historical single-platform default
-	// (Albert API), resolved by the runtime.
+	// display order. Empty means the default single-platform OpenAI-compatible
+	// configuration, resolved by the runtime.
 	Providers []InferenceProvider
 	// GitHubRemote is a normalized, credential-free github.com origin used
 	// only when this project's host-local GitHub binding is approved (P13).
@@ -135,7 +136,7 @@ type EnvLookup func(string) (string, bool)
 
 const (
 	DefaultUsername = "opencode"
-	DefaultPassword = "albert-dev-pass"
+	DefaultPassword = "codebox-dev-pass"
 	DefaultPort     = 4096
 	// DefaultAgentVMTemplate is the base template codebox builds and owns
 	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
@@ -215,9 +216,8 @@ func WarnIgnoredDotenv(w io.Writer) {
 			shown = abs
 		}
 		fmt.Fprintf(w, "Attention : %s n'a pas été lu : codebox ne charge plus .env automatiquement.\n"+
-			"      Les variables exportées restent prises en compte. Pour voir son contenu et où va\n"+
-			"      chaque valeur : 'codebox config import-env %s' (preview seulement ; la clé Albert\n"+
-			"      se range dans le trousseau : 'codebox auth add albert').\n", shown, shown)
+			"      Les variables exportées restent prises en compte. Les clés API se rangent\n"+
+			"      dans le trousseau ('codebox auth add openai-compatible') ou via 'codebox setup'.\n", shown)
 		break
 	}
 }
@@ -423,7 +423,7 @@ func LoadConfig(lookup EnvLookup) Config {
 	} else {
 		cfg.Password = DefaultPassword
 	}
-	cfg.APIKey, _ = lookup("ALBERT_API_KEY")
+	cfg.APIKey, _ = lookup(OpenAICompatibleAPIKeyEnv)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	if abs, err := filepath.Abs(cfg.WorkspaceDir); err == nil {
 		cfg.WorkspaceDir = abs

@@ -39,10 +39,10 @@ func writeBoundState(t *testing.T, stateDir, instance string, bound []string) {
 func TestRevokeBlockedByPlaintextRuntimes(t *testing.T) {
 	client := &fakeMSBClient{}
 	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"})
-	_, err := r.Revoke(context.Background(), "albert")
+	_, err := r.Revoke(context.Background(), "openai-compatible")
 	var blocked *ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
-		t.Fatalf("a running agent-vm instance must block albert removal: %v", err)
+		t.Fatalf("a running agent-vm instance must block openai-compatible removal: %v", err)
 	}
 	if !reflect.DeepEqual(blocked.Instances, []string{"opencode-proj-a1"}) {
 		t.Fatalf("blocked instances = %v", blocked.Instances)
@@ -56,7 +56,7 @@ func TestRevokeBlockedByPlaintextRuntimes(t *testing.T) {
 }
 
 func TestRevokeOptionalKindIgnoresPlaintextRuntimes(t *testing.T) {
-	// agent-vm only ever transports albert; a github removal must not be
+	// agent-vm only ever transports openai-compatible; a github removal must not be
 	// blocked by a running agent-vm VM.
 	client := &fakeMSBClient{}
 	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"})
@@ -67,14 +67,14 @@ func TestRevokeOptionalKindIgnoresPlaintextRuntimes(t *testing.T) {
 
 func TestRevokeLiveOnRunningPersistedOnStopped(t *testing.T) {
 	stateDir := t.TempDir()
-	writeBoundState(t, stateDir, "cb-running", []string{"albert"})
-	writeBoundState(t, stateDir, "cb-stopped", []string{"albert"})
+	writeBoundState(t, stateDir, "cb-running", []string{"openai-compatible"})
+	writeBoundState(t, stateDir, "cb-stopped", []string{"openai-compatible"})
 	client := &fakeMSBClient{
 		listed:        []string{"cb-running", "cb-stopped"},
 		listedRunning: map[string]bool{"cb-running": true},
 	}
 	r := revokerForTest(client, stateDir, nil)
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +98,13 @@ func TestRevokeSkipsEnvSourcedInstances(t *testing.T) {
 	// revoke, and touching it would be wrong.
 	stateDir := t.TempDir()
 	writeBoundState(t, stateDir, "cb-env", nil) // env-sourced: no store-bound kinds
-	writeBoundState(t, stateDir, "cb-store", []string{"albert"})
+	writeBoundState(t, stateDir, "cb-store", []string{"openai-compatible"})
 	client := &fakeMSBClient{listed: []string{"cb-env", "cb-store"}}
 	r := revokerForTest(client, stateDir, nil)
 	// The env-sourced instance still resolves from the environment, which is
 	// what distinguishes it from an instance whose source is unknown.
 	r.Config = Config{APIKey: "env-key"}
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,14 +121,14 @@ func TestRevokeSkipsEnvSourcedInstances(t *testing.T) {
 // revoke instances bound to the other.
 func TestRevokeScopedToTheEditedStore(t *testing.T) {
 	stateDir := t.TempDir()
-	writeBoundState(t, stateDir, "cb-native", []string{"albert@native#albert"})
-	writeBoundState(t, stateDir, "cb-file", []string{"albert@file#albert"})
+	writeBoundState(t, stateDir, "cb-native", []string{"openai-compatible@native#openai-compatible"})
+	writeBoundState(t, stateDir, "cb-file", []string{"openai-compatible@file#openai-compatible"})
 	client := &fakeMSBClient{listed: []string{"cb-native", "cb-file"}}
 
 	// Removing the fallback entry revokes only the fallback-bound instance.
 	r := revokerForTest(client, stateDir, nil)
 	r.Store = "file"
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,16 +144,16 @@ func TestRevokeScopedToTheEditedStore(t *testing.T) {
 }
 
 // TestRevokeTreatsPreStoreRecordAsBound pins the migration direction: a
-// BoundCredentials entry written before the store was recorded ("albert")
+// BoundCredentials entry written before the store was recorded ("openai-compatible")
 // names no store, so revoking is the safe reading — skipping it could leave
 // a live binding behind.
 func TestRevokeTreatsPreStoreRecordAsBound(t *testing.T) {
 	stateDir := t.TempDir()
-	writeBoundState(t, stateDir, "cb-old", []string{"albert"}) // legacy format
+	writeBoundState(t, stateDir, "cb-old", []string{"openai-compatible"}) // legacy format
 	client := &fakeMSBClient{listed: []string{"cb-old"}}
 	r := revokerForTest(client, stateDir, nil)
 	r.Store = "file"
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestRevokeReportsPendingWhenSourceUnknown(t *testing.T) {
 	r.ReadCredential = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
 	}
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,14 +192,14 @@ func TestRevokeReportsPendingWhenSourceUnknown(t *testing.T) {
 }
 
 // TestRevokeCredentialRefEntryDropsItsGuestBinding pins the Codex P1 on the
-// second review: an Albert binding fed by `credentialRef: "github"` is guest
-// binding ALBERT_API_KEY resolved from store entry "github". Removing the
-// entry must drop ALBERT_API_KEY — not GITHUB_TOKEN, which is a different
+// second review: an OpenAI-compatible binding fed by `credentialRef: "github"` is guest
+// binding OPENAI_COMPATIBLE_API_KEY resolved from store entry "github". Removing the
+// entry must drop OPENAI_COMPATIBLE_API_KEY — not GITHUB_TOKEN, which is a different
 // binding — and must still hit the plaintext-runtime guard.
 func TestRevokeCredentialRefEntryDropsItsGuestBinding(t *testing.T) {
 	stateDir := t.TempDir()
 	// The persisted record names both the entry and the guest binding it fed.
-	writeBoundState(t, stateDir, "cb-ref", []string{"github@native#albert"})
+	writeBoundState(t, stateDir, "cb-ref", []string{"github@native#openai-compatible"})
 	client := &fakeMSBClient{listed: []string{"cb-ref"}}
 	r := revokerForTest(client, stateDir, nil)
 	rep, err := r.Revoke(context.Background(), "github")
@@ -207,19 +207,19 @@ func TestRevokeCredentialRefEntryDropsItsGuestBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(client.removedSecrets, []string{msbAPISecretEnv}) {
-		t.Fatalf("the entry's guest binding (ALBERT_API_KEY) must be dropped, got %v", client.removedSecrets)
+		t.Fatalf("the entry's guest binding (OPENAI_COMPATIBLE_API_KEY) must be dropped, got %v", client.removedSecrets)
 	}
 	if !reflect.DeepEqual(rep.Revolved, []string{msbAPISecretEnv}) {
 		t.Fatalf("the report must name the guest binding removed: %+v", rep)
 	}
 
 	// The plaintext guard keys on the guest binding, not the entry name: a
-	// running agent-vm VM holds ALBERT_API_KEY in cleartext regardless of which
+	// running agent-vm VM holds OPENAI_COMPATIBLE_API_KEY in cleartext regardless of which
 	// store entry resolved it.
 	blocked := revokerForTest(&fakeMSBClient{listed: []string{"cb-ref"}}, stateDir, []string{"opencode-vm"})
 	blocked.Config = Config{CredentialRef: "github"}
 	if _, err := blocked.Revoke(context.Background(), "github"); err == nil {
-		t.Fatal("removing a credentialRef that feeds the Albert binding must be blocked by a running plaintext runtime")
+		t.Fatal("removing a credentialRef that feeds the OpenAI-compatible binding must be blocked by a running plaintext runtime")
 	}
 }
 
@@ -237,12 +237,12 @@ func TestRevokeHostBoundProviderRefBlockedByPlaintextVM(t *testing.T) {
 	}
 }
 
-func TestRevokeAlbertProviderRefWithoutMSBRecordBlockedByPlaintextVM(t *testing.T) {
+func TestRevokeOpenAICompatibleProviderRefWithoutMSBRecordBlockedByPlaintextVM(t *testing.T) {
 	r := revokerForTest(&fakeMSBClient{}, t.TempDir(), []string{"opencode-cb-project"})
 	r.Config = Config{CredentialRef: "github"}
 	_, err := r.Revoke(context.Background(), "github")
 	if err == nil {
-		t.Fatal("removing the effective Albert provider reference was allowed while a plaintext VM was running")
+		t.Fatal("removing the effective OpenAI-compatible provider reference was allowed while a plaintext VM was running")
 	}
 	var blocked *ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
@@ -271,7 +271,7 @@ func TestRevokeTreatsMissingStateAsBound(t *testing.T) {
 	// live, so the safe direction is to revoke.
 	client := &fakeMSBClient{listed: []string{"cb-legacy"}}
 	r := revokerForTest(client, t.TempDir(), nil)
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestRevokeEnumeratesLegacySingleton(t *testing.T) {
 	// List; it must still be revoked (lookup-driven).
 	client := &fakeMSBClient{exists: true, status: "running"}
 	r := revokerForTest(client, t.TempDir(), nil)
-	rep, err := r.Revoke(context.Background(), "albert")
+	rep, err := r.Revoke(context.Background(), "openai-compatible")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,12 +295,12 @@ func TestRevokeEnumeratesLegacySingleton(t *testing.T) {
 }
 
 func TestRemoveSecretsOptionsPolicies(t *testing.T) {
-	live := msbRemoveSecretsOptions([]string{"ALBERT_API_KEY"}, true)
+	live := msbRemoveSecretsOptions([]string{"OPENAI_COMPATIBLE_API_KEY"}, true)
 	if live.Policy != "no_restart" || len(live.EnvRemove) != 0 {
 		t.Fatalf("live removal must be NoRestart and leave the guest env alone: %+v", live)
 	}
-	stopped := msbRemoveSecretsOptions([]string{"ALBERT_API_KEY"}, false)
-	if stopped.Policy != "next_start" || !reflect.DeepEqual(stopped.EnvRemove, []string{"ALBERT_API_KEY"}) {
+	stopped := msbRemoveSecretsOptions([]string{"OPENAI_COMPATIBLE_API_KEY"}, false)
+	if stopped.Policy != "next_start" || !reflect.DeepEqual(stopped.EnvRemove, []string{"OPENAI_COMPATIBLE_API_KEY"}) {
 		t.Fatalf("stopped removal must persist and scrub the guest env: %+v", stopped)
 	}
 }
@@ -346,14 +346,14 @@ func TestRecreateClearsBindingApprovals(t *testing.T) {
 // the first recorded.
 func TestRevokeRemoveAllFedBindings(t *testing.T) {
 	stateDir := t.TempDir()
-	writeBoundState(t, stateDir, "cb-both", []string{"github@native#albert", "github@native#github"})
+	writeBoundState(t, stateDir, "cb-both", []string{"github@native#openai-compatible", "github@native#github"})
 	client := &fakeMSBClient{listed: []string{"cb-both"}, status: "stopped"}
 	r := revokerForTest(client, stateDir, nil)
 	rep, err := r.Revoke(context.Background(), "github")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(client.removedSecrets, []string{"ALBERT_API_KEY", "GITHUB_TOKEN"}) {
+	if !reflect.DeepEqual(client.removedSecrets, []string{"OPENAI_COMPATIBLE_API_KEY", "GITHUB_TOKEN"}) {
 		t.Fatalf("both fed bindings must be removed: %v", client.removedSecrets)
 	}
 	if len(rep.Revolved) != 2 {
@@ -363,31 +363,31 @@ func TestRevokeRemoveAllFedBindings(t *testing.T) {
 
 // TestRevokeBlockedByOtherProjectsVMRecord pins the fourth review's P1: a
 // running agent-vm VM in ANOTHER project, whose persisted record shows the
-// removed entry feeding its Albert binding, must block the removal even
+// removed entry feeding its OpenAI-compatible binding, must block the removal even
 // though the caller's own reference names nothing relevant. The VM name is
 // the instance name (opencode-<instance>), so the state file applies.
 func TestRevokeBlockedByOtherProjectsVMRecord(t *testing.T) {
 	stateDir := t.TempDir()
-	// Project B's instance: credentialRef "github" feeds its Albert binding.
-	writeBoundState(t, stateDir, "cb-proj-b1", []string{"github@native#albert"})
+	// Project B's instance: credentialRef "github" feeds its OpenAI-compatible binding.
+	writeBoundState(t, stateDir, "cb-proj-b1", []string{"github@native#openai-compatible"})
 	// Caller (project A) has no credentialRef at all.
 	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"})
 	if _, err := r.Revoke(context.Background(), "github"); err == nil {
-		t.Fatal("removing an entry that feeds another project's plaintext VM Albert binding must be refused")
+		t.Fatal("removing an entry that feeds another project's plaintext VM OpenAI-compatible binding must be refused")
 	}
 }
 
 // TestRevokeOptionalKindUnblockedByUnrelatedVMRecord is the inverse: a
 // running VM whose record does NOT involve the entry must not block a
 // github removal through the per-VM inspection (the blanket rule only
-// covers the Albert binding).
+// covers the OpenAI-compatible binding).
 func TestRevokeOptionalKindUnblockedByUnrelatedVMRecord(t *testing.T) {
 	stateDir := t.TempDir()
-	// The VM's record binds albert only; the entry "github" feeds nothing
+	// The VM's record binds openai-compatible only; the entry "github" feeds nothing
 	// there.
-	writeBoundState(t, stateDir, "cb-proj-b1", []string{"albert@native#albert"})
+	writeBoundState(t, stateDir, "cb-proj-b1", []string{"openai-compatible@native#openai-compatible"})
 	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"})
-	// Note: the VM runs with a plaintext ALBERT credential; removing the
+	// Note: the VM runs with a plaintext OPENAI_COMPATIBLE credential; removing the
 	// "github" entry does not threaten it.
 	rep, err := r.Revoke(context.Background(), "github")
 	if err != nil {

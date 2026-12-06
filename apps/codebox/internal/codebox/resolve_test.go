@@ -124,17 +124,17 @@ func TestResolvePrecedence(t *testing.T) {
 			name:    "project wins over user",
 			key:     "model",
 			def:     "",
-			project: map[string]string{"model": "albert/x"},
-			user:    map[string]string{"model": "albert/y"},
-			want:    "albert/x",
+			project: map[string]string{"model": "openai-compatible/x"},
+			user:    map[string]string{"model": "openai-compatible/y"},
+			want:    "openai-compatible/x",
 			src:     SourceProject,
 		},
 		{
 			name: "user wins over default",
 			key:  "model",
-			def:  "albert/default",
-			user: map[string]string{"model": "albert/y"},
-			want: "albert/y",
+			def:  "openai-compatible/default",
+			user: map[string]string{"model": "openai-compatible/y"},
+			want: "openai-compatible/y",
 			src:  SourceUser,
 		},
 		{
@@ -164,7 +164,7 @@ func TestResolvePrecedenceValues(t *testing.T) {
 	s := Settings{
 		Flag:    map[string]string{"runtime": "agent-vm"},
 		Env:     map[string]string{"isolation": "full"},
-		Project: map[string]string{"model": "albert/x"},
+		Project: map[string]string{"model": "openai-compatible/x"},
 		User:    map[string]string{"credential_ref": "main"},
 	}
 	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "agent-vm" || !got.Set {
@@ -173,8 +173,8 @@ func TestResolvePrecedenceValues(t *testing.T) {
 	if got := s.resolveValue("isolation", "backend"); got.Value != "full" {
 		t.Errorf("isolation = %+v, want full", got)
 	}
-	if got := s.resolveValue("model", ""); got.Value != "albert/x" || got.Source != SourceProject {
-		t.Errorf("model = %+v, want albert/x from project", got)
+	if got := s.resolveValue("model", ""); got.Value != "openai-compatible/x" || got.Source != SourceProject {
+		t.Errorf("model = %+v, want openai-compatible/x from project", got)
 	}
 	if got := s.resolveValue("credential_ref", ""); got.Value != "main" || got.Source != SourceUser {
 		t.Errorf("credential_ref = %+v, want main from user", got)
@@ -190,10 +190,10 @@ func TestResolveExplicitEmptyWins(t *testing.T) {
 	// password.
 	s := Settings{
 		Env:     map[string]string{"model": ""},
-		Project: map[string]string{"model": "albert/x"},
-		User:    map[string]string{"model": "albert/y"},
+		Project: map[string]string{"model": "openai-compatible/x"},
+		User:    map[string]string{"model": "openai-compatible/y"},
 	}
-	got := s.resolveValue("model", "albert/default")
+	got := s.resolveValue("model", "openai-compatible/default")
 	if !got.Set || got.Value != "" {
 		t.Errorf("model = %+v, want explicit empty (Set=true, Value=\"\")", got)
 	}
@@ -204,7 +204,7 @@ func TestResolveExplicitEmptyWins(t *testing.T) {
 
 func TestResolveUnsetVsExplicitEmptyDistinct(t *testing.T) {
 	s := Settings{}
-	got := s.resolveValue("model", "albert/default")
+	got := s.resolveValue("model", "openai-compatible/default")
 	if got.Set {
 		t.Error("Set = true for unset field, want false")
 	}
@@ -249,7 +249,7 @@ func TestReadUserSettingsMissingFileIsDefaults(t *testing.T) {
 func TestReadUserSettingsRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/x/settings.json"
-	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "albert/x", CredentialRef: "main"}
+	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "openai-compatible/x", CredentialRef: "main"}
 	if err := WriteUserSettings(fs, path, in); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "albert/x" || us.CredentialRef != "main" {
+	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "openai-compatible/x" || us.CredentialRef != "main" {
 		t.Errorf("round trip = %+v", us)
 	}
 	if us.SchemaVersion != userSettingsSchemaVersion {
@@ -416,7 +416,7 @@ func TestExplainRedactsNothingBecauseItNeverSeesSecrets(t *testing.T) {
 func TestExplainShowsSourcePerField(t *testing.T) {
 	s := Settings{
 		Env:     map[string]string{"isolation": "full"},
-		Project: map[string]string{"model": "albert/x"},
+		Project: map[string]string{"model": "openai-compatible/x"},
 	}
 	out := FormatExplain(Explain(s))
 	if !strings.Contains(out, "isolation") || !strings.Contains(out, "full") {
@@ -424,78 +424,6 @@ func TestExplainShowsSourcePerField(t *testing.T) {
 	}
 	if !strings.Contains(out, "model") {
 		t.Errorf("explain missing model: %q", out)
-	}
-}
-
-func TestImportLegacyDotenvMapsRecognizedKeys(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nISOLATION=full\nWORKSPACE_DIR=/tmp/p\n")
-	if imp.Mapped["runtime"] != "agent-vm" {
-		t.Errorf("runtime = %q, want agent-vm", imp.Mapped["runtime"])
-	}
-	if imp.Mapped["isolation"] != "full" {
-		t.Errorf("isolation = %q, want full", imp.Mapped["isolation"])
-	}
-	if imp.Mapped["workspace_dir"] != "/tmp/p" {
-		t.Errorf("workspace_dir = %q, want /tmp/p", imp.Mapped["workspace_dir"])
-	}
-	if len(imp.Unrecognized) != 0 {
-		t.Errorf("Unrecognized = %v, want empty", imp.Unrecognized)
-	}
-}
-
-func TestImportLegacyDotenvListsVariableNamesWithoutValues(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nCONTEXT7_API_KEY=context-secret\nUNKNOWN=value\nRUNTIME=other\n")
-	if got, want := strings.Join(imp.Keys, ","), "CONTEXT7_API_KEY,RUNTIME,UNKNOWN"; got != want {
-		t.Fatalf("Keys = %q, want %q", got, want)
-	}
-	if strings.Contains(strings.Join(imp.Keys, " "), "secret") || strings.Contains(strings.Join(imp.Keys, " "), "value") {
-		t.Fatal("legacy key summary contains dotenv values")
-	}
-}
-
-func TestImportLegacyDotenvCredentialIsAdviceNotValue(t *testing.T) {
-	imp := ImportLegacyDotenv("ALBERT_API_KEY=sk-super-secret\nSOME_TOKEN=abc\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty (credentials never mapped)", imp.Mapped)
-	}
-	out := imp.FormatLegacyImport()
-	if strings.Contains(out, "sk-super-secret") || strings.Contains(out, "abc") {
-		t.Errorf("preview leaked secret bytes: %q", out)
-	}
-	if !strings.Contains(out, "trousseau") {
-		t.Errorf("preview missing credential advice: %q", out)
-	}
-}
-
-func TestImportLegacyDotenvUnrecognizedReported(t *testing.T) {
-	imp := ImportLegacyDotenv("SOME_RANDOM_FLAG=1\nANOTHER=2\nTART_IMAGE=ghcr.io/example/macos:latest\nTART_MTU=1400\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty", imp.Mapped)
-	}
-	if len(imp.Unrecognized) != 4 {
-		t.Errorf("Unrecognized = %v, want 4 entries (including removed Tart keys)", imp.Unrecognized)
-	}
-}
-
-func TestImportLegacyDotenvCredentialShapedUnknownKeyIsAdvice(t *testing.T) {
-	// An unknown variable whose name looks like a credential must not be
-	// mapped or echoed, only advised.
-	imp := ImportLegacyDotenv("MY_SERVICE_SECRET=hunter2\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty", imp.Mapped)
-	}
-	if len(imp.Unrecognized) != 0 {
-		t.Errorf("Unrecognized = %v, want empty (credential-shaped keys are advice, not unrecognized)", imp.Unrecognized)
-	}
-	if strings.Contains(imp.FormatLegacyImport(), "hunter2") {
-		t.Error("preview leaked credential-shaped value")
-	}
-}
-
-func TestImportLegacyDotenvDuplicateFirstWins(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=microsandbox\nRUNTIME=agent-vm\n")
-	if imp.Mapped["runtime"] != "microsandbox" {
-		t.Errorf("runtime = %q, want first definition (microsandbox)", imp.Mapped["runtime"])
 	}
 }
 

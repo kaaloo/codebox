@@ -19,7 +19,7 @@ ou Windows WHP.
   installé : `codebox start --microsandbox` télécharge et vérifie le runtime
   géré si nécessaire ; `codebox doctor --microsandbox` est en lecture seule
   et ne l'installe pas.
-- Pour un test réel de transport Albert, utiliser une clé de test révocable.
+- Pour un test réel de transport vers une plateforme d'inférence, utiliser une clé de test révocable.
   Ne jamais mettre une clé dans le rapport ou les artefacts de CI.
 - Prévoir un checkout jetable contenant un dépôt Git synthétique pour les
   parcours qui créent ou modifient un projet.
@@ -48,7 +48,7 @@ ou Windows WHP.
    que le TUI tourne dans l'invité et que `/workspace` est invité, pas un montage
    du checkout hôte.
 5. Créer un fichier-canari non secret dans le checkout hôte et un fichier
-   `.env` factice contenant `ALBERT_API_KEY=host-canary-not-a-secret`. Après
+   `.env` factice contenant `OPENAI_COMPATIBLE_API_KEY=host-canary-not-a-secret`. Après
    synchronisation ou actualisation, vérifier depuis l'invité que le canari
    filtré n'est pas lisible. Ne pas utiliser une vraie valeur de secret.
 6. Modifier un fichier dans l'invité, lancer `codebox workspace export` pour
@@ -59,10 +59,9 @@ ou Windows WHP.
    Confirmer que l'état annoncé comme persistant l'est, sans recréation
    implicite.
 8. Répéter dans un projet existant avec des fichiers de configuration et du
-   texte utilisateur préexistants. Pour le parcours importé, utiliser
-   `codebox import albert-code` d'abord en aperçu, puis appliquer seulement
-   après revue. Vérifier que l'import répété est stable et que les réglages
-   inconnus/non gérés restent intacts.
+   texte utilisateur préexistants : lancer `codebox init --replace` et vérifier
+   que les réglages inconnus/non gérés et le texte utilisateur hors section gérée
+   d'`AGENTS.md` restent intacts.
 9. Cloner un dépôt d'équipe jetable qui contient une configuration
    codebox versionnée. Vérifier `codebox check`, un `codebox update`
    sans changement attendu, puis le démarrage et l'export de changements dans
@@ -290,8 +289,8 @@ vit sur l'hôte.
 **Valeur de test uniquement.** Utiliser un marqueur synthétique, par
 exemple `qa-wincred-marker-1`. Ne jamais utiliser une vraie clé : les
 sorties conservées ne doivent contenir aucun secret. Si une vraie clé
-Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
-écrase et supprime l'entrée `albert`.
+OpenAI-compatible est déjà stockée, ne pas lancer ce protocole sur ce poste : il
+écrase et supprime l'entrée `openai-compatible`.
 
 1. Noter avant de commencer : édition et version de Windows, architecture
    (`$env:PROCESSOR_ARCHITECTURE`), type de session (console interactive,
@@ -301,21 +300,21 @@ Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
    protocole : c'est un échec de préparation, pas un résultat sur le
    cycle écriture/lecture.
 3. Écriture :
-   `Read-Host "Marqueur de test" -AsSecureString | ConvertFrom-SecureString -AsPlainText | codebox auth add albert --stdin`.
+   `Read-Host "Marqueur de test" -AsSecureString | ConvertFrom-SecureString -AsPlainText | codebox auth add openai-compatible --stdin`.
    Saisir `qa-wincred-marker-1` à l'invite masquée. La valeur n'apparaît
    ni à l'écran, ni dans la ligne de commande, ni dans l'historique
    PowerShell. `ConvertFrom-SecureString -AsPlainText` (PowerShell 7+)
    rend le texte au pipe ; sur Windows PowerShell 5.1, utiliser
    `[System.Net.NetworkCredential]::new("", $m).Password` après
    `$m = Read-Host "Marqueur de test" -AsSecureString`. Attendu : message
-   `Stored credential "albert" in the credential-manager store`, code de
+   `Identifiant "openai-compatible" enregistré dans le magasin credential-manager`, code de
    sortie 0. Noter l'horodatage.
 4. Relecture immédiate : `codebox auth status`. Attendu : la ligne
-   `albert: stored` sous `Native store:`. Noter l'horodatage et le délai
+   `openai-compatible: enregistré` sous `Magasin natif :`. Noter l'horodatage et le délai
    écoulé depuis l'écriture.
-5. Suppression : `codebox auth remove albert`. Attendu : `Removed
-   credential "albert" from the credential-manager store`. Puis
-   `codebox auth status` doit montrer `albert: not stored`.
+5. Suppression : `codebox auth remove openai-compatible`. Attendu : `Identifiant
+   "openai-compatible" supprimé du magasin credential-manager`. Puis
+   `codebox auth status` doit montrer `openai-compatible: absent`.
 6. Répéter les étapes 3 à 5 une seconde fois, consécutivement, en
    saisissant `qa-wincred-marker-2` à l'invite masquée. Les deux cycles
    complets doivent passer dans la même session.
@@ -332,7 +331,7 @@ Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
 **Signatures d'échec à distinguer** (les noter telles quelles, avec
 l'horodatage) :
 
-- `albert: not stored` immédiatement après une écriture acceptée : c'est
+- `openai-compatible: absent` immédiatement après une écriture acceptée : c'est
   la signature #293. La lecture a répondu « entrée absente » juste après
   une écriture acceptée ; l'adaptateur ne distingue pas ce cas d'une
   entrée réellement absente (le script mappe ERROR_NOT_FOUND, code Win32

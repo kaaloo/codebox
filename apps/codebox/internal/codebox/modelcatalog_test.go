@@ -31,7 +31,7 @@ func TestCatalogueFindAndFilter(t *testing.T) {
 		}
 	}
 	// Provider-prefixed ids resolve.
-	if m, ok := c.Find("albert/deepseek-v4-flash-0731"); !ok || m.ID != "deepseek-v4-flash-0731" {
+	if m, ok := c.Find("openai-compatible/deepseek-v4-flash-0731"); !ok || m.ID != "deepseek-v4-flash-0731" {
 		t.Fatalf("find by id = %+v", m)
 	}
 	// Aliases resolve like ids.
@@ -39,17 +39,17 @@ func TestCatalogueFindAndFilter(t *testing.T) {
 		t.Fatalf("find by alias = %+v", m)
 	}
 	// An absent model is absent — no fabricated entry.
-	if _, ok := c.Find("albert/gpt-5-turbo"); ok {
+	if _, ok := c.Find("openai-compatible/gpt-5-turbo"); ok {
 		t.Fatal("an unknown model must not resolve")
 	}
 }
 
-func TestCuratedAlbertModelDefaultsAndIDs(t *testing.T) {
-	models := CuratedAlbertModels()
+func TestDefaultOpenAICompatibleModelDefaultsAndIDs(t *testing.T) {
+	models := DefaultOpenAICompatibleModels()
 	if len(models) != 5 {
 		t.Fatalf("curated model count = %d, want 5", len(models))
 	}
-	if models[4].Ref() != "albert/ministral-3-8b" || models[4].ID != "ministral-3-8b-instruct-2512" || models[4].Default {
+	if models[4].Ref() != "openai-compatible/ministral-3-8b" || models[4].ID != "ministral-3-8b-instruct-2512" || models[4].Default {
 		t.Fatalf("Ministral curated choice = %+v", models[4])
 	}
 	var defaults []string
@@ -61,7 +61,7 @@ func TestCuratedAlbertModelDefaultsAndIDs(t *testing.T) {
 	if len(defaults) != 1 || defaults[0] != "DeepSeek V4 Flash" {
 		t.Fatalf("default models = %v", defaults)
 	}
-	if models[1].AlbertModelConfig().RequestBody["tool_choice"] != "auto" {
+	if models[1].ModelConfig().RequestBody["tool_choice"] != "auto" {
 		t.Fatal("DeepSeek config must set tool_choice=auto")
 	}
 }

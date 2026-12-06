@@ -1,6 +1,6 @@
 #!/bin/sh
 # Characterize the released v2 API, not the removed v1 merged debug output.
-# Network qualification is opt-in: OPENCODE_INTEGRATION_NETWORK=1 + ALBERT_API_KEY.
+# Network qualification is opt-in: OPENCODE_INTEGRATION_NETWORK=1 + OPENAI_COMPATIBLE_API_KEY.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LAB="$(mktemp -d /tmp/opencode-v2-integration-XXXXXX)"
@@ -131,7 +131,7 @@ try {
       const raw = fs.readFileSync(path.join(lab,'managed-configs',file),'utf8');
       const input = JSON.parse(raw);
       assert.ok(input.providers, 'managed providers must use native v2 providers (legacy provider loses metadata)');
-      await server({OPENCODE_CONFIG_CONTENT:raw,ALBERT_API_KEY:'synthetic-validation-key',OPENAI_COMPATIBLE_API_KEY:'synthetic-validation-key'}, async ({json,logs}) => {
+      await server({OPENCODE_CONFIG_CONTENT:raw,OPENAI_COMPATIBLE_API_KEY:'synthetic-validation-key'}, async ({json,logs}) => {
         const entries = await json('/api/config'), info = effective(entries);
         assert.equal(selection(info.model),selection(input.model));
         if (input.small_model) assert.equal(selection(info.agents.title.model),selection(input.small_model));
@@ -297,19 +297,19 @@ try {
   console.log('SKIP C11: v1 OPENCODE_DISABLE_PROJECT_CONFIG is not a supported v2 isolation contract.');
   console.log('SKIP legacy declared .mjs plugin function fixture: v2 configured paths must be plugin directories; C9 tests the native equivalent.');
   if (process.env.OPENCODE_INTEGRATION_NETWORK === '1') {
-    await test('N1 live managed Albert inference and AGENTS.md', () => {
-      assert.ok(process.env.ALBERT_API_KEY,'network requested but ALBERT_API_KEY missing');
+    await test('N1 live managed OpenAI-compatible inference and AGENTS.md', () => {
+      assert.ok(process.env.OPENAI_COMPATIBLE_API_KEY,'network requested but OPENAI_COMPATIBLE_API_KEY missing');
       const raw = fs.readFileSync(path.join(lab,'managed-configs/01-default.json'),'utf8');
-      assert.ok(JSON.parse(raw).providers?.albert,'network must use composed native managed config');
+      assert.ok(JSON.parse(raw).providers?.['openai-compatible'],'network must use composed native managed config');
       write(path.join(project,'AGENTS.md'),'Always end your answer with the exact marker ZQX7-JK1-MARKER.\n');
       // The marker is absent from the prompt, so prompt echo cannot satisfy this assertion.
-      const out = cli(['run','--standalone','--format','json','Reply with the single word ready.'],{OPENCODE_CONFIG_CONTENT:raw,ALBERT_API_KEY:process.env.ALBERT_API_KEY});
+      const out = cli(['run','--standalone','--format','json','Reply with the single word ready.'],{OPENCODE_CONFIG_CONTENT:raw,OPENAI_COMPATIBLE_API_KEY:process.env.OPENAI_COMPATIBLE_API_KEY});
       const events = out.split('\n').filter(Boolean).map(line=>JSON.parse(line));
       const texts = events.filter(e=>e.type==='text').map(e=>e.part?.text || e.text || '').join('\n');
       assert.ok(texts.includes('ready'),'no model response'); assert.ok(texts.includes('ZQX7-JK1-MARKER'),'AGENTS.md marker absent');
       fs.unlinkSync(path.join(project,'AGENTS.md'));
     });
-  } else console.log('SKIP network (set OPENCODE_INTEGRATION_NETWORK=1 and ALBERT_API_KEY).');
+  } else console.log('SKIP network (set OPENCODE_INTEGRATION_NETWORK=1 and OPENAI_COMPATIBLE_API_KEY).');
 } finally {
   await Promise.all([...children].map(stop));
 }

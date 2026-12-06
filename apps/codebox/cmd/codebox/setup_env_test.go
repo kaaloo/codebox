@@ -12,15 +12,16 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
-// The #308 tests are hermetic: ALBERT_API_KEY is always set through
+// The #308 tests are hermetic: OPENAI_COMPATIBLE_API_KEY is always set through
 // t.Setenv (never the host's value), probes are fakes, and the fake secret
 // values must never appear in the captured output.
 
 const envTestSecret = "sk-env-test-secret-123"
+const envTestStoreKind = codebox.CredentialKind("openai-compatible:api.openai.com")
 
 func envTestProvider(t *testing.T) codebox.InferenceProvider {
 	t.Helper()
-	provider, err := codebox.ResolveProvider(codebox.ProviderSettings{Kind: codebox.ProviderAlbert})
+	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +56,10 @@ func stubEnvPasswordReader(t *testing.T, value string) {
 	t.Cleanup(func() { passwordReaderFn = original })
 }
 
-func TestAlbertEnvKeyAcceptedStoresWithoutPrintingValue(t *testing.T) {
+func TestProviderEnvKeyAcceptedStoresWithoutPrintingValue(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -73,13 +74,13 @@ func TestAlbertEnvKeyAcceptedStoresWithoutPrintingValue(t *testing.T) {
 	if !verified {
 		t.Fatal("the env key passed validation and must be marked verified")
 	}
-	if store.puts[codebox.CredentialAlbert] != envTestSecret {
+	if store.puts[envTestStoreKind] != envTestSecret {
 		t.Fatalf("puts = %+v", store.puts)
 	}
 	if len(validated) != 1 || validated[0] != envTestSecret {
 		t.Fatalf("the env key must go through the same validation as a typed key: %v", validated)
 	}
-	if !strings.Contains(out, "ALBERT_API_KEY") || !strings.Contains(out, "Enregistrer cette clé dans un fichier") {
+	if !strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") || !strings.Contains(out, "Enregistrer cette clé dans un fichier") {
 		t.Errorf("the source and the storage agreement must be shown; output:\n%s", out)
 	}
 	if strings.Contains(out, envTestSecret) {
@@ -87,10 +88,10 @@ func TestAlbertEnvKeyAcceptedStoresWithoutPrintingValue(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyDeclinedUseFallsBackToManualEntry(t *testing.T) {
+func TestProviderEnvKeyDeclinedUseFallsBackToManualEntry(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -114,10 +115,10 @@ func TestAlbertEnvKeyDeclinedUseFallsBackToManualEntry(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyDeclinedStorageFallsBackToManualEntry(t *testing.T) {
+func TestProviderEnvKeyDeclinedStorageFallsBackToManualEntry(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -139,10 +140,10 @@ func TestAlbertEnvKeyDeclinedStorageFallsBackToManualEntry(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyRejectedFallsBackToManualEntry(t *testing.T) {
+func TestProviderEnvKeyRejectedFallsBackToManualEntry(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, []codebox.CredentialProbe{{Rejected: true, Detail: "invalid key"}}, &validated)
@@ -161,10 +162,10 @@ func TestAlbertEnvKeyRejectedFallsBackToManualEntry(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyUnreachableRetryThenVerified(t *testing.T) {
+func TestProviderEnvKeyUnreachableRetryThenVerified(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, []codebox.CredentialProbe{
@@ -182,15 +183,15 @@ func TestAlbertEnvKeyUnreachableRetryThenVerified(t *testing.T) {
 	if len(validated) != 2 {
 		t.Fatalf("the retry must validate the env key again: %v", validated)
 	}
-	if store.puts[codebox.CredentialAlbert] != envTestSecret {
+	if store.puts[envTestStoreKind] != envTestSecret {
 		t.Fatalf("puts = %+v", store.puts)
 	}
 }
 
-func TestAlbertEnvKeyUnreachableContinueStoresUnverified(t *testing.T) {
+func TestProviderEnvKeyUnreachableContinueStoresUnverified(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, []codebox.CredentialProbe{{Unreachable: true, Detail: "down"}}, &validated)
@@ -205,7 +206,7 @@ func TestAlbertEnvKeyUnreachableContinueStoresUnverified(t *testing.T) {
 	if verified {
 		t.Fatal("an unreachable endpoint must leave the key unverified")
 	}
-	if store.puts[codebox.CredentialAlbert] != envTestSecret {
+	if store.puts[envTestStoreKind] != envTestSecret {
 		t.Fatalf("puts = %+v", store.puts)
 	}
 	if !strings.Contains(out, "Clé enregistrée sans vérification.") {
@@ -213,11 +214,11 @@ func TestAlbertEnvKeyUnreachableContinueStoresUnverified(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyEmptyMeansNoProposal(t *testing.T) {
+func TestProviderEnvKeyEmptyMeansNoProposal(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	stubEnvPasswordReader(t, "typed-key")
-	t.Setenv("ALBERT_API_KEY", "")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -226,20 +227,20 @@ func TestAlbertEnvKeyEmptyMeansNoProposal(t *testing.T) {
 			t.Fatalf("stage: %v", err)
 		}
 	})
-	if store.puts[codebox.CredentialAlbert] != "typed-key" {
+	if store.puts[envTestStoreKind] != "typed-key" {
 		t.Fatalf("puts = %+v", store.puts)
 	}
-	if strings.Contains(out, "ALBERT_API_KEY") {
+	if strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") {
 		t.Errorf("an empty variable must not trigger the proposal; output:\n%s", out)
 	}
 }
 
-func TestAlbertEnvKeyAbsentMeansNoProposal(t *testing.T) {
+func TestProviderEnvKeyAbsentMeansNoProposal(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	stubEnvPasswordReader(t, "typed-key")
-	t.Setenv("ALBERT_API_KEY", "placeholder")
-	if err := os.Unsetenv("ALBERT_API_KEY"); err != nil {
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "placeholder")
+	if err := os.Unsetenv("OPENAI_COMPATIBLE_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
 	store := &fakeSetupStore{}
@@ -250,18 +251,18 @@ func TestAlbertEnvKeyAbsentMeansNoProposal(t *testing.T) {
 			t.Fatalf("stage: %v", err)
 		}
 	})
-	if store.puts[codebox.CredentialAlbert] != "typed-key" {
+	if store.puts[envTestStoreKind] != "typed-key" {
 		t.Fatalf("puts = %+v", store.puts)
 	}
-	if strings.Contains(out, "ALBERT_API_KEY") {
+	if strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") {
 		t.Errorf("an absent variable must not trigger the proposal; output:\n%s", out)
 	}
 }
 
-func TestAlbertEnvKeyPipedSkipsProposal(t *testing.T) {
+func TestProviderEnvKeyPipedSkipsProposal(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forcePipedWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -270,10 +271,10 @@ func TestAlbertEnvKeyPipedSkipsProposal(t *testing.T) {
 			t.Fatalf("stage: %v", err)
 		}
 	})
-	if store.puts[codebox.CredentialAlbert] != "typed-key" {
+	if store.puts[envTestStoreKind] != "typed-key" {
 		t.Fatalf("a piped run must keep the manual behavior: %+v", store.puts)
 	}
-	if strings.Contains(out, "ALBERT_API_KEY") {
+	if strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") {
 		t.Errorf("a piped run must not show the proposal; output:\n%s", out)
 	}
 	if strings.Contains(out, envTestSecret) {
@@ -281,7 +282,7 @@ func TestAlbertEnvKeyPipedSkipsProposal(t *testing.T) {
 	}
 }
 
-func TestAlbertEnvKeyHuhFlowUsesDefaults(t *testing.T) {
+func TestProviderEnvKeyHuhFlowUsesDefaults(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	origHuh, origRun, origTTY := wizardHuhFn, huhRun, stdinIsTTYFn
 	wizardHuhFn = func() bool { return true }
@@ -292,7 +293,7 @@ func TestAlbertEnvKeyHuhFlowUsesDefaults(t *testing.T) {
 		return nil // both defaults: use the env key, accept the storage
 	}
 	t.Cleanup(func() { wizardHuhFn, huhRun, stdinIsTTYFn = origHuh, origRun, origTTY })
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -307,7 +308,7 @@ func TestAlbertEnvKeyHuhFlowUsesDefaults(t *testing.T) {
 	if forms < 2 {
 		t.Fatalf("the env choice and the storage confirmation must both run: %d forms", forms)
 	}
-	if store.puts[codebox.CredentialAlbert] != envTestSecret {
+	if store.puts[envTestStoreKind] != envTestSecret {
 		t.Fatalf("puts = %+v", store.puts)
 	}
 	if strings.Contains(out, envTestSecret) {
@@ -315,14 +316,19 @@ func TestAlbertEnvKeyHuhFlowUsesDefaults(t *testing.T) {
 	}
 }
 
-// TestAlbertEnvKeyStoredJournalTakesPriority: when the journal already
-// records an Albert key, the wizard keeps it and never proposes the
+// TestProviderEnvKeyStoredJournalTakesPriority: when the journal already
+// records a provider key, the wizard keeps it and never proposes the
 // environment variable (#308 priority rule).
-func TestAlbertEnvKeyStoredJournalTakesPriority(t *testing.T) {
+func TestProviderEnvKeyStoredJournalTakesPriority(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
-	j := resumeTestJournal([]codebox.SetupPlatform{{Kind: "albert"}}, string(codebox.CredentialAlbert))
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
+	j := resumeTestJournal([]codebox.SetupPlatform{{
+		Kind:          string(codebox.ProviderOpenAICompatible),
+		Name:          codebox.DefaultOpenAICompatibleName,
+		BaseURL:       codebox.DefaultOpenAICompatibleBaseURL,
+		CredentialRef: string(envTestStoreKind),
+	}}, string(envTestStoreKind))
 	store := &fakeSetupStore{}
 	var validated []string
 	w := envTestWizard(stateDir, store, nil, &validated)
@@ -331,7 +337,7 @@ func TestAlbertEnvKeyStoredJournalTakesPriority(t *testing.T) {
 			t.Fatalf("stage: %v", err)
 		}
 	})
-	if strings.Contains(out, "ALBERT_API_KEY") {
+	if strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") {
 		t.Errorf("a stored key must win over the environment: %s", out)
 	}
 	if len(store.puts) != 0 || len(validated) != 0 {
@@ -343,7 +349,7 @@ func TestSetupCatalogueUsesManualKeyAfterEnvironmentRefusal(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	stubEnvPasswordReader(t, "manual-key")
-	t.Setenv("ALBERT_API_KEY", envTestSecret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", envTestSecret)
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -360,11 +366,11 @@ func TestSetupCatalogueUsesManualKeyAfterEnvironmentRefusal(t *testing.T) {
 	if _, _, err := providerKeyStage(context.Background(), w, bufio.NewReader(strings.NewReader("s\n")), envTestProvider(t), true, stateDir); err != nil {
 		t.Fatalf("decline the environment key and store a manual key: %v", err)
 	}
-	if store.puts[codebox.CredentialAlbert] != "manual-key" || len(validated) != 1 || validated[0] != "manual-key" {
+	if store.puts[envTestStoreKind] != "manual-key" || len(validated) != 1 || validated[0] != "manual-key" {
 		t.Fatalf("only the manual key may be stored and validated: puts=%+v validated=%v", store.puts, validated)
 	}
-	if got := resolveSetupCatalogueCredentialRefAt(t.TempDir()); got != string(codebox.CredentialAlbert) {
-		t.Fatalf("catalogue credentialRef = %q, want the newly stored Albert key instead of the declined environment key", got)
+	if got := resolveSetupCatalogueCredentialRefAt(t.TempDir()); got != string(envTestStoreKind) {
+		t.Fatalf("catalogue credentialRef = %q, want the newly stored provider key instead of the declined environment key", got)
 	}
 
 	// An explicit custom reference remains authoritative even with a new

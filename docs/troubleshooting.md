@@ -15,8 +15,3 @@ Si malgré cela le backend ne répond pas, l'attachement (`codebox` sans command
 Le premier démarrage d'un sandbox Microsandbox installe ~384 Mio de paquets dans la microVM et peut dépasser largement une minute ; les démarrages suivants sont rapides (l'installation est marquée dans `/var/lib/codebox/toolchain-ready`). En mode full, codebox attend tant que le journal de l'installation avance, avec `CODEBOX_START_TIMEOUT` comme délai d'inactivité (300 s par défaut) et un plafond total de 30 minutes. Après un dépassement, l'installation peut continuer en arrière-plan : relancez simplement `codebox` pour reprendre l'attente du même sandbox, sans le recréer.
 
 Le réflexe le plus simple pour un backend qui ne répond plus reste `codebox stop` suivi d'un relancement de `codebox --<runtime>`.
-
-## Conteneur Docker d'une version précédente
-
-Les versions antérieures à la suppression du runtime Docker laissaient un conteneur `albert-opencode-sandbox` (`restart: unless-stopped`) qui publiait les ports 4096 et 3000-3010. Au premier `start` / `attach`, et sur `codebox stop`, codebox détecte ce conteneur et le supprime automatiquement en l'annonçant ; s'il ne peut pas le supprimer, il s'arrête en le signalant plutôt que de laisser un conflit de ports inexpliqué. Aucun `docker` installé n'est nécessaire : l'absence de Docker est ignorée.
-

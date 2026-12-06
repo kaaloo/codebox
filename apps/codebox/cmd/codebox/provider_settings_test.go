@@ -47,22 +47,27 @@ func TestResolveProviderSettingsAtProject(t *testing.T) {
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{CredentialRef: "legacy-albert"}); err != nil {
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{CredentialRef: "openai-compatible:api.openai.com"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = resolveProviderSettingsAt(root)
-	if err != nil || len(got) != 1 || got[0].Kind != codebox.ProviderAlbert || got[0].CredentialRef != "legacy-albert" {
+	if err != nil || len(got) != 1 || got[0].Kind != codebox.ProviderOpenAICompatible || got[0].CredentialRef != "openai-compatible:api.openai.com" {
 		t.Fatalf("legacy project reference was not preserved: %#v, %v", got, err)
 	}
 
-	projectProvider = codebox.ProviderSettings{Kind: codebox.ProviderAlbert, CredentialRef: "explicit-albert"}
+	projectProvider = codebox.ProviderSettings{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "OpenRouter",
+		BaseURL:       "https://openrouter.ai/api/v1",
+		CredentialRef: "openai-compatible:openrouter.ai",
+	}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		CredentialRef: "legacy-albert", Providers: []codebox.ProviderSettings{projectProvider},
+		CredentialRef: "openai-compatible:api.openai.com", Providers: []codebox.ProviderSettings{projectProvider},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = resolveProviderSettingsAt(root)
-	if err != nil || got[0].CredentialRef != "explicit-albert" {
+	if err != nil || got[0].CredentialRef != "openai-compatible:openrouter.ai" {
 		t.Fatalf("legacy reference overrode the explicit provider reference: %#v, %v", got, err)
 	}
 }
@@ -108,11 +113,11 @@ func TestInitPersistsProjectProviderCredentials(t *testing.T) {
 func TestInitExplicitCredentialRefReplacesProviderReference(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)
-	first := initOptions{Root: root, Yes: true, CredentialRef: "old-albert", Set: map[string]bool{"root": true, "credential-ref": true}}
+	first := initOptions{Root: root, Yes: true, Set: map[string]bool{"root": true}}
 	if code, err := initRun(first, bufio.NewReader(strings.NewReader("")), false); code != 0 || err != nil {
 		t.Fatalf("initial initRun = %d, %v", code, err)
 	}
-	second := initOptions{Root: root, Yes: true, Replace: true, CredentialRef: "new-albert", Set: map[string]bool{"root": true, "credential-ref": true}}
+	second := initOptions{Root: root, Yes: true, Replace: true, CredentialRef: "openai-compatible:api.openai.com", Set: map[string]bool{"root": true, "credential-ref": true}}
 	if code, err := initRun(second, bufio.NewReader(strings.NewReader("")), false); code != 0 || err != nil {
 		t.Fatalf("replacement initRun = %d, %v", code, err)
 	}
@@ -120,8 +125,12 @@ func TestInitExplicitCredentialRefReplacesProviderReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Providers) != 1 || manifest.Providers[0].CredentialRef != "new-albert" {
+	if len(manifest.Providers) != 1 || manifest.Providers[0].CredentialRef != "openai-compatible:api.openai.com" {
 		t.Fatalf("explicit credential-ref did not replace provider reference: %#v", manifest.Providers)
+	}
+	invalid := initOptions{Root: root, Yes: true, Replace: true, CredentialRef: "openai-compatible:attacker.example", Set: map[string]bool{"root": true, "credential-ref": true}}
+	if code, err := initRun(invalid, bufio.NewReader(strings.NewReader("")), false); code == 0 || err == nil {
+		t.Fatalf("mismatched credential-ref must be rejected: code=%d err=%v", code, err)
 	}
 }
 
@@ -149,7 +158,7 @@ func TestModelsListUsesProjectProviders(t *testing.T) {
 	}
 }
 
-func TestModelsListUsesAlbertProviderCredentialRef(t *testing.T) {
+func TestModelsListUsesOpenAICompatibleProviderCredentialRef(t *testing.T) {
 	setupTestEnv(t)
 	var authorization string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -160,20 +169,25 @@ func TestModelsListUsesAlbertProviderCredentialRef(t *testing.T) {
 	defer server.Close()
 	originalKey, originalFetch := modelsProviderKeyFn, catalogueModelFetchFn
 	modelsProviderKeyFn = func(provider codebox.InferenceProvider) (string, error) {
-		if provider.CredentialRef != "project-albert" {
+		if provider.CredentialRef != "openai-compatible:api.openai.com" {
 			t.Fatalf("provider reference was not passed to key resolution: %+v", provider)
 		}
-		return "synthetic-albert-key", nil
+		return "synthetic-openai-key", nil
 	}
 	catalogueModelFetchFn = func(ctx context.Context, client *http.Client, apiKey, _ string) (codebox.Catalogue, error) {
 		return codebox.FetchCatalogue(ctx, client, apiKey, server.URL)
 	}
 	t.Cleanup(func() { modelsProviderKeyFn, catalogueModelFetchFn = originalKey, originalFetch })
-	provider := codebox.InferenceProvider{Kind: codebox.ProviderAlbert, Name: "Albert API", CredentialRef: "project-albert"}
+	provider := codebox.InferenceProvider{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          codebox.DefaultOpenAICompatibleName,
+		BaseURL:       codebox.DefaultOpenAICompatibleBaseURL,
+		CredentialRef: "openai-compatible:api.openai.com",
+	}
 	if err := modelsListProvider(context.Background(), provider, codebox.UserSettings{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if authorization != "Bearer synthetic-albert-key" {
+	if authorization != "Bearer synthetic-openai-key" {
 		t.Fatalf("catalogue request did not use the provider-selected credential: %q", authorization)
 	}
 }
@@ -200,7 +214,12 @@ func TestInitRootChangeDoesNotCarryProviderState(t *testing.T) {
 		t.Fatalf("fresh root inherited the previous project's providers: %#v", got.Providers)
 	}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(rootC), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert, CredentialRef: "project-albert"}},
+		Providers: []codebox.ProviderSettings{{
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          codebox.DefaultOpenAICompatibleName,
+			BaseURL:       codebox.DefaultOpenAICompatibleBaseURL,
+			CredentialRef: "openai-compatible:api.openai.com",
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -208,37 +227,42 @@ func TestInitRootChangeDoesNotCarryProviderState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Providers) != 1 || got.Providers[0].CredentialRef != "project-albert" {
+	if len(got.Providers) != 1 || got.Providers[0].CredentialRef != "openai-compatible:api.openai.com" {
 		t.Fatalf("target manifest provider was not reseeded: %#v", got.Providers)
 	}
 }
 
-func TestInitCatalogueKeyUsesAlbertProviderReference(t *testing.T) {
+func TestInitCatalogueKeyUsesOpenAICompatibleProviderReference(t *testing.T) {
 	setupTestEnv(t)
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
-	t.Setenv("ALBERT_API_KEY", "")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
 	root := t.TempDir()
 	store, err := codebox.ConsentFileStore()
 	if err != nil {
 		t.Fatal(err)
 	}
-	kind := codebox.CredentialKind("project-albert")
-	if err := store.Put(context.Background(), kind, "synthetic-albert-key"); err != nil {
+	kind := codebox.CredentialKind("openai-compatible:api.openai.com")
+	if err := store.Put(context.Background(), kind, "synthetic-openai-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), kind, store.Kind()); err != nil {
 		t.Fatal(err)
 	}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert, CredentialRef: string(kind)}},
+		Providers: []codebox.ProviderSettings{{
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          codebox.DefaultOpenAICompatibleName,
+			BaseURL:       codebox.DefaultOpenAICompatibleBaseURL,
+			CredentialRef: string(kind),
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveAlbertProviderKeyForCatalogueAt(root)
+	got, err := resolveOpenAICompatibleProviderKeyForCatalogueAt(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "synthetic-albert-key" {
+	if got != "synthetic-openai-key" {
 		t.Fatalf("init catalogue validation did not resolve the provider-selected credential")
 	}
 }

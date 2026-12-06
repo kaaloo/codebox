@@ -49,7 +49,7 @@ Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les 
 
 Conformément aux recommandations ANSSI (`ANSSI-PA-119 R35` et `ANSSI-PA-114 §3.9.10`), la sandbox Microsandbox applique par défaut une politique de **refus par défaut en sortie (`--network strict`)** :
 
-- **`strict` (défaut)** : seuls le DNS de la passerelle, les endpoints des plateformes d'inférence configurées (Albert API, Mistral AI, ou serveur local sur son port dédié), les hôtes des liaisons explicitement approuvées (`github`, secrets de projet) et les MCP distants activés sont autorisés. Les outils OpenCode `webfetch` et `websearch` sont désactivés par défaut.
+- **`strict` (défaut)** : seuls le DNS de la passerelle, les endpoints des plateformes d'inférence configurées (plateforme compatible OpenAI, Mistral AI, ou serveur local sur son port dédié), les hôtes des liaisons explicitement approuvées (`github`, secrets de projet) et les MCP distants activés sont autorisés. Les outils OpenCode `webfetch` et `websearch` sont désactivés par défaut.
 - **`registries` (temporaire)** : `codebox --network registries` élargit temporairement la liste blanche aux principaux registres de paquets (`Go`, `npm`, `PyPI`, `Crates`, `Alpine`, `Debian`, `Node.js`, `GitHub releases`) pour installer des dépendances tout en laissant Internet général et `webfetch`/`websearch` bloqués.
 - **`open` (temporaire)** : `codebox --network open` autorise temporairement l'accès Internet public et active `webfetch`/`websearch` (par exemple pour une recherche web approfondie), tout en maintenant le blocage des réseaux privés (`RFC 1918`), loopback, link-local et métadonnées cloud (`169.254.169.254`).
 

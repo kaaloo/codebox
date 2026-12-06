@@ -222,7 +222,7 @@ func TestWaitHealthyContextCancel(t *testing.T) {
 // a bare "unexpected EOF" after printing the health line.
 func TestCheckBackendLargeProviderPayload(t *testing.T) {
 	var b strings.Builder
-	b.WriteString(`{"location":{"directory":"/workspace"},"data":[{"id":"albert","name":"Albert","models":[`)
+	b.WriteString(`{"location":{"directory":"/workspace"},"data":[{"id":"openai-compatible","name":"OpenAI Compatible","models":[`)
 	for j := 0; j < 400; j++ {
 		if j > 0 {
 			b.WriteString(",")
@@ -246,7 +246,7 @@ func TestCheckBackendLargeProviderPayload(t *testing.T) {
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "provider albert : enregistré") {
+	if !strings.Contains(out, "provider openai-compatible : enregistré") {
 		t.Fatalf("provider line missing from check output: %q", out)
 	}
 }
@@ -272,7 +272,7 @@ func TestCheckBackendWaitsForColdLocationConfigPlugins(t *testing.T) {
 				_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"albert","name":"Albert"}]}`))
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"openai-compatible","name":"OpenAI Compatible"}]}`))
 		}
 	}))
 	defer srv.Close()
@@ -282,7 +282,7 @@ func TestCheckBackendWaitsForColdLocationConfigPlugins(t *testing.T) {
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "provider albert : enregistré") {
+	if !strings.Contains(out, "provider openai-compatible : enregistré") {
 		t.Fatalf("expected CheckBackend to wait for config plugin activation, got: %q (pluginPolls=%d)", out, pluginPolls)
 	}
 }
@@ -300,7 +300,7 @@ func TestCheckBackendReportsAbsentImmediatelyOnceConfigPluginsSettle(t *testing.
 				`{"id":"opencode.config.policy","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}` +
 				`]}`))
 		case "/api/provider":
-			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"openai-compatible","name":"Custom"}]}`))
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"mistral","name":"Mistral AI"}]}`))
 		}
 	}))
 	defer srv.Close()
@@ -310,8 +310,8 @@ func TestCheckBackendReportsAbsentImmediatelyOnceConfigPluginsSettle(t *testing.
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "provider albert : ABSENT") {
-		t.Fatalf("expected absent Albert line once config plugins settle, got: %q", out)
+	if !strings.Contains(out, "provider openai-compatible : ABSENT") {
+		t.Fatalf("expected absent openai-compatible line once config plugins settle, got: %q", out)
 	}
 	if pluginPolls != 1 {
 		t.Fatalf("expected single /api/plugin check once settled, got %d", pluginPolls)

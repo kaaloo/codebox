@@ -29,12 +29,12 @@ type SetupStore interface {
 type SetupWizard struct {
 	FS       FS
 	StateDir string
-	// Store resolves the credential store for the Albert (and optional
-	// GitHub) credential.
+	// Store resolves the credential store for the inference provider (and
+	// optional GitHub) credentials.
 	Store func(ctx context.Context) (SetupStore, error)
-	// ValidateAlbert probes the Albert endpoint with the candidate key.
-	// Nil skips validation (tests decide the outcome explicitly).
-	ValidateAlbert func(ctx context.Context, key string) error
+	// ValidateOpenAICompatible probes the OpenAI-compatible endpoint with the
+	// candidate key. Nil skips validation (tests decide the outcome explicitly).
+	ValidateOpenAICompatible func(ctx context.Context, key string) error
 	// ValidateProvider probes an inference platform's models endpoint with
 	// the candidate key. Nil uses the built-in probe for the platform kind.
 	ValidateProvider func(ctx context.Context, provider InferenceProvider, key string) CredentialProbe
@@ -88,16 +88,13 @@ type CredentialProbe struct {
 	BroadScope bool
 }
 
-// ValidateAlbertKey probes the models endpoint with the key: a 401/403 is a
-// rejection (the key is wrong or revoked), other transport errors are
-// unreachable, and a 200 with a models listing means the key is valid.
-// Redirects are NOT followed: the Authorization header must never be replayed
-// to another host, so a 3xx is reported as unreachable (the endpoint moved
-// or is misconfigured, which is a configuration problem, not a key problem).
-// No chat completion is ever performed — validating with a catalogue listing
-// never spends inference.
-func ValidateAlbertKey(ctx context.Context, client *http.Client, key string) CredentialProbe {
-	return validateAlbertKeyAt(ctx, client, key, albertCatalogueURL)
+// ValidateOpenAICompatibleKey probes the default OpenAI-compatible models
+// endpoint with the key: a 401/403 is a rejection (the key is wrong or
+// revoked), other transport errors are unreachable, and a 200 with a models
+// listing means the key is valid. Redirects are NOT followed: the
+// Authorization header must never be replayed to another host.
+func ValidateOpenAICompatibleKey(ctx context.Context, client *http.Client, key string) CredentialProbe {
+	return validateOpenAICompatibleKeyAt(ctx, client, key, defaultOpenAICompatibleCatalogueURL)
 }
 
 // noRedirectClient returns a client that never follows redirects: the
@@ -120,8 +117,9 @@ func noRedirectClient(client *http.Client) *http.Client {
 	return &c
 }
 
-// validateAlbertKeyAt is ValidateAlbertKey against an explicit URL (tests).
-func validateAlbertKeyAt(ctx context.Context, client *http.Client, key, url string) CredentialProbe {
+// validateOpenAICompatibleKeyAt is ValidateOpenAICompatibleKey against an
+// explicit URL (tests).
+func validateOpenAICompatibleKeyAt(ctx context.Context, client *http.Client, key, url string) CredentialProbe {
 	client = noRedirectClient(client)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -171,8 +169,8 @@ const githubFineGrainedPrefix = "github_pat_"
 // ValidateGitHubToken probes the GitHub API with the candidate token: a
 // 401/403 is a rejection (the token is wrong or revoked), other transport
 // errors are unreachable, and a 200 with a login means the token is valid.
-// Redirects are NOT followed, same contract as ValidateAlbertKey. A valid
-// token without the fine-grained prefix is reported as BroadScope.
+// Redirects are NOT followed, same contract as ValidateOpenAICompatibleKey. A
+// valid token without the fine-grained prefix is reported as BroadScope.
 func ValidateGitHubToken(ctx context.Context, client *http.Client, token string) CredentialProbe {
 	return validateGitHubTokenAt(ctx, client, token, githubUserURL)
 }
@@ -270,11 +268,11 @@ func (w SetupWizard) probeProvider(ctx context.Context, provider InferenceProvid
 // probeCredential is the validation half of StoreCredential: it never writes.
 func (w SetupWizard) probeCredential(ctx context.Context, kind CredentialKind, value string) CredentialProbe {
 	switch kind {
-	case CredentialAlbert:
-		if w.ValidateAlbert == nil {
+	case CredentialOpenAICompatible:
+		if w.ValidateOpenAICompatible == nil {
 			return CredentialProbe{}
 		}
-		if verr := w.ValidateAlbert(ctx, value); verr != nil {
+		if verr := w.ValidateOpenAICompatible(ctx, value); verr != nil {
 			var rejected RejectedCredentialError
 			if errors.As(verr, &rejected) {
 				return CredentialProbe{Rejected: true, Detail: rejected.Detail}
@@ -359,7 +357,7 @@ func (w SetupWizard) StoreCredential(ctx context.Context, kind CredentialKind, v
 type RejectedCredentialError struct{ Detail string }
 
 func (e RejectedCredentialError) Error() string {
-	return "la clé Albert a été refusée : " + e.Detail
+	return "la clé API a été refusée : " + e.Detail
 }
 
 // SaveIdentity journals the git identity (no store involvement).
@@ -421,18 +419,24 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 			us.Providers = append(us.Providers, ProviderSettings{Kind: p.Kind, Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
 		}
 	}
-	albertConfigured := false
+	var openAICompatRef string
 	for _, provider := range providers {
-		if provider.Kind == ProviderAlbert {
-			albertConfigured = true
+		if provider.Kind == ProviderOpenAICompatible {
+			ref := strings.TrimSpace(provider.CredentialRef)
+			if ref == "" {
+				ref = string(CredentialOpenAICompatible)
+			}
+			if ContainsCredentialKind(j.CredentialKinds, ref) {
+				openAICompatRef = ref
+			}
 			break
 		}
 	}
-	if strings.TrimSpace(us.CredentialRef) == "" && albertConfigured && ContainsCredentialKind(j.CredentialKinds, string(CredentialAlbert)) {
+	if strings.TrimSpace(us.CredentialRef) == "" && openAICompatRef != "" {
 		// Setup and runtime must agree on priority: a key the user stored or
-		// entered manually wins over ALBERT_API_KEY. Preserve any explicit
-		// custom credentialRef already chosen by the user (#308).
-		us.CredentialRef = string(CredentialAlbert)
+		// entered manually wins over OPENAI_COMPATIBLE_API_KEY. Preserve any
+		// explicit custom credentialRef already chosen by the user (#308).
+		us.CredentialRef = openAICompatRef
 	}
 	us.StatsEnabled = statsEnabled
 	us.StatsConsentAsked = statsConsentAsked

@@ -450,7 +450,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 
 // firstRunModelDefaults seeds the per-project model picker from an existing
 // project manifest first, then from compatible machine-level user settings.
-// Returning nil triggers fresh provider defaults (all curated Albert models).
+// Returning nil triggers fresh provider defaults.
 func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) []string {
 	filter := func(models []string) []string {
 		var out []string
@@ -484,8 +484,9 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 }
 
 // firstRunDefaultModel resolves the model recorded in the project manifest.
-// Existing compatible defaults win, Albert keeps its curated default, and other
-// providers (including local servers) use their own catalogue.
+// Existing compatible defaults win, the default OpenAI-compatible provider
+// keeps its built-in default, and custom/Mistral/local providers use their own
+// catalogue.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
@@ -506,14 +507,14 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			if model := defaultSetupModel(); model != "" {
 				return model, nil
 			}
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
 		if us, ok := currentUserSettings(); ok {

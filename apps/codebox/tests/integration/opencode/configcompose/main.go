@@ -28,19 +28,19 @@ func main() {
 	write(filepath.Join(dir, "00-embedded.json"), string(embedded))
 	writeCompose(dir, "01-default", codebox.ManagedOverlay{})
 
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	for i, choice := range choices {
-		writeCompose(dir, fmt.Sprintf("02-albert-%d-%s", i, choice.OpenCodeID), codebox.ManagedOverlay{
+		writeCompose(dir, fmt.Sprintf("02-openai-compatible-%d-%s", i, choice.OpenCodeID), codebox.ManagedOverlay{
 			Model:  choice.Ref(),
-			Models: []codebox.AlbertModelConfig{choice.AlbertModelConfig()},
+			Models: []codebox.OpenAICompatibleModelConfig{choice.ModelConfig()},
 		})
 	}
 
-	allModels := make([]codebox.AlbertModelConfig, 0, len(choices))
+	allModels := make([]codebox.OpenAICompatibleModelConfig, 0, len(choices))
 	for _, choice := range choices {
-		allModels = append(allModels, choice.AlbertModelConfig())
+		allModels = append(allModels, choice.ModelConfig())
 	}
-	writeCompose(dir, "03-albert-all-models", codebox.ManagedOverlay{
+	writeCompose(dir, "03-openai-compatible-all-models", codebox.ManagedOverlay{
 		Model:  choices[1].Ref(),
 		Models: allModels,
 	})

@@ -38,8 +38,8 @@ type piProvider struct {
 	Models  []piModel `json:"models"`
 }
 
-// piModel is one model entry. id is what Pi sends to the API, so an Albert
-// entry carries the API model id and not the curated display alias.
+// piModel is one model entry. id is what Pi sends to the API, so a curated
+// entry carries the API model id and not the display alias.
 type piModel struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name,omitempty"`
@@ -60,96 +60,68 @@ type piSettingsFile struct {
 	EnableInstallTelemetry bool `json:"enableInstallTelemetry"`
 }
 
-// piAPI is the only API type codebox's managed platforms speak: Albert,
-// Mistral AI and the OpenAI-compatible platform are all Chat Completions.
+// piAPI is the only API type codebox's managed platforms speak:
+// OpenAI-compatible platforms, Mistral AI, and local servers all use Chat
+// Completions.
 const piAPI = "openai-completions"
 
-// piUnsupportedAlbertModels names the curated Albert models a Pi project must
-// not be given (#347, decided 2026-11-09). Qwen3 Coder 30B is unreliable in
-// streaming on Albert — 0/6, 1/3 and 3/5 across series, 6/6 non-streaming, and
-// tool_choice "auto" does not fix it — and OpenCode fails on it identically,
-// so the model is at fault, not the harness. OpenCode keeps offering it for
-// the projects that already rely on it; Pi drops it from the set it is handed.
-// The reason is part of the entry because both the refusal message and the
-// documentation quote it.
-var piUnsupportedAlbertModels = map[string]string{
-	"qwen3-coder": "Qwen3 Coder 30B est instable en streaming sur Albert",
+// piUnsupportedModels names the curated models a Pi project must not be given
+// (#347, decided 2026-11-09). Qwen3 Coder 30B is unreliable in streaming, so
+// OpenCode keeps offering it for existing setups while Pi drops it from its
+// selectable set.
+var piUnsupportedModels = map[string]string{
+	"qwen3-coder": "Qwen3 Coder 30B est instable en streaming",
 }
 
 // PiUnsupportedModelReason reports why a model an overlay selected cannot run
 // under Pi, or "" when nothing rules it out. A selection may name the curated
-// alias ("albert/qwen3-coder") or the API model id, so both are recognised:
-// the overlay carries aliases and the catalogue answers with ids.
+// alias ("openai-compatible/qwen3-coder") or the API model id, so both are
+// recognised: the overlay carries aliases and the catalogue answers with ids.
 func PiUnsupportedModelReason(selection string) string {
-	name := strings.TrimPrefix(strings.TrimSpace(selection), "albert/")
+	name := strings.TrimPrefix(strings.TrimSpace(selection), string(ProviderOpenAICompatible)+"/")
 	if name == "" {
 		return ""
 	}
-	if reason, ok := piUnsupportedAlbertModels[name]; ok {
+	if reason, ok := piUnsupportedModels[name]; ok {
 		return reason
 	}
-	for _, choice := range CuratedAlbertModels() {
-		config := choice.AlbertModelConfig()
+	for _, choice := range DefaultOpenAICompatibleModels() {
+		config := choice.ModelConfig()
 		if name != config.ModelID {
 			continue
 		}
-		if reason, ok := piUnsupportedAlbertModels[config.ID]; ok {
+		if reason, ok := piUnsupportedModels[config.ID]; ok {
 			return reason
 		}
 	}
 	return ""
 }
 
-// piAlbertRendered reports whether this overlay gets an Albert provider in
-// models.json: the project asked for Albert models, or Albert is one of the
-// connected platforms. Both the composition and the fallback read the same
-// condition, so a model can never be chosen from a provider the document
-// leaves out.
-func piAlbertRendered(o ManagedOverlay) bool {
-	return len(o.Models) > 0 || o.AlbertEnabled
+// piOpenAICompatibleRendered reports whether this overlay gets the default
+// OpenAI-compatible provider block from o.Models/o.OpenAICompatibleEnabled in
+// models.json rather than an explicit custom entry in o.Providers.
+func piOpenAICompatibleRendered(o ManagedOverlay) bool {
+	if overlayHasProvider(o.Providers, string(ProviderOpenAICompatible)) {
+		return false
+	}
+	return len(o.Models) > 0 || o.OpenAICompatibleEnabled
 }
 
-// piDefaultModelRef is the Albert model an init wizard names for a Pi project
+// piDefaultModelRef is the default model an init wizard names for a Pi project
 // that selected none, and the one it writes to the manifest. OpenCode falls
 // back to the embedded asset's model; Pi has no embedded asset, so the first
-// curated default Pi can actually run is taken instead. Reading the curated
-// list rather than naming a model here keeps one source of truth: a default
-// dropped from that list cannot leave this function pointing at a model Pi
-// refuses.
+// curated default Pi can actually run is taken instead.
 func piDefaultModelRef() string {
-	// The default project declares no model list, so what Pi renders for it is
-	// exactly the curated defaults: resolving through the same function the
-	// launch uses keeps the recap, the manifest and the launched configuration
-	// on one answer.
-	return piFallbackModelRef(ManagedOverlay{AlbertEnabled: true})
+	return piFallbackModelRef(ManagedOverlay{OpenAICompatibleEnabled: true})
 }
 
 // piFallbackModelRef is the model a Pi project starts on when it selected none,
-// taken from the models this overlay actually renders (#347 review). Naming a
-// curated default unconditionally would hand a launch a model its own
-// models.json does not contain: a project connected to Mistral only would be
-// given an Albert reference, and a project whose Albert list excludes every
-// curated default would be given one of the excluded ones.
-//
-// The curated order decides first, so the default path keeps starting on the
-// model the init recap showed. A list that names no curated default falls back
-// to the first rendered alias in sorted order — the alias being the form the
-// configuration carries and the form PiModelRef resolves to an API id. It is a
-// stable choice rather than the one models.json happens to list first, whose
-// entries are sorted on the API id instead. Nothing rendered means no fallback:
-// the caller keeps whatever EffectiveOverlay resolved, and the composition
-// reports the gap.
-//
-// The reference is returned in its alias form ("albert/gemma-4"), the form the
-// overlay carries and the form PiModelRef resolves to an API id — the same
-// shape the curated defaults come in, so callers need no second rule.
+// taken from the models this overlay actually renders (#347 review).
 func piFallbackModelRef(o ManagedOverlay) string {
-	if !piAlbertRendered(o) {
+	if !piOpenAICompatibleRendered(o) {
 		return ""
 	}
-	rendered := piAlbertModels(o)
-	// piAlbertModels drops the models Pi must not run, from either source, so
-	// an alias present here is runnable.
+	rendered := piOpenAICompatibleModels(o)
 	aliases := make([]string, 0, len(rendered))
 	present := make(map[string]bool, len(rendered))
 	for _, m := range rendered {
@@ -163,10 +135,7 @@ func piFallbackModelRef(o ManagedOverlay) string {
 		present[alias] = true
 		aliases = append(aliases, alias)
 	}
-	for _, choice := range CuratedAlbertModels() {
-		// An AlbertModelConfig carries the curated alias in ID and the API model
-		// id in ModelID (AlbertModelChoice.ID is the API id), so the alias is
-		// what a curated choice has to be matched on.
+	for _, choice := range DefaultOpenAICompatibleModels() {
 		if choice.Default && present[choice.OpenCodeID] {
 			return choice.Ref()
 		}
@@ -175,20 +144,11 @@ func piFallbackModelRef(o ManagedOverlay) string {
 		return ""
 	}
 	sort.Strings(aliases)
-	return "albert/" + aliases[0]
+	return string(ProviderOpenAICompatible) + "/" + aliases[0]
 }
 
 // piEffectiveOverlay applies Pi's own defaults to the harness-independent
-// overlay. The difference from OpenCode is the fallback model. The decision is
-// taken on the *raw* selection, so a project that named a model keeps it —
-// including one Pi refuses, which ComposePiModelsConfig reports rather than
-// rewrites.
-//
-// A project that named no model is a case the launch no longer reaches empty:
-// init writes the fallback it showed in its recap into the manifest, so the
-// model the recap promised is the one that launches (#347 review). This branch
-// covers the projects that predate that — a manifest with no model — and the
-// harness-independent callers that pass a bare overlay.
+// overlay. The difference from OpenCode is the fallback model.
 func piEffectiveOverlay(o ManagedOverlay) ManagedOverlay {
 	selected := strings.TrimSpace(o.Model)
 	effective := o.EffectiveOverlay()
@@ -204,10 +164,6 @@ func piEffectiveOverlay(o ManagedOverlay) ManagedOverlay {
 // document is deterministic (sorted providers, sorted models) because it is
 // compared and diffed: the same overlay must always produce the same bytes.
 func ComposePiModelsConfig(o ManagedOverlay) (string, error) {
-	// A project that named a model Pi cannot run is refused here rather than
-	// launched on another one: Pi has no merged configuration to fall back on,
-	// so the alternative would be a session silently running a model nobody
-	// chose (#347).
 	if selected := strings.TrimSpace(o.Model); selected != "" {
 		if reason := PiUnsupportedModelReason(selected); reason != "" {
 			return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
@@ -222,9 +178,6 @@ func ComposePiModelsConfig(o ManagedOverlay) (string, error) {
 		return "", err
 	}
 	document := piModelsFile{Providers: providers}
-	// Marshal with sorted keys: map keys are emitted in sorted order by
-	// encoding/json, and the model slices are sorted above, so the output is
-	// stable without a custom marshaller.
 	data, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
 		return "", err
@@ -233,13 +186,7 @@ func ComposePiModelsConfig(o ManagedOverlay) (string, error) {
 }
 
 // validatePiModelPlatform refuses a launch whose selected model belongs to a
-// platform this run does not configure. Pi resolves the model on the command
-// line and nothing else, so a selection pointing at an unconnected platform
-// starts a session that fails on its first request with the provider's own
-// error; naming the selection, the platform and the configured ones here keeps
-// the failure actionable. A known platform is not a promise the model exists:
-// the catalogue is fetched live and a project may legitimately name a model it
-// did not list.
+// platform this run does not configure.
 func validatePiModelPlatform(o ManagedOverlay, providers map[string]piProvider) error {
 	ref := strings.TrimSpace(o.Model)
 	if ref == "" {
@@ -265,21 +212,21 @@ func validatePiModelPlatform(o ManagedOverlay, providers map[string]piProvider) 
 // model list would give Pi a choice it cannot honour.
 func piProviders(o ManagedOverlay) map[string]piProvider {
 	providers := map[string]piProvider{}
-	if piAlbertRendered(o) {
+	if piOpenAICompatibleRendered(o) {
 		models := make([]piModel, 0, len(o.Models))
-		for _, m := range piAlbertModels(o) {
-			if entry, ok := piModelFromAlbert(m); ok {
+		for _, m := range piOpenAICompatibleModels(o) {
+			if entry, ok := piModelFromCurated(m); ok {
 				models = append(models, entry)
 			}
 		}
 		if len(models) > 0 {
 			sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
-			providers[string(ProviderAlbert)] = piProvider{
-				BaseURL: albertBaseURL,
+			providers[string(ProviderOpenAICompatible)] = piProvider{
+				BaseURL: DefaultOpenAICompatibleBaseURL,
 				API:     piAPI,
 				// The guest secret delivery populates this variable; with the
 				// Microsandbox proxy the guest only ever holds the placeholder.
-				APIKey: "$" + msbAPISecretEnv,
+				APIKey: "$" + OpenAICompatibleAPIKeyEnv,
 				Models: models,
 			}
 		}
@@ -334,24 +281,18 @@ func piProviders(o ManagedOverlay) map[string]piProvider {
 	return providers
 }
 
-// piAlbertModels resolves the Albert model set a Pi configuration must
-// describe. The overlay may legitimately carry none — the CLI passes an empty
-// slice when nothing beyond the embedded defaults is selected, which for
-// OpenCode means "use the embedded asset". Pi has no embedded asset, so the
-// curated defaults fill in; without them the guest would start with no
-// provider at all on the default path. Entries the harness must not offer are
-// dropped from either source, so a selection that reaches a launch and the set
-// the guest is given cannot disagree.
-func piAlbertModels(o ManagedOverlay) []AlbertModelConfig {
+// piOpenAICompatibleModels resolves the default OpenAI-compatible model set a
+// Pi configuration must describe.
+func piOpenAICompatibleModels(o ManagedOverlay) []OpenAICompatibleModelConfig {
 	configured := o.Models
 	if len(configured) == 0 {
-		for _, choice := range CuratedAlbertModels() {
+		for _, choice := range DefaultOpenAICompatibleModels() {
 			if choice.Default {
-				configured = append(configured, choice.AlbertModelConfig())
+				configured = append(configured, choice.ModelConfig())
 			}
 		}
 	}
-	models := make([]AlbertModelConfig, 0, len(configured))
+	models := make([]OpenAICompatibleModelConfig, 0, len(configured))
 	for _, m := range configured {
 		if PiUnsupportedModelReason(m.ID) != "" || PiUnsupportedModelReason(m.ModelID) != "" {
 			continue
@@ -361,10 +302,10 @@ func piAlbertModels(o ManagedOverlay) []AlbertModelConfig {
 	return models
 }
 
-// piModelFromAlbert maps a curated Albert model to a Pi entry. The curated ID
-// is the display alias ("deepseek-v4-flash"); Pi must send the API id, which
-// the curated entry carries as ModelID.
-func piModelFromAlbert(m AlbertModelConfig) (piModel, bool) {
+// piModelFromCurated maps a curated model to a Pi entry. The curated ID is the
+// display alias ("deepseek-v4-flash"); Pi must send the API id, which the
+// curated entry carries as ModelID.
+func piModelFromCurated(m OpenAICompatibleModelConfig) (piModel, bool) {
 	id := m.ModelID
 	if id == "" {
 		id = m.ID
@@ -436,10 +377,10 @@ func ComposePiMCPConfig(ids []string) (string, error) {
 
 // PiModelRef resolves the overlay's model selection to the "provider/id" form
 // Pi expects on --model. The overlay carries curated aliases
-// ("albert/deepseek-v4-flash"); Pi has to be given the API id, so the curated
-// entry is looked up. An unknown alias is passed through unchanged rather than
-// silently replaced: the catalogue is fetched live, and a project may
-// legitimately name a model the current catalogue did not list.
+// ("openai-compatible/deepseek-v4-flash"); Pi has to be given the API id, so
+// the curated entry is looked up. An unknown alias is passed through unchanged
+// rather than silently replaced: the catalogue is fetched live, and a project
+// may legitimately name a model the current catalogue did not list.
 func PiModelRef(o ManagedOverlay) string {
 	o = piEffectiveOverlay(o)
 	selection := strings.TrimSpace(o.Model)
@@ -450,8 +391,8 @@ func PiModelRef(o ManagedOverlay) string {
 	if !ok {
 		return selection
 	}
-	if ProviderKind(kind) == ProviderAlbert {
-		for _, m := range piAlbertModels(o) {
+	if ProviderKind(kind) == ProviderOpenAICompatible && piOpenAICompatibleRendered(o) {
+		for _, m := range piOpenAICompatibleModels(o) {
 			if m.ID == alias {
 				if m.ModelID != "" {
 					return kind + "/" + m.ModelID

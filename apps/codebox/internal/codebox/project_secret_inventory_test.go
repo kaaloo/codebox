@@ -62,7 +62,7 @@ func TestAppliedInventoryIsRecordedByTheStartPath(t *testing.T) {
 	// Revoking and applying again must name the variable for removal.
 	revokeForTest(t, m, "API_KEY")
 	bindings := mustResolveProjectBindings(t, m)
-	if len(bindings) != 1 { // only the required Albert binding remains
+	if len(bindings) != 1 { // only the required OpenAI-compatible binding remains
 		t.Fatalf("the revoked binding must leave the desired set: %+v", bindings)
 	}
 	options := msbNextStartOptions(m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings())

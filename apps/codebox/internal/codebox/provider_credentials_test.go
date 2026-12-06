@@ -2,13 +2,11 @@ package codebox
 
 import (
 	"context"
-	"errors"
 	"testing"
 )
 
 func TestProviderCredentialRefsBindDestination(t *testing.T) {
 	providers, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert, CredentialRef: "legacy-albert"},
 		{Kind: ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
 		{Kind: ProviderOpenAICompatible, Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1", CredentialRef: "openai-compatible:openrouter.ai"},
 	})
@@ -19,17 +17,23 @@ func TestProviderCredentialRefsBindDestination(t *testing.T) {
 		if provider.CredentialRef == "" {
 			t.Fatalf("provider %s lost its credentialRef", provider.Kind)
 		}
-		if provider.Kind != ProviderAlbert && provider.CredentialRef != ProviderCredentialRef(provider) {
+		if provider.CredentialRef != ProviderCredentialRef(provider) {
 			t.Fatalf("provider %s reference %q does not match its host-bound default", provider.Kind, provider.CredentialRef)
 		}
 		if err := ValidateProviderCredentialRef(provider, provider.CredentialRef); err != nil {
 			t.Fatalf("valid reference rejected for %s: %v", provider.Kind, err)
 		}
 	}
-	mistral := providers[1]
-	for _, ref := range []string{"albert", "mistral:evil.example", "openai-compatible:openrouter.ai"} {
+	mistral := providers[0]
+	for _, ref := range []string{"openai-compatible", "mistral:evil.example", "openai-compatible:openrouter.ai"} {
 		if err := ValidateProviderCredentialRef(mistral, ref); err == nil {
 			t.Fatalf("Mistral accepted wrong-provider or wrong-host reference %q", ref)
+		}
+	}
+	openRouter := providers[1]
+	for _, ref := range []string{"openai-compatible", "openai-compatible:evil.example", "mistral:api.mistral.ai"} {
+		if err := ValidateProviderCredentialRef(openRouter, ref); err == nil {
+			t.Fatalf("OpenAI-compatible accepted wrong-provider or wrong-host reference %q", ref)
 		}
 	}
 }
@@ -114,26 +118,56 @@ func TestResolveProviderKeysKeepsLegacyFallback(t *testing.T) {
 	}
 }
 
-func TestAlbertCredentialRefEnvironmentOverrideWins(t *testing.T) {
-	providers, err := ResolveProviders([]ProviderSettings{{Kind: ProviderAlbert, CredentialRef: "project-albert"}})
+func TestOpenAICompatibleCredentialRefEnvironmentOverrideWins(t *testing.T) {
+	providers, err := ResolveProviders([]ProviderSettings{{
+		Kind:          ProviderOpenAICompatible,
+		Name:          DefaultOpenAICompatibleName,
+		BaseURL:       DefaultOpenAICompatibleBaseURL,
+		CredentialRef: "openai-compatible:api.openai.com",
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	store := map[CredentialKind]string{
+		"openai-compatible:api.openai.com": "openai-key",
+		"openai-compatible:evil.example":   "evil-key",
+	}
+	reads := 0
 	read := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
-		if kind != CredentialKind("env-albert") && kind != CredentialKind("project-albert") {
-			return "", "", errors.New("unexpected reference")
+		reads++
+		v, ok := store[kind]
+		if !ok {
+			return "", "", ErrCredentialNotFound
 		}
-		return string(kind), "fake", nil
+		return v, "fake", nil
 	}
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
 	got, err := ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, "")
-	if err != nil || got["ALBERT_API_KEY"] != "project-albert" {
+	if err != nil || got["OPENAI_COMPATIBLE_API_KEY"] != "openai-key" {
 		t.Fatalf("project provider reference was not applied: %#v, %v", got, err)
 	}
-	t.Setenv("CODEBOX_CREDENTIAL_REF", "env-albert")
-	got, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers, CredentialRef: "env-albert"}, "")
-	if err != nil || got["ALBERT_API_KEY"] != "env-albert" {
-		t.Fatalf("environment reference precedence changed: %#v, %v", got, err)
+	reads = 0
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:evil.example")
+	if _, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
+		t.Fatal("mismatched CODEBOX_CREDENTIAL_REF must be rejected even when present in store")
+	}
+	if reads != 0 {
+		t.Fatalf("mismatched CODEBOX_CREDENTIAL_REF touched store %d times before failing", reads)
+	}
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
+	bareProviders, err := ResolveProviders([]ProviderSettings{{
+		Kind:    ProviderOpenAICompatible,
+		Name:    DefaultOpenAICompatibleName,
+		BaseURL: DefaultOpenAICompatibleBaseURL,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: bareProviders, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
+		t.Fatal("mismatched cfg.CredentialRef must be rejected even when present in store")
+	}
+	if reads != 0 {
+		t.Fatalf("mismatched cfg.CredentialRef touched store %d times before failing", reads)
 	}
 }
 
@@ -179,8 +213,8 @@ func TestValidateProjectProvidersGuardsLegacyOpenAICompatibleEndpoint(t *testing
 		t.Fatalf("explicit host-bound project provider was rejected: %v", err)
 	}
 
-	// Fixed-endpoint providers (Albert, Mistral) remain allowed without credentialRef.
-	if err := ValidateProjectProviders([]ProviderSettings{{Kind: ProviderAlbert}, {Kind: ProviderMistral}}, nil); err != nil {
-		t.Fatalf("fixed-endpoint project providers without credentialRef were rejected: %v", err)
+	// Default OpenAI-compatible and fixed-endpoint Mistral remain allowed without credentialRef.
+	if err := ValidateProjectProviders([]ProviderSettings{DefaultProviderSettings()[0], {Kind: ProviderMistral}}, nil); err != nil {
+		t.Fatalf("default/fixed-endpoint project providers without credentialRef were rejected: %v", err)
 	}
 }

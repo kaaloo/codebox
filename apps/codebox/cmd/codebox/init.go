@@ -122,8 +122,8 @@ func initOptionsWithDisplayedRoot(opts initOptions) initOptions {
 	return opts
 }
 
-var initAlbertCredentialCheckFn = func() error {
-	_, err := resolveAlbertKeyForDefaultCatalogue()
+var initProviderCredentialCheckFn = func() error {
+	_, err := resolveOpenAICompatibleKeyForDefaultCatalogue()
 	return err
 }
 
@@ -136,7 +136,7 @@ var initStdoutTTYFn = stdoutIsTTY
 func initSetupNeeded() (bool, error) {
 	// Global setup owns the account credential and default settings. A
 	// project's credentialRef is not evidence that global setup is missing.
-	err := initAlbertCredentialCheckFn()
+	err := initProviderCredentialCheckFn()
 	if errors.Is(err, codebox.ErrCredentialNotFound) {
 		return true, nil
 	}
@@ -369,9 +369,9 @@ func parseInitArgs(args []string) (initOptions, error) {
 			}
 			kind := codebox.ProviderKind(v)
 			switch kind {
-			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
+			case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
 			default:
-				return opts, fmt.Errorf("--provider accepte albert, mistral, openai-compatible ou local, reçu %q", v)
+				return opts, fmt.Errorf("--provider accepte openai-compatible, mistral ou local, reçu %q", v)
 			}
 			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: kind})
 			opts.Set["providers"] = true
@@ -456,7 +456,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if err != nil {
 			return 1, err
 		}
-		needDefault := opts.Set["providers"] || !providersContain(providers, codebox.ProviderAlbert)
+		needDefault := opts.Set["providers"] || !hasDefaultOpenAICompatibleProvider(providers)
 		if needDefault {
 			var defaultModel string
 			if answers.LocalServerCleared {
@@ -502,7 +502,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		ResolveDefaultModel: func() string {
 			if path, err := codebox.UserSettingsPath(); err == nil {
 				if us, err := codebox.ReadUserSettings(codebox.DefaultFS, path); err == nil && us.DefaultModel != "" {
-					return canonicalAlbertModelRef(us.DefaultModel)
+					return canonicalOpenAICompatibleModelRef(us.DefaultModel)
 				}
 			}
 			return ""
@@ -1154,13 +1154,10 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 			}
 			answers.Providers = append(filtered, *explicitLocal)
 		}
-		if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
-			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
-		}
 	}
 	legacyRef := strings.TrimSpace(answers.CredentialRef)
 	for i := range answers.Providers {
-		if answers.Providers[i].Kind != codebox.ProviderAlbert {
+		if answers.Providers[i].Kind != codebox.ProviderOpenAICompatible {
 			continue
 		}
 		if opts.Set["credential-ref"] {
@@ -1168,6 +1165,9 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		} else if legacyRef != "" && strings.TrimSpace(answers.Providers[i].CredentialRef) == "" {
 			answers.Providers[i].CredentialRef = legacyRef
 		}
+	}
+	if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
+		return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
 	}
 	return answers, nil
 }
@@ -1273,7 +1273,7 @@ func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remai
 			remainingKinds[p.Kind] = true
 		}
 		if len(remainingKinds) == 0 {
-			remainingKinds[codebox.ProviderAlbert] = true
+			remainingKinds[codebox.ProviderOpenAICompatible] = true
 		}
 		for _, raw := range filtered {
 			if remainingKinds[codebox.ModelRefProvider(raw)] {
@@ -2395,57 +2395,74 @@ func resolvedOrDefault(value, fallback int) int {
 // same cache the other commands use. An unreachable catalogue is a warning, not
 // a refusal: the model is still recorded and 'codebox models' re-checks it.
 // catalogueModelWarningFn is the catalogue validator the flow uses. It is a
-// package variable so a test can exercise the flow without an Albert
+// package variable so a test can exercise the flow without an OpenAI-compatible
 // credential and without a network: the real validator needs both, and a test
 // that silently depends on them fails on the machine that has them.
 var catalogueModelWarningFn = catalogueModelWarningForRoot
 
 // catalogueModelFetchFn is the network seam for the real validator. Tests
-// replace it with an httptest Albert endpoint, leaving alias translation and
+// replace it with an httptest endpoint, leaving alias translation and
 // chat-type validation under test rather than stubbing the whole validator.
 var catalogueModelFetchFn = codebox.FetchCatalogue
 
 // catalogueModelAPIKeyFn seals the credential dependency when testing the
 // real validator without consulting a host keychain.
-var catalogueModelAPIKeyFn = resolveAlbertProviderKeyForCatalogueAt
+var catalogueModelAPIKeyFn = resolveOpenAICompatibleProviderKeyForCatalogueAt
 
 func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
-	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderAlbert {
-		// This validator is specifically the Albert catalogue check. Non-Albert
-		// models come from their own provider's catalogue and must not be looked
-		// up as if they were Albert IDs.
+	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderOpenAICompatible {
+		// This validator checks the OpenAI-compatible catalogue. Other
+		// platforms validate models against their own catalogues.
 		return "", nil
 	}
 	apiKey, err := catalogueModelAPIKeyFn(projectRoot)
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : aucun identifiant Albert ne permet de consulter le catalogue", nil
+		return "le modèle a été enregistré sans vérification : aucun identifiant compatible OpenAI ne permet de consulter le catalogue", nil
 	}
-	cache := codebox.CatalogueCache{
-		FS:  codebox.DefaultFS,
-		Dir: codebox.DefaultStateDir(),
-		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return catalogueModelFetchFn(ctx, nil, apiKey, codebox.AlbertCatalogueURL())
-		},
+	catalogueURL := codebox.DefaultOpenAICompatibleCatalogueURL()
+	if settings, err := resolveProviderSettingsAt(projectRoot); err == nil {
+		if providers, err := codebox.ResolveProviders(settings); err == nil {
+			for _, provider := range providers {
+				if provider.Kind == codebox.ProviderOpenAICompatible && provider.CatalogueURL != "" {
+					catalogueURL = provider.CatalogueURL
+					break
+				}
+			}
+		}
 	}
-	catalogue, _, err := cache.Load(context.Background())
+	var catalogue codebox.Catalogue
+	if catalogueURL == codebox.DefaultOpenAICompatibleCatalogueURL() {
+		cache := codebox.CatalogueCache{
+			FS:  codebox.DefaultFS,
+			Dir: codebox.DefaultStateDir(),
+			Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
+				return catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
+			},
+		}
+		catalogue, _, err = cache.Load(context.Background())
+	} else {
+		catalogue, err = catalogueModelFetchFn(context.Background(), nil, apiKey, catalogueURL)
+	}
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : le catalogue Albert est injoignable", nil
+		return "le modèle a été enregistré sans vérification : le catalogue de modèles est injoignable", nil
 	}
-	found, ok := catalogue.Find(canonicalAlbertModelID(model))
+	found, ok := catalogue.Find(canonicalOpenAICompatibleModelID(model))
 	if !ok {
 		// A listed miss is the user's answer being wrong, not a validation
 		// outage: stop so the answer can change.
-		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
 	}
-	chat := false
-	for _, candidate := range catalogue.TextGenerationModels() {
-		if candidate.ID == found.ID {
-			chat = true
-			break
+	if found.Type != "" {
+		chat := false
+		for _, candidate := range catalogue.TextGenerationModels() {
+			if candidate.ID == found.ID {
+				chat = true
+				break
+			}
 		}
-	}
-	if !chat {
-		return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		if !chat {
+			return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		}
 	}
 	return "", nil
 }
@@ -2467,7 +2484,7 @@ Options :
   --runtime <name>        microsandbox (par défaut) ou agent-vm
   --isolation <level>     full (par défaut) ou backend
   --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
+  --model <id>            modèle de l'agent (ex. openai-compatible/deepseek-v4-flash ou local/<modèle>) ;
                           vide conserve le défaut intégré
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
                           'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
@@ -2475,9 +2492,9 @@ Options :
   --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
   --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
-  --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : albert, mistral,
-                          openai-compatible ou local ; utilise une connexion enregistrée sur le poste
+  --credential-ref <ref>  référence d'identifiant OpenAI-compatible du projet (par défaut : la référence globale)
+  --provider <kind>       plateforme du projet, répétable : openai-compatible,
+                          mistral ou local ; utilise une connexion enregistrée sur le poste
   --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet

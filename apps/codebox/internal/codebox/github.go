@@ -176,7 +176,7 @@ func ProbeGitHubForProject(ctx context.Context, root string, client *http.Client
 
 // probeGitHubForProjectWith is ProbeGitHubForProject over injected origin and
 // credential readers, so the classification is testable without a Git checkout
-// or a real credential store — the same shape resolveAlbertWith uses.
+// or a real credential store — the same shape resolveOpenAICompatibleWith uses.
 func probeGitHubForProjectWith(
 	ctx context.Context,
 	root string,

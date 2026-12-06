@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,9 +73,6 @@ func run(args []string) (int, error) {
 	}
 	if parsed.action == "secrets" {
 		return secretsCmd(parsed.secretsArgs)
-	}
-	if parsed.action == "import" {
-		return albertCodeImportCmd(parsed.importArgs)
 	}
 	// auth runs before any config load: credential operations must not
 	// depend on a workspace, a .env or a resolved runtime.
@@ -261,17 +259,17 @@ func run(args []string) (int, error) {
 	if isLaunchAction(parsed.action) {
 		warnIfLocalModelServerUnreachable(cfg.Providers, launch)
 	}
-	var albertModels []codebox.AlbertModelConfig
-	if providersContain(cfg.Providers, codebox.ProviderAlbert) {
-		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection)
+	var openAICompatModels []codebox.OpenAICompatibleModelConfig
+	if hasDefaultOpenAICompatibleProvider(cfg.Providers) {
+		openAICompatModels = resolveEnabledOpenAICompatibleModelsForProject(projectRoot, modelSelection)
 	}
 	overlay := codebox.ManagedOverlay{
-		Model:         modelSelection,
-		Models:        albertModels,
-		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
-		AlbertEnabled: providersContain(cfg.Providers, codebox.ProviderAlbert) && len(albertModels) > 0,
-		MCPConnectors: mcpSelection,
-		AllowWebTools: cfg.NetworkMode.Effective().AllowsWebTools(),
+		Model:                   modelSelection,
+		Models:                  openAICompatModels,
+		Providers:               resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
+		OpenAICompatibleEnabled: hasDefaultOpenAICompatibleProvider(cfg.Providers) && len(openAICompatModels) > 0,
+		MCPConnectors:           mcpSelection,
+		AllowWebTools:           cfg.NetworkMode.Effective().AllowsWebTools(),
 	}
 	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
 		switch cfg.NetworkMode.Effective() {
@@ -326,8 +324,8 @@ func run(args []string) (int, error) {
 		return bindingsCmd(parsed.bindingsArgs, instance)
 	}
 
-	// models shows the validated Albert catalogue (P10). It runs before
-	// any runtime is constructed and needs no project.
+	// models shows the validated provider model catalogues (P10). It runs
+	// before any runtime is constructed and needs no project.
 	if parsed.action == "models" {
 		return modelsCmd(parsed.modelsArgs)
 	}
@@ -392,7 +390,7 @@ func run(args []string) (int, error) {
 		d.SetLaunchUX(launch)
 		launch.RecordModel(modelSelection)
 		for _, model := range overlay.Models {
-			if modelSelection == "albert/"+model.ID {
+			if modelSelection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID {
 				launch.RecordModel(model.Name)
 			}
 		}
@@ -637,8 +635,6 @@ type parsedArgs struct {
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
 	secretsArgs   []string
-	// importArgs holds the words after the import command.
-	importArgs []string
 	// mcpArgs holds the words belonging to the mcp command; global flags are
 	// still parsed around it by the shared argument pass.
 	mcpArgs []string
@@ -774,11 +770,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			// Everything after the workspace command belongs to it.
 			p.workspaceArgs = args[i+1:]
 			return p, nil
-		case a == "import" && !actionSet:
-			p.action = "import"
-			actionSet = true
-			p.importArgs = args[i+1:]
-			return p, nil
 		case a == "init" && !actionSet:
 			p.action = "init"
 			actionSet = true
@@ -869,14 +860,14 @@ func resolveUserCredentialRef() string {
 // embedded default, which the overlay applies itself.
 func resolveModelSelection(projectRoot string) string {
 	if v := strings.TrimSpace(os.Getenv("CODEBOX_MODEL")); v != "" {
-		return canonicalAlbertModelRef(v)
+		return canonicalOpenAICompatibleModelRef(v)
 	}
 	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.Model != "" {
-		return canonicalAlbertModelRef(pm.Model)
+		return canonicalOpenAICompatibleModelRef(pm.Model)
 	}
 	if path, err := codebox.UserSettingsPath(); err == nil {
 		if us, err := codebox.ReadUserSettings(codebox.DefaultFS, path); err == nil && us.DefaultModel != "" {
-			return canonicalAlbertModelRef(us.DefaultModel)
+			return canonicalOpenAICompatibleModelRef(us.DefaultModel)
 		}
 	}
 	return ""
@@ -897,7 +888,7 @@ func resolveHarnessSelection(projectRoot string) (codebox.Harness, error) {
 }
 
 // resolveProviderSettings reads the connected platforms from the user
-// settings. An empty list means the historical Albert-only configuration,
+// settings. An empty list means the default OpenAI-compatible configuration,
 // which the engine applies as its default.
 func resolveProviderSettings() ([]codebox.ProviderSettings, error) {
 	path, err := codebox.UserSettingsPath()
@@ -913,8 +904,8 @@ func resolveProviderSettings() ([]codebox.ProviderSettings, error) {
 
 // resolveProviderSettingsAt applies the project's provider contract when one is
 // recorded, falling back to machine settings for existing projects. The legacy
-// project credentialRef remains an Albert-only default; an explicit per-provider
-// reference takes precedence over it.
+// project credentialRef remains an OpenAI-compatible default; an explicit
+// per-provider reference takes precedence over it.
 func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, error) {
 	settings, err := resolveProviderSettings()
 	if err != nil {
@@ -928,22 +919,49 @@ func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, 
 		return nil, err
 	}
 	if len(manifest.Providers) > 0 {
-		if err := codebox.ValidateProjectProviders(manifest.Providers, settings); err != nil {
+		candidate := append([]codebox.ProviderSettings(nil), manifest.Providers...)
+		if ref := strings.TrimSpace(manifest.CredentialRef); ref != "" {
+			for i := range candidate {
+				if candidate[i].Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(candidate[i].CredentialRef) == "" {
+					candidate[i].CredentialRef = ref
+				}
+			}
+		}
+		if err := codebox.ValidateProjectProviders(candidate, settings); err != nil {
 			return nil, err
 		}
-		settings = append([]codebox.ProviderSettings(nil), manifest.Providers...)
+		return candidate, nil
 	}
 	if ref := strings.TrimSpace(manifest.CredentialRef); ref != "" {
 		if len(settings) == 0 {
 			settings = codebox.DefaultProviderSettings()
 		}
 		for i := range settings {
-			if settings[i].Kind == codebox.ProviderAlbert && strings.TrimSpace(settings[i].CredentialRef) == "" {
+			if settings[i].Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(settings[i].CredentialRef) == "" {
 				settings[i].CredentialRef = ref
 			}
 		}
 	}
 	return settings, nil
+}
+
+func isDefaultOpenAICompatibleProvider(p codebox.InferenceProvider) bool {
+	return p.Kind == codebox.ProviderOpenAICompatible &&
+		p.BaseURL == codebox.DefaultOpenAICompatibleBaseURL &&
+		p.Name == codebox.DefaultOpenAICompatibleName
+}
+
+func hasDefaultOpenAICompatibleProvider(providers []codebox.InferenceProvider) bool {
+	for _, p := range providers {
+		if isDefaultOpenAICompatibleProvider(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameStrings(a, b []string) bool {
+	return slices.Equal(a, b)
 }
 
 // probeLocalModelServerFn is the launch-time probe seam for configured
@@ -1004,9 +1022,11 @@ func projectManifestModels(projectRoot string) []string {
 	return manifest.Models
 }
 
-// resolveProviderOverlays turns the configured platforms into the non-Albert
-// provider blocks of the managed OpenCode config. Albert keeps its curated
-// model definitions in ManagedOverlay.Models.
+// resolveProviderOverlays turns the configured platforms into explicit
+// provider blocks of the managed OpenCode config. The default OpenAI-compatible
+// endpoint keeps its curated model definitions in ManagedOverlay.Models, while
+// custom OpenAI-compatible endpoints, Mistral AI, and local servers are
+// rendered as explicit ProviderOverlay entries.
 func resolveProviderOverlays(providers []codebox.InferenceProvider, activeModels ...string) []codebox.ProviderOverlay {
 	return resolveProviderOverlaysForProject("", providers, activeModels...)
 }
@@ -1022,7 +1042,7 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 	hasProjectModels := len(projectModels) > 0
 	var out []codebox.ProviderOverlay
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
 		var ids []string
@@ -1072,35 +1092,37 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 	return out
 }
 
-func canonicalAlbertModelRef(model string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if model == "albert/"+choice.ID || model == choice.ID || model == choice.OpenCodeID || model == choice.Ref() {
+func canonicalOpenAICompatibleModelRef(model string) string {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if model == prefix+choice.ID || model == choice.ID || model == choice.OpenCodeID || model == choice.Ref() {
 			return choice.Ref()
 		}
 	}
 	return model
 }
 
-func canonicalAlbertModelID(id string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == "albert/"+choice.ID {
+func canonicalOpenAICompatibleModelID(id string) string {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == prefix+choice.ID {
 			return choice.ID
 		}
 	}
 	return id
 }
 
-func resolveEnabledAlbertModels(activeModels ...string) []codebox.AlbertModelConfig {
-	return resolveEnabledAlbertModelsForProject("", activeModels...)
+func resolveEnabledOpenAICompatibleModels(activeModels ...string) []codebox.OpenAICompatibleModelConfig {
+	return resolveEnabledOpenAICompatibleModelsForProject("", activeModels...)
 }
 
-func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...string) []codebox.AlbertModelConfig {
+func resolveEnabledOpenAICompatibleModelsForProject(projectRoot string, activeModels ...string) []codebox.OpenAICompatibleModelConfig {
 	for i, activeModel := range activeModels {
-		activeModels[i] = canonicalAlbertModelRef(activeModel)
+		activeModels[i] = canonicalOpenAICompatibleModelRef(activeModel)
 	}
 	var ids []string
 	addID := func(raw string) {
-		id := canonicalAlbertModelID(raw)
+		id := canonicalOpenAICompatibleModelID(raw)
 		if id != "" && !containsString(ids, id) {
 			ids = append(ids, id)
 		}
@@ -1108,7 +1130,7 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 	projectModels := projectManifestModels(projectRoot)
 	hasProjectModels := len(projectModels) > 0
 	if hasProjectModels {
-		for _, ref := range codebox.ProviderModelIDs(projectModels, codebox.ProviderAlbert) {
+		for _, ref := range codebox.ProviderModelIDs(projectModels, codebox.ProviderOpenAICompatible) {
 			addID(ref)
 		}
 	} else {
@@ -1116,45 +1138,46 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 		if path, err := codebox.UserSettingsPath(); err == nil {
 			if settings, readErr := codebox.ReadUserSettings(codebox.DefaultFS, path); readErr == nil && len(settings.Models) > 0 {
 				hasUserModels = true
-				for _, ref := range codebox.ProviderModelIDs(settings.Models, codebox.ProviderAlbert) {
+				for _, ref := range codebox.ProviderModelIDs(settings.Models, codebox.ProviderOpenAICompatible) {
 					addID(ref)
 				}
 			}
 		}
 		if !hasUserModels && len(ids) == 0 {
-			// Expose all curated Albert models by default so OpenCode's /models
-			// selector is not stuck on the two legacy embedded entries (#506).
-			for _, choice := range codebox.CuratedAlbertModels() {
+			// Expose all curated default OpenAI-compatible models by default so
+			// OpenCode's /models selector is not stuck on two entries (#506).
+			for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 				addID(choice.ID)
 			}
 		}
 	}
-	var configured []codebox.AlbertModelConfig
-	choices := codebox.CuratedAlbertModels()
+	var configured []codebox.OpenAICompatibleModelConfig
+	choices := codebox.DefaultOpenAICompatibleModels()
 	for _, id := range ids {
 		found := false
 		for _, choice := range choices {
 			if id == choice.ID {
-				configured = append(configured, choice.AlbertModelConfig())
+				configured = append(configured, choice.ModelConfig())
 				found = true
 				break
 			}
 		}
 		if !found {
-			configured = append(configured, codebox.AlbertModelConfig{ID: id, Name: id})
+			configured = append(configured, codebox.OpenAICompatibleModelConfig{ID: id, Name: id})
 		}
 	}
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
 	for _, activeModel := range activeModels {
-		if !strings.HasPrefix(activeModel, "albert/") {
+		if !strings.HasPrefix(activeModel, prefix) {
 			continue
 		}
-		activeID := strings.TrimPrefix(activeModel, "albert/")
+		activeID := strings.TrimPrefix(activeModel, prefix)
 		activeConfigured := false
 		for _, choice := range choices {
-			if choice.Ref() == activeModel || "albert/"+choice.ID == activeModel || activeID == choice.ID || activeID == choice.OpenCodeID {
+			if choice.Ref() == activeModel || prefix+choice.ID == activeModel || activeID == choice.ID || activeID == choice.OpenCodeID {
 				activeConfigured = containsString(ids, choice.ID)
 				if !activeConfigured {
-					configured = append(configured, choice.AlbertModelConfig())
+					configured = append(configured, choice.ModelConfig())
 				}
 				break
 			}
@@ -1165,7 +1188,7 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 			}
 		}
 		if !activeConfigured {
-			configured = append(configured, codebox.AlbertModelConfig{ID: activeID, Name: activeID})
+			configured = append(configured, codebox.OpenAICompatibleModelConfig{ID: activeID, Name: activeID})
 		}
 	}
 	return configured
@@ -1218,24 +1241,18 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 // resolves and explains the effective configuration without mutating the
 // environment or writing any file. `explain` shows each managed field with
 // its winning source (flags > CODEBOX_* env > project > user > default),
-// secrets never included; `import-env` previews a bounded legacy .env import
-// without touching the original file.
+// secrets never included.
 func configCmd(parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox config explain | import-env <chemin>")
+		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
 		return 2, nil
 	}
 	switch args[0] {
 	case "explain":
 		return configExplainCmd(parsed)
-	case "import-env":
-		if len(args) < 2 {
-			return 2, fmt.Errorf("Usage : codebox config import-env <chemin-vers-.env>")
-		}
-		return configImportEnvCmd(args[1])
 	default:
-		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain ou import-env)", args[0])
+		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
 	}
 }
 
@@ -1307,20 +1324,7 @@ func configExplainCmd(parsed parsedArgs) (int, error) {
 	return 0, nil
 }
 
-// configImportEnvCmd previews the bounded legacy .env import. It never writes
-// the original or any managed file; the user reviews the preview and applies
-// the result explicitly later (P11's wizard owns the apply step).
-func configImportEnvCmd(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, fmt.Errorf("lecture de %s : %w", path, err)
-	}
-	imp := codebox.ImportLegacyDotenv(string(data))
-	fmt.Print(imp.FormatLegacyImport())
-	return 0, nil
-}
-
-var launchAlbertKeyCheckFn = codebox.CheckLaunchAlbertKey
+var launchProviderKeyCheckFn = codebox.CheckLaunchProviderKey
 
 func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance, projectRoot string, overlay codebox.ManagedOverlay) (int, error) {
 	b, err := d.Backend(rt)
@@ -1343,7 +1347,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	// Reconcile when the backend supports it (P07): an existing instance
 	// gets its configuration classified and an interrupted apply resumed,
 	// instead of a blind start. This must run before rejecting a revoked
-	// Albert key so any pending secret-approval revocation on an existing
+	// provider key so any pending secret-approval revocation on an existing
 	// sandbox is still applied (#520).
 	if err := startWithLaunchReport(ctx, d, b); err != nil {
 		var recreateErr *codebox.ErrRecreateNeeded
@@ -1355,7 +1359,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 			return 0, err
 		}
 	}
-	if err := launchAlbertKeyCheckFn(ctx, cfg, overlay.EffectiveOverlay().Model); err != nil {
+	if err := launchProviderKeyCheckFn(ctx, cfg, overlay.EffectiveOverlay().Model); err != nil {
 		return 1, err
 	}
 	if msb, ok := b.(*codebox.MicrosandboxRuntime); ok {
@@ -1751,7 +1755,7 @@ Commandes :
   acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
   stop       Arrêter l'instance du projet courant (stop --all pour toutes les
              instances codebox)
-  check      Vérifier le backend actif et le provider Albert
+  check      Vérifier le backend actif et la plateforme d'inférence
   restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
   recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
              demande confirmation)
@@ -1794,7 +1798,7 @@ Sélection du runtime :
 
   Un .env du dossier de travail n'est pas chargé implicitement ; les variables
   exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox setup' ou 'codebox auth add albert'.
+  'codebox setup' ou 'codebox auth add openai-compatible'.
 
 Isolation :
   --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la

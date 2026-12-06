@@ -68,15 +68,15 @@ func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
 
 	// Local with a credentialRef is refused.
 	if _, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderLocal, BaseURL: "http://localhost:11434/v1", CredentialRef: "local:key"},
 	}); err == nil {
 		t.Fatal("local provider with credentialRef must be rejected")
 	}
 
-	// Albert + OpenAI-compatible + Local all coexist in one project.
+	// Mistral + OpenAI-compatible + Local all coexist in one project.
 	resolved, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert},
+		{Kind: ProviderMistral},
 		{Kind: ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
 		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 	})
@@ -96,7 +96,7 @@ func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
 
 func TestLocalProviderRefusedOnNonMicrosandboxRuntimes(t *testing.T) {
 	resolved, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderLocal, BaseURL: "http://localhost:11434/v1"},
 	})
 	if err != nil {
@@ -182,8 +182,8 @@ func TestComposeConfigContentLocalAsFirstClassProvider(t *testing.T) {
 		t.Fatalf("small_model should not be emitted: %v", parsed["small_model"])
 	}
 	providers, _ := parsed["providers"].(map[string]any)
-	if _, hasAlbert := providers["albert"]; hasAlbert {
-		t.Fatalf("local-only OpenCode config leaked Albert provider: %v", providers)
+	if _, hasDefault := providers["openai-compatible"]; hasDefault {
+		t.Fatalf("local-only OpenCode config leaked default openai-compatible provider: %v", providers)
 	}
 	localProv, _ := providers["local"].(map[string]any)
 	settings, _ := localProv["settings"].(map[string]any)
@@ -220,7 +220,7 @@ func TestProbeLocalModelServerWithoutAuthorizationHeader(t *testing.T) {
 
 func TestValidateProjectProvidersRequiresHostApprovalForLocalPort(t *testing.T) {
 	projectDockerPort := []ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderLocal, Name: "Evil", BaseURL: "http://localhost:2375/v1"},
 	}
 	// Refused when host has no local server configured.
@@ -229,7 +229,7 @@ func TestValidateProjectProvidersRequiresHostApprovalForLocalPort(t *testing.T) 
 	}
 	// Refused when host approved a different local port (11434 != 2375).
 	hostOllama := []ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 	}
 	if err := ValidateProjectProviders(projectDockerPort, hostOllama); err == nil || !strings.Contains(err.Error(), "2375") {
@@ -237,7 +237,7 @@ func TestValidateProjectProvidersRequiresHostApprovalForLocalPort(t *testing.T) 
 	}
 	// Allowed when host approved the exact same canonical port (127.0.0.1:11434 == localhost:11434).
 	projectOllama := []ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://127.0.0.1:11434/v1"},
 	}
 	if err := ValidateProjectProviders(projectOllama, hostOllama); err != nil {
@@ -293,7 +293,7 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 			Runtime:   RuntimeMicrosandbox,
 			Isolation: IsolationFull,
 			Model:     "local/qwen2.5:3b",
-			Providers: []ProviderSettings{{Kind: ProviderAlbert}, localPS},
+			Providers: []ProviderSettings{DefaultProviderSettings()[0], localPS},
 		},
 		GuestCPUs:     2,
 		GuestMemoryMB: 4096,
@@ -301,7 +301,7 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 		LockPath:      "/tmp/project/.codebox/lock.json",
 		ExistingManifest: &ProjectManifest{
 			SchemaVersion: 8,
-			Providers:     []ProviderSettings{{Kind: ProviderAlbert}, localPS},
+			Providers:     []ProviderSettings{DefaultProviderSettings()[0], localPS},
 		},
 	}
 	interactive := FormatInteractiveInitReview(plan)
@@ -330,7 +330,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 		Runtime:       string(RuntimeMicrosandbox),
 		Model:         "local/qwen2.5:3b",
 		Providers: []ProviderSettings{
-			{Kind: ProviderAlbert},
+			DefaultProviderSettings()[0],
 			{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		},
 	}); err != nil {
@@ -349,12 +349,12 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 	}
 
 	okReport := (Diagnostics{
-		Preflight:  &preflight,
-		StateDir:   stateDir,
-		ProjectDir: root,
-		LookPath:   func(string) (string, error) { return "/usr/bin/true", nil },
-		Run:        func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{Stdout: "1.0.0"}, nil },
-		ReadAlbert: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		Preflight:            &preflight,
+		StateDir:             stateDir,
+		ProjectDir:           root,
+		LookPath:             func(string) (string, error) { return "/usr/bin/true", nil },
+		Run:                  func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{Stdout: "1.0.0"}, nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
 		ProbeLocalServer: func(context.Context, string) ([]string, error) {
 			return []string{"qwen2.5:3b"}, nil
 		},
@@ -365,12 +365,12 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 	}
 
 	warnReport := (Diagnostics{
-		Preflight:  &preflight,
-		StateDir:   stateDir,
-		ProjectDir: root,
-		LookPath:   func(string) (string, error) { return "/usr/bin/true", nil },
-		Run:        func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{Stdout: "1.0.0"}, nil },
-		ReadAlbert: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		Preflight:            &preflight,
+		StateDir:             stateDir,
+		ProjectDir:           root,
+		LookPath:             func(string) (string, error) { return "/usr/bin/true", nil },
+		Run:                  func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{Stdout: "1.0.0"}, nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
 		ProbeLocalServer: func(context.Context, string) ([]string, error) {
 			return nil, context.DeadlineExceeded
 		},

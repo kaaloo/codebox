@@ -280,8 +280,8 @@ func ReportRunningHealth(ctx context.Context, rt Runtime, endpoint, username, pa
 	fmt.Printf("  Lancez 'codebox logs --%s' pour en voir la cause, ou 'codebox restart --%s' pour la recréer.\n", rt, rt)
 }
 
-// CheckBackend reports the health response and Albert provider status of a
-// backend endpoint, mirroring `just check`.
+// CheckBackend reports the health response and provider status of a backend
+// endpoint, mirroring `just check`.
 func CheckBackend(ctx context.Context, client *http.Client, endpoint, username, password string) error {
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -302,15 +302,15 @@ func CheckBackend(ctx context.Context, client *http.Client, endpoint, username, 
 	}
 	registered := false
 	for _, p := range pl.Data {
-		if p.ID == "albert" {
+		if p.ID == string(ProviderOpenAICompatible) {
 			registered = true
 			break
 		}
 	}
 	if registered {
-		fmt.Println("provider albert : enregistré")
+		fmt.Println("provider openai-compatible : enregistré")
 	} else {
-		fmt.Println("provider albert : ABSENT")
+		fmt.Println("provider openai-compatible : ABSENT")
 	}
 	return nil
 }

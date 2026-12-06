@@ -39,13 +39,13 @@ func TestParseArgsAuthStandalone(t *testing.T) {
 
 func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 	kind, stdin, fallback, err := parseAuthArgs(nil)
-	if err != nil || kind != codebox.CredentialAlbert || stdin || fallback {
+	if err != nil || kind != codebox.CredentialOpenAICompatible || stdin || fallback {
 		t.Fatalf("defaults = %q, %v, %v, %v", kind, stdin, fallback, err)
 	}
 	if _, _, _, err := parseAuthArgs([]string{"gitlab"}); err == nil {
 		t.Fatal("unknown kind accepted")
 	}
-	for _, known := range []string{"albert", "github", "context7"} {
+	for _, known := range []string{"openai-compatible", "mistral", "github", "context7"} {
 		kind, _, _, err := parseAuthArgs([]string{known})
 		if err != nil || kind != codebox.CredentialKind(known) {
 			t.Fatalf("known kind %q: %q, %v", known, kind, err)
@@ -62,17 +62,22 @@ func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 			t.Fatalf("malformed provider reference %q accepted", invalid)
 		}
 	}
-	if _, _, _, err := parseAuthArgs([]string{"albert", "--stdin", "--fallback"}); err != nil {
+	if _, _, _, err := parseAuthArgs([]string{"openai-compatible", "--stdin", "--fallback"}); err != nil {
 		t.Fatalf("valid flags: %v", err)
 	}
 }
 
-func TestResolveCredentialRefForAuthUsesAlbertProviderReference(t *testing.T) {
+func TestResolveCredentialRefForAuthUsesOpenAICompatibleProviderReference(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
 	t.Chdir(root)
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert, CredentialRef: "github"}},
+		Providers: []codebox.ProviderSettings{{
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +89,11 @@ func TestResolveCredentialRefForAuthUsesAlbertProviderReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
-	if got := resolveCredentialRefForAuth(); got != "github" {
+	if got := resolveCredentialRefForAuth(); got != "openai-compatible:openrouter.ai" {
 		t.Fatalf("provider reference was not visible to auth: %q", got)
 	}
-	t.Setenv("CODEBOX_CREDENTIAL_REF", "environment-albert")
-	if got := resolveCredentialRefForAuth(); got != "environment-albert" {
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:api.openai.com")
+	if got := resolveCredentialRefForAuth(); got != "openai-compatible:api.openai.com" {
 		t.Fatalf("environment precedence changed: %q", got)
 	}
 }
@@ -175,10 +180,10 @@ func TestAuthUseFallbackRecordsAnExistingValue(t *testing.T) {
 
 	// Nothing stored yet: recording would pin a store that holds nothing, so it
 	// must refuse and leave no record.
-	if code, err := authUseFallbackCmd([]string{"albert"}); code != 1 || err == nil {
+	if code, err := authUseFallbackCmd([]string{"openai-compatible"}); code != 1 || err == nil {
 		t.Fatalf("no stored value: code=%d err=%v", code, err)
 	}
-	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialAlbert); recorded != "" {
+	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible); recorded != "" {
 		t.Fatalf("a refused command recorded %q", recorded)
 	}
 
@@ -186,18 +191,18 @@ func TestAuthUseFallbackRecordsAnExistingValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const testValue = "not-a-real-albert-key"
-	if err := store.Put(context.Background(), codebox.CredentialAlbert, testValue); err != nil {
+	const testValue = "not-a-real-openai-compat-key"
+	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, testValue); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := authUseFallbackCmd([]string{"albert"}); code != 0 || err != nil {
+	if code, err := authUseFallbackCmd([]string{"openai-compatible"}); code != 0 || err != nil {
 		t.Fatalf("record existing fallback value: code=%d err=%v", code, err)
 	}
-	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialAlbert); recorded != "file" {
+	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible); recorded != "file" {
 		t.Fatalf("recorded store = %q, want file", recorded)
 	}
 	// Recording must not read or rewrite the value.
-	got, err := store.Get(context.Background(), codebox.CredentialAlbert)
+	got, err := store.Get(context.Background(), codebox.CredentialOpenAICompatible)
 	if err != nil || got != testValue {
 		t.Fatalf("the stored value changed: %q, %v", got, err)
 	}
@@ -219,7 +224,7 @@ func TestAuthStatusReportsTheRecordedStore(t *testing.T) {
 	if code, err := authStatusCmd(); code != 0 || err != nil {
 		t.Fatalf("status with no record: code=%d err=%v", code, err)
 	}
-	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), codebox.CredentialAlbert, "file"); err != nil {
+	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	out := captureStdout(t, func() {
@@ -227,7 +232,7 @@ func TestAuthStatusReportsTheRecordedStore(t *testing.T) {
 			t.Fatalf("status: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "albert : lu depuis le magasin file") {
+	if !strings.Contains(out, "openai-compatible : lu depuis le magasin file") {
 		t.Fatalf("status did not report the recorded store:\n%s", out)
 	}
 }

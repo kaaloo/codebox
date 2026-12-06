@@ -9,7 +9,7 @@ codebox --agent-vm                 # démarre agent-vm et attache le TUI
 codebox start --microsandbox       # démarre un backend sans attacher le TUI
 codebox stop                       # arrête l'instance du projet courant
 codebox stop --all                 # arrête toutes les instances codebox
-codebox check                      # santé du backend actif + provider Albert + ports forwardés (Microsandbox)
+codebox check                      # santé du backend actif + plateforme d'inférence + ports forwardés (Microsandbox)
 codebox logs --microsandbox        # affiche les journaux puis quitte
 codebox logs --follow --microsandbox # suit les journaux jusqu'à interruption
 codebox shell --microsandbox       # shell dans un runtime explicite
@@ -22,7 +22,7 @@ codebox version                    # identifie le binaire (version, commit, plat
 codebox help                       # liste les commandes
 ```
 
-Les commandes avancées ou de compatibilité (`codebox secrets`, `codebox models`, `codebox import`, `codebox config import-env`) ne figurent plus dans l'aide par défaut afin de garder le parcours principal lisible, mais restent pleinement fonctionnelles en invocation directe (voir [Configuration](config.md) et [Identifiants et secrets](credentials.md)).
+Les commandes avancées (`codebox secrets`, `codebox models`) ne figurent plus dans l'aide par défaut afin de garder le parcours principal lisible, mais restent pleinement fonctionnelles en invocation directe (voir [Configuration](config.md) et [Identifiants et secrets](credentials.md)).
 
 Lancer `codebox` sans commande utilise Microsandbox/full par défaut et lance le TUI OpenCode dans la sandbox. S'il existe déjà une session dans le projet, le TUI la reprend automatiquement (`opencode --continue`) ; au premier lancement, il s'ouvre normalement. `/new` démarre une nouvelle conversation. Si codebox ne peut pas vérifier l'existence de la session ou si le CLI OpenCode installé n'annonce pas `--continue`, il avertit et ouvre le TUI sans reprise plutôt que d'échouer. En mode backend explicite, le serveur de la sandbox écoute sur 4096 et le TUI du poste s'y attache ; ce port n'est pas transféré en mode full. Les previews Microsandbox sont publiées à la demande sur `127.0.0.1` avec `codebox ports add <port>` (aucun port n'est publié par défaut afin de laisser plusieurs projets tourner en parallèle ; voir [Configuration](config.md)). Les commandes et les flags de runtime peuvent être donnés dans n'importe quel ordre (`codebox --microsandbox start` et `codebox start --microsandbox` sont équivalents). La commande `code` n'existe pas : la taper renvoie une erreur explicite.
 
@@ -75,20 +75,14 @@ codebox
 
 En isolation `full` (mode par défaut), codebox installe automatiquement une barre d'état dans le répertoire global de l'agent dans la sandbox (`~/.config/opencode/plugins/codebox-status/` pour OpenCode, `~/.pi/agent/extensions/codebox-status/` pour Pi), en dehors du repo du projet : aucune question supplémentaire n'est posée pendant `codebox init` et l'écran de confiance projet ne s'applique pas.
 
-Sur **Albert API**, trois lignes s'affichent sous la zone de saisie :
+Deux lignes s'affichent sous la zone de saisie, quelle que soit la plateforme d'inférence (compatible OpenAI, Mistral AI ou serveur local) :
 
 ```text
-Albert API · gpt-oss-120b · medium │ mon-projet (main)
-Contexte ███░░░░░░░ 31% │ RPM ██░░░░░░░░ 12/50 │ TPM ████████░░ 200k/246k
-Session 481k tok · ≈ 0,1 gCO2e │ Jour ███░░░░░░░ 167/500 req · 4,8 gCO2e
+OpenAI Compatible · gpt-oss-120b · medium │ mon-projet (main)
+Contexte ███░░░░░░░ 31% │ Session 481k tok
 ```
 
 - **Ligne 1** : plateforme, modèle actif, niveau de réflexion (masqué s'il n'y en a pas), dossier du projet et branche Git. Elle se met à jour lors d'un changement via `/model`.
-- **Ligne 2** : part de la fenêtre de contexte utilisée, puis débits RPM et TPM contre les quotas du compte. Les jauges passent à l'orange à 70 % et au rouge à 90 %.
-- **Ligne 3** : tokens et empreinte CO2 estimée de la session, puis requêtes du jour contre la limite journalière (RPD) et CO2 du jour via `GET /v1/me/usage`. Si l'appel échoue, la ligne affiche `usage Albert indisponible` sans interrompre l'agent.
+- **Ligne 2** : part de la fenêtre de contexte utilisée (la jauge passe à l'orange à 70 % et au rouge à 90 %) et nombre de tokens estimé de la session.
 
-Les limites et compteurs restants sont lus sur `GET /v1/limits` (OpenGateLLM 0.9.3+) avec la clé du projet, en passant par le proxy de secrets vers `albert.api.etalab.gouv.fr`. Tant que l'instance Albert API ne sert pas `/v1/limits`, la barre utilise la grille publique (avec comptage local sur 60 secondes) et ajoute `(grille publique)`.
-
-Sur les autres plateformes (Mistral AI, plateforme compatible OpenAI), deux lignes s'affichent sans appel d'usage : plateforme, modèle, dossier et branche, puis contexte et tokens de la session.
-
-**Limites connues :** les tokens locaux sont estimés à environ 4 caractères par token ; avant OpenGateLLM 0.9.3, les compteurs RPM/TPM reflètent la session courante alors que les quotas Albert portent sur tout le compte ; l'usage du jour (`/v1/me/usage`) est enregistré par Albert avec un délai de 3 à 10 minutes.
+**Limite connue :** lorsqu'une plateforme ne renvoie pas le décompte exact, les tokens locaux sont estimés à environ 4 caractères par token.

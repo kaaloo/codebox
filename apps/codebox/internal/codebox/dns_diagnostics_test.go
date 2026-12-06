@@ -260,9 +260,9 @@ func TestCheckGuestDNS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ProviderForKind mistral: %v", err)
 		}
-		albert, err := ProviderForKind(ProviderAlbert)
+		defaultOpenAI, err := ProviderForKind(ProviderOpenAICompatible)
 		if err != nil {
-			t.Fatalf("ProviderForKind albert: %v", err)
+			t.Fatalf("ProviderForKind openai-compatible: %v", err)
 		}
 
 		t.Run("explicit mistral model skips unused first provider", func(t *testing.T) {
@@ -334,19 +334,19 @@ func TestCheckGuestDNS(t *testing.T) {
 			}
 		})
 
-		t.Run("empty overlay with default embedded albert model probes albert", func(t *testing.T) {
+		t.Run("empty overlay with default embedded openai-compatible model probes default host", func(t *testing.T) {
 			client := &fakeMSBClient{
 				execCaptureResults: []fakeMSBExecCaptureResult{{code: 0}},
 			}
 			m := NewMicrosandboxRuntimeForInstance(Config{
-				Providers: []InferenceProvider{corp, albert},
-			}, "cb-dns-default-albert")
+				Providers: []InferenceProvider{mistral, defaultOpenAI},
+			}, "cb-dns-default-openai")
 			m.Client = client
 
 			if diag := m.CheckGuestDNS(context.Background()); diag != nil {
 				t.Fatalf("expected nil diagnostic, got: %v", diag)
 			}
-			if len(client.calls) != 1 || !strings.Contains(client.calls[0], albert.Host) {
+			if len(client.calls) != 1 || !strings.Contains(client.calls[0], defaultOpenAI.Host) {
 				t.Fatalf("unexpected guest probe command: %v", client.calls)
 			}
 		})
@@ -378,14 +378,14 @@ func TestDiagnosticsReportsLinkLocalIPv6HostDNS(t *testing.T) {
 		DiskOK:           true,
 	}
 	report := Diagnostics{
-		Preflight:      &preflight,
-		StateDir:       t.TempDir(),
-		ProjectDir:     t.TempDir(),
-		LookPath:       func(string) (string, error) { return "", nil },
-		Run:            func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{}, nil },
-		ProbeAlbert:    func(context.Context, string) CredentialProbe { return CredentialProbe{Unreachable: true} },
-		VerifyStore:    func(context.Context) (string, error) { return "keychain", nil },
-		ReadCredential: noStoredCredentials(),
+		Preflight:             &preflight,
+		StateDir:              t.TempDir(),
+		ProjectDir:            t.TempDir(),
+		LookPath:              func(string) (string, error) { return "", nil },
+		Run:                   func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{}, nil },
+		ProbeOpenAICompatible: func(context.Context, string) CredentialProbe { return CredentialProbe{Unreachable: true} },
+		VerifyStore:           func(context.Context) (string, error) { return "keychain", nil },
+		ReadCredential:        noStoredCredentials(),
 		InspectHostDNS: func(context.Context) HostDNSInfo {
 			return HostDNSInfo{
 				Nameservers:       []string{"fe80::1%en0"},

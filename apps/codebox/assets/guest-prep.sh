@@ -18,6 +18,6 @@ fi
 test "$(opencode --version)" = "opencode v${CODEBOX_OPENCODE_VERSION}"
 # The identity configured by the global setup (P11) reaches the guest through
 # the sandbox environment; these defaults keep an unconfigured machine usable.
-git config --global user.name "${CODEBOX_GIT_NAME:-Albert Code Agent}"
-git config --global user.email "${CODEBOX_GIT_EMAIL:-albert-code@noreply.etalab.gouv.fr}"
+git config --global user.name "${CODEBOX_GIT_NAME:-Codebox Agent}"
+git config --global user.email "${CODEBOX_GIT_EMAIL:-codebox@noreply.localhost}"
 git config --global --add safe.directory '*'

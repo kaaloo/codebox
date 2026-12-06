@@ -460,14 +460,14 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	}
 }
 
-func TestAttachCmdFailsFastOnRevokedAlbertKey(t *testing.T) {
-	oldCheck := launchAlbertKeyCheckFn
-	t.Cleanup(func() { launchAlbertKeyCheckFn = oldCheck })
+func TestAttachCmdFailsFastOnRevokedProviderKey(t *testing.T) {
+	oldCheck := launchProviderKeyCheckFn
+	t.Cleanup(func() { launchProviderKeyCheckFn = oldCheck })
 
 	var checkedModel string
-	launchAlbertKeyCheckFn = func(_ context.Context, _ codebox.Config, activeModel string) error {
+	launchProviderKeyCheckFn = func(_ context.Context, _ codebox.Config, activeModel string) error {
 		checkedModel = activeModel
-		return errors.New("la clé Albert API enregistrée a été refusée ou révoquée (HTTP 401)")
+		return errors.New("la clé OpenAI Compatible enregistrée a été refusée ou révoquée (HTTP 401)")
 	}
 	started := false
 	agentRan := false
@@ -476,53 +476,54 @@ func TestAttachCmdFailsFastOnRevokedAlbertKey(t *testing.T) {
 		codebox.RuntimeMicrosandbox: &startTrackingBackend{fakeRecreateConflictBackend: b, started: &started, agentRan: &agentRan},
 		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
 	})
-	code, err := attachCmd(d, codebox.Config{Isolation: codebox.IsolationFull}, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), codebox.ManagedOverlay{Model: "albert/deepseek-v4-flash"})
+	code, err := attachCmd(d, codebox.Config{Isolation: codebox.IsolationFull}, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), codebox.ManagedOverlay{Model: "openai-compatible/deepseek-v4-flash"})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "refusée ou révoquée") {
 		t.Fatalf("attachCmd with revoked key = code %d, err %v; want immediate rejection", code, err)
 	}
-	if checkedModel != "albert/deepseek-v4-flash" {
-		t.Fatalf("checkedModel = %q, want albert/deepseek-v4-flash", checkedModel)
+	if checkedModel != "openai-compatible/deepseek-v4-flash" {
+		t.Fatalf("checkedModel = %q, want openai-compatible/deepseek-v4-flash", checkedModel)
 	}
 	if !started {
 		t.Fatal("start/reconcile must still run before rejecting the key so pending secret revocations are applied")
 	}
 	if agentRan {
-		t.Fatal("revoked Albert key must prevent launching the agent TUI")
+		t.Fatal("revoked provider key must prevent launching the agent TUI")
 	}
 }
 
-func TestAttachCmdPassesEffectiveOverlayModelToAlbertKeyCheck(t *testing.T) {
-	oldCheck := launchAlbertKeyCheckFn
-	t.Cleanup(func() { launchAlbertKeyCheckFn = oldCheck })
+func TestAttachCmdPassesEffectiveOverlayModelToProviderKeyCheck(t *testing.T) {
+	oldCheck := launchProviderKeyCheckFn
+	t.Cleanup(func() { launchProviderKeyCheckFn = oldCheck })
 
 	var checkedModel string
-	launchAlbertKeyCheckFn = func(ctx context.Context, cfg codebox.Config, activeModel string) error {
+	launchProviderKeyCheckFn = func(ctx context.Context, cfg codebox.Config, activeModel string) error {
 		checkedModel = activeModel
-		return codebox.CheckLaunchAlbertKey(ctx, cfg, activeModel)
+		return codebox.CheckLaunchProviderKey(ctx, cfg, activeModel)
 	}
 	started := false
 	agentRan := false
-	albertProbed := false
-	albertSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		albertProbed = true
+	openAIProbed := false
+	openAISrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		openAIProbed = true
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
-	defer albertSrv.Close()
+	defer openAISrv.Close()
 	b := &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"}
-	// Albert and Mistral are both connected, no explicit model is chosen, and
-	// only Mistral models are enabled in the overlay. EffectiveOverlay selects
-	// Mistral so a revoked Albert key must not be probed or block launch.
+	// OpenAI-compatible and Mistral are both connected, no explicit model is
+	// chosen, and only Mistral models are enabled in the overlay.
+	// EffectiveOverlay selects Mistral so a revoked OpenAI-compatible key must
+	// not be probed or block launch.
 	cfg := codebox.Config{
 		Isolation: codebox.IsolationFull,
-		APIKey:    "revoked-albert-key",
+		APIKey:    "revoked-openai-compatible-key",
 		Providers: []codebox.InferenceProvider{
-			{Kind: codebox.ProviderAlbert, Name: "Albert API (État)", BaseURL: albertSrv.URL, CatalogueURL: albertSrv.URL + "/models", CredentialKind: codebox.CredentialAlbert, APIKeyEnv: "ALBERT_API_KEY"},
+			{Kind: codebox.ProviderOpenAICompatible, Name: codebox.DefaultOpenAICompatibleName, BaseURL: openAISrv.URL, CatalogueURL: openAISrv.URL + "/models", CredentialKind: codebox.CredentialOpenAICompatible, APIKeyEnv: codebox.OpenAICompatibleAPIKeyEnv},
 			{Kind: codebox.ProviderMistral, Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1"},
 		},
 	}
 	overlay := codebox.ManagedOverlay{
-		Model:         "",
-		AlbertEnabled: false,
+		Model:                   "",
+		OpenAICompatibleEnabled: false,
 		Providers: []codebox.ProviderOverlay{{
 			Kind:      string(codebox.ProviderMistral),
 			Name:      "Mistral AI",
@@ -539,8 +540,8 @@ func TestAttachCmdPassesEffectiveOverlayModelToAlbertKeyCheck(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("attachCmd with Mistral effective fallback = code %d, err %v; want success", code, err)
 	}
-	if albertProbed {
-		t.Fatal("Albert endpoint must not be probed when EffectiveOverlay resolves to Mistral")
+	if openAIProbed {
+		t.Fatal("OpenAI-compatible endpoint must not be probed when EffectiveOverlay resolves to Mistral")
 	}
 	if checkedModel != "mistral/mistral-large-latest" {
 		t.Fatalf("checkedModel = %q, want mistral/mistral-large-latest", checkedModel)

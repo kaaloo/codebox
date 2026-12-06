@@ -105,13 +105,13 @@ func TestParseArgsNetworkFlag(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsKeepsActiveModelAvailable(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
 		SchemaVersion: 1,
 		DefaultModel:  choices[1].Ref(),
@@ -119,7 +119,7 @@ func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModels(choices[0].Ref())
+	got := resolveEnabledOpenAICompatibleModels(choices[0].Ref())
 	var ids []string
 	for _, model := range got {
 		ids = append(ids, model.ID)
@@ -129,13 +129,13 @@ func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsDefaultsToAllCuratedModels(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsDefaultsToAllCuratedModels(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
-	got := resolveEnabledAlbertModelsForProject(root, "albert/deepseek-v4-flash")
-	choices := codebox.CuratedAlbertModels()
+	got := resolveEnabledOpenAICompatibleModelsForProject(root, "openai-compatible/deepseek-v4-flash")
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if len(got) != len(choices) {
-		t.Fatalf("default Albert models count = %d (%+v), want all %d curated models", len(got), got, len(choices))
+		t.Fatalf("default OpenAI-compatible models count = %d (%+v), want all %d curated models", len(got), got, len(choices))
 	}
 	for i, choice := range choices {
 		if got[i].ID != choice.OpenCodeID || got[i].ModelID != choice.ID {
@@ -144,13 +144,13 @@ func TestResolveEnabledAlbertModelsDefaultsToAllCuratedModels(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsPrefersProjectManifest(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsPrefersProjectManifest(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
 		SchemaVersion: 2,
 		Models:        []string{choices[0].ID},
@@ -165,7 +165,7 @@ func TestResolveEnabledAlbertModelsPrefersProjectManifest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModelsForProject(root, choices[2].Ref())
+	got := resolveEnabledOpenAICompatibleModelsForProject(root, choices[2].Ref())
 	if len(got) != 2 || got[0].ID != choices[2].OpenCodeID || got[1].ID != choices[3].OpenCodeID {
 		t.Fatalf("project manifest models = %+v, want [%s %s]", got, choices[2].OpenCodeID, choices[3].OpenCodeID)
 	}
@@ -177,7 +177,7 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
 		SchemaVersion: 2,
 		Models:        []string{choices[0].ID, "mistral/mistral-large-latest"},
@@ -185,13 +185,13 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 		t.Fatal(err)
 	}
 	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-		{Kind: codebox.ProviderAlbert},
+		codebox.DefaultProviderSettings()[0],
 		{Kind: codebox.ProviderMistral},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Case 1: project selects only Mistral models -> Albert must not fall back to user/curated models.
+	// Case 1: project selects only Mistral models -> OpenAI-compatible must not fall back to user/curated models.
 	mistralOnlyRoot := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(mistralOnlyRoot), codebox.ProjectManifest{
 		SchemaVersion: 8,
@@ -200,46 +200,46 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if albertGot := resolveEnabledAlbertModelsForProject(mistralOnlyRoot, "mistral/mistral-large-latest"); len(albertGot) != 0 {
-		t.Fatalf("unchecked Albert models reappeared: %+v", albertGot)
+	if openAIGot := resolveEnabledOpenAICompatibleModelsForProject(mistralOnlyRoot, "mistral/mistral-large-latest"); len(openAIGot) != 0 {
+		t.Fatalf("unchecked OpenAI-compatible models reappeared: %+v", openAIGot)
 	}
-	// Case 2: project selects only Albert models -> Mistral must not fall back to user settings.
-	albertOnlyRoot := t.TempDir()
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(albertOnlyRoot), codebox.ProjectManifest{
+	// Case 2: project selects only OpenAI-compatible models -> Mistral must not fall back to user settings.
+	openAIOnlyRoot := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(openAIOnlyRoot), codebox.ProjectManifest{
 		SchemaVersion: 8,
 		Model:         choices[2].Ref(),
 		Models:        []string{choices[2].ID},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if overlays := resolveProviderOverlaysForProject(albertOnlyRoot, providers, choices[2].Ref()); len(overlays) != 0 {
+	if overlays := resolveProviderOverlaysForProject(openAIOnlyRoot, providers, choices[2].Ref()); len(overlays) != 0 {
 		t.Fatalf("unchecked Mistral models reappeared: %+v", overlays)
 	}
 }
 
-func TestResolveEnabledAlbertModelsMapsLegacyFullID(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsMapsLegacyFullID(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	deepseek := codebox.CuratedAlbertModels()[1]
+	deepseek := codebox.DefaultOpenAICompatibleModels()[1]
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
 		SchemaVersion: 1,
-		DefaultModel:  "albert/" + deepseek.ID,
+		DefaultModel:  "openai-compatible/" + deepseek.ID,
 		Models:        []string{deepseek.ID},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModels("albert/" + deepseek.ID)
+	got := resolveEnabledOpenAICompatibleModels("openai-compatible/" + deepseek.ID)
 	if len(got) != 1 || got[0].ID != deepseek.OpenCodeID || got[0].Output != 65536 || got[0].ModelID != deepseek.ID {
 		t.Fatalf("legacy DeepSeek model config = %+v", got)
 	}
 }
 
-func TestResolveModelSelectionCanonicalizesLegacyAlbertReference(t *testing.T) {
-	choice := codebox.CuratedAlbertModels()[1]
-	t.Setenv("CODEBOX_MODEL", "albert/"+choice.ID)
+func TestResolveModelSelectionCanonicalizesLegacyOpenAICompatibleReference(t *testing.T) {
+	choice := codebox.DefaultOpenAICompatibleModels()[1]
+	t.Setenv("CODEBOX_MODEL", "openai-compatible/"+choice.ID)
 	if got := resolveModelSelection(t.TempDir()); got != choice.Ref() {
 		t.Fatalf("legacy model reference = %q, want canonical %q", got, choice.Ref())
 	}
@@ -253,11 +253,11 @@ func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 		SchemaVersion: 8,
 		Model:         "local/qwen2.5:3b",
 		Models:        []string{"local/qwen2.5:3b", "local/llama3.2:3b"},
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], localPS},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS})
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], localPS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,10 +266,10 @@ func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 		t.Fatalf("local provider overlays = %+v", overlays)
 	}
 	managed := codebox.ManagedOverlay{
-		Model:         resolveModelSelection(root),
-		AlbertEnabled: true,
-		Models:        resolveEnabledAlbertModelsForProject(root, resolveModelSelection(root)),
-		Providers:     overlays,
+		Model:                   resolveModelSelection(root),
+		OpenAICompatibleEnabled: true,
+		Models:                  resolveEnabledOpenAICompatibleModelsForProject(root, resolveModelSelection(root)),
+		Providers:               overlays,
 	}
 	ocContent, err := codebox.ComposeConfigContent(managed)
 	if err != nil {
@@ -300,9 +300,9 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 		root := t.TempDir()
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 			SchemaVersion: 8,
-			Model:         "albert/deepseek-v4-flash",
+			Model:         "openai-compatible/deepseek-v4-flash",
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -314,20 +314,20 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 			return []string{"qwen2.5:3b"}, nil
 		}
 		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		overlays := resolveProviderOverlaysForProject(root, providers, "openai-compatible/deepseek-v4-flash")
 		if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "qwen2.5:3b" {
 			t.Fatalf("expected probed Ollama model in overlays, got %+v", overlays)
 		}
 		piContent, err := codebox.ComposePiModelsConfig(codebox.ManagedOverlay{
-			Model:         "albert/deepseek-v4-flash",
-			AlbertEnabled: true,
-			Providers:     overlays,
+			Model:                   "openai-compatible/deepseek-v4-flash",
+			OpenAICompatibleEnabled: true,
+			Providers:               overlays,
 		})
 		if err != nil {
 			t.Fatalf("ComposePiModelsConfig: %v", err)
@@ -342,10 +342,10 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 		root := t.TempDir()
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 			SchemaVersion: 8,
-			Model:         "albert/deepseek-v4-flash",
-			Models:        []string{"albert/deepseek-v4-flash"},
+			Model:         "openai-compatible/deepseek-v4-flash",
+			Models:        []string{"openai-compatible/deepseek-v4-flash"},
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -358,13 +358,13 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 			return []string{"qwen2.5:3b"}, nil
 		}
 		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		overlays := resolveProviderOverlaysForProject(root, providers, "openai-compatible/deepseek-v4-flash")
 		if len(overlays) != 0 {
 			t.Fatalf("expected local models to stay excluded when explicit selection omitted them, got %+v", overlays)
 		}
@@ -932,8 +932,6 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
 		{"secrets", "--help"},
-		{"import", "--help"},
-		{"config", "import-env", ".env"},
 		{"ports", "list"},
 		{"models"},
 	} {

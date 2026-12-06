@@ -9,11 +9,10 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
-// modelsCmd implements `codebox models` (P10): the validated Albert model
-// catalogue. A network failure falls back to the last-known-good cache (a
-// stale list beats no list); the model selection is validated against
-// whichever list won, and stale selections are called out rather than
-// silently kept.
+// modelsCmd implements `codebox models` (P10): the validated model catalogue.
+// A network failure falls back to the last-known-good cache (a stale list beats
+// no list); the model selection is validated against whichever list won, and
+// stale selections are called out rather than silently kept.
 func modelsCmd(args []string) (int, error) {
 	if len(args) == 0 {
 		// Default view: list the usable models and validate the current
@@ -55,17 +54,17 @@ func modelsListCmd() (int, error) {
 // production uses the real catalogue path.
 var modelsListProviderFn = modelsListProvider
 
-// modelsProviderKeyFn resolves the credential for the selected provider,
-// including a provider-level Albert reference. Tests inject a synthetic key.
+// modelsProviderKeyFn resolves the credential for the selected provider.
+// Tests inject a synthetic key.
 var modelsProviderKeyFn = resolveProviderKeyForCatalogue
 
 // modelsListProvider lists one platform's usable models and marks the checked
-// ones. Albert keeps the last-known-good cache; the other platforms are read
-// live because their catalogues are not curated.
+// ones. The default OpenAI-compatible platform keeps a last-known-good cache;
+// other platforms fall back to the saved selection on outage.
 func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider, settings codebox.UserSettings, selection string) error {
 	var models []codebox.CatalogueModel
 	source := "live"
-	if provider.Kind == codebox.ProviderAlbert {
+	if isDefaultOpenAICompatibleProvider(provider) {
 		apiKey, err := modelsProviderKeyFn(provider)
 		if err != nil {
 			return err
@@ -74,23 +73,26 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 			FS:  codebox.DefaultFS,
 			Dir: codebox.DefaultStateDir(),
 			Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-				return catalogueModelFetchFn(ctx, nil, apiKey, codebox.AlbertCatalogueURL())
+				return catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
 			},
 		}
 		catalogue, fresh, loadErr := cache.Load(ctx)
 		if loadErr != nil {
-			return fmt.Errorf("impossible de charger le catalogue de modèles Albert et aucun cache de dernier état connu n'existe : %w", loadErr)
+			return fmt.Errorf("impossible de charger le catalogue de modèles %s et aucun cache de dernier état connu n'existe : %w", provider.Name, loadErr)
 		}
 		models = catalogue.TextGenerationModels()
+		if len(models) == 0 && len(catalogue.Models) > 0 {
+			models = catalogue.Models
+		}
 		if !fresh {
 			source = "last-known-good"
-			fmt.Fprintln(os.Stderr, "Attention : le catalogue Albert n'a pas pu être récupéré ; affichage de la dernière liste connue.")
+			fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la dernière liste connue.\n", provider.Name)
 		}
 		if selection != "" {
 			kind, _ := codebox.ProviderModelID(selection)
-			if kind == codebox.ProviderAlbert {
+			if kind == codebox.ProviderOpenAICompatible {
 				if _, ok := catalogue.Find(selection); !ok && len(models) > 0 {
-					fmt.Fprintf(os.Stderr, "Attention : le modèle sélectionné %q ne figure pas dans le catalogue Albert ; il a peut-être été retiré.\n", selection)
+					fmt.Fprintf(os.Stderr, "Attention : le modèle sélectionné %q ne figure pas dans le catalogue %s ; il a peut-être été retiré.\n", selection, provider.Name)
 				}
 			}
 		}
@@ -130,8 +132,8 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 	for _, model := range models {
 		marker := "  "
 		checked := false
-		if provider.Kind == codebox.ProviderAlbert {
-			checked = selection == "albert/"+model.ID || matchesAlias(selection, model.Alias)
+		if provider.Kind == codebox.ProviderOpenAICompatible {
+			checked = selection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID || matchesAlias(selection, model.Alias)
 			for _, id := range codebox.ProviderModelIDs(settings.Models, provider.Kind) {
 				if id == model.ID {
 					checked = true
@@ -166,15 +168,15 @@ func resolveProviderKeyForCatalogue(provider codebox.InferenceProvider) (string,
 func resolveProviderKeyForCatalogueAt(projectRoot string, provider codebox.InferenceProvider) (string, error) {
 	cfg := codebox.Config{
 		CredentialRef: resolveCredentialRef(projectRoot),
-		APIKey:        os.Getenv("ALBERT_API_KEY"),
+		APIKey:        os.Getenv(codebox.OpenAICompatibleAPIKeyEnv),
 	}
 	return codebox.ResolveProviderKey(context.Background(), cfg, provider)
 }
 
-// resolveAlbertProviderKeyForCatalogueAt selects Albert from the project's
-// effective providers before resolving its credential. This preserves the
-// provider-level reference when no legacy top-level reference exists.
-func resolveAlbertProviderKeyForCatalogueAt(projectRoot string) (string, error) {
+// resolveOpenAICompatibleProviderKeyForCatalogueAt selects the OpenAI-compatible
+// provider from the project's effective providers before resolving its
+// credential.
+func resolveOpenAICompatibleProviderKeyForCatalogueAt(projectRoot string) (string, error) {
 	settings, err := resolveProviderSettingsAt(projectRoot)
 	if err != nil {
 		return "", err
@@ -184,18 +186,18 @@ func resolveAlbertProviderKeyForCatalogueAt(projectRoot string) (string, error) 
 		return "", err
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if provider.Kind == codebox.ProviderOpenAICompatible {
 			return resolveProviderKeyForCatalogueAt(projectRoot, provider)
 		}
 	}
-	return "", fmt.Errorf("aucune plateforme Albert configurée pour ce projet")
+	return "", fmt.Errorf("aucune plateforme compatible OpenAI configurée pour ce projet")
 }
 
 func matchesAlias(selection, alias string) bool {
 	if alias == "" {
 		return false
 	}
-	id := strings.TrimPrefix(selection, "albert/")
+	id := strings.TrimPrefix(selection, string(codebox.ProviderOpenAICompatible)+"/")
 	for _, a := range strings.Split(alias, ",") {
 		if a == id {
 			return true
@@ -211,29 +213,29 @@ func sourceLabel(fresh bool) string {
 	return "last-known-good"
 }
 
-// resolveAlbertKeyForCatalogue obtains a key for the catalogue request via
-// the normal resolution chain (credentialRef > legacy env > store), without
-// exposing it.
-func resolveAlbertKeyForCatalogue() (string, error) {
-	return resolveAlbertKeyForCatalogueAt(resolveProjectRootForAux())
+// resolveOpenAICompatibleKeyForCatalogue obtains a key for the catalogue
+// request via the normal resolution chain (credentialRef > env > store),
+// without exposing it.
+func resolveOpenAICompatibleKeyForCatalogue() (string, error) {
+	return resolveOpenAICompatibleKeyForCatalogueAt(resolveProjectRootForAux())
 }
 
-// resolveAlbertKeyForCatalogueAt resolves the key for a specific project root,
-// so a command configuring one directory does not read another's
+// resolveOpenAICompatibleKeyForCatalogueAt resolves the key for a specific
+// project root, so a command configuring one directory does not read another's
 // credentialRef (the reference lives in the project manifest).
-func resolveAlbertKeyForCatalogueAt(projectRoot string) (string, error) {
-	return resolveAlbertKeyForCredentialRef(resolveCredentialRef(projectRoot))
+func resolveOpenAICompatibleKeyForCatalogueAt(projectRoot string) (string, error) {
+	return resolveOpenAICompatibleKeyForCredentialRef(resolveCredentialRef(projectRoot))
 }
 
-func resolveAlbertKeyForDefaultCatalogue() (string, error) {
-	return resolveAlbertKeyForCredentialRef("")
+func resolveOpenAICompatibleKeyForDefaultCatalogue() (string, error) {
+	return resolveOpenAICompatibleKeyForCredentialRef("")
 }
 
-func resolveAlbertKeyForCredentialRef(credentialRef string) (string, error) {
-	cfg := codebox.Config{CredentialRef: credentialRef, APIKey: os.Getenv("ALBERT_API_KEY")}
-	v, _, _, _, err := codebox.ResolveAlbert(ctxForCatalogue(), cfg, "")
+func resolveOpenAICompatibleKeyForCredentialRef(credentialRef string) (string, error) {
+	cfg := codebox.Config{CredentialRef: credentialRef, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
+	v, _, _, _, err := codebox.ResolveOpenAICompatible(ctxForCatalogue(), cfg, "")
 	if err != nil {
-		return "", fmt.Errorf("un identifiant Albert est nécessaire pour récupérer le catalogue de modèles : %w", err)
+		return "", fmt.Errorf("un identifiant compatible OpenAI est nécessaire pour récupérer le catalogue de modèles : %w", err)
 	}
 	return v, nil
 }

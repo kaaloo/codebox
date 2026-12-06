@@ -59,10 +59,10 @@ func writeFile(t *testing.T, dir, rel, content string) {
 func TestTransferExcludesDotenvByDefault(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "main.go", "package main\n")
-	writeFile(t, dir, ".env", "ALBERT_API_KEY=canary-value\n")
+	writeFile(t, dir, ".env", "OPENAI_COMPATIBLE_API_KEY=canary-value\n")
 	writeFile(t, dir, ".env.local", "SECRET=canary2\n")
 	// The safe templates are documentation, not secrets.
-	writeFile(t, dir, ".env.example", "ALBERT_API_KEY=\n")
+	writeFile(t, dir, ".env.example", "OPENAI_COMPATIBLE_API_KEY=\n")
 	gitInitForTransfer(t, dir)
 
 	man, err := ResolveTransferSet(context.Background(), dir, TransferOptions{})

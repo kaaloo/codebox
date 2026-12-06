@@ -1,18 +1,18 @@
 # Guide de démarrage
 
-Pour un premier lancement, exporte la clé Albert API dans ton terminal. Si tu comptes tester la preview HTTP du prompt 3 sur Microsandbox, configure d'abord le port avant de créer le sandbox avec `codebox ports add 3000` (aucun port de preview n'est publié par défaut et les correspondances de ports ne s'appliquent qu'à la création).
+Pour un premier lancement, exporte la clé API de ta plateforme compatible OpenAI dans ton terminal. Si tu comptes tester la preview HTTP du prompt 3 sur Microsandbox, configure d'abord le port avant de créer le sandbox avec `codebox ports add 3000` (aucun port de preview n'est publié par défaut et les correspondances de ports ne s'appliquent qu'à la création).
 
 macOS / Linux :
 
 ```bash
-export ALBERT_API_KEY="ta-clé"
+export OPENAI_COMPATIBLE_API_KEY="ta-clé"
 codebox
 ```
 
 Windows (PowerShell) :
 
 ```powershell
-$env:ALBERT_API_KEY = "ta-clé"
+$env:OPENAI_COMPATIBLE_API_KEY = "ta-clé"
 codebox
 ```
 

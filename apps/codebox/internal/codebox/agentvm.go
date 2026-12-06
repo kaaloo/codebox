@@ -338,7 +338,7 @@ func (a *AgentVM) writeSecretsEnv(dir string, keys map[string]string) (string, e
 	// The file is sourced by /bin/sh in the guest, so every value must be
 	// single-quoted: raw values containing spaces, $(), backticks or
 	// semicolons would break parsing or be evaluated. The provider config
-	// rides along so the full-mode TUI sees the same Albert provider/model
+	// rides along so the full-mode TUI sees the same provider/model
 	// definition as the backend-mode server.
 	configContent, cerr := ComposeConfigContent(a.OpenCodeOverlay)
 	if cerr != nil {
@@ -643,7 +643,7 @@ func (a *AgentVM) Clean(ctx context.Context) error {
 	}
 	if !exists {
 		fmt.Printf("%s n'existe pas.\n", vm)
-		// The staged secrets env (Albert API key, HTTP password) is host-side
+		// The staged secrets env (provider API keys, HTTP password) is host-side
 		// state and must go even when the VM was already deleted manually.
 		_ = os.RemoveAll(a.StageDir())
 		return nil

@@ -13,7 +13,7 @@ import (
 )
 
 // TestWaitForEnterHidesPastedTextOnATerminal pins the round-4 finding on #215.
-// Two properties matter when the user pastes Enter together with the Albert
+// Two properties matter when the user pastes Enter together with the API
 // key:
 //
 //   - the key must not be printed (it is a credential, and the password prompt

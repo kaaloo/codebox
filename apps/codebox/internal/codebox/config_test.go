@@ -47,12 +47,12 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 func TestLoadConfigCustom(t *testing.T) {
 	cfg := LoadConfig(lookupFrom(map[string]string{
-		"OPENCODE_SERVER_USERNAME": "albert",
-		"OPENCODE_SERVER_PASSWORD": "s3cret",
-		"WORKSPACE_DIR":            "/tmp/proj",
-		"ALBERT_API_KEY":           "key123",
+		"OPENCODE_SERVER_USERNAME":  "codebox-user",
+		"OPENCODE_SERVER_PASSWORD":  "s3cret",
+		"WORKSPACE_DIR":             "/tmp/proj",
+		"OPENAI_COMPATIBLE_API_KEY": "key123",
 	}))
-	if cfg.Username != "albert" || cfg.Password != "s3cret" || !cfg.PasswordSet {
+	if cfg.Username != "codebox-user" || cfg.Password != "s3cret" || !cfg.PasswordSet {
 		t.Errorf("credentials wrong: %+v", cfg)
 	}
 	// WorkspaceDir is normalized to an absolute path; compare against the
@@ -186,14 +186,14 @@ func TestAgentVMBaseTemplateSpecUsesConfigResources(t *testing.T) {
 }
 
 func TestParseDotenv(t *testing.T) {
-	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"albert-dev-pass\"\nRUNTIME=agent-vm\n")
-	if m["ALBERT_API_KEY"] != "" {
-		t.Errorf("empty value not preserved: %q", m["ALBERT_API_KEY"])
+	m := parseDotenv("# comment\nOPENAI_COMPATIBLE_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"codebox-dev-pass\"\nRUNTIME=agent-vm\n")
+	if m["OPENAI_COMPATIBLE_API_KEY"] != "" {
+		t.Errorf("empty value not preserved: %q", m["OPENAI_COMPATIBLE_API_KEY"])
 	}
 	if m["OPENCODE_SERVER_USERNAME"] != "opencode" {
 		t.Errorf("username = %q", m["OPENCODE_SERVER_USERNAME"])
 	}
-	if m["OPENCODE_SERVER_PASSWORD"] != "albert-dev-pass" {
+	if m["OPENCODE_SERVER_PASSWORD"] != "codebox-dev-pass" {
 		t.Errorf("quoted value not stripped: %q", m["OPENCODE_SERVER_PASSWORD"])
 	}
 	if m["RUNTIME"] != "agent-vm" {
@@ -294,7 +294,7 @@ func TestLoadConfigEnvDoesNotApplyDotenvImplicitly(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		_ = LoadConfigEnv()
 	})
-	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "config import-env") {
+	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "codebox auth add openai-compatible") {
 		t.Fatalf("the skipped .env must be reported with the adoption command: %q", stderr)
 	}
 	// The note names the file by absolute path. Accept either view of it: the
@@ -345,13 +345,13 @@ func TestLoadConfigEnvQuietDoesNotApplyDotenvOrWarn(t *testing.T) {
 	}
 }
 
-func TestLoadConfigEnvTrimsAlbertAPIKey(t *testing.T) {
-	t.Setenv("ALBERT_API_KEY", "  environment-secret \n")
+func TestLoadConfigEnvTrimsOpenAICompatibleAPIKey(t *testing.T) {
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "  environment-secret \n")
 	cfg := LoadConfigEnv()
 	if cfg.APIKey != "environment-secret" {
 		t.Fatalf("APIKey = %q, want the trimmed value", cfg.APIKey)
 	}
-	t.Setenv("ALBERT_API_KEY", " \n\t ")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", " \n\t ")
 	cfg = LoadConfigEnv()
 	if cfg.APIKey != "" {
 		t.Fatalf("a whitespace-only APIKey must be empty, got %q", cfg.APIKey)

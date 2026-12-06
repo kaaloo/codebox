@@ -53,15 +53,15 @@ type DiagnosticsReport struct {
 // Diagnostics collects the report. Network-facing and host-command probes
 // are injectable; the production defaults never send a credential value.
 type Diagnostics struct {
-	Preflight   *SetupPreflight
-	FS          FS
-	StateDir    string
-	ProjectDir  string
-	LookPath    func(string) (string, error)
-	Run         func(context.Context, string, ...string) (ExecResult, error)
-	ProbeAlbert func(context.Context, string) CredentialProbe
-	VerifyStore func(context.Context) (string, error)
-	ReadAlbert  func(context.Context) (string, error)
+	Preflight             *SetupPreflight
+	FS                    FS
+	StateDir              string
+	ProjectDir            string
+	LookPath              func(string) (string, error)
+	Run                   func(context.Context, string, ...string) (ExecResult, error)
+	ProbeOpenAICompatible func(context.Context, string) CredentialProbe
+	VerifyStore           func(context.Context) (string, error)
+	ReadOpenAICompatible  func(context.Context) (string, error)
 	// ReadCredential probes one credential kind in the store chain (native
 	// then the consented file fallback) and reports which store answered.
 	// The value is discarded by the caller and never reaches the report.
@@ -370,19 +370,21 @@ func (d Diagnostics) unreachedFallbackItem(kind CredentialKind) (DiagnosticItem,
 		Name:  "Clé du magasin fichier",
 		Value: "présente, non lue",
 		Detail: fmt.Sprintf("le magasin %s n'a pas pu être lu, donc le magasin fichier contenant %q n'a pas été consulté ; "+
-			"déclarez-le avec 'codebox auth use-fallback %s', exportez ALBERT_API_KEY ou ouvrez une session trousseau sur ce poste", kind, kind, kind),
+			"déclarez-le avec 'codebox auth use-fallback %s', exportez OPENAI_COMPATIBLE_API_KEY ou ouvrez une session trousseau sur ce poste", kind, kind, kind),
 		Status: DiagnosticWarn,
 	}, true
 }
 
 func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSection {
-	section := DiagnosticSection{Title: "Vérification Albert"}
-	key := strings.TrimSpace(os.Getenv("ALBERT_API_KEY"))
+	section := DiagnosticSection{Title: "Vérification OpenAI-compatible"}
+	key := strings.TrimSpace(os.Getenv(OpenAICompatibleAPIKeyEnv))
 	source := "variable d'environnement"
 	if key == "" {
-		read := d.ReadAlbert
+		read := d.ReadOpenAICompatible
 		if read == nil {
-			read = func(ctx context.Context) (string, error) { return ReadStoredCredential(ctx, CredentialAlbert) }
+			read = func(ctx context.Context) (string, error) {
+				return ReadStoredCredential(ctx, CredentialOpenAICompatible)
+			}
 		}
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		stored, err := read(readCtx)
@@ -393,32 +395,32 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSecti
 		} else if !errors.Is(err, ErrCredentialNotFound) && !errors.Is(err, ErrFileStoreAbsent) && !errors.Is(err, ErrFileStoreNotConsented) {
 			var storeErr *StoreError
 			if errors.As(err, &storeErr) {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
 			} else {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
 			}
 			// The read failed before it could reach the consented file store.
 			// Saying whether that store actually holds the credential is the
 			// difference between "store one" and "it is already there; record
 			// it or open a keyring session" (#201).
-			if item, ok := d.unreachedFallbackItem(CredentialAlbert); ok {
+			if item, ok := d.unreachedFallbackItem(CredentialOpenAICompatible); ok {
 				section.Items = append(section.Items, item)
 			}
 		}
 	}
 	if key == "" {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Clé Albert", Value: "non configurée", Detail: "définissez ALBERT_API_KEY, enregistrez une clé avec 'codebox auth add albert' ou lancez 'codebox setup'", Status: DiagnosticWarn,
+			Name: "Clé OpenAI-compatible", Value: "non configurée", Detail: "définissez OPENAI_COMPATIBLE_API_KEY, enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'", Status: DiagnosticWarn,
 		})
 		return section
 	}
 	section.Items = append(section.Items, DiagnosticItem{
-		Name: "Clé Albert", Value: "présente", Detail: source + " ; la valeur de la clé n'est jamais affichée", Status: DiagnosticOK,
+		Name: "Clé OpenAI-compatible", Value: "présente", Detail: source + " ; la valeur de la clé n'est jamais affichée", Status: DiagnosticOK,
 	})
-	probe := d.ProbeAlbert
+	probe := d.ProbeOpenAICompatible
 	if probe == nil {
 		probe = func(ctx context.Context, value string) CredentialProbe {
-			return ValidateAlbertKey(ctx, nil, value)
+			return ValidateOpenAICompatibleKey(ctx, nil, value)
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -427,11 +429,11 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSecti
 	probeDetail := strings.ReplaceAll(result.Detail, key, "[redacted]")
 	switch {
 	case result.Rejected:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
 	case result.Unreachable:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
 	default:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "vérifié", Detail: "le catalogue de modèles a accepté la clé", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "vérifié", Detail: "le catalogue de modèles a accepté la clé", Status: DiagnosticOK})
 	}
 	return section
 }
@@ -663,7 +665,7 @@ func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
 		status = DiagnosticOK
 	}
 	if len(stored) == 0 && len(unreadable) == 0 {
-		detail = "le magasin ne contient aucun des types connus ; enregistrez une clé avec 'codebox auth add albert' ou lancez 'codebox setup'"
+		detail = "le magasin ne contient aucun des types connus ; enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'"
 	}
 	if len(unreadable) > 0 {
 		if len(stored) == 0 {

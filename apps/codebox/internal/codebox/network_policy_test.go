@@ -48,7 +48,7 @@ func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 	dests := msbStrictAllowedDestinations(
 		prebakedImage,
 		[]InferenceProvider{
-			{Kind: ProviderAlbert, BaseURL: "https://albert.api.etalab.gouv.fr/v1"},
+			{Kind: ProviderOpenAICompatible, BaseURL: "https://api.openai.com/v1"},
 			{Kind: ProviderOpenAICompatible, BaseURL: "https://llm.example.gouv.fr:8443/v1"},
 			{Kind: ProviderLocal, LocalPort: 11434},
 		},
@@ -85,7 +85,7 @@ func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"albert.api.etalab.gouv.fr":    "443",
+		"api.openai.com":               "443",
 		"llm.example.gouv.fr":          "8443",
 		"github.com":                   "443",
 		"api.github.com":               "443",
@@ -123,7 +123,7 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 	prebakedStdSet := toSet(msbStrictAllowedDestinations(msbImage, nil, []msbSecretBinding{
 		{GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com", "api.github.com"}},
 	}, nil))
-	for _, want := range []string{"albert.api.etalab.gouv.fr:443", "github.com:443", "api.github.com:443"} {
+	for _, want := range []string{"api.openai.com:443", "github.com:443", "api.github.com:443"} {
 		if !prebakedStdSet[want] {
 			t.Fatalf("prebaked default standard strict allowlist missing %q: %v", want, prebakedStdSet)
 		}
@@ -143,7 +143,7 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 	}
 
 	prebakedBrowserSet := toSet(msbStrictAllowedDestinations(msbBrowserImage, nil, nil, []string{"chrome-devtools"}))
-	if !prebakedBrowserSet["albert.api.etalab.gouv.fr:443"] {
+	if !prebakedBrowserSet["api.openai.com:443"] {
 		t.Fatalf("prebaked default browser strict allowlist missing default provider: %v", prebakedBrowserSet)
 	}
 	for _, forbidden := range []string{
@@ -163,7 +163,7 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 
 	// Explicit unbaked base-image overrides retain their minimal bootstrap hosts.
 	stdSet := toSet(msbStrictAllowedDestinations(msbBaseImage, nil, nil, nil))
-	for _, want := range []string{"albert.api.etalab.gouv.fr:443", "dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443"} {
+	for _, want := range []string{"api.openai.com:443", "dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443"} {
 		if !stdSet[want] {
 			t.Fatalf("unbaked standard strict allowlist missing bootstrap host %q: %v", want, stdSet)
 		}
@@ -187,7 +187,7 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 	// Unbaked browser base override admits its exact first-boot hosts.
 	browserSet := toSet(msbStrictAllowedDestinations(msbBrowserBaseImage, nil, nil, []string{"chrome-devtools"}))
 	for _, want := range []string{
-		"albert.api.etalab.gouv.fr:443",
+		"api.openai.com:443",
 		"github.com:443",
 		"nodejs.org:443",
 		"objects.githubusercontent.com:443",
@@ -217,7 +217,7 @@ func TestMSBNetworkConfigRegistriesAndOpenModes(t *testing.T) {
 		}
 		seen[r.Destination] = true
 	}
-	for _, expected := range []string{"albert.api.etalab.gouv.fr", "registry.npmjs.org", "proxy.golang.org", "pypi.org", "dl-cdn.alpinelinux.org"} {
+	for _, expected := range []string{"api.openai.com", "registry.npmjs.org", "proxy.golang.org", "pypi.org", "dl-cdn.alpinelinux.org"} {
 		if !seen[expected] {
 			t.Fatalf("registries mode missing %q", expected)
 		}
@@ -590,7 +590,7 @@ func TestMSBRestartMissingSandboxPersistsNetworkPolicyAndBlocksDowngrade(t *test
 }
 
 func TestMSBNetworkConfigEnablesTLSInterceptionForHostnameAllowlists(t *testing.T) {
-	strictWithHost := msbNetworkConfigFor(NetworkModeStrict, []msbAllowedDestination{{Host: "albert.api.etalab.gouv.fr", Port: "443"}}, 0, nil)
+	strictWithHost := msbNetworkConfigFor(NetworkModeStrict, []msbAllowedDestination{{Host: "api.openai.com", Port: "443"}}, 0, nil)
 	if strictWithHost.TLS == nil {
 		t.Fatal("strict mode with hostname destinations must enable TLS interception for Microsandbox strict hostname checks")
 	}

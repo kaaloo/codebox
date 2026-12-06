@@ -159,11 +159,11 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 	if manifest.Harness != "" && manifest.Harness != "opencode" {
 		t.Errorf("manifest.Harness = %q, want opencode (or empty default)", manifest.Harness)
 	}
-	if manifest.Model != "albert/deepseek-v4-flash" {
-		t.Errorf("manifest.Model = %q, want albert/deepseek-v4-flash", manifest.Model)
+	if manifest.Model != "openai-compatible/deepseek-v4-flash" {
+		t.Errorf("manifest.Model = %q, want openai-compatible/deepseek-v4-flash", manifest.Model)
 	}
-	if len(manifest.Providers) == 0 || manifest.Providers[0].Kind != codebox.ProviderAlbert {
-		t.Errorf("manifest.Providers = %+v, want Albert provider", manifest.Providers)
+	if len(manifest.Providers) == 0 || manifest.Providers[0].Kind != codebox.ProviderOpenAICompatible {
+		t.Errorf("manifest.Providers = %+v, want OpenAI-compatible provider", manifest.Providers)
 	}
 
 	// Verify the installed binary's setup completion probe agrees with install.sh.
@@ -286,7 +286,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	const secretCanary = "synthetic-dotenv-canary-must-never-load"
 	const runtimeDotenvCanary = "dotenv-invalid-runtime-canary"
 	const runtimeEnvCanary = "env-invalid-runtime-canary"
-	dotenvContent := "ALBERT_API_KEY=" + secretCanary + "\nRUNTIME=" + runtimeDotenvCanary + "\n"
+	dotenvContent := "OPENAI_COMPATIBLE_API_KEY=" + secretCanary + "\nRUNTIME=" + runtimeDotenvCanary + "\n"
 	if err := os.WriteFile(filepath.Join(projectA, ".env"), []byte(dotenvContent), 0o600); err != nil {
 		t.Fatalf("write .env canary: %v", err)
 	}
@@ -478,7 +478,7 @@ func newJourneyEnv(t *testing.T) journeyEnv {
 		"GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig"),
 		"GIT_CONFIG_NOSYSTEM=1",
 		// Block all outbound HTTP/HTTPS fast (ECONNREFUSED) so no test ever
-		// touches real Albert API or GitHub endpoints.
+		// touches real remote inference or GitHub endpoints.
 		"HTTP_PROXY=http://127.0.0.1:1",
 		"HTTPS_PROXY=http://127.0.0.1:1",
 		"NO_PROXY=127.0.0.1,localhost",
@@ -497,21 +497,20 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
+	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "openai-compatible", "--stdin", "--fallback")
 	cmd.Dir = env.home
 	cmd.Env = env.env
-	cmd.Stdin = strings.NewReader("synthetic-e2e-albert-key-not-a-secret\n")
+	cmd.Stdin = strings.NewReader("synthetic-e2e-openai-compat-key-not-a-secret\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("seed fallback Albert credential: %v\n%s", err, string(out))
+		t.Fatalf("seed fallback OpenAI-compatible credential: %v\n%s", err, string(out))
 	}
 
 	settingsPath := filepath.Join(userConfigBaseFor(env.home), "codebox", "settings.json")
 	settings := codebox.UserSettings{
 		SchemaVersion:     1,
-		DefaultModel:      "albert/deepseek-v4-flash",
-		Models:            []string{"albert/deepseek-v4-flash"},
+		DefaultModel:      "openai-compatible/deepseek-v4-flash",
+		Models:            []string{"openai-compatible/deepseek-v4-flash"},
 		Providers:         codebox.DefaultProviderSettings(),
-		CredentialRef:     string(codebox.CredentialAlbert),
 		GitName:           "Test User",
 		GitEmail:          "test@example.gouv.fr",
 		StatsEnabled:      false,
@@ -525,32 +524,37 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 	}
 }
 
-// seedResumableSetupJournal stores a synthetic Albert key in the consented file
-// store and writes an in-progress setup journal past preflight, matching an
-// interrupted first-run setup. Before launch, `codebox setup --check-complete`
-// exits 1 so `install.sh` launches bare `codebox`; completing the 6-step wizard
-// removes the journal so `setup --check-complete` exits 0 afterward.
+// seedResumableSetupJournal stores a synthetic OpenAI-compatible key in the
+// consented file store and writes an in-progress setup journal past preflight,
+// matching an interrupted first-run setup. Before launch,
+// `codebox setup --check-complete` exits 1 so `install.sh` launches bare
+// `codebox`; completing the 6-step wizard removes the journal so
+// `setup --check-complete` exits 0 afterward.
 func seedResumableSetupJournal(t *testing.T, env journeyEnv) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
+	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "openai-compatible", "--stdin", "--fallback")
 	cmd.Dir = env.home
 	cmd.Env = env.env
-	cmd.Stdin = strings.NewReader("synthetic-e2e-albert-key-not-a-secret\n")
+	cmd.Stdin = strings.NewReader("synthetic-e2e-openai-compat-key-not-a-secret\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("seed fallback Albert credential: %v\n%s", err, string(out))
+		t.Fatalf("seed fallback OpenAI-compatible credential: %v\n%s", err, string(out))
 	}
 
 	stateDir := filepath.Join(env.home, ".local", "state", "codebox")
 	journal := codebox.SetupJournal{
 		SchemaVersion:   1,
 		Stage:           codebox.StageCredential,
-		CredentialKinds: []string{string(codebox.CredentialAlbert)},
-		Platforms:       []codebox.SetupPlatform{{Kind: string(codebox.ProviderAlbert)}},
-		StoreKind:       "file",
-		GitName:         "Test User",
-		GitEmail:        "test@example.gouv.fr",
+		CredentialKinds: []string{string(codebox.CredentialOpenAICompatible)},
+		Platforms: []codebox.SetupPlatform{{
+			Kind:    string(codebox.ProviderOpenAICompatible),
+			Name:    codebox.DefaultOpenAICompatibleName,
+			BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+		}},
+		StoreKind: "file",
+		GitName:   "Test User",
+		GitEmail:  "test@example.gouv.fr",
 	}
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, journal); err != nil {
 		t.Fatalf("write setup journal: %v", err)

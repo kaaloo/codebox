@@ -1373,7 +1373,7 @@ func persistedSecretRefsFromHandle(ctx context.Context, h persistedConfigReader)
 }
 
 // Env returns the persisted guest environment. Earlier versions stored the
-// real ALBERT_API_KEY here in isolation full, so it is read back to detect
+// real provider API key here in isolation full, so it is read back to detect
 // sandboxes that must be recreated rather than booted with a plaintext key.
 func (sdkMSBClient) Env(ctx context.Context, name string) (map[string]string, error) {
 	h, err := msb.GetSandbox(ctx, name)

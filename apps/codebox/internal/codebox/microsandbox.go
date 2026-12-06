@@ -40,11 +40,9 @@ const (
 	msbBrowserNodeSHA256ARM64             = "08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050"
 	msbBrowserOpenCodeVersion             = OpenCodeVersion
 
-	// msbSandbox is the legacy singleton instance name, used before project
-	// identity (P05). It is kept only to recognize the legacy instance: an
-	// existing sandbox with this name is discovered as legacy, never renamed
-	// or deleted automatically, and never adopted for a project.
-	msbSandbox = "albert-opencode-sandbox"
+	// msbSandbox is the default singleton instance name used when no project
+	// identity is available.
+	msbSandbox = "codebox-sandbox"
 
 	// msbGuestEntrypoint is the container entrypoint inside the microVM. It is
 	// what launches `opencode serve`.
@@ -101,20 +99,20 @@ const (
 	msbLaunchRetryDelay = 2 * time.Second
 	msbDoctorTimeout    = 5 * time.Minute
 
-	// msbAllowHosts restricts where the ALBERT_API_KEY secret may be
-	// substituted: only the Albert API host ever sees the real value.
-	msbAllowHost = "albert.api.etalab.gouv.fr"
+	// msbAllowHost restricts where the default OpenAI-compatible secret may be
+	// substituted when no custom endpoint is configured.
+	msbAllowHost = DefaultOpenAICompatibleHost
 
 	// msbAPISecretEnv is the guest environment variable OpenCode reads for the
-	// Albert provider. Microsandbox exposes the secret *placeholder* under this
-	// name; the real key stays on the host and is swapped in at the network
-	// boundary for msbAllowHost only.
+	// OpenAI-compatible provider. Microsandbox exposes the secret *placeholder*
+	// under this name; the real key stays on the host and is swapped in at the
+	// network boundary for the provider's allowlisted host only.
 	//
 	// Earlier versions instead persisted the real key under this same name in
 	// isolation full, so the name doubles as the marker for a sandbox that must
 	// be recreated rather than booted (see rejectLegacyRawKey). Naming it is
 	// safe now: the guest only ever holds the placeholder.
-	msbAPISecretEnv = "ALBERT_API_KEY"
+	msbAPISecretEnv = OpenAICompatibleAPIKeyEnv
 
 	// msbAPISecretPlaceholder is the exact value the runtime substitutes for
 	// the secret in the guest. It mirrors the runtime's own
@@ -155,11 +153,11 @@ type wallToolchainClock struct{}
 func (wallToolchainClock) Now() time.Time                             { return time.Now() }
 func (wallToolchainClock) After(delay time.Duration) <-chan time.Time { return time.After(delay) }
 
-// MicrosandboxRuntime runs the OpenCode backend in a named Microsandbox
-// microVM through the embedded Microsandbox Go SDK. No `msb` CLI install is
-// required: the runtime downloads to ~/.microsandbox/ on first use. The real
-// ALBERT_API_KEY stays on the host; only the secret-proxy substitution enters
-// the microVM, and only for the Albert API host.
+// MicrosandboxRuntime runs the agent backend in a named Microsandbox microVM
+// through the embedded Microsandbox Go SDK. No `msb` CLI install is required:
+// the runtime downloads to ~/.microsandbox/ on first use. Real provider API
+// keys stay on the host; only the secret-proxy substitution enters the
+// microVM, and only for each provider's approved host.
 type MicrosandboxRuntime struct {
 	cfg Config
 	// instance is the sandbox name this backend operates on. It is the
@@ -529,8 +527,8 @@ func (m *MicrosandboxRuntime) appliedProjectBindings() []string {
 }
 
 // resolveBindings computes the binding set in effect for this instance right
-// now: the required Albert binding (credentialRef > legacy env > stored
-// albert) plus every optional binding that is both approved for this instance
+// now: the required provider bindings (credentialRef > env > stored entry)
+// plus every optional binding that is both approved for this instance
 // (host-local bindings.json) and stored. An approved-but-unstored optional
 // binding is skipped with a warning rather than blocking the start. Values
 // are resolved here, immediately before the runtime operation, and travel
@@ -952,7 +950,7 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			return err
 		}
 		// A sandbox created by an earlier version may still persist the real
-		// Albert key in its guest environment. Refuse to boot it: the key
+		// provider API key in its guest environment. Refuse to boot it: the key
 		// would stay readable inside the guest.
 		if err := m.rejectLegacyRawKey(ctx); err != nil {
 			return err
@@ -1308,8 +1306,8 @@ func localModelPortFor(providers []InferenceProvider) int {
 }
 
 // nextStartEnv builds the guest env persisted for the next boot of an
-// existing stopped sandbox. The real ALBERT_API_KEY is deliberately absent:
-// it travels as the proxy secret passed to ModifyNextStart, and the guest
+// existing stopped sandbox. Real provider API keys are deliberately absent:
+// they travel as proxy secrets passed to ModifyNextStart, and the guest
 // reads the placeholder Microsandbox exposes under the same variable name.
 // ModifyNextStart merges, so only the fields that change need refreshing
 // here: the server credentials, and the composed OpenCode config (a managed
@@ -1346,7 +1344,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 }
 
 // sandboxEnv builds the guest environment for the sandbox. As with
-// nextStartEnv, the Albert key is provided by the secret proxy rather than
+// nextStartEnv, provider API keys are provided by the secret proxy rather than
 // the environment.
 func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
@@ -1485,8 +1483,8 @@ const (
 )
 
 // rejectLegacyRawKey refuses to boot a sandbox that persists a plaintext
-// Albert key in its guest environment. Versions before proxy secret injection
-// wrote the real ALBERT_API_KEY there in isolation full. The SDK cannot edit a
+// provider API key in its guest environment. Versions before proxy secret
+// injection wrote the real API key there in isolation full. The SDK cannot edit a
 // persisted secret value, and booting such a sandbox would keep serving the
 // plaintext key to the guest, so the only safe recovery is to recreate it.
 //
@@ -1952,7 +1950,7 @@ func (m *MicrosandboxRuntime) resolveRecoveryBindings(ctx context.Context) ([]re
 // variables the stopped sandbox's secret registrations actually reference,
 // mapped back through the binding registry to the platform each was created
 // for. Unlike resolveBindings it never consults the current provider
-// configuration, so a sandbox created with Albert is recovered with Albert's
+// configuration, so a sandbox created with OpenAI-compatible is recovered with its
 // transport variable even when the configuration now selects Mistral. A
 // provider binding that cannot resolve is a hard error, matching the start
 // path's contract; an optional binding (GitHub, Context7) whose credential is
@@ -2282,7 +2280,7 @@ func stringSetIsSubset(subset, set []string) bool {
 // registration pointed, which is the persisted allowlist, so a registration that
 // persisted none is left alone rather than guessed at. And it only applies when a
 // platform of that kind is currently configured: when the kind is not configured
-// at all, no value for it can be misrouted, and Albert-to-Mistral recovery — a
+// at all, no value for it can be misrouted, and OpenAI-compatible-to-Mistral recovery — a
 // sandbox created with one platform recovered under another — must keep working,
 // since those kinds map to fixed endpoints one-to-one and each resolves from its
 // own store entry.

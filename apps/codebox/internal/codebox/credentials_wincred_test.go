@@ -21,7 +21,7 @@ func TestWinCredPutInjectsOpAndTarget(t *testing.T) {
 		return ExecResult{ExitCode: 0}, nil
 	}}
 	w := &WinCredStore{Runner: f}
-	if err := w.Put(context.Background(), CredentialAlbert, "secret-value-123"); err != nil {
+	if err := w.Put(context.Background(), CredentialOpenAICompatible, "secret-value-123"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if len(f.calls) != 1 {
@@ -31,15 +31,15 @@ func TestWinCredPutInjectsOpAndTarget(t *testing.T) {
 	if !strings.HasPrefix(c, "powershell -NoProfile -NonInteractive -Command ") {
 		t.Fatalf("argv prefix wrong: %s", c)
 	}
-	if !strings.Contains(c, "$op = 'put'; $target = 'codebox/albert'") {
+	if !strings.Contains(c, "$op = 'put'; $target = 'codebox/openai-compatible'") {
 		t.Fatalf("op/target not injected into script: %s", c)
 	}
 	if strings.Contains(c, "secret-value-123") {
 		t.Fatalf("secret leaked into argv: %s", c)
 	}
-	// The trailing "put codebox/albert" argv form must be gone: it
+	// The trailing "put codebox/openai-compatible" argv form must be gone: it
 	// silently left $args empty on real Windows.
-	if strings.Contains(c, " codebox/albert\n") || strings.HasSuffix(c, " codebox/albert") {
+	if strings.Contains(c, " codebox/openai-compatible\n") || strings.HasSuffix(c, " codebox/openai-compatible") {
 		t.Fatalf("target still passed as argv: %s", c)
 	}
 }
@@ -49,14 +49,14 @@ func TestWinCredGetInjectsOpAndTarget(t *testing.T) {
 		return ExecResult{Stdout: "the-secret", ExitCode: 0}, nil
 	}}
 	w := &WinCredStore{Runner: f}
-	v, err := w.Get(context.Background(), CredentialAlbert)
+	v, err := w.Get(context.Background(), CredentialOpenAICompatible)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	if v != "the-secret" {
 		t.Fatalf("value = %q", v)
 	}
-	if !strings.Contains(f.calls[0], "$op = 'get'; $target = 'codebox/albert'") {
+	if !strings.Contains(f.calls[0], "$op = 'get'; $target = 'codebox/openai-compatible'") {
 		t.Fatalf("op/target not injected: %s", f.calls[0])
 	}
 }
@@ -66,11 +66,11 @@ func TestWinCredRemoveMapsNotFound(t *testing.T) {
 		return ExecResult{ExitCode: 1}, nil // ERROR_NOT_FOUND
 	}}
 	w := &WinCredStore{Runner: f}
-	err := w.Remove(context.Background(), CredentialAlbert)
+	err := w.Remove(context.Background(), CredentialOpenAICompatible)
 	if !IsCredentialNotFound(err) {
 		t.Fatalf("want not-found, got %v", err)
 	}
-	if !strings.Contains(f.calls[0], "$op = 'remove'; $target = 'codebox/albert'") {
+	if !strings.Contains(f.calls[0], "$op = 'remove'; $target = 'codebox/openai-compatible'") {
 		t.Fatalf("op/target not injected: %s", f.calls[0])
 	}
 }

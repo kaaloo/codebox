@@ -522,9 +522,9 @@ func initModelDisplayName(model string) string {
 	if model == "" {
 		return "modèle par défaut de setup"
 	}
-	id := canonicalAlbertModelRef(model)
-	short := strings.TrimPrefix(id, "albert/")
-	for _, choice := range codebox.CuratedAlbertModels() {
+	id := canonicalOpenAICompatibleModelRef(model)
+	short := strings.TrimPrefix(id, string(codebox.ProviderOpenAICompatible)+"/")
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 		if choice.OpenCodeID == short {
 			return choice.Name
 		}
@@ -645,7 +645,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				Description(fmt.Sprintf("Maximum sur ce poste : %s. 6 Go conseillés avec chrome-devtools. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", codebox.FormatMemorySize(opts.maxMemoryMB))).
 				Validate(func(s string) error { _, _, err := parseGuestMemoryInput(s, opts.maxMemoryMB); return err }).Value(&input)
 		case "model":
-			input = canonicalAlbertModelRef(answers.Model)
+			input = canonicalOpenAICompatibleModelRef(answers.Model)
 			field = newInitModelSelect(answers, &input)
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
@@ -838,9 +838,9 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 		seen[ref] = true
 		options = append(options, huh.NewOption(label, ref))
 	}
-	albertSelected := len(answers.Providers) == 0 || initProviderKindSelected(answers.Providers, codebox.ProviderAlbert)
-	if albertSelected {
-		for _, choice := range codebox.CuratedAlbertModels() {
+	openAICompatSelected := len(answers.Providers) == 0 || initProviderKindSelected(answers.Providers, codebox.ProviderOpenAICompatible)
+	if openAICompatSelected {
+		for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 			addOption(choice.Name+" — "+choice.Description, choice.Ref())
 		}
 	}
@@ -859,13 +859,13 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 		}
 	}
 	for _, raw := range answers.Models {
-		ref := canonicalAlbertModelRef(raw)
+		ref := canonicalOpenAICompatibleModelRef(raw)
 		if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
 			ref = codebox.ProviderModelRef(kind, id)
 		}
 		addOption(initModelDisplayName(ref), ref)
 	}
-	if cur := canonicalAlbertModelRef(answers.Model); cur != "" {
+	if cur := canonicalOpenAICompatibleModelRef(answers.Model); cur != "" {
 		addOption(initModelDisplayName(cur)+" (actuel)", cur)
 	}
 	options = append(options, huh.NewOption("Saisir un identifiant personnalisé…", initCustomModelSentinel))
@@ -888,7 +888,7 @@ func normalizeInitModelInput(value string) string {
 	if strings.EqualFold(value, "default") || strings.EqualFold(value, "défaut") {
 		return ""
 	}
-	return canonicalAlbertModelRef(value)
+	return canonicalOpenAICompatibleModelRef(value)
 }
 
 func validateInitModelInput(root, value string, harness codebox.Harness) (string, error) {

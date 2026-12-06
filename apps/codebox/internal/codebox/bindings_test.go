@@ -16,9 +16,8 @@ func TestRegisteredBindingsAreValid(t *testing.T) {
 
 func TestBindingForKindResolvesPlatformKinds(t *testing.T) {
 	for kind, wantEnv := range map[CredentialKind]string{
-		CredentialAlbert:           msbAPISecretEnv,
+		CredentialOpenAICompatible: msbAPISecretEnv,
 		CredentialMistral:          MistralAPIKeyEnv,
-		CredentialOpenAICompatible: OpenAICompatibleAPIKeyEnv,
 	} {
 		b, ok := bindingForKind(kind)
 		if !ok || !b.Provider || b.GuestEnv != wantEnv {
@@ -30,21 +29,21 @@ func TestBindingForKindResolvesPlatformKinds(t *testing.T) {
 func TestValidateSecretBindingsRejectsCrossedDestinations(t *testing.T) {
 	base := func() []msbSecretBinding {
 		return []msbSecretBinding{
-			{Kind: CredentialAlbert, GuestEnv: "ALBERT_API_KEY", HostEnv: "H1", AllowHosts: []string{"albert.example.fr"}},
+			{Kind: CredentialOpenAICompatible, GuestEnv: "OPENAI_COMPATIBLE_API_KEY", HostEnv: "H1", AllowHosts: []string{"provider.example.test"}},
 			{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN", HostEnv: "H2", AllowHosts: []string{"github.com"}, Optional: true},
 		}
 	}
 	// A host allowed by two bindings could receive either credential: the
 	// "no crossed destinations" invariant (issue #74) forbids it.
 	crossed := base()
-	crossed[1].AllowHosts = []string{"albert.example.fr"}
-	if err := validateSecretBindings(crossed); err == nil || !strings.Contains(err.Error(), "albert.example.fr") {
+	crossed[1].AllowHosts = []string{"provider.example.test"}
+	if err := validateSecretBindings(crossed); err == nil || !strings.Contains(err.Error(), "provider.example.test") {
 		t.Fatalf("shared allowed host must be rejected: %v", err)
 	}
 	// Two bindings exposing the same guest variable would fight over it.
 	dup := base()
-	dup[1].GuestEnv = "ALBERT_API_KEY"
-	if err := validateSecretBindings(dup); err == nil || !strings.Contains(err.Error(), "ALBERT_API_KEY") {
+	dup[1].GuestEnv = "OPENAI_COMPATIBLE_API_KEY"
+	if err := validateSecretBindings(dup); err == nil || !strings.Contains(err.Error(), "OPENAI_COMPATIBLE_API_KEY") {
 		t.Fatalf("duplicate guest variable must be rejected: %v", err)
 	}
 	// A non-DNS allow host (wildcard, scheme, bare word) is a config error.
@@ -66,7 +65,7 @@ func TestBindingsRevisionIgnoresValues(t *testing.T) {
 	if bindingsRevision(a) != bindingsRevision(b) {
 		t.Fatal("a value rotation within an unchanged set must not move the revision")
 	}
-	// The source participates: an env-sourced and a store-sourced albert
+	// The source participates: an env-sourced and a store-sourced openai-compatible
 	// binding are different states (revocation can only reach the latter).
 	c := testBindings("first-value")
 	c[0].source = bindingSourceStore
@@ -97,15 +96,15 @@ func TestStoreBoundEntries(t *testing.T) {
 	if got := storeBoundEntries(bindings); !reflect.DeepEqual(got, []string{"github@native#github"}) {
 		t.Fatalf("storeBoundEntries = %v", got)
 	}
-	// An Albert binding fed by a differently-named credentialRef records the
+	// An OpenAI-compatible binding fed by a differently-named credentialRef records the
 	// entry it was read from *and* the guest binding it fed: revocation
-	// addresses entries, and "github" here must drop ALBERT_API_KEY, not
+	// addresses entries, and "github" here must drop OPENAI_COMPATIBLE_API_KEY, not
 	// GITHUB_TOKEN.
 	ref := []resolvedBinding{{
 		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore,
 		value: "k", store: "file", entry: "github",
 	}}
-	if got := storeBoundEntries(ref); !reflect.DeepEqual(got, []string{"github@file#albert"}) {
+	if got := storeBoundEntries(ref); !reflect.DeepEqual(got, []string{"github@file#openai-compatible"}) {
 		t.Fatalf("credentialRef entry must be recorded with its guest binding: %v", got)
 	}
 	envOnly := testBindings("k")
@@ -122,10 +121,10 @@ func TestParseBoundStoreEntryFormats(t *testing.T) {
 		store   string
 		binding CredentialKind
 	}{
-		{"github@native#albert", boundRecordFull, "github", "native", CredentialAlbert},
-		{"albert@file#albert", boundRecordFull, "albert", "file", CredentialAlbert},
-		{"albert@native", boundRecordInterim, "albert", "native", CredentialAlbert},
-		{"albert", boundRecordLegacy, "albert", "", CredentialAlbert},
+		{"github@native#openai-compatible", boundRecordFull, "github", "native", CredentialOpenAICompatible},
+		{"openai-compatible@file#openai-compatible", boundRecordFull, "openai-compatible", "file", CredentialOpenAICompatible},
+		{"openai-compatible@native", boundRecordInterim, "openai-compatible", "native", CredentialOpenAICompatible},
+		{"openai-compatible", boundRecordLegacy, "openai-compatible", "", CredentialOpenAICompatible},
 		{pendingBoundEntry, boundRecordPending, "", "", ""},
 	}
 	for _, c := range cases {
@@ -147,10 +146,10 @@ func TestParseBoundStoreEntryFormats(t *testing.T) {
 // drop is the guest binding the entry fed — not the binding sharing the
 // entry's name.
 func TestEntryVerdictMapsEntryToGuestBinding(t *testing.T) {
-	// credentialRef "github" feeds ALBERT_API_KEY from the fallback store.
-	bound := []string{"github@file#albert"}
+	// credentialRef "github" feeds OPENAI_COMPATIBLE_API_KEY from the fallback store.
+	bound := []string{"github@file#openai-compatible"}
 	verdict, bindings, known := entryVerdicts(bound, "github", "file")
-	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialAlbert {
+	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialOpenAICompatible {
 		t.Fatalf("removing the entry must drop the guest binding it fed: %v, %v, %v", verdict, bindings, known)
 	}
 	// Editing the native store must not touch a fallback-bound instance.
@@ -159,12 +158,12 @@ func TestEntryVerdictMapsEntryToGuestBinding(t *testing.T) {
 		t.Fatalf("another store's entry must be left alone: %v, %v", verdict, known)
 	}
 	// A record for a different entry does not mention this one.
-	if _, _, known := entryVerdicts([]string{"albert@native#albert"}, "github", "native"); known {
+	if _, _, known := entryVerdicts([]string{"openai-compatible@native#openai-compatible"}, "github", "native"); known {
 		t.Fatal("an unrelated record must not answer for this entry")
 	}
 	// A legacy bare record has no store, so it cannot be ruled out.
-	verdict, bindings, known = entryVerdicts([]string{"albert"}, "albert", "file")
-	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialAlbert {
+	verdict, bindings, known = entryVerdicts([]string{"openai-compatible"}, "openai-compatible", "file")
+	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialOpenAICompatible {
 		t.Fatalf("a store-less record must be revoked: %v, %v, %v", verdict, bindings, known)
 	}
 }
@@ -174,12 +173,12 @@ func TestEntryVerdictMapsEntryToGuestBinding(t *testing.T) {
 // "github" plus an approved GitHub binding), and revocation must remove all
 // of them, not just the first recorded.
 func TestEntryVerdictCollectsEveryFedBinding(t *testing.T) {
-	bound := []string{"github@native#albert", "github@native#github"}
+	bound := []string{"github@native#openai-compatible", "github@native#github"}
 	verdict, bindings, known := entryVerdicts(bound, "github", "native")
 	if !known || verdict != bindingThisStore {
 		t.Fatalf("the entry is bound in this store: %v, %v, %v", verdict, bindings, known)
 	}
-	if len(bindings) != 2 || bindings[0] != CredentialAlbert || bindings[1] != CredentialGithub {
+	if len(bindings) != 2 || bindings[0] != CredentialOpenAICompatible || bindings[1] != CredentialGithub {
 		t.Fatalf("both fed bindings must be collected: %v", bindings)
 	}
 }
@@ -190,16 +189,16 @@ func TestEntryVerdictCollectsEveryFedBinding(t *testing.T) {
 // the value itself.
 func TestCredentialGenerationBumpsOnWrite(t *testing.T) {
 	dir := t.TempDir()
-	if n, err := credentialGenerationIn(DefaultFS, dir, CredentialAlbert); err != nil || n != 0 {
+	if n, err := credentialGenerationIn(DefaultFS, dir, CredentialOpenAICompatible); err != nil || n != 0 {
 		t.Fatalf("initial generation = %d, %v", n, err)
 	}
-	if err := writeCredentialGeneration(DefaultFS, dir, CredentialAlbert); err != nil {
+	if err := writeCredentialGeneration(DefaultFS, dir, CredentialOpenAICompatible); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeCredentialGeneration(DefaultFS, dir, CredentialAlbert); err != nil {
+	if err := writeCredentialGeneration(DefaultFS, dir, CredentialOpenAICompatible); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := credentialGenerationIn(DefaultFS, dir, CredentialAlbert); err != nil || n != 2 {
+	if n, err := credentialGenerationIn(DefaultFS, dir, CredentialOpenAICompatible); err != nil || n != 2 {
 		t.Fatalf("generation after two writes = %d, %v", n, err)
 	}
 	// Kinds are independent.
@@ -214,10 +213,10 @@ func TestCredentialGenerationBumpsOnWrite(t *testing.T) {
 // path and never rebinds from the fallback.
 func TestBindingsRevisionIncludesStore(t *testing.T) {
 	fromNative := []resolvedBinding{{
-		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore, value: "k", store: "native", entry: "albert",
+		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore, value: "k", store: "native", entry: "openai-compatible",
 	}}
 	fromFile := []resolvedBinding{{
-		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore, value: "k", store: "file", entry: "albert",
+		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore, value: "k", store: "file", entry: "openai-compatible",
 	}}
 	if bindingsRevision(fromNative) == bindingsRevision(fromFile) {
 		t.Fatal("a native-to-fallback transition must move the revision")
@@ -276,10 +275,10 @@ func TestWithHostSecretsPublishesAndRestores(t *testing.T) {
 	}
 }
 
-func TestResolveAlbertPrecedence(t *testing.T) {
+func TestResolveOpenAICompatiblePrecedence(t *testing.T) {
 	// The legacy environment wins over the default stored credential and
 	// loses to an explicit credentialRef.
-	v, src, _, entry, err := resolveAlbert(context.Background(), Config{APIKey: "env-key"}, "")
+	v, src, _, entry, err := resolveOpenAICompatible(context.Background(), Config{APIKey: "env-key"}, "")
 	if err != nil || v != "env-key" || src != bindingSourceEnv {
 		t.Fatalf("env source: %q, %q, %v", v, src, err)
 	}
@@ -288,16 +287,16 @@ func TestResolveAlbertPrecedence(t *testing.T) {
 	}
 	// A credentialRef records the entry it named, so revocation can address
 	// it even when it differs from the binding's own kind.
-	ref := Config{CredentialRef: "my-albert"}
-	v, src, _, entry, err = resolveAlbertWith(func(context.Context, CredentialKind, string) (string, string, error) {
+	ref := Config{CredentialRef: "my-provider"}
+	v, src, _, entry, err = resolveOpenAICompatibleWith(func(context.Context, CredentialKind, string) (string, string, error) {
 		return "ref-value", "file", nil
 	}, context.Background(), ref, "")
-	if err != nil || v != "ref-value" || src != bindingSourceStore || entry != "my-albert" {
+	if err != nil || v != "ref-value" || src != bindingSourceStore || entry != "my-provider" {
 		t.Fatalf("credentialRef resolution: %q, %q, %q, %v", v, src, entry, err)
 	}
 	// An explicit credentialRef that names nothing stored is a hard error
 	// naming the reference, never a silent fallback to another source.
-	_, _, _, _, err = resolveAlbert(context.Background(), Config{
+	_, _, _, _, err = resolveOpenAICompatible(context.Background(), Config{
 		APIKey:        "env-key",
 		CredentialRef: "definitely-not-stored-anywhere",
 	}, "")
@@ -306,15 +305,15 @@ func TestResolveAlbertPrecedence(t *testing.T) {
 	}
 }
 
-func TestResolveAlbertTrimsEnvironment(t *testing.T) {
-	value, source, _, _, err := resolveAlbertWith(func(context.Context, CredentialKind, string) (string, string, error) {
+func TestResolveOpenAICompatibleTrimsEnvironment(t *testing.T) {
+	value, source, _, _, err := resolveOpenAICompatibleWith(func(context.Context, CredentialKind, string) (string, string, error) {
 		t.Fatal("a non-empty trimmed environment value must win without a store read")
 		return "", "", nil
 	}, context.Background(), Config{APIKey: "  environment-secret \n"}, "")
 	if err != nil || value != "environment-secret" || source != bindingSourceEnv {
 		t.Fatalf("trimmed environment = %q from %q, err %v", value, source, err)
 	}
-	value, source, _, _, err = resolveAlbertWith(func(context.Context, CredentialKind, string) (string, string, error) {
+	value, source, _, _, err = resolveOpenAICompatibleWith(func(context.Context, CredentialKind, string) (string, string, error) {
 		return "stored-secret", "file", nil
 	}, context.Background(), Config{APIKey: " \n\t "}, "")
 	if err != nil || value != "stored-secret" || source != bindingSourceStore {
@@ -328,7 +327,7 @@ func TestResolveBindingsSkipsUnapprovedOptionals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bindings) != 1 || bindings[0].Kind != CredentialAlbert {
+	if len(bindings) != 1 || bindings[0].Kind != CredentialOpenAICompatible {
 		t.Fatalf("only the required binding may resolve without approval: %+v", bindings)
 	}
 }
@@ -376,8 +375,8 @@ func TestApproveBindingRejectsUnknownAndRequired(t *testing.T) {
 	if err := ApproveBinding(DefaultFS, path, CredentialKind("gitlab")); err == nil {
 		t.Fatal("unknown kind approved")
 	}
-	if err := ApproveBinding(DefaultFS, path, CredentialAlbert); err == nil {
-		t.Fatal("the required albert binding needs no approval and must be rejected")
+	if err := ApproveBinding(DefaultFS, path, CredentialOpenAICompatible); err == nil {
+		t.Fatal("the required openai-compatible binding needs no approval and must be rejected")
 	}
 	if err := ApproveBinding(DefaultFS, path, CredentialGithub); err != nil {
 		t.Fatal(err)
@@ -443,9 +442,9 @@ func TestStartCreateRotationFailureRemovesSandbox(t *testing.T) {
 // or its proxy registration (and therefore its credential) survives every
 // later refresh and restart.
 func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
-	// Only albert is desired; github and context7 are approved nowhere.
+	// Only openai-compatible is desired; github, context7 and mistral are approved nowhere.
 	options := msbNextStartOptions(nil, bindingsMetadata(testBindings("k")), nil)
-	for _, guestEnv := range []string{"GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv} {
+	for _, guestEnv := range []string{"GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv} {
 		if !containsString(options.SecretsRemove, guestEnv) {
 			t.Fatalf("%s must be revoked in the same modification: %v", guestEnv, options.SecretsRemove)
 		}
@@ -466,7 +465,7 @@ func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
 	}
 	// With every platform and both optionals present, nothing is stale.
 	providers, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert}, {Kind: ProviderMistral},
+		{Kind: ProviderMistral},
 		{Kind: ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
 	})
 	if err != nil {
@@ -483,14 +482,14 @@ func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
 // references the guest already holds, and must keep the bound-store markers
 // so a later revocation still knows what the instance resolved from.
 func TestUnresolvedBindingSetCarriesAppliedState(t *testing.T) {
-	applied := &InstanceState{CredentialRev: "abc", BoundCredentials: []string{"albert@native"}}
+	applied := &InstanceState{CredentialRev: "abc", BoundCredentials: []string{"openai-compatible@native"}}
 	d := (&MicrosandboxRuntime{}).desiredState(false, nil, applied)
 	// The revision is carried, so the set is not classified as changed by
 	// an absence that only reflects a missing credential.
 	if d.CredentialRev != "abc" {
 		t.Fatalf("unresolved apply must carry the applied revision: %+v", d)
 	}
-	if !reflect.DeepEqual(d.BoundCredentials, []string{"albert@native"}) {
+	if !reflect.DeepEqual(d.BoundCredentials, []string{"openai-compatible@native"}) {
 		t.Fatalf("bound-store markers must survive: %v", d.BoundCredentials)
 	}
 	// With nothing applied, the unknown marker keeps revocation from
@@ -529,7 +528,7 @@ func stubReader(value string) credentialReader {
 func TestReadStoredWithNoSilentFallback(t *testing.T) {
 	unavailable := storeErrorf("get", "secret-service", "unavailable", "daemon down")
 	// Pinned native + fallback answering: the native error must surface.
-	_, _, err := readStoredWithNative(context.Background(), CredentialAlbert,
+	_, _, err := readStoredWithNative(context.Background(), CredentialOpenAICompatible,
 		func(context.Context, CredentialKind) (string, error) { return "", unavailable },
 		func(context.Context, CredentialKind) (string, error) { return "fallback-value", nil })
 	if err == nil || !strings.Contains(err.Error(), "unavailable") {
@@ -537,7 +536,7 @@ func TestReadStoredWithNoSilentFallback(t *testing.T) {
 	}
 	// Native not-found + fallback holding the entry: the fallback is the
 	// documented continuation.
-	v, store, err := readStoredWithNative(context.Background(), CredentialAlbert,
+	v, store, err := readStoredWithNative(context.Background(), CredentialOpenAICompatible,
 		func(context.Context, CredentialKind) (string, error) { return "", ErrCredentialNotFound },
 		func(context.Context, CredentialKind) (string, error) { return "fallback-value", nil })
 	if err != nil || v != "fallback-value" || store != "file" {
@@ -545,7 +544,7 @@ func TestReadStoredWithNoSilentFallback(t *testing.T) {
 	}
 	// Native locked: hard error, the same no-silent-downgrade contract.
 	locked := storeErrorf("get", "secret-service", "locked", "collection locked")
-	_, _, err = readStoredWithNative(context.Background(), CredentialAlbert,
+	_, _, err = readStoredWithNative(context.Background(), CredentialOpenAICompatible,
 		func(context.Context, CredentialKind) (string, error) { return "", locked },
 		func(context.Context, CredentialKind) (string, error) { return "fallback-value", nil })
 	if err == nil || !strings.Contains(err.Error(), "locked") {
@@ -577,22 +576,22 @@ func TestResolveBindingsApprovedOptionalHardError(t *testing.T) {
 
 // TestStoreGenerationComposite pins the fourth review's P1: the rotation
 // marker must cover EVERY store-sourced binding, so rotating an approved
-// optional credential moves the composite even though Albert resolves first.
+// optional credential moves the composite even though OpenAI-compatible resolves first.
 func TestStoreGenerationComposite(t *testing.T) {
 	fs, stateDir := DefaultFS, t.TempDir()
-	// Albert store-sourced (generation 1) + github approved (generation 5).
-	albert := []resolvedBinding{{
+	// OpenAI-compatible store-sourced (generation 1) + github approved (generation 5).
+	openAI := []resolvedBinding{{
 		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore,
-		value: "k", store: "native", entry: "albert",
+		value: "k", store: "native", entry: "openai-compatible",
 	}}
 	github := []resolvedBinding{{
 		msbSecretBinding: msbSecretBindings()[1], source: bindingSourceStore,
 		value: "tok", store: "native", entry: "github",
 	}}
-	both := append(append([]resolvedBinding{}, albert...), github...)
+	both := append(append([]resolvedBinding{}, openAI...), github...)
 
 	base := storeGenerationOf(fs, stateDir, both)
-	if base == "" || !strings.Contains(base, "albert@native") || !strings.Contains(base, "github@native") {
+	if base == "" || !strings.Contains(base, "openai-compatible@native") || !strings.Contains(base, "github@native") {
 		t.Fatalf("the composite must cover every store-sourced binding: %q", base)
 	}
 	// Bumping only the github generation must move the composite.
@@ -604,7 +603,7 @@ func TestStoreGenerationComposite(t *testing.T) {
 		t.Fatal("rotating a non-first binding must move the composite marker")
 	}
 	// Removing the github binding changes the composite too.
-	if storeGenerationOf(fs, stateDir, albert) == base {
+	if storeGenerationOf(fs, stateDir, openAI) == base {
 		t.Fatal("dropping a binding must change the composite marker")
 	}
 }
@@ -617,19 +616,19 @@ func TestStoreGenerationFollowsTheResolvedStore(t *testing.T) {
 	fs, stateDir := DefaultFS, t.TempDir()
 	native := []resolvedBinding{{
 		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore,
-		value: "k", store: "native", entry: "albert",
+		value: "k", store: "native", entry: "openai-compatible",
 	}}
 	// Host-side counter (what a native-sourced binding reads) at N.
-	if err := writeCredentialGeneration(fs, stateDir, CredentialAlbert); err != nil {
+	if err := writeCredentialGeneration(fs, stateDir, CredentialOpenAICompatible); err != nil {
 		t.Fatal(err)
 	}
 	base := storeGenerationOf(fs, stateDir, native)
-	if !strings.Contains(base, "albert@native:1") {
+	if !strings.Contains(base, "openai-compatible@native:1") {
 		t.Fatalf("a native-sourced binding reads the host-side counter: %q", base)
 	}
 	// A native rotation moves the composite even though the file store
 	// exists and would answer a generation for the same entry.
-	if err := writeCredentialGeneration(fs, stateDir, CredentialAlbert); err != nil {
+	if err := writeCredentialGeneration(fs, stateDir, CredentialOpenAICompatible); err != nil {
 		t.Fatal(err)
 	}
 	rotated := storeGenerationOf(fs, stateDir, native)
@@ -640,9 +639,9 @@ func TestStoreGenerationFollowsTheResolvedStore(t *testing.T) {
 	// bindings.
 	fromFile := []resolvedBinding{{
 		msbSecretBinding: msbSecretBindings()[0], source: bindingSourceStore,
-		value: "k", store: "file", entry: "albert",
+		value: "k", store: "file", entry: "openai-compatible",
 	}}
-	if got := storeGenerationOf(fs, stateDir, fromFile); !strings.Contains(got, "albert@file:") {
+	if got := storeGenerationOf(fs, stateDir, fromFile); !strings.Contains(got, "openai-compatible@file:") {
 		t.Fatalf("a file-sourced binding must use the file store's counter: %q", got)
 	}
 }
@@ -658,7 +657,7 @@ func TestProjectSecretsCannotShadowAProviderVariable(t *testing.T) {
 
 func TestGitHubBindingAllowsPlaceholderForInferenceHosts(t *testing.T) {
 	providers, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert},
+		DefaultProviderSettings()[0],
 		{Kind: ProviderMistral},
 		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 	})
@@ -683,7 +682,7 @@ func TestGitHubBindingAllowsPlaceholderForInferenceHosts(t *testing.T) {
 	if strings.Join(gh.AllowHosts, ",") != strings.Join(wantAllow, ",") {
 		t.Fatalf("github AllowHosts = %v, want %v", gh.AllowHosts, wantAllow)
 	}
-	wantPlaceholder := []string{"albert.api.etalab.gouv.fr", "api.mistral.ai"}
+	wantPlaceholder := []string{"api.mistral.ai", "api.openai.com"}
 	if strings.Join(gh.AllowPlaceholderFor, ",") != strings.Join(wantPlaceholder, ",") {
 		t.Fatalf("github AllowPlaceholderFor = %v, want %v", gh.AllowPlaceholderFor, wantPlaceholder)
 	}

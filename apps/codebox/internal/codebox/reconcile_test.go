@@ -463,12 +463,12 @@ func TestReconcileBackendRestartInstallsSkillsBeforeRelaunch(t *testing.T) {
 func TestGitHubOriginParticipatesOnlyForResolvedBinding(t *testing.T) {
 	isolateHostState(t)
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
-	albert := testBindings(m.cfg.APIKey)
-	github := append(append([]resolvedBinding{}, albert...), resolvedBinding{
+	primary := testBindings(m.cfg.APIKey)
+	github := append(append([]resolvedBinding{}, primary...), resolvedBinding{
 		msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"},
 	})
 	m.cfg.GitHubRemote = GitHubRemote{URL: "https://github.com/owner/one.git", Repo: "owner/one"}
-	without := m.desiredState(true, albert, nil)
+	without := m.desiredState(true, primary, nil)
 	legacyHash := sha256.New()
 	for _, part := range []string{"cb-state-v1", without.Instance, string(without.Isolation), without.Image, without.Username,
 		"rev:" + without.CredentialRev, "gen:" + without.CredentialGeneration} {
@@ -485,15 +485,15 @@ func TestGitHubOriginParticipatesOnlyForResolvedBinding(t *testing.T) {
 	if before.ConfigRevision() == after.ConfigRevision() {
 		t.Fatal("approved origin changes must not reconcile as a no-op")
 	}
-	revoked := m.desiredState(true, albert, &applied)
-	if revoked.GitHubOrigin != before.GitHubOrigin || bindingsRevision(github) == bindingsRevision(albert) {
+	revoked := m.desiredState(true, primary, &applied)
+	if revoked.GitHubOrigin != before.GitHubOrigin || bindingsRevision(github) == bindingsRevision(primary) {
 		t.Fatal("revoking GitHub must remove its credential binding but retain the initialized origin")
 	}
 	revokedState := revoked.toState()
 	if err := m.validateAppliedGitHubOrigin(github, &revokedState); err == nil {
 		t.Fatal("reapproval against a changed repository must still be refused after revocation")
 	}
-	if without.ConfigRevision() != m.desiredState(true, albert, nil).ConfigRevision() {
+	if without.ConfigRevision() != m.desiredState(true, primary, nil).ConfigRevision() {
 		t.Fatal("origin changes must not affect projects without a GitHub binding")
 	}
 	if got := m.desiredState(false, nil, &applied); got.ConfigRevision() != before.ConfigRevision() {
@@ -731,7 +731,7 @@ func TestReconcileRefusesCredentialOpsWhenUnresolved(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	// No resolvable credential: neither the env key nor a stored entry.
 	m.cfg.APIKey = ""
-	m.cfg.CredentialRef = "missing-ref"
+	m.cfg.CredentialRef = "openai-compatible:api.openai.com"
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
 	}
@@ -760,7 +760,7 @@ func TestReconcileRefusesCredentialOpsWhenUnresolved(t *testing.T) {
 	if strings.Contains(err.Error(), "(<nil>)") {
 		t.Fatalf("the refusal must name the resolution cause, not <nil>: %v", err)
 	}
-	if !strings.Contains(err.Error(), "missing-ref") && !strings.Contains(err.Error(), "credential") {
+	if !strings.Contains(err.Error(), "openai-compatible:api.openai.com") && !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("the refusal must name what could not be resolved: %v", err)
 	}
 	for _, call := range client.calls {
@@ -806,12 +806,12 @@ func TestInstanceStateReadsLegacyNumericCredentialGen(t *testing.T) {
 		t.Fatalf("the legacy number maps to the empty marker: %q", st.CredentialGen)
 	}
 	// The current string composite round-trips.
-	st.CredentialGen = credentialGenJSON("albert@native:2;github@file:1")
+	st.CredentialGen = credentialGenJSON("openai-compatible@native:2;github@file:1")
 	if err := WriteInstanceState(DefaultFS, path, *st); err != nil {
 		t.Fatal(err)
 	}
 	again, err := ReadInstanceState(DefaultFS, path)
-	if err != nil || string(again.CredentialGen) != "albert@native:2;github@file:1" {
+	if err != nil || string(again.CredentialGen) != "openai-compatible@native:2;github@file:1" {
 		t.Fatalf("string composite round trip: %+v, %v", again, err)
 	}
 }
@@ -980,7 +980,7 @@ func TestReconcileNamesExactCreationFixedCauses(t *testing.T) {
 		client := &fakeMSBClient{exists: true, status: "running"}
 		m := newTestMicrosandbox(t, client)
 		m.cfg.Providers = []InferenceProvider{
-			{Kind: ProviderAlbert, Host: msbAllowHost, APIKeyEnv: msbAPISecretEnv, CredentialKind: CredentialAlbert},
+			{Kind: ProviderOpenAICompatible, Host: msbAllowHost, APIKeyEnv: msbAPISecretEnv, CredentialKind: CredentialOpenAICompatible},
 			{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1", LocalPort: 11434, NoKey: true},
 		}
 		m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }

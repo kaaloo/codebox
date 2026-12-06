@@ -13,17 +13,18 @@ import (
 	"time"
 )
 
-// This file implements the P10 Albert model catalogue: validate the model
-// selection against the live catalogue, and cache the last-known-good list
-// so a network error never erases the working model set. Token limits come
-// from the catalogue entry only — a model id absent from the catalogue has
-// no fabricated limits.
+// This file implements the P10 model catalogue: validate the model selection
+// against the live catalogue, and cache the last-known-good list so a network
+// error never erases the working model set. Token limits come from the
+// catalogue entry only — a model id absent from the catalogue has no
+// fabricated limits.
 
-// albertCatalogueURL is the models endpoint of the Albert API.
-const albertCatalogueURL = "https://albert.api.etalab.gouv.fr/v1/models"
+// defaultOpenAICompatibleCatalogueURL is the default models endpoint for the
+// OpenAI-compatible platform.
+const defaultOpenAICompatibleCatalogueURL = DefaultOpenAICompatibleBaseURL + "/models"
 
-// AlbertModelChoice is a model curated for the setup wizard.
-type AlbertModelChoice struct {
+// ModelChoice is a curated model entry for the default OpenAI-compatible set.
+type ModelChoice struct {
 	ID             string
 	OpenCodeID     string
 	Reference      string
@@ -36,10 +37,10 @@ type AlbertModelChoice struct {
 	Vision         bool
 }
 
-// CuratedAlbertModels is the stable setup set. Availability is determined
-// separately from the live or cached Albert catalogue.
-func CuratedAlbertModels() []AlbertModelChoice {
-	return []AlbertModelChoice{
+// DefaultOpenAICompatibleModels is the built-in default model set.
+// Availability is determined separately from the live or cached catalogue.
+func DefaultOpenAICompatibleModels() []ModelChoice {
+	return []ModelChoice{
 		{ID: "Qwen/Qwen3-Coder-30B-A3B-Instruct", OpenCodeID: "qwen3-coder", Name: "Qwen3 Coder", Description: "orienté code et tâches agentiques, contexte long", Context: 262144},
 		{ID: "deepseek-ai/DeepSeek-V4-Flash-0731", OpenCodeID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", Description: "spécialisé code, raisonnement", Context: 131072, Output: 65536, Default: true, ToolChoiceAuto: true},
 		{ID: "openai/gpt-oss-120b", OpenCodeID: "gpt-oss-120b", Name: "gpt-oss 120b", Description: "généraliste, pour les tâches complexes", Context: 131072},
@@ -48,10 +49,10 @@ func CuratedAlbertModels() []AlbertModelChoice {
 	}
 }
 
-// AlbertModelConfig builds the OpenCode provider definition for a curated
-// choice, mapping its stable OpenCode ID to the API's model ID.
-func (m AlbertModelChoice) AlbertModelConfig() AlbertModelConfig {
-	config := AlbertModelConfig{ID: m.OpenCodeID, ModelID: m.ID, Name: m.Name, Context: m.Context, Output: m.Output, Vision: m.Vision}
+// ModelConfig builds the OpenCode provider definition for a curated choice,
+// mapping its stable OpenCode ID to the API's model ID.
+func (m ModelChoice) ModelConfig() OpenAICompatibleModelConfig {
+	config := OpenAICompatibleModelConfig{ID: m.OpenCodeID, ModelID: m.ID, Name: m.Name, Context: m.Context, Output: m.Output, Vision: m.Vision}
 	if m.ToolChoiceAuto {
 		config.RequestBody = map[string]any{"tool_choice": "auto"}
 	}
@@ -59,17 +60,18 @@ func (m AlbertModelChoice) AlbertModelConfig() AlbertModelConfig {
 }
 
 // Ref is the OpenCode model reference used in settings and overlays.
-func (m AlbertModelChoice) Ref() string {
+func (m ModelChoice) Ref() string {
 	if m.Reference != "" {
 		return m.Reference
 	}
-	return "albert/" + m.OpenCodeID
+	return string(ProviderOpenAICompatible) + "/" + m.OpenCodeID
 }
 
-// AlbertCatalogueURL exposes the models endpoint for the CLI.
-func AlbertCatalogueURL() string { return albertCatalogueURL }
+// DefaultOpenAICompatibleCatalogueURL exposes the default models endpoint for
+// the CLI.
+func DefaultOpenAICompatibleCatalogueURL() string { return defaultOpenAICompatibleCatalogueURL }
 
-// CatalogueModel is one model entry of the Albert catalogue.
+// CatalogueModel is one model entry of a provider catalogue.
 type CatalogueModel struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
@@ -85,13 +87,13 @@ type Catalogue struct {
 	Models []CatalogueModel
 }
 
-// TextGenerationModels lists the usable chat models, sorted by id. Albert
-// exposes some multimodal chat models as image-text-to-text, but that type
-// also covers OCR-only models. Admit only curated multimodal chat entries:
+// TextGenerationModels lists the usable chat models, sorted by id. Some
+// providers expose multimodal chat models as image-text-to-text, which can
+// also cover OCR-only models. Admit only curated multimodal chat entries:
 // embeddings, rerankers and OCR models are never selectable.
 func (c Catalogue) TextGenerationModels() []CatalogueModel {
 	curatedVision := make(map[string]bool)
-	for _, choice := range CuratedAlbertModels() {
+	for _, choice := range DefaultOpenAICompatibleModels() {
 		if choice.Vision {
 			curatedVision[choice.ID] = true
 		}
@@ -106,11 +108,11 @@ func (c Catalogue) TextGenerationModels() []CatalogueModel {
 	return out
 }
 
-// Find resolves a model id or alias within the catalogue. The Albert
-// provider prefix ("albert/") is stripped before matching, and aliases are
-// matched like ids.
+// Find resolves a model id or alias within the catalogue. The default
+// provider prefix ("openai-compatible/") is stripped before matching, and
+// aliases are matched like ids.
 func (c Catalogue) Find(model string) (CatalogueModel, bool) {
-	id := strings.TrimPrefix(model, "albert/")
+	id := strings.TrimPrefix(model, string(ProviderOpenAICompatible)+"/")
 	for _, m := range c.Models {
 		if m.ID == id {
 			return m, true

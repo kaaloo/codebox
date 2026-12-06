@@ -83,8 +83,8 @@ type ProjectBindingRef struct {
 const msbSecretBootstrapValue = "$MSB_BOOTSTRAP_UNSET"
 
 // msbSecretBindings is the registry of credentials codebox can bind into a
-// Microsandbox guest. Albert is required; GitHub and Context7 are optional
-// and gated on explicit per-project approval.
+// Microsandbox guest. Provider bindings are required; GitHub and Context7 are
+// optional and gated on explicit per-project approval.
 func msbSecretBindings() []msbSecretBinding {
 	return msbSecretBindingsFor(nil)
 }
@@ -276,10 +276,10 @@ type bindingSource string
 
 const (
 	// bindingSourceStore: the value came from the P08 credential store (via
-	// credentialRef, approval, or the default albert entry).
+	// credentialRef, approval, or the default provider entry).
 	bindingSourceStore bindingSource = "store"
-	// bindingSourceEnv: the value came from the legacy ALBERT_API_KEY
-	// environment. Env-sourced credentials cannot be revoked through the
+	// bindingSourceEnv: the value came from a provider API key environment
+	// variable. Env-sourced credentials cannot be revoked through the
 	// store; the variable itself is the credential.
 	bindingSourceEnv bindingSource = "env"
 	// bindingSourceInert: no credential is available, so the inert sentinel is
@@ -363,10 +363,10 @@ type resolvedBinding struct {
 	// that store.
 	store string
 	// entry is the credential-store entry name the value was read from, when
-	// it is not the binding's own kind. An Albert binding fed by
-	// `credentialRef: "github"` is guest binding ALBERT_API_KEY resolved from
-	// store entry "github": revocation addresses entries, so it must know
-	// which entry to match and which guest binding that entry fed.
+	// it is not the binding's own kind. A provider binding fed by
+	// `credentialRef: "github"` is guest binding OPENAI_COMPATIBLE_API_KEY
+	// resolved from store entry "github": revocation addresses entries, so it
+	// must know which entry to match and which guest binding that entry fed.
 	entry string
 }
 
@@ -397,8 +397,8 @@ func (r resolvedBinding) projectIdentity() string {
 // storeGenerationOf builds the composite rotation marker for the binding
 // set: every store-sourced binding's entry, store and generation, sorted and
 // joined. Inspecting only the first store-sourced binding would hide a
-// rotation of any later one (an approved GitHub token rotated while Albert is
-// first in the registry), leaving a healthy instance on the no-op path with
+// rotation of any later one (an approved GitHub token rotated while a provider
+// is first in the registry), leaving a healthy instance on the no-op path with
 // the old token. The marker is non-secret by construction — counters and
 // names, never anything derived from a value.
 func storeGenerationOf(fs FS, stateDir string, bindings []resolvedBinding) string {
@@ -559,7 +559,7 @@ func parseBoundStoreEntry(record string) (boundStoreEntry, boundRecordForm) {
 // reach store-bound credentials (an env-sourced value is not codebox's to
 // revoke), and it must target both the store and the entry the value was
 // read from — a native and a fallback entry can both exist, and a
-// credentialRef can make an Albert binding come from a differently-named
+// credentialRef can make a provider binding come from a differently-named
 // entry.
 func storeBoundEntries(bindings []resolvedBinding) []string {
 	var out []string
@@ -587,8 +587,8 @@ const pendingBoundEntry = "?@?"
 // credential-store entry being edited, across every record for that entry.
 // One entry can feed several guest bindings at once — `credentialRef:
 // "github"` with the GitHub binding approved records both
-// `github@native#albert` and `github@native#github` — so the verdict collects
-// every binding rather than stopping at the first record.
+// `github@native#openai-compatible` and `github@native#github` — so the
+// verdict collects every binding rather than stopping at the first record.
 //
 // A record naming the entry in this store contributes its guest binding;
 // naming it in the other store is a known "elsewhere"; a legacy bare record
@@ -670,10 +670,10 @@ func readStoredCredential(ctx context.Context, kind CredentialKind) (string, str
 	return readStoredCredentialIn(ctx, kind, credentialStateDirFn(), credentialStoreReadersFn())
 }
 
-// ResolveAlbert is the exported form of resolveAlbert, for the CLI's
-// catalogue validation. It never exposes the value beyond the return.
-func ResolveAlbert(ctx context.Context, cfg Config, from string) (string, bindingSource, string, string, error) {
-	return resolveAlbert(ctx, cfg, from)
+// ResolveOpenAICompatible is the exported form of resolveOpenAICompatible, for
+// the CLI's catalogue validation. It never exposes the value beyond the return.
+func ResolveOpenAICompatible(ctx context.Context, cfg Config, from string) (string, bindingSource, string, string, error) {
+	return resolveOpenAICompatible(ctx, cfg, from)
 }
 
 // ReadStoredCredential is the exported form of readStoredCredential, for the
@@ -683,19 +683,14 @@ func ReadStoredCredential(ctx context.Context, kind CredentialKind) (string, err
 	return v, err
 }
 
-// resolveAlbert applies the Albert credential precedence chain: an explicit
-// credentialRef (project manifest over user settings, collapsed into
-// cfg.CredentialRef by the caller; CODEBOX_CREDENTIAL_REF wins over both),
-// then the legacy ALBERT_API_KEY environment, then the stored albert
-// credential. A credentialRef that names a missing credential is a hard
-// error: the user asked for that exact credential.
-//
-// `from` scopes the store lookup to one store ("" = native then fallback);
-// revocation uses it so a removal targets the instances that actually
-// resolved from the store being edited. It returns the value, its source, the
-// store that answered, and the credential-store entry it was read from.
-func resolveAlbert(ctx context.Context, cfg Config, from string) (string, bindingSource, string, string, error) {
-	return resolveAlbertWith(readStoredWith, ctx, cfg, from)
+// resolveOpenAICompatible applies the default OpenAI-compatible credential
+// precedence chain: an explicit credentialRef (CODEBOX_CREDENTIAL_REF > project
+// manifest > user settings), then OPENAI_COMPATIBLE_API_KEY environment, then
+// the stored openai-compatible credential. A credentialRef that names a
+// missing credential is a hard error: the user asked for that exact
+// credential.
+func resolveOpenAICompatible(ctx context.Context, cfg Config, from string) (string, bindingSource, string, string, error) {
+	return resolveOpenAICompatibleWith(readStoredWith, ctx, cfg, from)
 }
 
 // persistedEntryForBinding returns the unique store entry recorded for a
@@ -716,11 +711,10 @@ func persistedEntryForBinding(records []string, binding CredentialKind) string {
 	return found
 }
 
-// resolveAlbertWith is resolveAlbert over an injected reader, so tests can
-// exercise the precedence chain and the store scoping without a real
-// credential store. It returns the resolved value, its source, the store it
-// came from, and the credential-store entry it was read from.
-func resolveAlbertWith(read credentialReader, ctx context.Context, cfg Config, from string) (value string, source bindingSource, store, entry string, err error) {
+// resolveOpenAICompatibleWith is resolveOpenAICompatible over an injected
+// reader, so tests can exercise the precedence chain and store scoping without
+// a real credential store.
+func resolveOpenAICompatibleWith(read credentialReader, ctx context.Context, cfg Config, from string) (value string, source bindingSource, store, entry string, err error) {
 	if ref := strings.TrimSpace(cfg.CredentialRef); ref != "" {
 		v, s, rerr := read(ctx, CredentialKind(ref), from)
 		if rerr != nil {
@@ -731,39 +725,62 @@ func resolveAlbertWith(read credentialReader, ctx context.Context, cfg Config, f
 	if v := strings.TrimSpace(cfg.APIKey); v != "" {
 		return v, bindingSourceEnv, "", "", nil
 	}
-	v, s, rerr := read(ctx, CredentialAlbert, from)
+	v, s, rerr := read(ctx, CredentialOpenAICompatible, from)
 	if rerr == nil {
-		return v, bindingSourceStore, s, string(CredentialAlbert), nil
+		return v, bindingSourceStore, s, string(CredentialOpenAICompatible), nil
 	}
 	if !isNotFound(rerr) {
 		return "", "", "", "", rerr
 	}
-	// The message names the two routes that exist. It deliberately does not
-	// promise a .env: since P12 a .env is not read implicitly, so pointing at
-	// one would send the user to a file that has no effect.
-	// The not-found sentinel is preserved: the no-op start path distinguishes
-	// a credential that is simply not stored yet (tolerated, the store may
-	// come back or the user may store it) from a structural mismatch (fatal).
-	// A bare message would make this the one transient case classified as
-	// structural (#204).
-	return "", "", "", "", fmt.Errorf("%w: aucun identifiant Albert trouvé : exportez ALBERT_API_KEY dans l'environnement, ou enregistrez-en un avec 'codebox auth add albert'", ErrCredentialNotFound)
+	return "", "", "", "", fmt.Errorf("%w: aucun identifiant compatible OpenAI trouvé : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add openai-compatible'", ErrCredentialNotFound, OpenAICompatibleAPIKeyEnv)
 }
 
 // resolveProviderWith resolves one inference platform's key. An explicit
 // provider reference wins over environment and legacy fixed entries; a missing
-// or destination-mismatched reference is a hard error. Without a reference,
-// the historical environment-then-fixed-entry chain remains unchanged.
+// or destination-mismatched reference is a hard error. CODEBOX_CREDENTIAL_REF
+// retains highest precedence for the OpenAI-compatible platform when set in
+// the host environment, subject to the same host-binding validation.
 func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config, provider InferenceProvider, from string) (value string, source bindingSource, store, entry string, err error) {
 	if provider.NoKey {
 		return "", "", "", "", nil
 	}
-	if provider.Kind == ProviderAlbert {
-		// CODEBOX_CREDENTIAL_REF retains its existing highest precedence. The
-		// provider-level reference replaces the project/user legacy default only.
-		if ref := strings.TrimSpace(provider.CredentialRef); ref != "" && strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) == "" {
-			cfg.CredentialRef = ref
+	if provider.Kind == ProviderOpenAICompatible {
+		if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" && strings.TrimSpace(cfg.CredentialRef) != "" {
+			if err := ValidateProviderCredentialRef(provider, cfg.CredentialRef); err != nil {
+				return "", "", "", "", err
+			}
+			return resolveOpenAICompatibleWith(read, ctx, cfg, from)
 		}
-		return resolveAlbertWith(read, ctx, cfg, from)
+		if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
+			if err := ValidateProviderCredentialRef(provider, ref); err != nil {
+				return "", "", "", "", err
+			}
+			v, s, rerr := read(ctx, CredentialKind(ref), from)
+			if rerr != nil {
+				return "", "", "", "", fmt.Errorf("credentialRef %q pour %s : %w ; reconfigurez cette plateforme avec 'codebox init'", ref, provider.Kind, rerr)
+			}
+			return v, bindingSourceStore, s, ref, nil
+		}
+		if ref := strings.TrimSpace(cfg.CredentialRef); ref != "" {
+			if err := ValidateProviderCredentialRef(provider, ref); err != nil {
+				return "", "", "", "", err
+			}
+			return resolveOpenAICompatibleWith(read, ctx, cfg, from)
+		}
+		if strings.TrimSpace(cfg.APIKey) != "" {
+			return resolveOpenAICompatibleWith(read, ctx, cfg, from)
+		}
+		if v := strings.TrimSpace(os.Getenv(provider.APIKeyEnv)); v != "" {
+			return v, bindingSourceEnv, "", "", nil
+		}
+		v, s, rerr := read(ctx, provider.CredentialKind, from)
+		if rerr == nil {
+			return v, bindingSourceStore, s, string(provider.CredentialKind), nil
+		}
+		if !isNotFound(rerr) {
+			return "", "", "", "", rerr
+		}
+		return "", "", "", "", fmt.Errorf("%w: aucun identifiant %s trouvé : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
 	}
 	if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
 		if err := ValidateProviderCredentialRef(provider, ref); err != nil {
@@ -824,28 +841,32 @@ func ResolveProviderKey(ctx context.Context, cfg Config, provider InferenceProvi
 	return v, err
 }
 
-const launchAlbertKeyCheckTimeout = 5 * time.Second
+const launchProviderKeyCheckTimeout = 5 * time.Second
 
-// CheckLaunchAlbertKey validates the resolved Albert API key before launching
-// an agent whose active model uses Albert (#520). An explicit HTTP 401/403
-// rejection fails fast with an actionable French error pointing to
-// 'codebox auth add albert'. Network outages, timeouts, 5xx, missing keys
-// (handled by runtime validation), and non-Albert active models return nil so
-// offline or non-Albert workflows are never blocked.
-func CheckLaunchAlbertKey(ctx context.Context, cfg Config, activeModel string) error {
-	return checkLaunchAlbertKeyWith(ctx, cfg, activeModel, readStoredWith, func(pCtx context.Context, provider InferenceProvider, key string) CredentialProbe {
+// CheckLaunchProviderKey validates the resolved provider API key before
+// launching an agent whose active model uses a keyed remote provider (#520).
+// An explicit HTTP 401/403 rejection fails fast with an actionable French
+// error pointing to 'codebox auth add <kind>'. Network outages, timeouts, 5xx,
+// missing keys (handled by runtime validation), and keyless local models
+// return nil so offline or local workflows are never blocked.
+func CheckLaunchProviderKey(ctx context.Context, cfg Config, activeModel string) error {
+	return checkLaunchProviderKeyWith(ctx, cfg, activeModel, readStoredWith, func(pCtx context.Context, provider InferenceProvider, key string) CredentialProbe {
 		return ValidateProviderKey(pCtx, nil, provider, key)
 	})
 }
 
-func checkLaunchAlbertKeyWith(
+func checkLaunchProviderKeyWith(
 	ctx context.Context,
 	cfg Config,
 	activeModel string,
 	read credentialReader,
 	probe func(context.Context, InferenceProvider, string) CredentialProbe,
 ) error {
-	if trimmed := strings.TrimSpace(activeModel); trimmed != "" && ModelRefProvider(trimmed) != ProviderAlbert {
+	targetKind := ProviderOpenAICompatible
+	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
+		targetKind = ModelRefProvider(trimmed)
+	}
+	if targetKind == ProviderLocal {
 		return nil
 	}
 	providers := cfg.Providers
@@ -856,33 +877,37 @@ func checkLaunchAlbertKeyWith(
 		}
 		providers = resolved
 	}
-	var albert InferenceProvider
+	var target InferenceProvider
 	found := false
 	for _, p := range providers {
-		if p.Kind == ProviderAlbert {
-			albert = p
+		if p.Kind == targetKind {
+			target = p
 			found = true
 			break
 		}
 	}
-	if !found {
+	if !found || target.NoKey {
 		return nil
 	}
-	key, source, _, _, err := resolveProviderWith(read, ctx, cfg, albert, "")
+	key, source, _, _, err := resolveProviderWith(read, ctx, cfg, target, "")
 	if err != nil || strings.TrimSpace(key) == "" {
 		return nil
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, launchAlbertKeyCheckTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, launchProviderKeyCheckTimeout)
 	defer cancel()
-	result := probe(probeCtx, albert, key)
+	result := probe(probeCtx, target, key)
 	if !result.Rejected {
 		return nil
 	}
 	detail := strings.ReplaceAll(strings.TrimSpace(result.Detail), key, "[redacted]")
-	if source == bindingSourceEnv {
-		return fmt.Errorf("la clé Albert API fournie par ALBERT_API_KEY a été refusée ou révoquée (%s) ; mettez à jour ALBERT_API_KEY ou enregistrez une nouvelle clé avec 'codebox auth add albert'", detail)
+	authTarget := string(target.CredentialKind)
+	if strings.TrimSpace(target.CredentialRef) != "" {
+		authTarget = strings.TrimSpace(target.CredentialRef)
 	}
-	return fmt.Errorf("la clé Albert API enregistrée a été refusée ou révoquée (%s) ; enregistrez une nouvelle clé avec 'codebox auth add albert'", detail)
+	if source == bindingSourceEnv {
+		return fmt.Errorf("la clé API de %s fournie par %s a été refusée ou révoquée (%s) ; mettez à jour %s ou enregistrez une nouvelle clé avec 'codebox auth add %s'", target.Name, target.APIKeyEnv, detail, target.APIKeyEnv, authTarget)
+	}
+	return fmt.Errorf("la clé API de %s enregistrée a été refusée ou révoquée (%s) ; enregistrez une nouvelle clé avec 'codebox auth add %s'", target.Name, detail, authTarget)
 }
 
 // withHostSecrets publishes each resolved value under its binding's host

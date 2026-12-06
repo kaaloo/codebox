@@ -98,8 +98,8 @@ func bindingsRevokeCmd(path, instance string, args []string) (int, error) {
 		return 2, fmt.Errorf("Usage : codebox bindings revoke <github|context7>")
 	}
 	// Parse the kind through the same validation as approve: an
-	// unvalidated string would let `bindings revoke albert` strip the
-	// mandatory Albert proxy registration from a live sandbox.
+	// unvalidated string would let `bindings revoke openai-compatible` strip
+	// the mandatory provider proxy registration from a live sandbox.
 	kind, err := codebox.ParseOptionalBindingKind(args[0])
 	if err != nil {
 		return 2, err

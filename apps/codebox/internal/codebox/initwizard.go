@@ -103,7 +103,7 @@ type InitWizard struct {
 	// StateDir contains host-local per-project settings used only when the
 	// user explicitly selects local-only skill storage.
 	StateDir string
-	// ValidateModel checks a model against the Albert catalogue (P10). Nil
+	// ValidateModel checks a model against the provider catalogue (P10). Nil
 	// skips validation; a rejection is an error (the answer must change), an
 	// unreachable catalogue is a warning (the model is still recorded).
 	ValidateModel func(model string) (warning string, err error)
@@ -434,7 +434,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	} else if harness == HarnessPi && resolvedDefault != "" {
 		// A Pi project must not be left with an empty model the way an
 		// OpenCode project can. Empty means the launch resolves the model from
-		// the user settings, which is OpenCode's (albert/deepseek-v4-flash by
+		// the user settings, which is OpenCode's (openai-compatible/deepseek-v4-flash by
 		// default) — one Pi refuses, so the project the recap just described
 		// could not launch (#347 review). Recording the model the recap showed
 		// is also what makes the recap a promise rather than a hint.
@@ -839,11 +839,11 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		row("Serveur local", localSummary)
 	}
-	credential := "clé Albert API globale (jamais sa valeur)"
+	credential := "clé API compatible OpenAI globale (jamais sa valeur)"
 	if plan.Expert && a.CredentialRef != "" {
 		credential = fmt.Sprintf("référence %q (jamais sa valeur)", a.CredentialRef)
 	} else if plan.Expert {
-		credential = "clé Albert API globale (référence, jamais sa valeur)"
+		credential = "clé API compatible OpenAI globale (référence, jamais sa valeur)"
 	}
 	row("Identifiant", credential)
 	for _, warning := range plan.Warnings {
@@ -988,8 +988,8 @@ func initReviewModelName(model string) string {
 	if model == "" {
 		return "par défaut de setup"
 	}
-	name := strings.TrimPrefix(model, "albert/")
-	for _, choice := range CuratedAlbertModels() {
+	name := strings.TrimPrefix(model, string(ProviderOpenAICompatible)+"/")
+	for _, choice := range DefaultOpenAICompatibleModels() {
 		if model == choice.Ref() || model == choice.ID {
 			return choice.Name
 		}
@@ -1075,7 +1075,7 @@ func FormatInitReview(plan InitPlan) string {
 	if a.CredentialRef != "" {
 		fmt.Fprintf(&b, "  identifiant  référence %q\n", a.CredentialRef)
 	} else {
-		b.WriteString("  identifiant  clé Albert API globale\n")
+		b.WriteString("  identifiant  clé API compatible OpenAI globale\n")
 	}
 	// No claim is made here about where the credential VALUE lives: the
 	// manifest records a reference, and what each runtime then does with the

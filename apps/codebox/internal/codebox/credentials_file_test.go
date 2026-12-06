@@ -46,7 +46,7 @@ func expectOwnerOnlyMode(t *testing.T, path string) {
 // and must not create any file.
 func TestFileStorePutWithoutConsentNeverCreates(t *testing.T) {
 	s := newFileStore(t)
-	err := s.Put(context.Background(), CredentialAlbert, "v1")
+	err := s.Put(context.Background(), CredentialOpenAICompatible, "v1")
 	if !errors.Is(err, ErrFileStoreNotConsented) {
 		t.Fatalf("Put error = %v, want ErrFileStoreNotConsented", err)
 	}
@@ -61,7 +61,7 @@ func TestFileStoreConsentedPutCreatesOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	// The config directory does not exist yet: creation must make it.
 	s := &FileCredentialStore{Path: filepath.Join(dir, "sub", "credentials.json"), CreateOnConsent: true}
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	expectOwnerOnlyMode(t, s.Path)
@@ -72,7 +72,7 @@ func TestFileStoreConsentedPutCreatesOwnerOnly(t *testing.T) {
 	if runtime.GOOS != "windows" && dirFi.Mode().Perm() != 0o700 {
 		t.Fatalf("config dir mode = %o, want 0700", dirFi.Mode().Perm())
 	}
-	v, err := s.Get(context.Background(), CredentialAlbert)
+	v, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	if err != nil || v != "v1" {
 		t.Fatalf("Get = %q, %v; want v1", v, err)
 	}
@@ -83,13 +83,13 @@ func TestFileStoreConsentedPutCreatesOwnerOnly(t *testing.T) {
 func TestFileStoreRotationReplacesValue(t *testing.T) {
 	s := newFileStore(t)
 	s.CreateOnConsent = true
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err != nil {
 		t.Fatalf("Put v1: %v", err)
 	}
-	if err := s.Put(context.Background(), CredentialAlbert, "rotated"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "rotated"); err != nil {
 		t.Fatalf("Put rotated: %v", err)
 	}
-	v, err := s.Get(context.Background(), CredentialAlbert)
+	v, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	if err != nil || v != "rotated" {
 		t.Fatalf("Get = %q, %v; want rotated", v, err)
 	}
@@ -100,16 +100,16 @@ func TestFileStoreRotationReplacesValue(t *testing.T) {
 func TestFileStoreRemoveAndNotFound(t *testing.T) {
 	s := newFileStore(t)
 	s.CreateOnConsent = true
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if err := s.Remove(context.Background(), CredentialAlbert); err != nil {
+	if err := s.Remove(context.Background(), CredentialOpenAICompatible); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if _, err := s.Get(context.Background(), CredentialAlbert); !errors.Is(err, ErrCredentialNotFound) {
+	if _, err := s.Get(context.Background(), CredentialOpenAICompatible); !errors.Is(err, ErrCredentialNotFound) {
 		t.Fatalf("Get after remove = %v, want ErrCredentialNotFound", err)
 	}
-	if err := s.Remove(context.Background(), CredentialAlbert); !errors.Is(err, ErrCredentialNotFound) {
+	if err := s.Remove(context.Background(), CredentialOpenAICompatible); !errors.Is(err, ErrCredentialNotFound) {
 		t.Fatalf("Remove absent = %v, want ErrCredentialNotFound", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestFileStoreRemoveAndNotFound(t *testing.T) {
 func TestFileStoreRefusesSymlinkedFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "attacker-controlled.json")
-	if err := os.WriteFile(target, []byte(`{"schemaVersion":1,"credentials":{"albert":"leaked"}}`), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte(`{"schemaVersion":1,"credentials":{"openai-compatible":"leaked"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "credentials.json")
@@ -129,11 +129,11 @@ func TestFileStoreRefusesSymlinkedFile(t *testing.T) {
 	}
 	s := &FileCredentialStore{Path: link, CreateOnConsent: true}
 	// Get must not follow the link to the attacker's file.
-	if _, err := s.Get(context.Background(), CredentialAlbert); err == nil {
+	if _, err := s.Get(context.Background(), CredentialOpenAICompatible); err == nil {
 		t.Fatal("Get followed a symlinked store file")
 	}
 	// Put must not write through the link.
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err == nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err == nil {
 		t.Fatal("Put wrote through a symlinked store file")
 	}
 	// The attacker's file must be untouched.
@@ -156,7 +156,7 @@ func TestFileStoreRefusesSymlinkedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &FileCredentialStore{Path: filepath.Join(linkDir, "credentials.json"), CreateOnConsent: true}
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err == nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err == nil {
 		t.Fatal("Put wrote through a symlinked config directory")
 	}
 	if _, err := os.Lstat(filepath.Join(realDir, "credentials.json")); err == nil {
@@ -171,13 +171,13 @@ func TestFileStoreCorruptJSONReportsCorrupt(t *testing.T) {
 	if err := os.WriteFile(s.Path, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.Get(context.Background(), CredentialAlbert)
+	_, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	var se *StoreError
 	if !errors.As(err, &se) || se.State != "corrupt" {
 		t.Fatalf("Get error = %v, want corrupt StoreError", err)
 	}
 	// Put on a corrupt store must fail, not recreate over it.
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err == nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err == nil {
 		t.Fatal("Put silently recreated over a corrupt store")
 	}
 }
@@ -190,7 +190,7 @@ func TestFileStoreTightensLoosePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.CreateOnConsent = true
-	if err := s.Put(context.Background(), CredentialAlbert, "v1"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "v1"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	expectOwnerOnlyMode(t, s.Path)
@@ -210,7 +210,7 @@ func TestFileStoreVerifyNeverCreates(t *testing.T) {
 
 func TestFileStoreRemoveAbsentIsNotFound(t *testing.T) {
 	s := newFileStore(t)
-	if err := s.Remove(context.Background(), CredentialAlbert); !IsCredentialNotFound(err) {
+	if err := s.Remove(context.Background(), CredentialOpenAICompatible); !IsCredentialNotFound(err) {
 		t.Fatalf("Remove on never-created store = %v, want not-found", err)
 	}
 	if _, serr := os.Lstat(s.Path); serr == nil {
@@ -262,7 +262,7 @@ func TestFileStoreConcurrentProjectsAndAuthProcesses(t *testing.T) {
 			t.Fatalf("concurrent removal was lost: worker %d, %v", i, err)
 		}
 		if i == 0 {
-			if got, err := store.Get(ctx, CredentialAlbert); err != nil || got != "auth-3" {
+			if got, err := store.Get(ctx, CredentialOpenAICompatible); err != nil || got != "auth-3" {
 				t.Fatalf("global auth credential lost: %v", err)
 			}
 			continue
@@ -295,7 +295,7 @@ func TestFileStoreConcurrentProcessHelper(t *testing.T) {
 	}
 	for j := 0; j < 4; j++ {
 		if id == 0 {
-			err = store.Put(ctx, CredentialAlbert, fmt.Sprintf("auth-%d", j))
+			err = store.Put(ctx, CredentialOpenAICompatible, fmt.Sprintf("auth-%d", j))
 		} else {
 			_, err = project.Import(ctx, "development", ".env", map[string]string{"KEY": fmt.Sprintf("project-%d-%d", id, j)})
 		}

@@ -210,9 +210,6 @@ type instanceConflict struct {
 // enumerates instances globally per backend (RunningInstances) and stops
 // each by name (StopInstance), not the dispatcher's own instance.
 func (d *Dispatcher) StopAll(ctx context.Context) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	var firstErr error
 	stoppedAny := false
 	for _, rt := range supportedRuntimes() {
@@ -259,9 +256,6 @@ func (d *Dispatcher) StopAll(ctx context.Context) error {
 // project B: each backend stops only the instance it was constructed with.
 // An explicit all-instance stop is StopAll (`stop --all`).
 func (d *Dispatcher) Stop(ctx context.Context) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	stopped := false
 	for _, rt := range supportedRuntimes() {
 		b, ok := d.backends[rt]
@@ -287,7 +281,6 @@ func (d *Dispatcher) Stop(ctx context.Context) error {
 }
 
 // Prepare resolves real conflicts before starting or restarting a runtime: it
-// migrates a host still carrying the removed Docker runtime's container, then
 // checks for instances that genuinely cannot coexist with this launch — either
 // the same project running on a different runtime, or another project's
 // running instance whose host-loopback port bindings overlap with this
@@ -306,9 +299,6 @@ func (d *Dispatcher) PrepareForRecreate(ctx context.Context, requested Runtime) 
 }
 
 func (d *Dispatcher) prepare(ctx context.Context, requested Runtime, recreating bool) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	conflicts, err := d.otherRunningInstances(ctx, requested, recreating)
 	if err != nil {
 		return err
@@ -587,7 +577,7 @@ func (d *Dispatcher) ownInstanceName(rt Runtime) string {
 	return ""
 }
 
-// Check verifies the single running backend and reports its Albert provider
+// Check verifies the single running backend and reports its provider
 // status, mirroring `just check`. In isolation full there is no health
 // endpoint to probe: it reports the VM state and that the session runs
 // interactively inside the guest.

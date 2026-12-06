@@ -11,7 +11,7 @@ import (
 // that makes an interrupted setup resumable. The wizard runs ordered stages
 // (preflight, credential, identity, apply); each stage's inputs and outcome
 // are journaled to host state, so a retry starts where it stopped instead of
-// re-asking for the Albert key it already holds. The journal carries no
+// re-asking for credentials it already holds. The journal carries no
 // secret values — a stored credential lives in the P08 store, referenced by
 // kind only.
 
@@ -21,7 +21,7 @@ type SetupStage string
 const (
 	// StagePreflight checks platform, virtualization and disk. Read-only.
 	StagePreflight SetupStage = "preflight"
-	// StageCredential stores the Albert credential (and optionally GitHub).
+	// StageCredential stores the inference provider credentials (and optionally GitHub).
 	StageCredential SetupStage = "credential"
 	// The remaining stages of the plan (identity, settings, runtime, done)
 	// are not journaled as Stage values: the flow is field-driven (a stage
@@ -43,9 +43,10 @@ type SetupJournal struct {
 	// order. It carries no secret: each platform's key lives in the store and
 	// is referenced by kind only.
 	Platforms []SetupPlatform `json:"platforms,omitempty"`
-	// AlbertVerified records whether the stored Albert key passed endpoint
-	// validation. Nil means an older journal did not record the outcome.
-	AlbertVerified *bool `json:"albertVerified,omitempty"`
+	// OpenAICompatibleVerified records whether the stored OpenAI-compatible
+	// key passed endpoint validation. Nil means an older journal did not record
+	// the outcome.
+	OpenAICompatibleVerified *bool `json:"openAICompatibleVerified,omitempty"`
 	// GitHubLogin is the account returned by GitHub when its token was checked.
 	GitHubLogin string `json:"githubLogin,omitempty"`
 	// GitHubVerified records whether the stored token passed API validation.
@@ -66,7 +67,7 @@ type SetupJournal struct {
 	GitEmail string `json:"gitEmail,omitempty"`
 	// DefaultModel is the resolved model selection, when one was chosen.
 	DefaultModel string `json:"defaultModel,omitempty"`
-	// Models is the set of Albert models enabled in the setup run.
+	// Models is the set of models enabled in the setup run.
 	Models []string `json:"models,omitempty"`
 	// ModelChosen records that the model prompt was answered. Without it, a
 	// resume could confuse an interruption with an explicit choice and restore

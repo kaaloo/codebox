@@ -156,12 +156,6 @@ func msbStrictAllowedDestinations(image string, providers []InferenceProvider, b
 	} else {
 		for _, p := range providers {
 			switch p.Kind {
-			case ProviderAlbert:
-				if p.BaseURL != "" {
-					addURL(p.BaseURL)
-				} else {
-					add(msbAllowHost, "443")
-				}
 			case ProviderMistral:
 				if p.BaseURL != "" {
 					addURL(p.BaseURL)
@@ -169,7 +163,11 @@ func msbStrictAllowedDestinations(image string, providers []InferenceProvider, b
 					addURL(mistralBaseURL)
 				}
 			case ProviderOpenAICompatible:
-				addURL(p.BaseURL)
+				if p.BaseURL != "" {
+					addURL(p.BaseURL)
+				} else {
+					add(msbAllowHost, "443")
+				}
 			case ProviderLocal:
 				// Handled via the narrow host:<LocalModelPort> rule, never a domain rule.
 			}

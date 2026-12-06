@@ -117,11 +117,11 @@ type UserSettings struct {
 
 	// DefaultModel is the preferred OpenCode model (provider/model-id).
 	DefaultModel string `json:"defaultModel,omitempty"`
-	// Models is the set of Albert models enabled in OpenCode's model picker.
+	// Models is the set of models enabled in the agent's model picker.
 	// Empty preserves the built-in model set for settings written by older versions.
 	Models []string `json:"models,omitempty"`
 	// Providers lists the connected inference platforms, in display order.
-	// Empty means the historical single-platform configuration: Albert API.
+	// Empty means the default single-platform OpenAI-compatible configuration.
 	// Credentials are never stored here; each platform's key lives in the
 	// host credential store under its kind.
 	Providers []ProviderSettings `json:"providers,omitempty"`
@@ -175,7 +175,7 @@ type ProjectManifest struct {
 	Isolation string `json:"isolation,omitempty"`
 	Model     string `json:"model,omitempty"`
 	// Models is the set of models enabled in the agent's model picker for this
-	// project. Empty falls back to user settings, then all curated Albert models.
+	// project. Empty falls back to user settings, then the built-in default models.
 	Models []string `json:"models,omitempty"`
 	// Harness is the agent harness the project runs (#176). Empty means the
 	// default: OpenCode. The field carries semantic weight — a manifest that
@@ -189,7 +189,7 @@ type ProjectManifest struct {
 	Ports           []PortMapping `json:"ports,omitempty"`
 	PortsConfigured bool          `json:"portsConfigured,omitempty"`
 
-	// CredentialRef names the project's legacy Albert credential (a P08
+	// CredentialRef names the project's default provider credential (a P08
 	// reference). Providers carries explicit per-provider references.
 	CredentialRef string `json:"credentialRef,omitempty"`
 	// Providers records the inference providers selected for this project.

@@ -28,7 +28,7 @@ func newRenderTestForm(groups ...*huh.Group) *huh.Form {
 
 func multiSelectRenderCases() []multiSelectRenderCase {
 	return []multiSelectRenderCase{
-		{name: "setup platforms", newForm: captureSetupPlatformsForm, options: []string{"Albert API", "Mistral AI", "Compatible OpenAI"}},
+		{name: "setup platforms", newForm: captureSetupPlatformsForm, options: []string{"Compatible OpenAI", "Mistral AI", "Serveur local"}},
 		{name: "init MCPs", newForm: captureInitMCPsForm, options: []string{"data.gouv.fr", "chrome-devtools"}},
 		{name: "workspace apply detail", newForm: captureWorkspaceApplyDetailForm, options: []string{"README.md", "cmd/main.go"}},
 	}

@@ -223,8 +223,8 @@ func isDNSName(host string) bool {
 type CredentialKind string
 
 const (
-	// CredentialAlbert is the Albert API key.
-	CredentialAlbert CredentialKind = "albert"
+	// CredentialOpenAICompatible is the OpenAI-compatible API key.
+	CredentialOpenAICompatible CredentialKind = "openai-compatible"
 	// CredentialGithub is a GitHub token, bound into the guest only after
 	// the project grants it.
 	CredentialGithub CredentialKind = "github"
@@ -232,11 +232,11 @@ const (
 	CredentialContext7 CredentialKind = "context7"
 )
 
-// EXACT COPY from internal/justcode/microsandbox.go at the pinned commit.
-const msbAllowHost = "albert.api.etalab.gouv.fr"
+// EXACT COPY from internal/codebox/microsandbox.go.
+const msbAllowHost = "api.openai.com"
 
-// EXACT COPY from internal/justcode/microsandbox.go at the pinned commit.
-const msbAPISecretEnv = "ALBERT_API_KEY"
+// EXACT COPY from internal/codebox/microsandbox.go.
+const msbAPISecretEnv = "OPENAI_COMPATIBLE_API_KEY"
 
 // ProjectBindingRef identifies a project-scoped binding beyond the shared
 // binding metadata.
@@ -279,13 +279,13 @@ type msbSecretBinding struct {
 	Project *ProjectBindingRef
 }
 
-// EXACT COPY from internal/justcode/bindings.go at the pinned commit.
+// EXACT COPY from internal/codebox/bindings.go.
 func msbSecretBindings() []msbSecretBinding {
 	return []msbSecretBinding{
 		{
-			Kind:       CredentialAlbert,
+			Kind:       CredentialOpenAICompatible,
 			GuestEnv:   msbAPISecretEnv,
-			HostEnv:    "JUST_CODE_HOST_ALBERT_API_KEY",
+			HostEnv:    "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY",
 			AllowHosts: []string{msbAllowHost},
 		},
 		{
