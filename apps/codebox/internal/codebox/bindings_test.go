@@ -458,12 +458,13 @@ func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
 	// Every managed guest variable is still scrubbed from the guest
 	// environment, which is what removes a raw value an earlier version
 	// persisted there.
-	for _, guestEnv := range []string{msbAPISecretEnv, "GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv} {
+	for _, guestEnv := range []string{msbAPISecretEnv, legacyPreProxyAPIKeyEnv, "GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv} {
 		if !containsString(options.EnvRemove, guestEnv) {
 			t.Fatalf("%s must stay in EnvRemove: %v", guestEnv, options.EnvRemove)
 		}
 	}
-	// With every platform and both optionals present, nothing is stale.
+	// With every current platform and both optionals present, only the
+	// deprecated pre-rename proxy registration remains scheduled for removal.
 	providers, err := ResolveProviders([]ProviderSettings{
 		{Kind: ProviderMistral},
 		{Kind: ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
@@ -472,8 +473,8 @@ func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := msbSecretBindingsFor(providers)
-	if got := msbNextStartOptions(nil, all, nil).SecretsRemove; len(got) != 0 {
-		t.Fatalf("nothing may be stale when every binding is desired: %v", got)
+	if got := msbNextStartOptions(nil, all, nil).SecretsRemove; !reflect.DeepEqual(got, []string{legacyPreProxyAPIKeyEnv}) {
+		t.Fatalf("only legacy pre-rename secret may be stale when every current binding is desired: %v", got)
 	}
 }
 

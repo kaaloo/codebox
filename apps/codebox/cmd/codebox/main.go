@@ -855,19 +855,41 @@ func resolveUserCredentialRef() string {
 	return ""
 }
 
+// usesDefaultOpenAICompatibleProviderAt reports whether projectRoot uses the
+// default OpenAI-compatible endpoint (as opposed to a custom endpoint or other
+// providers). Curated alias conversion applies only to the default provider so
+// custom endpoints keep their raw API model IDs intact.
+func usesDefaultOpenAICompatibleProviderAt(projectRoot string) bool {
+	settings, err := resolveProviderSettingsAt(projectRoot)
+	if err != nil {
+		return true
+	}
+	providers, err := codebox.ResolveProviders(settings)
+	if err != nil {
+		return true
+	}
+	return hasDefaultOpenAICompatibleProvider(providers)
+}
+
 // resolveModelSelection applies the model precedence (P10):
 // CODEBOX_MODEL > project manifest > user settings. Empty means the
 // embedded default, which the overlay applies itself.
 func resolveModelSelection(projectRoot string) string {
+	normalize := func(model string) string {
+		if usesDefaultOpenAICompatibleProviderAt(projectRoot) {
+			return canonicalOpenAICompatibleModelRef(model)
+		}
+		return model
+	}
 	if v := strings.TrimSpace(os.Getenv("CODEBOX_MODEL")); v != "" {
-		return canonicalOpenAICompatibleModelRef(v)
+		return normalize(v)
 	}
 	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.Model != "" {
-		return canonicalOpenAICompatibleModelRef(pm.Model)
+		return normalize(pm.Model)
 	}
 	if path, err := codebox.UserSettingsPath(); err == nil {
 		if us, err := codebox.ReadUserSettings(codebox.DefaultFS, path); err == nil && us.DefaultModel != "" {
-			return canonicalOpenAICompatibleModelRef(us.DefaultModel)
+			return normalize(us.DefaultModel)
 		}
 	}
 	return ""

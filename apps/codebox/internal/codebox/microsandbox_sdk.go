@@ -642,6 +642,9 @@ func staleBindingGuestEnvs(bindings []msbSecretBinding, previouslyApplied []stri
 	for _, env := range AllProviderAPIKeyEnvs() {
 		add(env)
 	}
+	// Scrub any legacy proxy registration left over from before the provider
+	// rename so upgraded sandboxes drop it on next start.
+	add(legacyPreProxyAPIKeyEnv)
 	for _, b := range msbSecretBindings() {
 		add(b.GuestEnv)
 	}
@@ -653,16 +656,21 @@ func staleBindingGuestEnvs(bindings []msbSecretBinding, previouslyApplied []stri
 }
 
 // allBindingGuestEnvs lists every managed guest variable name, in registry
-// order.
+// order, including legacy pre-rename env markers that must still be scrubbed
+// on next start.
 func allBindingGuestEnvs() []string {
 	registered := msbSecretBindings()
-	out := make([]string, 0, len(registered)+len(AllProviderAPIKeyEnvs()))
+	out := make([]string, 0, len(registered)+len(AllProviderAPIKeyEnvs())+1)
 	seen := map[string]bool{}
 	for _, env := range AllProviderAPIKeyEnvs() {
 		if !seen[env] {
 			seen[env] = true
 			out = append(out, env)
 		}
+	}
+	if !seen[legacyPreProxyAPIKeyEnv] {
+		seen[legacyPreProxyAPIKeyEnv] = true
+		out = append(out, legacyPreProxyAPIKeyEnv)
 	}
 	for _, b := range registered {
 		if !seen[b.GuestEnv] {

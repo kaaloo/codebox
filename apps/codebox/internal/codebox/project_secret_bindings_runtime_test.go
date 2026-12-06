@@ -149,11 +149,11 @@ func TestStaleProjectBindingsAreNamedForRemoval(t *testing.T) {
 			t.Fatalf("a desired binding was scheduled for removal: %v", stale)
 		}
 	}
-	// With nothing previously applied the result must equal the old behavior:
-	// only registered built-ins absent from the desired set.
+	// With nothing previously applied the result must equal the built-in
+	// non-desired inventory plus the deprecated pre-rename marker.
 	onlyPrimary := []msbSecretBinding{desired[0]}
 	got := staleBindingGuestEnvs(onlyPrimary, nil)
-	if strings.Join(got, ",") != "CONTEXT7_API_KEY,GITHUB_TOKEN,MISTRAL_API_KEY" {
+	if strings.Join(got, ",") != "ALBERT_API_KEY,CONTEXT7_API_KEY,GITHUB_TOKEN,MISTRAL_API_KEY" {
 		t.Fatalf("built-in inventory changed: %v", got)
 	}
 }

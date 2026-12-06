@@ -574,8 +574,129 @@ func TestPromptSetupModelsKeepsDefaultsWhenCatalogueIsUnavailable(t *testing.T) 
 	if !sameStrings(selected, defaultSetupModelIDs()) {
 		t.Fatalf("catalogue outage changed default selections: %v", selected)
 	}
-	if defaultModel != "openai-compatible/deepseek-v4-flash" {
-		t.Fatalf("default model = %q, want openai-compatible/deepseek-v4-flash", defaultModel)
+	if defaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("default model = %q, want openai-compatible/gpt-4.1", defaultModel)
+	}
+}
+
+func TestPromptSetupModelsOffersLiveOpenAICatalogueChoices(t *testing.T) {
+	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
+	t.Cleanup(func() {
+		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
+	})
+
+	t.Run("curated OpenAI defaults and extra live models both offered", func(t *testing.T) {
+		setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+			// Standard OpenAI /v1/models entries carry no "type" field.
+			return codebox.Catalogue{Models: []codebox.CatalogueModel{
+				{ID: "gpt-4.1"},
+				{ID: "gpt-4.1-mini"},
+				{ID: "gpt-5.4"},
+			}}, true, nil
+		}
+		var seen setupModelPicker
+		setupModelPickerRun = func(picker setupModelPicker) (setupModelPicker, error) {
+			seen = picker
+			picker.done = true
+			return picker, nil
+		}
+		selected, defaultModel, ok, err := promptSetupModelsWithPrefix(defaultProvidersForSetup(), nil, "", "[2/6]", true)
+		if err != nil || !ok {
+			t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
+		}
+		if defaultModel != "openai-compatible/gpt-4.1" {
+			t.Fatalf("defaultModel = %q, want openai-compatible/gpt-4.1", defaultModel)
+		}
+		if !setupModelRefKnown("openai-compatible/gpt-5.4", seen.choices) {
+			t.Fatalf("live non-curated OpenAI model gpt-5.4 was omitted from choices: %+v", seen.choices)
+		}
+	})
+
+	t.Run("catalogue without any curated overlap still produces a selectable default", func(t *testing.T) {
+		setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+			return codebox.Catalogue{Models: []codebox.CatalogueModel{
+				{ID: "gpt-6-preview"},
+				{ID: "gpt-6-mini"},
+			}}, true, nil
+		}
+		setupModelPickerRun = func(picker setupModelPicker) (setupModelPicker, error) {
+			picker.done = true
+			return picker, nil
+		}
+		selected, defaultModel, ok, err := promptSetupModelsWithPrefix(defaultProvidersForSetup(), nil, defaultSetupModel(), "[2/6]", true)
+		if err != nil || !ok {
+			t.Fatalf("live catalogue without curated overlap failed: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
+		}
+		if !sameStrings(selected, []string{"gpt-6-preview"}) || defaultModel != "openai-compatible/gpt-6-preview" {
+			t.Fatalf("selected=%v default=%q, want [gpt-6-preview] / openai-compatible/gpt-6-preview", selected, defaultModel)
+		}
+	})
+}
+
+func TestValidateModelAgainstCatalogueTargetsConfiguredCustomProvider(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customPS := codebox.ProviderSettings{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "CustomAPI",
+		BaseURL:       "https://custom.example/v1",
+		CredentialRef: "openai-compatible:custom.example",
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		CredentialRef: customPS.CredentialRef,
+		Providers:     []codebox.ProviderSettings{customPS},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{customPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prevKey, prevFetch := modelsProviderKeyFn, catalogueModelFetchFn
+	t.Cleanup(func() {
+		modelsProviderKeyFn, catalogueModelFetchFn = prevKey, prevFetch
+	})
+
+	var keyHosts []string
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		keyHosts = append(keyHosts, p.Host)
+		if p.Host != "custom.example" {
+			t.Fatalf("requested credential for unexpected host %q", p.Host)
+		}
+		return "custom-host-token", nil
+	}
+	var fetchedURLs []string
+	var fetchedTokens []string
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		fetchedURLs = append(fetchedURLs, url)
+		fetchedTokens = append(fetchedTokens, apiKey)
+		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: "custom-model"}}}, nil
+	}
+
+	if warn := validateModelAgainstProviderCatalogue(providers[0], "openai-compatible/custom-model"); warn != "" {
+		t.Fatalf("valid custom model produced warning: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openai-compatible/missing-model"); warn == "" {
+		t.Fatal("absent custom model should warn")
+	}
+	if len(fetchedURLs) != 2 {
+		t.Fatalf("fetchedURLs = %v, want 2 custom fetches", fetchedURLs)
+	}
+	for i, u := range fetchedURLs {
+		if u != "https://custom.example/v1/models" {
+			t.Fatalf("fetch[%d] URL = %q, want https://custom.example/v1/models (must never send custom key to api.openai.com)", i, u)
+		}
+		if fetchedTokens[i] != "custom-host-token" {
+			t.Fatalf("fetch[%d] token = %q, want custom-host-token", i, fetchedTokens[i])
+		}
+	}
+	if len(keyHosts) != 2 || keyHosts[0] != "custom.example" || keyHosts[1] != "custom.example" {
+		t.Fatalf("keyHosts = %v", keyHosts)
 	}
 }
 

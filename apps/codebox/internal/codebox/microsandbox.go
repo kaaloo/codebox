@@ -120,6 +120,14 @@ const (
 	// is treated as protected: matching the "$MSB_" prefix instead would let a
 	// real credential that happens to start that way pass as a placeholder.
 	msbAPISecretPlaceholder = "$MSB_" + msbAPISecretEnv
+
+	// legacyPreProxyAPIKeyEnv is the deprecated guest env var name written in
+	// plaintext by earlier versions before proxy secret injection and the
+	// provider rename. Current builds never emit it; it is retained solely so
+	// rejectLegacyRawKey refuses pre-proxy sandboxes and next-start scrubs any
+	// persisted legacy entry.
+	legacyPreProxyAPIKeyEnv         = "ALBERT_API_KEY"
+	legacyPreProxyAPIKeyPlaceholder = "$MSB_" + legacyPreProxyAPIKeyEnv
 )
 
 func msbGuestLogFor(harness Harness) string {
@@ -1503,20 +1511,32 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 			"Lancez 'codebox restart --microsandbox' pour la recréer avec la clé derrière le proxy de secrets : %w",
 			m.InstanceName(), msbAPISecretEnv, err)
 	}
-	value, ok := env[msbAPISecretEnv]
-	if !ok {
-		return nil
+	// Check both the current variable name and the pre-rename legacy variable
+	// name so sandboxes created before proxy injection or before the rename
+	// cannot retain a guest-readable plaintext API key.
+	for _, marker := range []struct {
+		name        string
+		placeholder string
+	}{
+		{name: msbAPISecretEnv, placeholder: msbAPISecretPlaceholder},
+		{name: legacyPreProxyAPIKeyEnv, placeholder: legacyPreProxyAPIKeyPlaceholder},
+	} {
+		value, ok := env[marker.name]
+		if !ok {
+			continue
+		}
+		// Only the exact documented placeholder is the protected configuration
+		// and safe to reuse. Anything else is a value the guest can read,
+		// including a credential that merely looks like a runtime placeholder.
+		if value == marker.placeholder {
+			continue
+		}
+		return fmt.Errorf("%s a été créée avant l'injection des secrets par proxy et stocke un %s en clair dans l'environnement de la sandbox ; "+
+			"la valeur ne peut pas être remplacée sur place. "+
+			"Lancez 'codebox restart --microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
+			m.InstanceName(), marker.name, errLegacyRawKeySandbox)
 	}
-	// Only the exact documented placeholder is the protected configuration and
-	// safe to reuse. Anything else is a value the guest can read, including a
-	// credential that merely looks like a runtime placeholder.
-	if value == msbAPISecretPlaceholder {
-		return nil
-	}
-	return fmt.Errorf("%s a été créée avant l'injection des secrets par proxy et stocke un %s en clair dans l'environnement de la sandbox ; "+
-		"la valeur ne peut pas être remplacée sur place. "+
-		"Lancez 'codebox restart --microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
-		m.InstanceName(), msbAPISecretEnv, errLegacyRawKeySandbox)
+	return nil
 }
 
 // warnUnprotectedRuntime tells the user that a runtime without a secret proxy

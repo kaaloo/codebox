@@ -213,18 +213,34 @@ func sourceLabel(fresh bool) string {
 	return "last-known-good"
 }
 
-// resolveOpenAICompatibleKeyForCatalogue obtains a key for the catalogue
-// request via the normal resolution chain (credentialRef > env > store),
-// without exposing it.
+func defaultOpenAICompatibleProvider() codebox.InferenceProvider {
+	providers, err := codebox.ResolveProviders(codebox.DefaultProviderSettings())
+	if err == nil && len(providers) > 0 {
+		return providers[0]
+	}
+	return codebox.InferenceProvider{
+		Kind:           codebox.ProviderOpenAICompatible,
+		Name:           codebox.DefaultOpenAICompatibleName,
+		BaseURL:        codebox.DefaultOpenAICompatibleBaseURL,
+		CatalogueURL:   codebox.DefaultOpenAICompatibleCatalogueURL(),
+		CredentialKind: codebox.CredentialOpenAICompatible,
+		Host:           codebox.DefaultOpenAICompatibleHost,
+		APIKeyEnv:      codebox.OpenAICompatibleAPIKeyEnv,
+	}
+}
+
+// resolveOpenAICompatibleKeyForCatalogue obtains a key for the effective
+// OpenAI-compatible provider's catalogue request via destination-validated
+// resolution, without exposing it.
 func resolveOpenAICompatibleKeyForCatalogue() (string, error) {
 	return resolveOpenAICompatibleKeyForCatalogueAt(resolveProjectRootForAux())
 }
 
 // resolveOpenAICompatibleKeyForCatalogueAt resolves the key for a specific
-// project root, so a command configuring one directory does not read another's
-// credentialRef (the reference lives in the project manifest).
+// project root, validating the credential reference against the project's
+// effective OpenAI-compatible provider host before reading the store.
 func resolveOpenAICompatibleKeyForCatalogueAt(projectRoot string) (string, error) {
-	return resolveOpenAICompatibleKeyForCredentialRef(resolveCredentialRef(projectRoot))
+	return resolveOpenAICompatibleProviderKeyForCatalogueAt(projectRoot)
 }
 
 func resolveOpenAICompatibleKeyForDefaultCatalogue() (string, error) {
@@ -232,8 +248,16 @@ func resolveOpenAICompatibleKeyForDefaultCatalogue() (string, error) {
 }
 
 func resolveOpenAICompatibleKeyForCredentialRef(credentialRef string) (string, error) {
-	cfg := codebox.Config{CredentialRef: credentialRef, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
-	v, _, _, _, err := codebox.ResolveOpenAICompatible(ctxForCatalogue(), cfg, "")
+	provider := defaultOpenAICompatibleProvider()
+	trimmed := strings.TrimSpace(credentialRef)
+	if trimmed != "" {
+		if err := codebox.ValidateProviderCredentialRef(provider, trimmed); err != nil {
+			return "", err
+		}
+		provider.CredentialRef = trimmed
+	}
+	cfg := codebox.Config{CredentialRef: trimmed, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
+	v, err := codebox.ResolveProviderKey(ctxForCatalogue(), cfg, provider)
 	if err != nil {
 		return "", fmt.Errorf("un identifiant compatible OpenAI est nécessaire pour récupérer le catalogue de modèles : %w", err)
 	}

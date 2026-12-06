@@ -373,12 +373,16 @@ func TestSetupCatalogueUsesManualKeyAfterEnvironmentRefusal(t *testing.T) {
 		t.Fatalf("catalogue credentialRef = %q, want the newly stored provider key instead of the declined environment key", got)
 	}
 
-	// An explicit custom reference remains authoritative even with a new
-	// journal credential: setup must not silently replace the user's choice.
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{SchemaVersion: 1, CredentialRef: "work"}); err != nil {
+	// A stale reference bound to a different custom host must NOT be reused
+	// for the default endpoint's catalogue request, and explicit validation of
+	// a mismatched host ref must fail closed.
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{SchemaVersion: 1, CredentialRef: "openai-compatible:other.example"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveSetupCatalogueCredentialRefAt(t.TempDir()); got != "work" {
-		t.Fatalf("custom catalogue credentialRef = %q, want work", got)
+	if got := resolveSetupCatalogueCredentialRefAt(t.TempDir()); got != string(envTestStoreKind) {
+		t.Fatalf("stale foreign host credentialRef leaked into default catalogue = %q, want %q", got, envTestStoreKind)
+	}
+	if _, err := resolveOpenAICompatibleKeyForCredentialRef("openai-compatible:other.example"); err == nil {
+		t.Fatal("mismatched host credentialRef must be rejected for the default catalogue")
 	}
 }

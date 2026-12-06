@@ -61,8 +61,8 @@ func TestComposePiModelsConfigUsesAPIIDs(t *testing.T) {
 // The curated defaults fill in for a Pi project that selected nothing, and the
 // unsupported ones are dropped from that set (#347).
 func TestPiDefaultModelIsCuratedAndSupported(t *testing.T) {
-	if got := piDefaultModelRef(); got != "openai-compatible/deepseek-v4-flash" {
-		t.Fatalf("pi default model = %q, want openai-compatible/deepseek-v4-flash", got)
+	if got := piDefaultModelRef(); got != "openai-compatible/gpt-4.1" {
+		t.Fatalf("pi default model = %q, want openai-compatible/gpt-4.1", got)
 	}
 	if reason := PiUnsupportedModelReason(piDefaultModelRef()); reason != "" {
 		t.Fatalf("the pi default model is refused by its own rule: %s", reason)
@@ -74,7 +74,7 @@ func TestPiDefaultModelIsCuratedAndSupported(t *testing.T) {
 	if strings.Contains(got, "Qwen/Qwen3-Coder-30B-A3B-Instruct") {
 		t.Fatalf("the dropped model still reaches the guest:\n%s", got)
 	}
-	if !strings.Contains(got, "deepseek-ai/DeepSeek-V4-Flash-0731") {
+	if !strings.Contains(got, `"id": "gpt-4.1"`) {
 		t.Fatalf("the curated defaults are missing from:\n%s", got)
 	}
 	// The alias form the overlay uses resolves to the same decision as the API
@@ -186,8 +186,8 @@ func TestPiModelRefResolvesTheAPIID(t *testing.T) {
 	}
 	// An overlay that names no model at all resolves through the effective
 	// default, and for Pi that default is the curated model it can run.
-	if got := PiModelRef(ManagedOverlay{OpenAICompatibleEnabled: true}); got != "openai-compatible/deepseek-ai/DeepSeek-V4-Flash-0731" {
-		t.Fatalf("default overlay produced %q", got)
+	if got := PiModelRef(ManagedOverlay{OpenAICompatibleEnabled: true}); got != "openai-compatible/gpt-4.1" {
+		t.Fatalf("default overlay produced %q, want openai-compatible/gpt-4.1", got)
 	}
 }
 

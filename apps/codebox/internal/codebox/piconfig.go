@@ -70,7 +70,8 @@ const piAPI = "openai-completions"
 // OpenCode keeps offering it for existing setups while Pi drops it from its
 // selectable set.
 var piUnsupportedModels = map[string]string{
-	"qwen3-coder": "Qwen3 Coder 30B est instable en streaming",
+	"qwen3-coder":                       "Qwen3 Coder 30B est instable en streaming",
+	"Qwen/Qwen3-Coder-30B-A3B-Instruct": "Qwen3 Coder 30B est instable en streaming",
 }
 
 // PiUnsupportedModelReason reports why a model an overlay selected cannot run

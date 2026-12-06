@@ -37,15 +37,16 @@ type ModelChoice struct {
 	Vision         bool
 }
 
-// DefaultOpenAICompatibleModels is the built-in default model set.
-// Availability is determined separately from the live or cached catalogue.
+// DefaultOpenAICompatibleModels is the built-in default model set for the
+// default OpenAI-compatible endpoint (https://api.openai.com/v1). Availability
+// is determined separately from the live or cached catalogue.
 func DefaultOpenAICompatibleModels() []ModelChoice {
 	return []ModelChoice{
-		{ID: "Qwen/Qwen3-Coder-30B-A3B-Instruct", OpenCodeID: "qwen3-coder", Name: "Qwen3 Coder", Description: "orienté code et tâches agentiques, contexte long", Context: 262144},
-		{ID: "deepseek-ai/DeepSeek-V4-Flash-0731", OpenCodeID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", Description: "spécialisé code, raisonnement", Context: 131072, Output: 65536, Default: true, ToolChoiceAuto: true},
-		{ID: "openai/gpt-oss-120b", OpenCodeID: "gpt-oss-120b", Name: "gpt-oss 120b", Description: "généraliste, pour les tâches complexes", Context: 131072},
-		{ID: "google/gemma-4-31B-it", OpenCodeID: "gemma-4", Name: "Gemma 4", Description: "tâches modérées, sait lire des images", Context: 262144, Vision: true},
-		{ID: "ministral-3-8b-instruct-2512", OpenCodeID: "ministral-3-8b", Name: "Ministral 3 8B", Description: "modèle léger généraliste, sait lire des images", Context: 262144, Vision: true},
+		{ID: "gpt-5.3-codex", OpenCodeID: "gpt-5.3-codex", Name: "GPT-5.3 Codex", Description: "orienté code et tâches agentiques", Context: 400000, Output: 128000},
+		{ID: "gpt-4.1", OpenCodeID: "gpt-4.1", Name: "GPT-4.1", Description: "spécialisé code et raisonnement", Context: 1047576, Output: 32768, Default: true, Vision: true},
+		{ID: "o4-mini", OpenCodeID: "o4-mini", Name: "o4-mini", Description: "raisonnement rapide pour les tâches complexes", Context: 200000, Output: 100000, Vision: true},
+		{ID: "gpt-4.1-mini", OpenCodeID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", Description: "modèle léger et rapide, sait lire des images", Context: 1047576, Output: 32768, Vision: true},
+		{ID: "gpt-4o", OpenCodeID: "gpt-4o", Name: "GPT-4o", Description: "généraliste multimodal", Context: 128000, Output: 16384, Vision: true},
 	}
 }
 
@@ -87,10 +88,10 @@ type Catalogue struct {
 	Models []CatalogueModel
 }
 
-// TextGenerationModels lists the usable chat models, sorted by id. Some
-// providers expose multimodal chat models as image-text-to-text, which can
-// also cover OCR-only models. Admit only curated multimodal chat entries:
-// embeddings, rerankers and OCR models are never selectable.
+// TextGenerationModels lists the usable chat models, sorted by id. Standard
+// OpenAI /v1/models responses omit the type field, so untyped entries are kept;
+// typed catalogues filter out embeddings, rerankers, and non-curated
+// image-text-to-text OCR entries.
 func (c Catalogue) TextGenerationModels() []CatalogueModel {
 	curatedVision := make(map[string]bool)
 	for _, choice := range DefaultOpenAICompatibleModels() {
@@ -100,7 +101,7 @@ func (c Catalogue) TextGenerationModels() []CatalogueModel {
 	}
 	var out []CatalogueModel
 	for _, m := range c.Models {
-		if m.Type == "text-generation" || (m.Type == "image-text-to-text" && curatedVision[m.ID]) {
+		if m.Type == "" || m.Type == "text-generation" || (m.Type == "image-text-to-text" && curatedVision[m.ID]) {
 			out = append(out, m)
 		}
 	}

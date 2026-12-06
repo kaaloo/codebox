@@ -94,8 +94,8 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if !initOpts.Set["models"] || len(initOpts.Models) != len(codebox.DefaultOpenAICompatibleModels()) {
 		t.Fatalf("project models = %v, want all %d curated OpenAI-compatible models", initOpts.Models, len(codebox.DefaultOpenAICompatibleModels()))
 	}
-	if initOpts.DefaultModel != "openai-compatible/deepseek-v4-flash" {
-		t.Fatalf("project default model = %q, want openai-compatible/deepseek-v4-flash", initOpts.DefaultModel)
+	if initOpts.DefaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("project default model = %q, want openai-compatible/gpt-4.1", initOpts.DefaultModel)
 	}
 	if _, err := os.Stat(codebox.SetupJournalPath(stateDir)); !os.IsNotExist(err) {
 		t.Fatalf("completed combined run must remove the setup journal: %v", err)
@@ -437,8 +437,8 @@ func TestInitRunPiUsesCompatibleFallbackForAutomaticDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Model != "openai-compatible/deepseek-v4-flash" {
-		t.Fatalf("Pi fallback model = %q, want openai-compatible/deepseek-v4-flash", manifest.Model)
+	if manifest.Model != "openai-compatible/gpt-4.1" {
+		t.Fatalf("Pi fallback model = %q, want openai-compatible/gpt-4.1", manifest.Model)
 	}
 }
 

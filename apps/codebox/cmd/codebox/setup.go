@@ -383,7 +383,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			models, model, modelAnswered = selected, defaultModel, true
 		}
 	} else {
-		fmt.Println("Modèles (références séparées par des virgules, par exemple openai-compatible/deepseek-v4-flash ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :")
+		fmt.Println("Modèles (références séparées par des virgules, par exemple openai-compatible/gpt-4.1 ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :")
 		for {
 			chosen, answered := promptLine(in, "Modèles : ")
 			if !answered {
@@ -416,17 +416,30 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	// unreachable catalogue (first run offline, or the endpoint down) is a
 	// warning, not a blocker — the key itself was already validated above.
 	if model != "" {
-		validateModel := validateModelAgainstCatalogue
-		if catalogue != nil {
-			validateModel = catalogue
-		}
-		for _, id := range models {
-			if kind, _ := codebox.ProviderModelID(id); kind != codebox.ProviderOpenAICompatible {
-				continue
+		validateModel := catalogue
+		var openAIProvider codebox.InferenceProvider
+		var hasOpenAIProvider bool
+		for _, provider := range providers {
+			if provider.Kind == codebox.ProviderOpenAICompatible {
+				openAIProvider = provider
+				hasOpenAIProvider = true
+				break
 			}
-			ref := codebox.ProviderModelRef(codebox.ProviderOpenAICompatible, id)
-			if warn := validateModel(ref); warn != "" {
-				fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
+		}
+		if validateModel == nil && hasOpenAIProvider {
+			validateModel = func(ref string) string {
+				return validateModelAgainstProviderCatalogue(openAIProvider, ref)
+			}
+		}
+		if validateModel != nil {
+			for _, id := range models {
+				if kind, _ := codebox.ProviderModelID(id); kind != codebox.ProviderOpenAICompatible {
+					continue
+				}
+				ref := codebox.ProviderModelRef(codebox.ProviderOpenAICompatible, id)
+				if warn := validateModel(ref); warn != "" {
+					fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
+				}
 			}
 		}
 	}
@@ -1767,9 +1780,19 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 	if len(models) == 0 {
 		return nil, ""
 	}
-	model := canonicalSetupModelRef(currentDefault)
+	useDefaultOpenAI := hasDefaultOpenAICompatibleProvider(providers)
+	model := currentDefault
+	if useDefaultOpenAI {
+		model = canonicalSetupModelRef(currentDefault)
+	}
 	if model == "" || (setupModelRefManaged(model) && !setupModelEnabled(model, models)) {
-		model = setupModelRefForSelected(models[0])
+		if useDefaultOpenAI {
+			model = setupModelRefForSelected(models[0])
+		} else if kind, _ := codebox.SplitModelRef(models[0]); isSetupProviderKind(kind) {
+			model = models[0]
+		} else {
+			model = string(codebox.ProviderOpenAICompatible) + "/" + models[0]
+		}
 	}
 	return models, model
 }
@@ -1883,15 +1906,23 @@ func resolveSetupCatalogueCredentialRef() string {
 }
 
 func resolveSetupCatalogueCredentialRefAt(projectRoot string) string {
-	ref := resolveCredentialRef(projectRoot)
-	if strings.TrimSpace(ref) != "" {
-		return ref
+	defaultProvider := defaultOpenAICompatibleProvider()
+	ref := strings.TrimSpace(resolveCredentialRef(projectRoot))
+	if ref != "" {
+		// Honor an explicit CODEBOX_CREDENTIAL_REF override (validated downstream
+		// so a mismatched host fails closed) and any saved ref that targets the
+		// default host; ignore stale refs belonging to a different custom host.
+		if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" || codebox.ValidateProviderCredentialRef(defaultProvider, ref) == nil {
+			return ref
+		}
+		ref = ""
 	}
 	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, codebox.DefaultStateDir())
 	if err == nil {
-		if entry, ok := j.Platform(codebox.ProviderOpenAICompatible); ok && strings.TrimSpace(entry.CredentialRef) != "" {
-			if codebox.ContainsCredentialKind(j.CredentialKinds, strings.TrimSpace(entry.CredentialRef)) {
-				return strings.TrimSpace(entry.CredentialRef)
+		if entry, ok := j.Platform(codebox.ProviderOpenAICompatible); ok {
+			entryRef := strings.TrimSpace(entry.CredentialRef)
+			if entryRef != "" && codebox.ValidateProviderCredentialRef(defaultProvider, entryRef) == nil && codebox.ContainsCredentialKind(j.CredentialKinds, entryRef) {
+				return entryRef
 			}
 		}
 		defaultRef := string(codebox.CredentialOpenAICompatible) + ":" + codebox.DefaultOpenAICompatibleHost
@@ -1914,7 +1945,7 @@ var setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		FS:  codebox.DefaultFS,
 		Dir: codebox.DefaultStateDir(),
 		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return codebox.FetchCatalogue(ctx, nil, apiKey, codebox.DefaultOpenAICompatibleCatalogueURL())
+			return catalogueModelFetchFn(ctx, nil, apiKey, codebox.DefaultOpenAICompatibleCatalogueURL())
 		},
 	}
 	return cache.Load(context.Background())
@@ -1928,6 +1959,7 @@ type setupModelChoice struct {
 	Name        string
 	Description string
 	Default     bool
+	Curated     bool
 	Group       string
 }
 
@@ -1943,7 +1975,7 @@ func openAICompatibleSetupChoices() []setupModelChoice {
 	for _, choice := range curated {
 		out = append(out, setupModelChoice{
 			Provider: codebox.ProviderOpenAICompatible, ID: choice.ID, RefID: choice.OpenCodeID,
-			Name: choice.Name, Description: choice.Description, Default: choice.Default,
+			Name: choice.Name, Description: choice.Description, Default: choice.Default, Curated: true,
 		})
 	}
 	return out
@@ -2150,8 +2182,11 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		catalogue, fresh, catalogueErr := setupModelCatalogueFn()
 		catalogueUsable := catalogueErr == nil && fresh
 		curated := openAICompatibleSetupChoices()
+		seenOpenAI := map[string]bool{}
 		for _, choice := range curated {
 			choice.Group = codebox.DefaultOpenAICompatibleName
+			seenOpenAI[choice.ID] = true
+			seenOpenAI[choice.RefID] = true
 			if catalogueUsable {
 				if _, ok := catalogue.Find(choice.ID); !ok {
 					unavailable[choice.Ref()] = true
@@ -2159,30 +2194,39 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 			choices = append(choices, choice)
 		}
+		if catalogueUsable {
+			for _, model := range catalogue.Models {
+				if model.ID == "" || seenOpenAI[model.ID] {
+					continue
+				}
+				if model.Type != "" && model.Type != "text-generation" {
+					continue
+				}
+				seenOpenAI[model.ID] = true
+				choices = append(choices, setupModelChoice{
+					Provider: codebox.ProviderOpenAICompatible,
+					ID:       model.ID,
+					RefID:    model.ID,
+					Name:     model.ID,
+					Group:    codebox.DefaultOpenAICompatibleName,
+				})
+			}
+		}
 		saved := append([]string(nil), current...)
 		prefix := string(codebox.ProviderOpenAICompatible) + "/"
 		if canonicalDefault := canonicalSetupModelRef(currentDefault); strings.HasPrefix(canonicalDefault, prefix) {
 			saved = append(saved, canonicalDefault)
 		}
-		seenSaved := map[string]bool{}
 		for _, raw := range saved {
 			kind, id := codebox.ProviderModelID(raw)
-			if kind != codebox.ProviderOpenAICompatible || id == "" {
+			if kind != codebox.ProviderOpenAICompatible || id == "" || seenOpenAI[id] {
 				continue
 			}
-			known := false
-			for _, choice := range curated {
-				if choice.ID == id || choice.RefID == id {
-					known = true
-				}
-			}
-			if !known && !seenSaved[id] {
-				seenSaved[id] = true
-				choices = append(choices, setupModelChoice{
-					Provider: codebox.ProviderOpenAICompatible, ID: id, RefID: id, Name: "Modèle actuel",
-					Description: id + " (conservé depuis les réglages existants)", Group: codebox.DefaultOpenAICompatibleName,
-				})
-			}
+			seenOpenAI[id] = true
+			choices = append(choices, setupModelChoice{
+				Provider: codebox.ProviderOpenAICompatible, ID: id, RefID: id, Name: "Modèle actuel",
+				Description: id + " (conservé depuis les réglages existants)", Group: codebox.DefaultOpenAICompatibleName,
+			})
 		}
 		if !catalogueUsable {
 			fmt.Printf("Catalogue %s indisponible : sélection par défaut conservée.\n", codebox.DefaultOpenAICompatibleName)
@@ -2256,7 +2300,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		// Fresh selection: the curated default OpenAI-compatible models when
 		// connected, otherwise the preferred default or first available model.
 		for _, choice := range choices {
-			if defaultOpenAICompatConfigured && choice.Provider == codebox.ProviderOpenAICompatible && (selectAllDefaultByDefault || choice.Default) && !unavailable[choice.Ref()] {
+			if defaultOpenAICompatConfigured && choice.Provider == codebox.ProviderOpenAICompatible && ((selectAllDefaultByDefault && choice.Curated) || choice.Default) && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
@@ -2271,7 +2315,10 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 		}
 	}
-	defaultModel := canonicalSetupModelRef(currentDefault)
+	defaultModel := currentDefault
+	if defaultOpenAICompatConfigured {
+		defaultModel = canonicalSetupModelRef(currentDefault)
+	}
 	if defaultModel != "" && setupModelRefKnown(defaultModel, choices) && !unavailable[defaultModel] {
 		selected[defaultModel] = true
 	}
@@ -2292,7 +2339,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	managedDefault := setupModelRefManaged(defaultModel)
 	externalDefault := defaultModel != "" && !setupModelRefKnown(defaultModel, choices) && !managedDefault
 	if !selected[defaultModel] && !externalDefault {
-		defaultModel = firstSelectedChoiceRef(choices, selected)
+		defaultModel = preferredSelectedChoiceRef(choices, selected)
 	}
 	initial := setupModelPicker{
 		choices:         choices,
@@ -2331,6 +2378,15 @@ func setupModelRefKnown(ref string, choices []setupModelChoice) bool {
 	return false
 }
 
+func preferredSelectedChoiceRef(choices []setupModelChoice, selected map[string]bool) string {
+	for _, choice := range choices {
+		if choice.Default && selected[choice.Ref()] {
+			return choice.Ref()
+		}
+	}
+	return firstSelectedChoiceRef(choices, selected)
+}
+
 func firstSelectedChoiceRef(choices []setupModelChoice, selected map[string]bool) string {
 	for _, choice := range choices {
 		if selected[choice.Ref()] {
@@ -2349,23 +2405,44 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-// validateModelAgainstCatalogue checks the chosen model against the P10
-// catalogue (cache-first, network when reachable). It returns a warning
-// string; catalogue unavailability is NOT a warning (the model is still
-// written, and 'codebox models' re-checks later).
+// validateModelAgainstCatalogue checks the chosen model against the effective
+// OpenAI-compatible provider's catalogue (validating the credential against
+// that provider's host). It returns a warning string; catalogue unavailability
+// is NOT a warning (the model is still written, and 'codebox models' re-checks
+// later).
 func validateModelAgainstCatalogue(model string) string {
-	apiKey, err := resolveOpenAICompatibleKeyForCatalogue()
+	provider := defaultOpenAICompatibleProvider()
+	if settings, err := resolveProviderSettingsAt(resolveProjectRootForAux()); err == nil {
+		if resolved, rerr := codebox.ResolveProviders(settings); rerr == nil {
+			for _, candidate := range resolved {
+				if candidate.Kind == codebox.ProviderOpenAICompatible {
+					provider = candidate
+					break
+				}
+			}
+		}
+	}
+	return validateModelAgainstProviderCatalogue(provider, model)
+}
+
+func validateModelAgainstProviderCatalogue(provider codebox.InferenceProvider, model string) string {
+	apiKey, err := modelsProviderKeyFn(provider)
 	if err != nil {
 		return "" // no key resolvable yet: nothing to validate against
 	}
-	cache := codebox.CatalogueCache{
-		FS:  codebox.DefaultFS,
-		Dir: codebox.DefaultStateDir(),
-		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return codebox.FetchCatalogue(ctx, nil, apiKey, codebox.DefaultOpenAICompatibleCatalogueURL())
-		},
+	var catalogue codebox.Catalogue
+	if isDefaultOpenAICompatibleProvider(provider) {
+		cache := codebox.CatalogueCache{
+			FS:  codebox.DefaultFS,
+			Dir: codebox.DefaultStateDir(),
+			Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
+				return catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
+			},
+		}
+		catalogue, _, err = cache.Load(context.Background())
+	} else {
+		catalogue, err = catalogueModelFetchFn(context.Background(), nil, apiKey, provider.CatalogueURL)
 	}
-	catalogue, _, err := cache.Load(context.Background())
 	if err != nil {
 		return "" // catalogue unreachable and no cache: not a validation failure
 	}

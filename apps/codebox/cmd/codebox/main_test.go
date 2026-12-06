@@ -132,7 +132,7 @@ func TestResolveEnabledOpenAICompatibleModelsKeepsActiveModelAvailable(t *testin
 func TestResolveEnabledOpenAICompatibleModelsDefaultsToAllCuratedModels(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
-	got := resolveEnabledOpenAICompatibleModelsForProject(root, "openai-compatible/deepseek-v4-flash")
+	got := resolveEnabledOpenAICompatibleModelsForProject(root, "openai-compatible/gpt-4.1")
 	choices := codebox.DefaultOpenAICompatibleModels()
 	if len(got) != len(choices) {
 		t.Fatalf("default OpenAI-compatible models count = %d (%+v), want all %d curated models", len(got), got, len(choices))
@@ -217,31 +217,71 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	}
 }
 
-func TestResolveEnabledOpenAICompatibleModelsMapsLegacyFullID(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsMapsCuratedID(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	deepseek := codebox.DefaultOpenAICompatibleModels()[1]
+	choice := codebox.DefaultOpenAICompatibleModels()[1]
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
 		SchemaVersion: 1,
-		DefaultModel:  "openai-compatible/" + deepseek.ID,
-		Models:        []string{deepseek.ID},
+		DefaultModel:  "openai-compatible/" + choice.ID,
+		Models:        []string{choice.ID},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledOpenAICompatibleModels("openai-compatible/" + deepseek.ID)
-	if len(got) != 1 || got[0].ID != deepseek.OpenCodeID || got[0].Output != 65536 || got[0].ModelID != deepseek.ID {
-		t.Fatalf("legacy DeepSeek model config = %+v", got)
+	got := resolveEnabledOpenAICompatibleModels("openai-compatible/" + choice.ID)
+	if len(got) != 1 || got[0].ID != choice.OpenCodeID || got[0].Output != choice.Output || got[0].ModelID != choice.ID {
+		t.Fatalf("curated model config = %+v", got)
 	}
 }
 
-func TestResolveModelSelectionCanonicalizesLegacyOpenAICompatibleReference(t *testing.T) {
+func TestResolveModelSelectionCanonicalizesDefaultOpenAICompatibleReference(t *testing.T) {
+	setupTestEnv(t)
 	choice := codebox.DefaultOpenAICompatibleModels()[1]
 	t.Setenv("CODEBOX_MODEL", "openai-compatible/"+choice.ID)
 	if got := resolveModelSelection(t.TempDir()); got != choice.Ref() {
-		t.Fatalf("legacy model reference = %q, want canonical %q", got, choice.Ref())
+		t.Fatalf("model reference = %q, want canonical %q", got, choice.Ref())
+	}
+}
+
+func TestResolveModelSelectionPreservesRawModelIDForCustomOpenAICompatibleProvider(t *testing.T) {
+	setupTestEnv(t)
+	path, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customProvider := codebox.ProviderSettings{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "OpenRouter",
+		BaseURL:       "https://openrouter.example/v1",
+		CredentialRef: "openai-compatible:openrouter.example",
+	}
+	const rawModelRef = "openai-compatible/openai/gpt-oss-120b"
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
+		SchemaVersion: 2,
+		DefaultModel:  rawModelRef,
+		Models:        []string{rawModelRef},
+		Providers:     []codebox.ProviderSettings{customProvider},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if usesDefaultOpenAICompatibleProviderAt(root) {
+		t.Fatal("custom OpenAI-compatible endpoint must not be treated as the default provider")
+	}
+	got := resolveModelSelection(root)
+	if got != rawModelRef {
+		t.Fatalf("resolveModelSelection(custom) = %q, want raw %q", got, rawModelRef)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{customProvider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlays := resolveProviderOverlaysForProject(root, providers, got)
+	if len(overlays) != 1 || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "openai/gpt-oss-120b" {
+		t.Fatalf("custom provider overlay = %+v, want raw model ID openai/gpt-oss-120b", overlays)
 	}
 }
 

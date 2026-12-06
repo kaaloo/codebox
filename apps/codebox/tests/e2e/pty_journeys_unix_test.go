@@ -159,8 +159,8 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 	if manifest.Harness != "" && manifest.Harness != "opencode" {
 		t.Errorf("manifest.Harness = %q, want opencode (or empty default)", manifest.Harness)
 	}
-	if manifest.Model != "openai-compatible/deepseek-v4-flash" {
-		t.Errorf("manifest.Model = %q, want openai-compatible/deepseek-v4-flash", manifest.Model)
+	if manifest.Model != "openai-compatible/gpt-4.1" {
+		t.Errorf("manifest.Model = %q, want openai-compatible/gpt-4.1", manifest.Model)
 	}
 	if len(manifest.Providers) == 0 || manifest.Providers[0].Kind != codebox.ProviderOpenAICompatible {
 		t.Errorf("manifest.Providers = %+v, want OpenAI-compatible provider", manifest.Providers)

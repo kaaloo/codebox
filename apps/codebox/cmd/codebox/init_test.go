@@ -1288,7 +1288,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	input := strings.Join([]string{
 		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
-		"qwen3-coder", // main-model override
+		"gpt-5.3-codex", // main-model override
 	}, "\n") + "\n"
 	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	if code != 0 || err != nil {
@@ -1301,7 +1301,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
-	if manifest.Model != "openai-compatible/qwen3-coder" || manifest.CredentialRef != "" {
+	if manifest.Model != "openai-compatible/gpt-5.3-codex" || manifest.CredentialRef != "" {
 		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }
@@ -1362,13 +1362,13 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 	}
 }
 
-func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
+func TestCatalogueValidationAcceptsCuratedVisionAndRejectsOCR(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-openai-key" {
 			t.Errorf("catalogue request missing the configured credential")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"ministral-3-8b-instruct-2512","type":"image-text-to-text","max_context_length":262144,"aliases":["openweight-small"]},{"id":"lightonocr-2-1b","type":"image-text-to-text","max_context_length":16384,"aliases":[]}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1-mini","type":"image-text-to-text","max_context_length":1047576,"aliases":["openai-mini"]},{"id":"lightonocr-2-1b","type":"image-text-to-text","max_context_length":16384,"aliases":[]}]}`))
 	}))
 	defer server.Close()
 	setupTestEnv(t)
@@ -1384,8 +1384,8 @@ func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
 		model string
 		valid bool
 	}{
-		{model: "ministral-3-8b-instruct-2512", valid: true},
-		{model: "openai-compatible/ministral-3-8b-instruct-2512", valid: true},
+		{model: "gpt-4.1-mini", valid: true},
+		{model: "openai-compatible/gpt-4.1-mini", valid: true},
 		{model: "lightonocr-2-1b", valid: false},
 	} {
 		_, err := catalogueModelWarningForRoot(t.TempDir(), tc.model)

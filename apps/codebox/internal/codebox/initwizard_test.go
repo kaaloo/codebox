@@ -39,7 +39,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 			return errors.New("simulated offline endpoint")
 		},
 	}).Plan(InitAnswers{
-		Root: root, Model: "openai-compatible/qwen3-coder", GitHubWorkflow: true,
+		Root: root, Model: "openai-compatible/gpt-5.3-codex", GitHubWorkflow: true,
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
 		Skills:       []string{"official/securite-developpement", "official/rgaa"}, SkillsSet: true,
 		MCPConnectors: []string{"data-gouv", "chrome-devtools"}, MCPsSet: true,
@@ -56,7 +56,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
 		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
 		"L'initialisation ne démarre ni ne redémarre de sandbox.",
-		"Agent        OpenCode, modèle Qwen3 Coder",
+		"Agent        OpenCode, modèle GPT-5.3 Codex",
 		"+ .codebox/project.json",
 		"+ .codebox/lock.json",
 		"~ AGENTS.md",
@@ -1704,12 +1704,12 @@ func TestInitPlanRecordsThePiModelItShows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	if plan.Answers.Model != "openai-compatible/deepseek-v4-flash" {
+	if plan.Answers.Model != "openai-compatible/gpt-4.1" {
 		t.Fatalf("plan model = %q, want the curated default Pi can run", plan.Answers.Model)
 	}
 	// The recap is unchanged by the recording: it shows the same model it
 	// always did, and now the manifest agrees with it.
-	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle DeepSeek V4 Flash") {
+	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle GPT-4.1") {
 		t.Fatalf("the recap does not name the recorded model:\n%s", review)
 	}
 	if err := wizard.Apply(plan, false); err != nil {

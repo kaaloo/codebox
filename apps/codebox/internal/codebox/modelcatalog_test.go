@@ -7,10 +7,10 @@ import (
 
 func catalogueFixture() Catalogue {
 	return catalogueFromEntries([]catalogueEntryJSON{
-		{ID: "gpt-oss-120b", Type: "text-generation", MaxContextLength: 131072, Aliases: []string{"openai/gpt-oss-120b"}},
-		{ID: "deepseek-v4-flash-0731", Type: "text-generation", MaxContextLength: 131072, Aliases: []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-v4-flash"}},
+		{ID: "gpt-4.1", Type: "text-generation", MaxContextLength: 1047576, Aliases: []string{"gpt-4.1-latest"}},
+		{ID: "o4-mini", Type: "text-generation", MaxContextLength: 200000, Aliases: []string{"o4-mini-latest"}},
 		{ID: "bge-m3", Type: "text-embeddings-inference", MaxContextLength: 8192},
-		{ID: "ministral-3-8b-instruct-2512", Type: "image-text-to-text", MaxContextLength: 262144, Aliases: []string{"mistralai/Ministral-3-8B-Instruct-2512", "openweight-small"}},
+		{ID: "gpt-4.1-mini", Type: "image-text-to-text", MaxContextLength: 1047576, Aliases: []string{"openai-mini"}},
 		{ID: "lightonocr-2-1b", Type: "image-text-to-text", MaxContextLength: 16384, Aliases: []string{"openweight-ocr"}},
 		{ID: "mistral-medium-3-5", Type: "image-text-to-text", MaxContextLength: 262144},
 	})
@@ -22,20 +22,25 @@ func TestCatalogueFindAndFilter(t *testing.T) {
 	if len(models) != 3 {
 		t.Fatalf("chat models = %v", models)
 	}
-	if models[2].ID != "ministral-3-8b-instruct-2512" {
-		t.Fatalf("Ministral must be a selectable multimodal chat model: %v", models)
+	if models[1].ID != "gpt-4.1-mini" {
+		t.Fatalf("curated multimodal model must be selectable: %v", models)
 	}
 	for _, model := range models {
 		if model.ID == "lightonocr-2-1b" || model.ID == "mistral-medium-3-5" {
 			t.Fatalf("non-curated multimodal model leaked into chat choices: %v", model)
 		}
 	}
+	// Untyped OpenAI /v1/models entries are kept as usable chat models.
+	untyped := catalogueFromEntries([]catalogueEntryJSON{{ID: "gpt-5.4"}})
+	if got := untyped.TextGenerationModels(); len(got) != 1 || got[0].ID != "gpt-5.4" {
+		t.Fatalf("untyped OpenAI models = %v, want [gpt-5.4]", got)
+	}
 	// Provider-prefixed ids resolve.
-	if m, ok := c.Find("openai-compatible/deepseek-v4-flash-0731"); !ok || m.ID != "deepseek-v4-flash-0731" {
+	if m, ok := c.Find("openai-compatible/gpt-4.1"); !ok || m.ID != "gpt-4.1" {
 		t.Fatalf("find by id = %+v", m)
 	}
 	// Aliases resolve like ids.
-	if m, ok := c.Find("deepseek-v4-flash"); !ok || m.MaxContextLength != 131072 {
+	if m, ok := c.Find("gpt-4.1-latest"); !ok || m.MaxContextLength != 1047576 {
 		t.Fatalf("find by alias = %+v", m)
 	}
 	// An absent model is absent — no fabricated entry.
@@ -49,8 +54,8 @@ func TestDefaultOpenAICompatibleModelDefaultsAndIDs(t *testing.T) {
 	if len(models) != 5 {
 		t.Fatalf("curated model count = %d, want 5", len(models))
 	}
-	if models[4].Ref() != "openai-compatible/ministral-3-8b" || models[4].ID != "ministral-3-8b-instruct-2512" || models[4].Default {
-		t.Fatalf("Ministral curated choice = %+v", models[4])
+	if models[4].Ref() != "openai-compatible/gpt-4o" || models[4].ID != "gpt-4o" || models[4].Default {
+		t.Fatalf("curated choice[4] = %+v", models[4])
 	}
 	var defaults []string
 	for _, model := range models {
@@ -58,11 +63,11 @@ func TestDefaultOpenAICompatibleModelDefaultsAndIDs(t *testing.T) {
 			defaults = append(defaults, model.Name)
 		}
 	}
-	if len(defaults) != 1 || defaults[0] != "DeepSeek V4 Flash" {
-		t.Fatalf("default models = %v", defaults)
+	if len(defaults) != 1 || defaults[0] != "GPT-4.1" {
+		t.Fatalf("default models = %v, want [GPT-4.1]", defaults)
 	}
-	if models[1].ModelConfig().RequestBody["tool_choice"] != "auto" {
-		t.Fatal("DeepSeek config must set tool_choice=auto")
+	if models[1].Ref() != defaultOpencodeModel {
+		t.Fatalf("default choice ref = %q, want %q", models[1].Ref(), defaultOpencodeModel)
 	}
 }
 

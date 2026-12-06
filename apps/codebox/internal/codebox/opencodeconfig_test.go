@@ -157,21 +157,37 @@ func TestComposeConfigContentRestrictsOpenAICompatibleModelsToSelection(t *testi
 	if len(models) != 1 {
 		t.Fatalf("models = %v; unselected base models must not remain visible", models)
 	}
-	deepseek := models[choice.OpenCodeID].(map[string]any)
-	if deepseek["name"] != choice.Name || deepseek["limit"].(map[string]any)["context"] != float64(choice.Context) {
-		t.Fatalf("selected model definition = %v", deepseek)
+	selected := models[choice.OpenCodeID].(map[string]any)
+	if selected["name"] != choice.Name || selected["limit"].(map[string]any)["context"] != float64(choice.Context) {
+		t.Fatalf("selected model definition = %v", selected)
 	}
-	if deepseek["limit"].(map[string]any)["output"] != float64(65536) {
-		t.Fatalf("DeepSeek output token limit was lost: %v", deepseek["limit"])
+	if selected["limit"].(map[string]any)["output"] != float64(choice.Output) {
+		t.Fatalf("output token limit was lost: %v", selected["limit"])
 	}
-	if deepseek["modelID"] != choice.ID {
-		t.Fatalf("OpenAI-compatible model ID = %v, want %s", deepseek["modelID"], choice.ID)
+	if selected["modelID"] != choice.ID {
+		t.Fatalf("OpenAI-compatible model ID = %v, want %s", selected["modelID"], choice.ID)
 	}
-	if deepseek["body"].(map[string]any)["tool_choice"] != "auto" {
-		t.Fatalf("DeepSeek tool_choice must be forced to auto: %v", deepseek)
+	if selected["capabilities"].(map[string]any)["input"].([]any)[0] != "text" {
+		t.Fatalf("model input capabilities = %v", selected["capabilities"])
 	}
-	if deepseek["capabilities"].(map[string]any)["input"].([]any)[0] != "text" {
-		t.Fatalf("text model input capabilities = %v", deepseek["capabilities"])
+
+	// Custom requestBody overrides (such as tool_choice=auto) still render cleanly.
+	withBody := choice.ModelConfig()
+	withBody.RequestBody = map[string]any{"tool_choice": "auto"}
+	bodyContent, err := ComposeConfigContent(ManagedOverlay{
+		Model:  choice.Ref(),
+		Models: []OpenAICompatibleModelConfig{withBody},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodyParsed map[string]any
+	if err := json.Unmarshal([]byte(bodyContent), &bodyParsed); err != nil {
+		t.Fatal(err)
+	}
+	bodyModel := bodyParsed["providers"].(map[string]any)["openai-compatible"].(map[string]any)["models"].(map[string]any)[choice.OpenCodeID].(map[string]any)
+	if bodyModel["body"].(map[string]any)["tool_choice"] != "auto" {
+		t.Fatalf("custom requestBody tool_choice was lost: %v", bodyModel)
 	}
 }
 

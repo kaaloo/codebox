@@ -602,7 +602,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != "openai-compatible/qwen3-coder" {
+		if root != "/tmp/example" || model != "openai-compatible/gpt-5.3-codex" {
 			t.Fatalf("unexpected catalogue check: %q, %q", root, model)
 		}
 		return "", nil
@@ -622,7 +622,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 			if _, ok := field.(*huh.Select[string]); !ok {
 				t.Fatalf("expected model select, got %T", field)
 			}
-			// Index 0 is "Modèle par défaut", index 1 is Qwen3 Coder (openai-compatible/qwen3-coder).
+			// Index 0 is "Modèle par défaut", index 1 is GPT-5.3 Codex (openai-compatible/gpt-5.3-codex).
 			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 3:
@@ -634,7 +634,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 	}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil || after.Model != "openai-compatible/qwen3-coder" {
+	if err != nil || after.Model != "openai-compatible/gpt-5.3-codex" {
 		t.Fatalf("model edit lost: %+v, %v", after, err)
 	}
 }
@@ -691,7 +691,7 @@ func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	calls := 0
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
 		calls++
-		if root != "project" || model != "openai-compatible/qwen3-coder" {
+		if root != "project" || model != "openai-compatible/gpt-5.3-codex" {
 			t.Fatalf("unexpected catalogue arguments: %q, %q", root, model)
 		}
 		return "catalogue unavailable", nil
@@ -705,7 +705,7 @@ func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("inherited model should not validate an empty identifier")
 	}
-	warning, err := validateInitModelInput("project", " qwen3-coder ", codebox.HarnessOpenCode)
+	warning, err := validateInitModelInput("project", " gpt-5.3-codex ", codebox.HarnessOpenCode)
 	if err != nil || warning != "catalogue unavailable" || calls != 1 {
 		t.Fatalf("validation result: %s, %v, calls=%d", warning, err, calls)
 	}

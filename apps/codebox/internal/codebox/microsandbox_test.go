@@ -1934,6 +1934,54 @@ func TestMicrosandboxFullModeAcceptsPlaceholderEnv(t *testing.T) {
 	}
 }
 
+// TestMicrosandboxFullModeRejectsLegacyPreRenameRawKey pins the migration guard
+// across the provider rename: an existing sandbox persisting a plaintext
+// ALBERT_API_KEY (without OPENAI_COMPATIBLE_API_KEY) must still be refused so
+// a guest-readable key cannot survive an upgrade.
+func TestMicrosandboxFullModeRejectsLegacyPreRenameRawKey(t *testing.T) {
+	client := &fakeMSBClient{
+		exists:      true,
+		status:      "stopped",
+		startScript: msbStartScript(IsolationFull),
+		env:         map[string]string{legacyPreProxyAPIKeyEnv: "real-persisted-legacy-key"},
+	}
+	m := newTestMicrosandbox(t, client)
+	m.cfg.Isolation = IsolationFull
+	err := m.Start(context.Background())
+	if err == nil {
+		t.Fatal("a sandbox persisting a plaintext legacy ALBERT_API_KEY must not boot")
+	}
+	if !errors.Is(err, errLegacyRawKeySandbox) {
+		t.Fatalf("error = %v, want errLegacyRawKeySandbox", err)
+	}
+	if !strings.Contains(err.Error(), legacyPreProxyAPIKeyEnv) || !strings.Contains(err.Error(), "restart --microsandbox") {
+		t.Fatalf("error must name %s and the recreate command: %v", legacyPreProxyAPIKeyEnv, err)
+	}
+	if hasCall(client, "start "+msbSandbox) {
+		t.Fatalf("a legacy sandbox must not be started: %v", client.calls)
+	}
+}
+
+// TestMicrosandboxFullModeAcceptsLegacyPreRenamePlaceholder verifies that a
+// sandbox upgraded from an earlier proxy release holding only the old
+// placeholder is allowed to refresh (and next-start scrubs the old variable).
+func TestMicrosandboxFullModeAcceptsLegacyPreRenamePlaceholder(t *testing.T) {
+	client := &fakeMSBClient{
+		exists:      true,
+		status:      "stopped",
+		startScript: msbStartScript(IsolationFull),
+		env:         map[string]string{legacyPreProxyAPIKeyEnv: legacyPreProxyAPIKeyPlaceholder},
+	}
+	m := newTestMicrosandbox(t, client)
+	m.cfg.Isolation = IsolationFull
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start with legacy placeholder: %v", err)
+	}
+	if !hasCall(client, "start "+msbSandbox) {
+		t.Fatalf("a proxied legacy sandbox must start: %v", client.calls)
+	}
+}
+
 // TestMicrosandboxStartFailsClosedOnUnreadableEnv pins the refusal when the
 // guest environment cannot be inspected. Scrub-on-next-start never runs for a
 // running sandbox, and a stopped one cannot be verified either, so an

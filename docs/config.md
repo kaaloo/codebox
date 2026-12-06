@@ -78,8 +78,8 @@ Le premier `codebox` dans un projet, comme `codebox init` en interactif, utilise
 un parcours combiné de six écrans : accueil, provider/clé et modèles, agent,
 sandbox, skills, puis MCP. Le choix du provider et des modèles est
 fait pour chaque projet (les cinq modèles par défaut recommandés sont cochés par
-défaut sur la plateforme compatible OpenAI par défaut, avec DeepSeek V4 Flash
-comme modèle principal) ; les clés déjà enregistrées sur le poste sont
+défaut sur la plateforme compatible OpenAI par défaut, avec GPT-4.1 comme
+modèle principal) ; les clés déjà enregistrées sur le poste sont
 réutilisables sans être resaisies. Aucune skill ni aucun MCP n'est présélectionné
 et une sélection vide est validée directement. GitHub n'est demandé que si le
 projet a une origine distante. Le modèle principal, le stockage des skills,
@@ -98,14 +98,15 @@ explicitement. Les données concernées sont décrites dans
 
 L'ordre suit celui annoncé par l'écran d'introduction : plateformes et clés,
 modèles, puis GitHub. Pour la plateforme compatible OpenAI par défaut, l'écran
-présente les cinq modèles retenus ; lorsqu'aucune liste explicite n'est
-enregistrée dans le projet ni dans les réglages globaux, ces cinq modèles sont
-tous exposés dans `/models` d'OpenCode avec DeepSeek V4 Flash par défaut. Pour
-Mistral AI et toute plateforme compatible OpenAI personnalisée, il lit le
-catalogue brut de la plateforme à l'exécution. La disponibilité des modèles est
-vérifiée auprès du catalogue `/v1/models` de la plateforme ; un modèle absent
-est marqué indisponible et ne peut pas être choisi. Si un catalogue est
-injoignable, la sélection actuelle est conservée. Les modèles cochés sont
+présente les cinq modèles retenus complétés par les modèles disponibles du
+catalogue `/v1/models` ; lorsqu'aucune liste explicite n'est enregistrée dans le
+projet ni dans les réglages globaux, ces cinq modèles sont tous exposés dans
+`/models` d'OpenCode avec GPT-4.1 par défaut. Pour Mistral AI et toute
+plateforme compatible OpenAI personnalisée, il lit le catalogue brut de la
+plateforme à l'exécution. La disponibilité des modèles est vérifiée auprès du
+catalogue `/v1/models` de la plateforme ; un modèle absent est marqué
+indisponible et ne peut pas être choisi. Si un catalogue est injoignable, la
+sélection actuelle est conservée. Les modèles cochés sont
 enregistrés dans le manifeste du projet (`models` dans `.codebox/project.json`,
 ou dans `settings.json` pour `codebox setup`) et sont proposés par `/models`
 dans OpenCode. Un seul modèle est par défaut, toutes plateformes confondues. Si
@@ -361,7 +362,7 @@ en dernier
 la config projet et la config utilisateur survivent champ par champ en
 dessous. Précédence de la sélection : `CODEBOX_MODEL` > `model` du
 manifeste projet > `defaultModel` des réglages utilisateur > valeur intégrée
-(`openai-compatible/deepseek-v4-flash`). `settings.json` conserve le modèle par
+(`openai-compatible/gpt-4.1`). `settings.json` conserve le modèle par
 défaut (`defaultModel`) et la liste des modèles autorisés (`models`). Une
 référence de modèle est `plateforme/modèle` (`openai-compatible/<modèle>`,
 `mistral/<modèle>` ou `local/<modèle>`) ; une valeur sans préfixe géré est
@@ -426,13 +427,13 @@ révision et n'est pas recréé.
 
 Un projet Pi écarte les modèles dont les appels d'outils en flux ne sont pas
 fiables (#347). `qwen3-coder` est retiré de la liste que Pi reçoit et le repli
-d'un projet Pi qui n'a choisi aucun modèle est `deepseek-v4-flash`, le premier
+d'un projet Pi qui n'a choisi aucun modèle est `gpt-4.1`, le premier
 modèle retenu que Pi peut exécuter. Une sélection explicite de `qwen3-coder`
 pour un projet Pi est refusée, d'abord à la question du modèle puis au
 lancement, avec son motif : le projet enregistre un modèle qu'il peut exécuter,
-ou aucun. OpenCode continue de proposer `qwen3-coder` sans changement ; les
-connecteurs MCP, eux, ne s'appliquent qu'avec OpenCode, sans pont prévu pour Pi
-(#346). Mesures, dates et limites :
+ou aucun. OpenCode continue de proposer les modèles compatibles OpenAI sans
+changement ; les connecteurs MCP, eux, ne s'appliquent qu'avec OpenCode, sans
+pont prévu pour Pi (#346). Mesures, dates et limites :
 [`docs/decisions/2026-11-09-pi-harness.md`](decisions/2026-11-09-pi-harness.md).
 
 `codebox models` valide la sélection contre le catalogue `/v1/models` de la
