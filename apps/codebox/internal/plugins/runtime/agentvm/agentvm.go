@@ -744,10 +744,26 @@ func (i *Instance) pushGuestEnv(ctx context.Context) error {
 	return rtutil.RunOK(i.plugin.runner, ctx, "limactl", "shell", i.vmName, "chmod", "600", guestSecretsEnvPath)
 }
 
-func (i *Instance) persistState() error {
+func (i *Instance) persistState(alreadyRunning bool) error {
 	records, legacy := rtutil.BoundRecordsFromResolved(i.spec.ResolvedBindings)
 	if len(legacy) == 0 && len(i.spec.BoundCredentialEntries) > 0 {
 		legacy = append([]string(nil), i.spec.BoundCredentialEntries...)
+	}
+	appliedEnvs := rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings)
+	if alreadyRunning {
+		// Rewriting the guest env file on an already-running Lima VM does not
+		// terminate existing interactive or background sessions that already
+		// read earlier plaintext credentials. Retain the union of all bindings
+		// delivered during this VM boot lifetime until the VM actually stops.
+		prev, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+		if err != nil {
+			return err
+		}
+		if prev != nil {
+			records = unionBoundRecords(prev.BoundRecords, records)
+			legacy = unionStrings(prev.BoundCredentials, legacy)
+			appliedEnvs = unionStrings(prev.AppliedGuestEnvs, appliedEnvs)
+		}
 	}
 	st := rtutil.InstanceState{
 		Instance:         i.instanceKey(),
@@ -762,9 +778,83 @@ func (i *Instance) persistState() error {
 		CredentialGen:    rtutil.CredentialGenJSON(i.spec.CredentialGeneration),
 		BoundCredentials: legacy,
 		BoundRecords:     records,
-		AppliedGuestEnvs: rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings),
+		AppliedGuestEnvs: appliedEnvs,
 	}
 	return rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.instanceKey()), st)
+}
+
+func unionStrings(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, s := range list {
+			s = strings.TrimSpace(s)
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func unionBoundRecords(a, b []rtutil.BoundCredentialRecord) []rtutil.BoundCredentialRecord {
+	type key struct {
+		entry    string
+		store    string
+		kind     string
+		guestEnv string
+	}
+	seen := make(map[key]bool, len(a)+len(b))
+	var out []rtutil.BoundCredentialRecord
+	for _, list := range [][]rtutil.BoundCredentialRecord{a, b} {
+		for _, rec := range list {
+			k := key{entry: rec.Entry, store: rec.Store, kind: rec.Kind, guestEnv: rec.GuestEnv}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// limaGuestPrepScript wraps an agent's runtime-agnostic PrepScript so it runs
+// cleanly as the non-root Lima user inside a Debian guest (where apk is absent,
+// /var/lib/codebox and /opt/codebox need user ownership, and symlinks into
+// /usr/local/bin require sudo -n) while keeping $HOME user-owned for per-user
+// agent config and git settings.
+func limaGuestPrepScript(prepScript string) string {
+	preamble := fmt.Sprintf(`set -eu
+set -a; . %s; set +a
+_cb_ln_bin="$(command -v ln)"
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  sudo -n mkdir -p /var/lib/codebox /opt/codebox
+  sudo -n chown -R "$(id -u):$(id -g)" /var/lib/codebox /opt/codebox
+  ln() {
+    for _cb_arg do
+      case "$_cb_arg" in
+        /usr/local/bin|/usr/local/bin/*)
+          sudo -n "$_cb_ln_bin" "$@"
+          _cb_rc=$?
+          hash -r 2>/dev/null || true
+          return "$_cb_rc"
+          ;;
+      esac
+    done
+    "$_cb_ln_bin" "$@"
+  }
+else
+  mkdir -p /var/lib/codebox /opt/codebox
+fi
+if [ ! -f /var/lib/codebox/toolchain-ready ] && ! command -v apk >/dev/null 2>&1; then
+  touch /var/lib/codebox/toolchain-ready
+fi
+`, guestSecretsEnvPath)
+	return preamble + prepScript
 }
 
 func (i *Instance) ensureGuestPrepared(ctx context.Context) error {
@@ -777,7 +867,7 @@ func (i *Instance) ensureGuestPrepared(ctx context.Context) error {
 			return nil
 		}
 	}
-	script := "set -a; . " + guestSecretsEnvPath + "; set +a\n" + i.spec.AgentSpec.PrepScript
+	script := limaGuestPrepScript(i.spec.AgentSpec.PrepScript)
 	return rtutil.RunStdinOK(i.plugin.runner, ctx, strings.NewReader(script), "limactl", "shell", i.vmName, "sh", "-s")
 }
 
@@ -884,7 +974,7 @@ func (i *Instance) Start(ctx context.Context) error {
 	if err := i.pushGuestEnv(ctx); err != nil {
 		return err
 	}
-	if err := i.persistState(); err != nil {
+	if err := i.persistState(running); err != nil {
 		return err
 	}
 	if err := i.ensureGuestPrepared(ctx); err != nil {

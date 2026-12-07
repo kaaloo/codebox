@@ -537,7 +537,36 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 	case OpNoOp:
 		return nil
 	case OpCreate:
-		return i.createAndBoot(ctx)
+		sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return i.createAndBoot(ctx)
+		}
+		// Recover an already-created sandbox when an earlier OpCreate failed
+		// after Create (during script launch or full-mode readiness).
+		if sb.Status == "running" {
+			if bindings := SecretBindingSpecs(i.spec.ResolvedBindings); len(bindings) > 0 {
+				if err := i.plugin.client.RotateSecretsLive(ctx, i.spec.InstanceName, bindings); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := i.modifyNextStart(ctx, previouslyBoundEnvs); err != nil {
+				return err
+			}
+			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
+				return err
+			}
+		}
+		if err := i.launchStartScript(ctx); err != nil {
+			return err
+		}
+		if i.spec.Isolation == plugin.IsolationFull {
+			return i.WaitReady(ctx)
+		}
+		return nil
 	case OpRefreshCredentials:
 		return i.modifyNextStart(ctx, previouslyBoundEnvs)
 	case OpStartVM:

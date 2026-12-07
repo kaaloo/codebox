@@ -294,8 +294,34 @@ func (p *Plugin) GuestLoopbackURL(port int) (string, error) {
 	return fmt.Sprintf("http://%s:%d/v1", LocalModelHost, port), nil
 }
 
-func (p *Plugin) RunningInstances(ctx context.Context) ([]string, error) {
+// enumerateSandboxes lists every Microsandbox instance codebox owns: labelled
+// managed sandboxes plus the unlabelled legacy singleton ("codebox-sandbox")
+// deduplicated and sorted by name.
+func (p *Plugin) enumerateSandboxes(ctx context.Context) ([]SandboxInfo, error) {
 	sandboxes, err := p.client.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(sandboxes)+1)
+	out := make([]SandboxInfo, 0, len(sandboxes)+1)
+	for _, sb := range sandboxes {
+		if seen[sb.Name] {
+			continue
+		}
+		seen[sb.Name] = true
+		out = append(out, sb)
+	}
+	if legacy, exists, err := p.client.Lookup(ctx, LegacySandboxName); err != nil {
+		return nil, err
+	} else if exists && !seen[legacy.Name] {
+		out = append(out, legacy)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (p *Plugin) RunningInstances(ctx context.Context) ([]string, error) {
+	sandboxes, err := p.enumerateSandboxes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -335,11 +361,10 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 // instances and next-start for stopped instances. When req.DryRun is true, it
 // reports affected instances and guest env names without mutating any sandbox.
 func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	sandboxes, err := p.client.List(ctx)
+	sandboxes, err := p.enumerateSandboxes(ctx)
 	if err != nil {
 		return plugin.RevokeResult{}, err
 	}
-	sort.Slice(sandboxes, func(i, j int) bool { return sandboxes[i].Name < sandboxes[j].Name })
 
 	entry := req.EffectiveEntry()
 	stateDir := req.StateDir

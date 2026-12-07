@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -717,5 +719,235 @@ func TestDispatcherPropagatesBackendPortAndMultipleLocalModelPorts(t *testing.T)
 	}
 	if spec.LocalModelPort != 1234 {
 		t.Fatalf("spec.LocalModelPort = %d, want 1234", spec.LocalModelPort)
+	}
+}
+
+type captureLimaRunner struct {
+	vmName      string
+	capturedEnv []byte
+	capturedSh  string
+}
+
+func (r *captureLimaRunner) Run(_ context.Context, _ string, args ...string) (plugin.ExecResult, error) {
+	if len(args) == 0 {
+		return plugin.ExecResult{}, nil
+	}
+	switch args[0] {
+	case "list":
+		return plugin.ExecResult{Stdout: r.vmName + "|Running\n"}, nil
+	case "copy":
+		if len(args) >= 2 {
+			data, err := os.ReadFile(args[1])
+			if err != nil {
+				return plugin.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
+			}
+			r.capturedEnv = data
+		}
+		return plugin.ExecResult{}, nil
+	case "shell":
+		if len(args) >= 4 && args[2] == "sh" && args[3] == "-c" {
+			// Simulate a pre-existing Lima template without /var/lib/codebox/toolchain-ready.
+			return plugin.ExecResult{ExitCode: 1}, nil
+		}
+		return plugin.ExecResult{}, nil
+	default:
+		return plugin.ExecResult{}, nil
+	}
+}
+
+func (r *captureLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugin.ExecResult, error) {
+	return r.Run(ctx, name, args...)
+}
+
+func (r *captureLimaRunner) RunStdin(_ context.Context, stdin io.Reader, _ string, args ...string) (plugin.ExecResult, error) {
+	if len(args) >= 4 && args[0] == "shell" && args[2] == "sh" && args[3] == "-s" && stdin != nil {
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return plugin.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
+		}
+		r.capturedSh = string(data)
+	}
+	return plugin.ExecResult{}, nil
+}
+
+func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Lima guest /bin/sh execution test requires a POSIX host")
+	}
+
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		agent     plugin.AgentPlugin
+		binary    string
+		wantProbe string
+	}{
+		{name: "opencode", agent: opencode.New(), binary: "opencode"},
+		{name: "pi", agent: pi.New(), binary: "pi"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			renderInput := plugin.AgentRenderInput{
+				Isolation: plugin.IsolationFull,
+				Endpoints: []plugin.InferenceEndpoint{{
+					InstanceID:     "openai-compatible",
+					Kind:           "openai-compatible",
+					DisplayName:    "OpenAI-compatible",
+					Protocol:       plugin.ProtocolOpenAICompletions,
+					GuestBaseURL:   "https://api.example.com/v1",
+					GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+					Models:         []plugin.ModelSpec{{APIModelID: "m1", Name: "M1"}},
+				}},
+				SelectedModel: "openai-compatible/m1",
+			}
+			guestSpec, err := tc.agent.BuildGuestSpec(renderInput)
+			if err != nil {
+				t.Fatalf("BuildGuestSpec(%s): %v", tc.name, err)
+			}
+
+			runner := &captureLimaRunner{vmName: "opencode-proj-" + tc.name}
+			avm := agentvm.New(
+				agentvm.WithRunner(runner),
+				agentvm.WithStarter(noopStarter{}),
+				agentvm.WithOutput(io.Discard, io.Discard),
+				agentvm.WithTimings(0, 2, 0, 2),
+			)
+			inst, err := avm.Open(plugin.RuntimeOpenSpec{
+				InstanceName:                 "proj-" + tc.name,
+				ProjectRoot:                  t.TempDir(),
+				StateDir:                     t.TempDir(),
+				Isolation:                    plugin.IsolationFull,
+				AgentID:                      tc.name,
+				AgentSpec:                    guestSpec,
+				GuestCredentialsAcknowledged: true,
+			})
+			if err != nil {
+				t.Fatalf("Open(%s): %v", tc.name, err)
+			}
+			if err := inst.Start(ctx); err != nil {
+				t.Fatalf("Start(%s): %v", tc.name, err)
+			}
+			if len(runner.capturedEnv) == 0 || runner.capturedSh == "" {
+				t.Fatalf("expected captured env and prep script, envLen=%d shLen=%d", len(runner.capturedEnv), len(runner.capturedSh))
+			}
+
+			// Execute the exact captured Lima prep script + real agent ReadinessProbe
+			// under /bin/sh in a sandboxed non-Alpine environment (no apk).
+			root := t.TempDir()
+			homeDir := filepath.Join(root, "home")
+			binDir := filepath.Join(root, "fakebin")
+			localBin := filepath.Join(root, "usr", "local", "bin")
+			if err := os.MkdirAll(homeDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(localBin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			envFile := filepath.Join(root, "codebox-guest.env")
+			if err := os.WriteFile(envFile, runner.capturedEnv, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// Fake sudo: strips -n and executes directly so non-root symlink/mkdir paths are exercised.
+			sudoLog := filepath.Join(root, "sudo.log")
+			writeExec := func(dir, name, content string) {
+				t.Helper()
+				p := filepath.Join(dir, name)
+				if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeExec(binDir, "sudo", "#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"-n\" ]; then shift; fi\nif [ \"${1:-}\" = \"true\" ]; then exit 0; fi\nprintf '%s\\n' \"$*\" >> "+sudoLog+"\nexec \"$@\"\n")
+			writeExec(binDir, "git", "#!/bin/sh\nexit 0\n")
+			writeExec(binDir, "npm", `#!/bin/sh
+set -eu
+prefix=""
+pkg=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --prefix) prefix="$2"; shift 2 ;;
+    --*) shift ;;
+    install) shift ;;
+    *) pkg="$1"; shift ;;
+  esac
+done
+mkdir -p "$prefix/bin"
+case "$pkg" in
+  @opencode/cli@*)
+    ver="${pkg#@opencode/cli@}"
+    printf '#!/bin/sh\nprintf "opencode v%s\\n"\n' "$ver" > "$prefix/bin/opencode"
+    chmod 755 "$prefix/bin/opencode"
+    ;;
+  @earendil-works/pi-coding-agent@*)
+    ver="${pkg#@earendil-works/pi-coding-agent@}"
+    printf '#!/bin/sh\nprintf "%s\\n"\n' "$ver" > "$prefix/bin/pi"
+    chmod 755 "$prefix/bin/pi"
+    ;;
+  *)
+    echo "unexpected npm package: $pkg" >&2
+    exit 1
+    ;;
+esac
+`)
+
+			rewrite := func(s string) string {
+				s = strings.ReplaceAll(s, "/tmp/codebox-guest.env", envFile)
+				s = strings.ReplaceAll(s, "/var/lib/codebox", filepath.Join(root, "var", "lib", "codebox"))
+				s = strings.ReplaceAll(s, "/opt/codebox", filepath.Join(root, "opt", "codebox"))
+				s = strings.ReplaceAll(s, "/usr/local/bin", localBin)
+				return s
+			}
+
+			// Minimal POSIX PATH guaranteed free of apk (if host happens to be Alpine, skip).
+			testPath := binDir + ":" + localBin + ":/usr/bin:/bin"
+			if _, err := os.Stat("/usr/bin/apk"); err == nil {
+				t.Skip("host has /usr/bin/apk; non-Alpine path check skipped")
+			}
+
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-s")
+			cmd.Stdin = strings.NewReader(rewrite(runner.capturedSh))
+			cmd.Env = []string{
+				"HOME=" + homeDir,
+				"PATH=" + testPath,
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("Lima guest prep failed for %s: %v\noutput:\n%s", tc.name, err, string(out))
+			}
+
+			// Verify toolchain-ready marker and installed binary symlink.
+			if _, err := os.Stat(filepath.Join(root, "var", "lib", "codebox", "toolchain-ready")); err != nil {
+				t.Fatalf("missing toolchain-ready marker: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(localBin, tc.binary)); err != nil {
+				t.Fatalf("missing symlinked %s in %s: %v", tc.binary, localBin, err)
+			}
+
+			// Now run the agent's REAL ReadinessProbe under the same environment.
+			probeScript := "set -a; . " + envFile + "; set +a\n" + rewrite(guestSpec.ReadinessProbe) + "\n"
+			probeCmd := exec.CommandContext(ctx, "/bin/sh", "-c", probeScript)
+			probeCmd.Env = []string{
+				"HOME=" + homeDir,
+				"PATH=" + testPath,
+			}
+			if out, err := probeCmd.CombinedOutput(); err != nil {
+				t.Fatalf("ReadinessProbe failed for %s after Lima prep: %v\noutput:\n%s", tc.name, err, string(out))
+			}
+
+			if tc.name == "pi" {
+				if _, err := os.Stat(filepath.Join(homeDir, ".pi", "agent", "models.json")); err != nil {
+					t.Fatalf("Pi models.json missing in user HOME: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(root, "var", "lib", "codebox", "pi-config-ready")); err != nil {
+					t.Fatalf("Pi pi-config-ready marker missing: %v", err)
+				}
+			}
+		})
 	}
 }

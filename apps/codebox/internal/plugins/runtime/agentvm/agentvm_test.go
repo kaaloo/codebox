@@ -540,3 +540,177 @@ func TestValidateBaseTemplateImageWitnessAndBuildRollback(t *testing.T) {
 		t.Fatalf("expected marker written: %v", err)
 	}
 }
+
+func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	projectDir := t.TempDir()
+	stateDir := t.TempDir()
+
+	vmStatus := "Stopped"
+	runner := &fakeRunner{
+		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			switch args[0] {
+			case "list":
+				return plugin.ExecResult{Stdout: "opencode-proj-life|" + vmStatus + "\n"}, nil
+			case "stop":
+				vmStatus = "Stopped"
+				return plugin.ExecResult{}, nil
+			default:
+				return plugin.ExecResult{}, nil
+			}
+		},
+	}
+	starter := &fakeStarter{}
+	p := agentvm.New(
+		agentvm.WithRunner(runner),
+		agentvm.WithStarter(starter),
+		agentvm.WithOutput(io.Discard, io.Discard),
+		agentvm.WithTimings(0, 2, 0, 2),
+	)
+
+	specBoth := plugin.RuntimeOpenSpec{
+		InstanceName:                 "proj-life",
+		ProjectRoot:                  projectDir,
+		StateDir:                     stateDir,
+		Isolation:                    plugin.IsolationFull,
+		AgentID:                      "opencode",
+		GuestCredentialsAcknowledged: true,
+		ResolvedBindings: []plugin.ResolvedSecretBinding{
+			{
+				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+				Value:     "sk-1",
+				Source:    "store",
+				Store:     "keychain",
+				Reference: "openai-compatible",
+			},
+			{
+				Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
+				Value:     "ghp-1",
+				Source:    "store",
+				Store:     "keychain",
+				Reference: "github",
+			},
+		},
+	}
+
+	// 1. Fresh boot delivers both OPENAI_COMPATIBLE_API_KEY and GITHUB_TOKEN.
+	inst1, err := p.Open(specBoth)
+	if err != nil {
+		t.Fatalf("Open(1): %v", err)
+	}
+	if err := inst1.Start(ctx); err != nil {
+		t.Fatalf("Start(1): %v", err)
+	}
+	vmStatus = "Running"
+
+	// 2. While VM is still running, withdraw GITHUB_TOKEN and call Start again.
+	// Persisted provenance MUST retain GITHUB_TOKEN because existing guest
+	// sessions may still hold the raw token in memory until the VM stops.
+	specOnlyProvider := specBoth
+	specOnlyProvider.ResolvedBindings = specBoth.ResolvedBindings[:1]
+	inst2, err := p.Open(specOnlyProvider)
+	if err != nil {
+		t.Fatalf("Open(2): %v", err)
+	}
+	if err := inst2.Start(ctx); err != nil {
+		t.Fatalf("Start(2 while running): %v", err)
+	}
+
+	var blocked *plugin.ErrRevocationBlocked
+	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:            "github",
+		Store:            "keychain",
+		StateDir:         stateDir,
+		AffectsInference: false,
+	}); !errors.As(err, &blocked) {
+		t.Fatalf("expected *plugin.ErrRevocationBlocked while VM still runs after withdrawing github, got %v", err)
+	}
+
+	// 3. Stop the VM, then reboot fresh without GITHUB_TOKEN -> provenance resets.
+	if err := inst2.Stop(ctx); err != nil {
+		t.Fatalf("Stop(): %v", err)
+	}
+	if err := inst2.Start(ctx); err != nil {
+		t.Fatalf("Start(3 after stop): %v", err)
+	}
+	vmStatus = "Running"
+
+	if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:            "github",
+		Store:            "keychain",
+		StateDir:         stateDir,
+		AffectsInference: false,
+	}); err != nil || len(res.BlockedInstances) != 0 {
+		t.Fatalf("expected github revocation allowed after clean reboot without github, got (%+v, %v)", res, err)
+	}
+}
+
+func TestBasePrepAndLimaGuestPrepScriptAvoidApkOnDebian(t *testing.T) {
+	t.Parallel()
+
+	baseScript := agentvm.BasePrepScript()
+	for _, want := range []string{
+		"$SUDO mkdir -p /var/lib/codebox /opt/codebox",
+		"$SUDO chown \"$(id -u):$(id -g)\" /var/lib/codebox /opt/codebox",
+		"touch /var/lib/codebox/toolchain-ready",
+	} {
+		if !strings.Contains(baseScript, want) {
+			t.Errorf("BasePrepScript() missing %q", want)
+		}
+	}
+
+	projectDir := t.TempDir()
+	stateDir := t.TempDir()
+	var pipedPrep string
+	runner := &fakeRunner{
+		handler: func(_ string, args []string, stdin string) (plugin.ExecResult, error) {
+			switch args[0] {
+			case "list":
+				return plugin.ExecResult{Stdout: "opencode-proj-prep|Running\n"}, nil
+			case "shell":
+				if len(args) >= 4 && args[2] == "sh" && args[3] == "-c" {
+					// Simulate ReadinessProbe failing on a pre-existing template without toolchain-ready.
+					return plugin.ExecResult{ExitCode: 1}, nil
+				}
+				if len(args) >= 4 && args[2] == "sh" && args[3] == "-s" {
+					pipedPrep = stdin
+				}
+				return plugin.ExecResult{}, nil
+			default:
+				return plugin.ExecResult{}, nil
+			}
+		},
+	}
+
+	p := agentvm.New(agentvm.WithRunner(runner), agentvm.WithStarter(&fakeStarter{}), agentvm.WithOutput(io.Discard, io.Discard))
+	inst, err := p.Open(plugin.RuntimeOpenSpec{
+		InstanceName: "proj-prep",
+		ProjectRoot:  projectDir,
+		StateDir:     stateDir,
+		Isolation:    plugin.IsolationFull,
+		AgentSpec: plugin.AgentGuestSpec{
+			PrepScript:     "#!/bin/sh\necho agent-prep\n",
+			ReadinessProbe: "[ -f /var/lib/codebox/toolchain-ready ]",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+	if err := inst.Start(context.Background()); err != nil {
+		t.Fatalf("Start(): %v", err)
+	}
+	for _, want := range []string{
+		"sudo -n mkdir -p /var/lib/codebox /opt/codebox",
+		"sudo -n chown -R",
+		"/usr/local/bin/*",
+		"! command -v apk",
+		"touch /var/lib/codebox/toolchain-ready",
+		"echo agent-prep",
+	} {
+		if !strings.Contains(pipedPrep, want) {
+			t.Errorf("piped guest prep script missing %q:\n%s", want, pipedPrep)
+		}
+	}
+}

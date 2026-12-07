@@ -22,6 +22,7 @@ type fakeMSBClient struct {
 	mu sync.Mutex
 
 	sandboxes       map[string]microsandbox.SandboxInfo
+	unlabelled      map[string]microsandbox.SandboxInfo
 	workspaceMount  map[string]string
 	workspaceOwned  map[string]bool
 	serverPortFwd   map[string]bool
@@ -65,6 +66,7 @@ type attachCall struct {
 func newFakeMSBClient() *fakeMSBClient {
 	return &fakeMSBClient{
 		sandboxes:      map[string]microsandbox.SandboxInfo{},
+		unlabelled:     map[string]microsandbox.SandboxInfo{},
 		workspaceMount: map[string]string{},
 		workspaceOwned: map[string]bool{},
 		serverPortFwd:  map[string]bool{},
@@ -83,7 +85,10 @@ func (f *fakeMSBClient) StartScript(context.Context, string) (string, error) { r
 func (f *fakeMSBClient) Lookup(_ context.Context, name string) (microsandbox.SandboxInfo, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	sb, ok := f.sandboxes[name]
+	if sb, ok := f.sandboxes[name]; ok {
+		return sb, true, nil
+	}
+	sb, ok := f.unlabelled[name]
 	return sb, ok, nil
 }
 
@@ -100,6 +105,9 @@ func (f *fakeMSBClient) List(_ context.Context) ([]microsandbox.SandboxInfo, err
 func (f *fakeMSBClient) Create(_ context.Context, spec microsandbox.SandboxSpec) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, exists := f.sandboxes[spec.Name]; exists {
+		return errors.New("sandbox already exists")
+	}
 	f.createdSpecs = append(f.createdSpecs, spec)
 	f.sandboxes[spec.Name] = microsandbox.SandboxInfo{Name: spec.Name, Status: "running"}
 	f.workspaceOwned[spec.Name] = spec.SealedWorkspace
@@ -1177,5 +1185,189 @@ func TestWaitReadyRelaunchesIdleGuestUntilReady(t *testing.T) {
 	}
 	if relaunches != 1 || probes < 3 {
 		t.Fatalf("expected 1 relaunch and >=3 probes, got relaunches=%d probes=%d", relaunches, probes)
+	}
+}
+
+func TestLegacyUnlabelledSandboxIncludedInRevocationAndRunningInstances(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	client := newFakeMSBClient()
+	// Managed labelled sandbox (returned by List) + legacy unlabelled singleton
+	// (only reachable via Lookup(LegacySandboxName)).
+	client.sandboxes["proj-managed"] = microsandbox.SandboxInfo{Name: "proj-managed", Status: "running"}
+	client.unlabelled[microsandbox.LegacySandboxName] = microsandbox.SandboxInfo{
+		Name:   microsandbox.LegacySandboxName,
+		Status: "running",
+	}
+
+	// Legacy sandbox has legacy reconcile.json binding github from keychain.
+	if err := rtutil.WriteInstanceState(rtutil.InstanceStatePath(stateDir, microsandbox.LegacySandboxName), rtutil.InstanceState{
+		Instance: microsandbox.LegacySandboxName,
+		BoundRecords: []rtutil.BoundCredentialRecord{
+			{Entry: "github", Store: "keychain", Kind: "github", GuestEnv: "GITHUB_TOKEN"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-managed"), rtutil.InstanceState{
+		Instance:  "proj-managed",
+		RuntimeID: microsandbox.PluginID,
+		BoundRecords: []rtutil.BoundCredentialRecord{
+			{Entry: "github", Store: "keychain", Kind: "github", GuestEnv: "GITHUB_TOKEN"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+
+	running, err := p.RunningInstances(ctx)
+	if err != nil {
+		t.Fatalf("RunningInstances(): %v", err)
+	}
+	wantRunning := []string{microsandbox.LegacySandboxName, "proj-managed"}
+	if !reflect.DeepEqual(running, wantRunning) {
+		t.Fatalf("RunningInstances() = %v, want %v", running, wantRunning)
+	}
+
+	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:     "github",
+		Store:     "keychain",
+		StateDir:  stateDir,
+		GuestEnvs: []string{"GITHUB_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("RevokeCredential(): %v", err)
+	}
+	if !reflect.DeepEqual(res.LiveRevoked, wantRunning) {
+		t.Fatalf("LiveRevoked = %v, want %v", res.LiveRevoked, wantRunning)
+	}
+	if len(client.removedSecrets) != 2 {
+		t.Fatalf("expected 2 RemoveSecrets calls (legacy + managed), got %+v", client.removedSecrets)
+	}
+
+	// Deduplication check: if legacy sandbox is ALSO labelled and returned by List(),
+	// RevokeCredential must only touch it once.
+	client.removedSecrets = nil
+	client.sandboxes[microsandbox.LegacySandboxName] = client.unlabelled[microsandbox.LegacySandboxName]
+	res2, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:     "github",
+		Store:     "keychain",
+		StateDir:  stateDir,
+		GuestEnvs: []string{"GITHUB_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("RevokeCredential(dedup): %v", err)
+	}
+	if !reflect.DeepEqual(res2.LiveRevoked, wantRunning) || len(client.removedSecrets) != 2 {
+		t.Fatalf("expected deduplicated revocation, res=%+v calls=%+v", res2, client.removedSecrets)
+	}
+}
+
+func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	client := newFakeMSBClient()
+	p := microsandbox.New(
+		microsandbox.WithClient(client),
+		microsandbox.WithOutput(io.Discard, io.Discard),
+		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
+	)
+
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName: "proj-create-replay",
+		StateDir:     stateDir,
+		Isolation:    plugin.IsolationFull,
+		NetworkMode:  plugin.NetworkModeStrict,
+		AgentID:      "opencode",
+		AgentSpec: plugin.AgentGuestSpec{
+			PrepScript:     "#!/bin/sh\necho ok\n",
+			ReadinessProbe: "true",
+			ConfigDigest:   "d1",
+		},
+		ResolvedBindings: []plugin.ResolvedSecretBinding{{
+			Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+			Value:     "sk-1",
+			Source:    "store",
+			Store:     "keychain",
+			Reference: "openai-compatible",
+		}},
+	}
+
+	// Attempt 1: Create + RotateSecretsLive succeed, then launchStartScript fails transiently.
+	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
+			return plugin.ExecResult{ExitCode: 1, Stderr: "guest boot not ready"}, nil
+		}
+		return plugin.ExecResult{ExitCode: 0}, nil
+	}
+	inst, err := p.Open(spec)
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+	if err := inst.(plugin.Reconciler).Reconcile(ctx); err == nil {
+		t.Fatal("expected first reconcile to fail at script launch")
+	}
+	if len(client.createdSpecs) != 1 {
+		t.Fatalf("expected 1 Create call, got %d", len(client.createdSpecs))
+	}
+
+	statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-create-replay")
+	afterFail, err := rtutil.ReadInstanceState(statePath)
+	if err != nil || afterFail == nil || !reflect.DeepEqual(afterFail.Pending, []string{"create"}) {
+		t.Fatalf("expected Pending=[create] after failed launch, got (%+v, %v)", afterFail, err)
+	}
+
+	// Attempt 2 (sandbox still running): retry must recover the existing sandbox
+	// without calling Create again (which would fail with "sandbox already exists").
+	client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
+		return plugin.ExecResult{ExitCode: 0}, nil
+	}
+	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(replay running): %v", err)
+	}
+	if len(client.createdSpecs) != 1 {
+		t.Fatalf("Create must not be called again on replay, got %d calls", len(client.createdSpecs))
+	}
+	afterReplay, err := rtutil.ReadInstanceState(statePath)
+	if err != nil || afterReplay == nil || len(afterReplay.Pending) != 0 {
+		t.Fatalf("expected Pending cleared after replay, got (%+v, %v)", afterReplay, err)
+	}
+
+	// Also verify replay when the already-created sandbox was stopped before retry.
+	specStopped := spec
+	specStopped.InstanceName = "proj-create-replay-stopped"
+	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
+			return plugin.ExecResult{ExitCode: 1, Stderr: "transient fail"}, nil
+		}
+		return plugin.ExecResult{ExitCode: 0}, nil
+	}
+	instStopped, err := p.Open(specStopped)
+	if err != nil {
+		t.Fatalf("Open(stopped): %v", err)
+	}
+	if err := instStopped.(plugin.Reconciler).Reconcile(ctx); err == nil {
+		t.Fatal("expected first reconcile (stopped case) to fail")
+	}
+	if err := client.Stop(ctx, specStopped.InstanceName); err != nil {
+		t.Fatal(err)
+	}
+	modBefore := len(client.modifiedCalls)
+	client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
+		return plugin.ExecResult{ExitCode: 0}, nil
+	}
+	if err := instStopped.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(replay stopped): %v", err)
+	}
+	if len(client.createdSpecs) != 2 {
+		t.Fatalf("expected total Create count 2 (1 per instance), got %d", len(client.createdSpecs))
+	}
+	if len(client.modifiedCalls) != modBefore+1 {
+		t.Fatalf("expected ModifyNextStart on stopped create replay, calls before=%d after=%d", modBefore, len(client.modifiedCalls))
 	}
 }

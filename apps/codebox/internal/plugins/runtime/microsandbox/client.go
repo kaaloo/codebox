@@ -34,6 +34,10 @@ const (
 	// ManagedLabel marks sandboxes created and owned by codebox.
 	ManagedLabel = "codebox.managed"
 
+	// LegacySandboxName is the pre-multi-project singleton sandbox name that
+	// predates ManagedLabel and must still be reached by revocation and stop-all.
+	LegacySandboxName = "codebox-sandbox"
+
 	// SecretBootstrapSentinel is the inert non-secret value registered during
 	// Create before RotateSecretsLive switches bindings to host env references.
 	SecretBootstrapSentinel = "$MSB_BOOTSTRAP_UNSET"
