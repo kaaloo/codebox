@@ -39,6 +39,7 @@ type fakeProxyRuntime struct {
 	dryRevokedEnvs   []string
 	liveRevokeResult plugin.RevokeResult
 	instances        map[string]*fakeProxyInstance
+	openValidate     func(plugin.RuntimeOpenSpec) error
 }
 
 func newFakeProxyRuntime(id string) *fakeProxyRuntime {
@@ -78,6 +79,11 @@ func (r *fakeProxyRuntime) GuestLoopbackURL(port int) (string, error) {
 func (r *fakeProxyRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.openValidate != nil {
+		if err := r.openValidate(spec); err != nil {
+			return nil, err
+		}
+	}
 	if existing, ok := r.instances[spec.InstanceName]; ok {
 		existing.spec = spec
 		return existing, nil
@@ -1008,4 +1014,118 @@ func TestRevokerPopulatesFallbackGuestEnvsForUntrackedProxyRuntime(t *testing.T)
 	if len(proxyRT.revokeLiveCalls) != 1 || !reflect.DeepEqual(proxyRT.revokeLiveCalls[0].GuestEnvs, []string{"MISTRAL_API_KEY"}) {
 		t.Fatalf("mistral ref fallback GuestEnvs = %+v, want [MISTRAL_API_KEY]", proxyRT.revokeLiveCalls)
 	}
+
+	// Configured instance-specific provider vars (e.g. CODEBOX_PROVIDER_OPENROUTER_API_KEY)
+	// must be included when revoking a canonical provider ref such as openai-compatible:openrouter.ai.
+	proxyRT.revokeLiveCalls = nil
+	revokerWithInst := core.Revoker{
+		Registry:          reg,
+		StateDir:          stateDir,
+		ProviderGuestEnvs: []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"},
+	}
+	if _, err := revokerWithInst.Revoke(ctx, plugin.RevokeRequest{
+		Entry: "openai-compatible:openrouter.ai",
+		Store: "keychain",
+	}); err != nil {
+		t.Fatalf("Revoke(openai-compatible:openrouter.ai): %v", err)
+	}
+	wantOR := []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY", "OPENAI_COMPATIBLE_API_KEY"}
+	if len(proxyRT.revokeLiveCalls) != 1 || !reflect.DeepEqual(proxyRT.revokeLiveCalls[0].GuestEnvs, wantOR) {
+		t.Fatalf("openrouter fallback GuestEnvs = %+v, want %v", proxyRT.revokeLiveCalls, wantOR)
+	}
+}
+
+func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("invalid-start-only-config-still-inspects-and-stops-running-sandbox", func(t *testing.T) {
+		t.Parallel()
+		proxyRT := newFakeProxyRuntime("proxy-vm")
+		proxyRT.running["proj-bad-cpus"] = true
+		proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+			if len(spec.RuntimeConfig) == 0 {
+				return nil
+			}
+			var cfg struct {
+				CPUs *int `json:"cpus"`
+			}
+			if err := json.Unmarshal(spec.RuntimeConfig, &cfg); err != nil {
+				return err
+			}
+			if cfg.CPUs != nil && *cfg.CPUs < 1 {
+				return errors.New("cpus doit être au moins 1")
+			}
+			return nil
+		}
+		lima := &fakeLimaRunner{vms: map[string]string{}}
+		reg := buildTestRegistry(t, proxyRT, lima)
+
+		var out bytes.Buffer
+		d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+			InstanceName: "proj-bad-cpus",
+			ProjectRoot:  t.TempDir(),
+			StateDir:     t.TempDir(),
+			RuntimeConfigs: map[string]json.RawMessage{
+				"proxy-vm": json.RawMessage(`{"cpus":0}`),
+				"agent-vm": json.RawMessage(`{"cpus":0}`),
+			},
+		}, core.WithOutput(&out, &out))
+		if err != nil {
+			t.Fatalf("NewDispatcher(): %v", err)
+		}
+
+		running, err := d.Running(ctx)
+		if err != nil || !reflect.DeepEqual(running, []string{"proxy-vm"}) {
+			t.Fatalf("Running() = (%v, %v), want ([proxy-vm], nil)", running, err)
+		}
+		stopped, err := d.Stop(ctx)
+		if err != nil || !reflect.DeepEqual(stopped, []string{"proxy-vm"}) {
+			t.Fatalf("Stop() = (%v, %v), want ([proxy-vm], nil)", stopped, err)
+		}
+		if proxyRT.running["proj-bad-cpus"] {
+			t.Fatal("expected Stop to stop running proxy-vm instance despite invalid start-only cpus=0")
+		}
+	})
+
+	t.Run("unopenable-lifecycle-config-propagates-error-instead-of-reporting-success", func(t *testing.T) {
+		t.Parallel()
+		proxyRT := newFakeProxyRuntime("proxy-vm")
+		proxyRT.running["proj-open-err"] = true
+		proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+			if len(spec.RuntimeConfig) > 0 {
+				var obj map[string]any
+				if err := json.Unmarshal(spec.RuntimeConfig, &obj); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		lima := &fakeLimaRunner{vms: map[string]string{}}
+		reg := buildTestRegistry(t, proxyRT, lima)
+
+		var out bytes.Buffer
+		d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+			InstanceName: "proj-open-err",
+			ProjectRoot:  t.TempDir(),
+			StateDir:     t.TempDir(),
+			RuntimeConfigs: map[string]json.RawMessage{
+				"proxy-vm": json.RawMessage(`{invalid-json`),
+			},
+		}, core.WithOutput(&out, &out))
+		if err != nil {
+			t.Fatalf("NewDispatcher(): %v", err)
+		}
+
+		if _, err := d.Running(ctx); err == nil || !strings.Contains(err.Error(), "proxy-vm") {
+			t.Fatalf("Running() expected propagated open error naming proxy-vm, got %v", err)
+		}
+		if _, err := d.Stop(ctx); err == nil || !strings.Contains(err.Error(), "proxy-vm") {
+			t.Fatalf("Stop() expected propagated open error naming proxy-vm, got %v", err)
+		}
+		if strings.Contains(out.String(), "Aucune sandbox codebox n'est en cours d'exécution") {
+			t.Fatalf("Stop() must not falsely claim no sandbox is running on inspection error; stdout=%q", out.String())
+		}
+	})
 }

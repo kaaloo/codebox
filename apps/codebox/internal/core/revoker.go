@@ -230,17 +230,30 @@ func (r Revoker) fallbackGuestEnvsForEntry(entry string, providerEnvs map[string
 		return res
 	}
 
+	instanceProviderEnvs := func() []string {
+		var res []string
+		for env := range providerEnvs {
+			if strings.HasPrefix(env, "CODEBOX_PROVIDER_") && strings.HasSuffix(env, "_API_KEY") {
+				res = append(res, env)
+			}
+		}
+		sort.Strings(res)
+		return res
+	}
+
 	if ref := strings.TrimSpace(r.ActiveCredentialRef); ref != "" && ref == entry {
 		out = mergeUniqueSorted(out, allProviderEnvs())
 	}
 
 	if p, err := r.Registry.Provider(entry); err == nil {
 		out = mergeUniqueSorted(out, providerPluginGuestEnvs(p))
+		out = mergeUniqueSorted(out, instanceProviderEnvs())
 	} else if IsProviderCredentialRef(r.Registry, entry) {
 		kind, _, _ := strings.Cut(entry, ":")
 		if p, perr := r.Registry.Provider(kind); perr == nil {
 			out = mergeUniqueSorted(out, providerPluginGuestEnvs(p))
 		}
+		out = mergeUniqueSorted(out, instanceProviderEnvs())
 	}
 
 	switch entry {

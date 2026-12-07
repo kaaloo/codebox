@@ -330,14 +330,12 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 
 	// Structured records (preferred: carry exact GuestEnv and Provider flag).
 	if len(st.BoundRecords) > 0 {
-		matchedAny := false
 		matchedThisStore := false
 		var envs []string
 		for _, rec := range st.BoundRecords {
 			if rec.Entry != entry {
 				continue
 			}
-			matchedAny = true
 			if store == "" || rec.Store == "" || rec.Store == store {
 				matchedThisStore = true
 				if rec.GuestEnv != "" {
@@ -348,21 +346,16 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 				}
 			}
 		}
-		if matchedAny {
-			if !matchedThisStore {
-				return VerdictOther, nil, false
-			}
+		if matchedThisStore {
 			if len(envs) == 0 {
 				envs = fallbackEnvs
 			}
 			return VerdictThisStore, dedupeStrings(envs), affectsInference
 		}
-		// Persisted structured records exist and do not reference entry at all:
-		// this instance either used another entry or resolved from env.
-		if !containsString(st.BoundCredentials, PendingBoundEntry) {
-			return VerdictOther, nil, false
-		}
-		return VerdictPending, dedupeStrings(fallbackEnvs), false
+		// Do not return VerdictOther before checking st.BoundCredentials:
+		// an interrupted upgrade or store switch can hold structured records
+		// for desired bindings while retaining older legacy markers (or
+		// PendingBoundEntry) in BoundCredentials until refresh completes.
 	}
 
 	// Legacy string markers ("entry", "entry@store", "entry@store#binding", "?@?").
@@ -370,7 +363,6 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		return VerdictOther, nil, false
 	}
 	hasPending := false
-	matchedAny := false
 	matchedThisStore := false
 	var matchedBindings []string
 	for _, raw := range st.BoundCredentials {
@@ -382,7 +374,6 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		if recEntry != entry {
 			continue
 		}
-		matchedAny = true
 		if legacyBare || store == "" || recStore == "" || recStore == store {
 			matchedThisStore = true
 			if recBinding != "" {
@@ -390,10 +381,7 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 			}
 		}
 	}
-	if matchedAny {
-		if !matchedThisStore {
-			return VerdictOther, nil, false
-		}
+	if matchedThisStore {
 		var envs []string
 		for _, b := range matchedBindings {
 			if env := legacyGuestEnvForKind(b); env != "" {

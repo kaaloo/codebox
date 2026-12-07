@@ -581,6 +581,14 @@ func (SDKClient) Env(ctx context.Context, name string) (map[string]string, error
 	return ParseGuestEnv(raw)
 }
 
+func (SDKClient) PersistedSecretEnvs(ctx context.Context, name string) ([]string, error) {
+	raw, err := readConfigJSON(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePersistedSecretEnvs(raw)
+}
+
 func readConfigJSON(ctx context.Context, name string) (string, error) {
 	h, err := msb.GetSandbox(ctx, name)
 	if err != nil {
@@ -765,6 +773,63 @@ func ParseGuestEnv(configJSON string) (map[string]string, error) {
 		env[entry.Key] = entry.Value
 	}
 	return env, nil
+}
+
+// ParsePersistedSecretEnvs extracts every proxy-registered secret guest env
+// variable from a persisted local ConfigJSON document — reading both
+// network.secrets.secrets[].env_var (Microsandbox v0.8+ policy layout) and any
+// $MSB_* placeholder entries in spec.env. Fails closed on redacted/non-local
+// envelopes or malformed JSON.
+func ParsePersistedSecretEnvs(configJSON string) ([]string, error) {
+	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
+	if err != nil {
+		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+	}
+	var raw struct {
+		Env []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		} `json:"env"`
+		Network *struct {
+			Secrets json.RawMessage `json:"secrets"`
+		} `json:"network"`
+	}
+	if err := json.Unmarshal(specJSON, &raw); err != nil {
+		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+	}
+	var out []string
+	for _, entry := range raw.Env {
+		if k := strings.TrimSpace(entry.Key); k != "" && strings.HasPrefix(entry.Value, "$MSB_") {
+			out = appendUnique(out, k)
+		}
+	}
+	if raw.Network != nil && len(raw.Network.Secrets) > 0 && string(raw.Network.Secrets) != "null" {
+		type secretRecord struct {
+			EnvVar string `json:"env_var"`
+		}
+		var nested struct {
+			Secrets []secretRecord `json:"secrets"`
+		}
+		var flat []secretRecord
+		switch {
+		case json.Unmarshal(raw.Network.Secrets, &nested) == nil:
+			for _, rec := range nested.Secrets {
+				if k := strings.TrimSpace(rec.EnvVar); k != "" {
+					out = appendUnique(out, k)
+				}
+			}
+		case json.Unmarshal(raw.Network.Secrets, &flat) == nil:
+			for _, rec := range flat {
+				if k := strings.TrimSpace(rec.EnvVar); k != "" {
+					out = appendUnique(out, k)
+				}
+			}
+		default:
+			return nil, errors.New("décodage des secrets persistés de la sandbox : structure network.secrets non reconnue")
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // --- BidirectionalStream adapter over msb.ExecEvent ---

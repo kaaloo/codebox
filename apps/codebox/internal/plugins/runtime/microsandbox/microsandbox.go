@@ -415,6 +415,18 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 			continue
 		case rtutil.VerdictPending:
 			res.Pending = append(res.Pending, sb.Name)
+			persisted, perr := p.client.PersistedSecretEnvs(ctx, sb.Name)
+			if perr != nil {
+				return res, fmt.Errorf("révocation de %s refusée : l'état de la sandbox %s est absent ou illisible et ses secrets persistés ne peuvent pas être inspectés : %w", entry, sb.Name, perr)
+			}
+			if req.AffectsInference || entryMayFeedProvider(entry) {
+				for _, env := range persisted {
+					if isInstanceProviderGuestEnv(env) {
+						guestEnvs = appendUnique(guestEnvs, env)
+					}
+				}
+				sort.Strings(guestEnvs)
+			}
 			if len(guestEnvs) == 0 {
 				return res, fmt.Errorf("révocation de %s refusée : l'état de la sandbox %s est absent ou illisible et les variables d'environnement invitées affectées ne peuvent pas être déterminées", entry, sb.Name)
 			}
@@ -447,6 +459,26 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	}
 	sort.Strings(res.RevokedEnvs)
 	return res, nil
+}
+
+func isInstanceProviderGuestEnv(env string) bool {
+	return strings.HasPrefix(env, "CODEBOX_PROVIDER_") && strings.HasSuffix(env, "_API_KEY")
+}
+
+func entryMayFeedProvider(entry string) bool {
+	trimmed := strings.TrimSpace(entry)
+	if trimmed == "" {
+		return false
+	}
+	kind, _, hasColon := strings.Cut(trimmed, ":")
+	switch kind {
+	case "openai-compatible", "mistral":
+		return true
+	case "github", "context7":
+		return !hasColon
+	default:
+		return false
+	}
 }
 
 // Open validates spec and returns a project-scoped Microsandbox RuntimeInstance.
@@ -797,19 +829,12 @@ var builtinManagedSecretEnvs = []string{
 	"CONTEXT7_API_KEY",
 }
 
-func (i *Instance) persistedSecretPlaceholderEnvs(ctx context.Context) []string {
-	env, err := i.plugin.client.Env(ctx, i.spec.InstanceName)
-	if err != nil || len(env) == 0 {
+func (i *Instance) persistedSecretEnvs(ctx context.Context) []string {
+	envs, err := i.plugin.client.PersistedSecretEnvs(ctx, i.spec.InstanceName)
+	if err != nil || len(envs) == 0 {
 		return nil
 	}
-	var out []string
-	for k, v := range env {
-		if k != "" && strings.HasPrefix(v, "$MSB_") {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return envs
 }
 
 func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
@@ -848,7 +873,7 @@ func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []st
 	for _, env := range previouslyBoundEnvs {
 		addCandidate(env)
 	}
-	for _, env := range i.persistedSecretPlaceholderEnvs(ctx) {
+	for _, env := range i.persistedSecretEnvs(ctx) {
 		addCandidate(env)
 	}
 	envRemove := make([]string, 0, len(envRemoveSet))
@@ -912,9 +937,15 @@ func (i *Instance) startLocked(ctx context.Context) error {
 				return err
 			}
 			if err := i.rejectIsolationMismatch(ctx); err != nil {
+				if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
+					return revErr
+				}
 				return err
 			}
 			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+				if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
+					return revErr
+				}
 				return err
 			}
 		}
@@ -999,6 +1030,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 	if err := i.rejectLegacyRawKey(ctx); err != nil {
 		return err
 	}
+	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
 		return err
@@ -1010,6 +1042,9 @@ func (i *Instance) Restart(ctx context.Context) error {
 		}
 	}
 	if len(reasons) > 0 {
+		if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); err != nil {
+			return err
+		}
 		return &plugin.ErrRecreateNeeded{
 			RuntimeID: PluginID,
 			Instance:  i.spec.InstanceName,
@@ -1018,6 +1053,9 @@ func (i *Instance) Restart(ctx context.Context) error {
 		}
 	}
 	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+		if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
+			return revErr
+		}
 		return err
 	}
 	if sb.Status == "running" {

@@ -364,9 +364,9 @@ func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (pl
 func (d *Dispatcher) Running(ctx context.Context) ([]string, error) {
 	var out []string
 	for _, rt := range d.reg.Runtimes() {
-		inst, err := d.openInspectionInstance(rt)
+		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("inspection du runtime %s : %w", rt.Meta().ID, err)
 		}
 		running, err := inst.IsRunning(ctx)
 		if err != nil {
@@ -404,27 +404,37 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeI
 // runtime without touching any other project's instances.
 func (d *Dispatcher) Stop(ctx context.Context) ([]string, error) {
 	var stopped []string
+	var firstErr error
 	for _, rt := range d.reg.Runtimes() {
-		inst, err := d.openInspectionInstance(rt)
+		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("inspection du runtime %s : %w", rt.Meta().ID, err)
+			}
 			continue
 		}
 		running, err := inst.IsRunning(ctx)
 		if err != nil {
-			return stopped, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if !running {
 			continue
 		}
 		if err := inst.Stop(ctx); err != nil {
-			return stopped, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		stopped = append(stopped, rt.Meta().ID)
 	}
-	if len(stopped) == 0 {
+	if len(stopped) == 0 && firstErr == nil {
 		_, _ = fmt.Fprintln(d.stdout, "Aucune sandbox codebox n'est en cours d'exécution pour ce projet.")
 	}
-	return stopped, nil
+	return stopped, firstErr
 }
 
 // StopAll stops every running managed instance across all OS-compatible
@@ -665,8 +675,51 @@ func (d *Dispatcher) openInspectionInstance(rt plugin.RuntimePlugin) (plugin.Run
 	return rt.Open(spec)
 }
 
+// openLifecycleInspectionInstance opens a runtime handle solely for lifecycle
+// inspection or stop, excluding start-only runtime config fields (such as cpus,
+// memory, image, or ports) so broken start settings cannot prevent stopping an
+// already-running sandbox while preserving instance-identity overrides (vmName)
+// and propagating malformed config errors.
+func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+	id := rt.Meta().ID
+	if inst, ok := d.instances[id]; ok {
+		return inst, nil
+	}
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName: d.launch.InstanceName,
+		ProjectName:  d.launch.ProjectName,
+		ProjectRoot:  d.launch.ProjectRoot,
+		StateDir:     d.launch.StateDir,
+		Isolation:    d.effectiveIsolation(),
+	}
+	if d.launch.RuntimeConfigs != nil {
+		spec.RuntimeConfig = inspectionRuntimeConfig(d.launch.RuntimeConfigs[id])
+	}
+	return rt.Open(spec)
+}
+
+func inspectionRuntimeConfig(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		// Preserve malformed JSON so rt.Open surfaces the error instead of
+		// silently dropping a potentially intended identity override.
+		return raw
+	}
+	if vmName, ok := obj["vmName"]; ok {
+		out, err := json.Marshal(map[string]json.RawMessage{"vmName": vmName})
+		if err == nil {
+			return out
+		}
+	}
+	return nil
+}
+
 func (d *Dispatcher) ownInstanceName(rt plugin.RuntimePlugin) string {
-	if inst, err := d.openInspectionInstance(rt); err == nil {
+	if inst, err := d.openLifecycleInspectionInstance(rt); err == nil {
 		if name := strings.TrimSpace(inst.InstanceName()); name != "" {
 			return name
 		}

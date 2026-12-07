@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -406,13 +407,19 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 				reasons = append(reasons, reason)
 			}
 		}
+		if len(reasons) == 0 {
+			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+				var recErr *plugin.ErrRecreateNeeded
+				if errors.As(err, &recErr) && recErr.Reason != "" {
+					reasons = append(reasons, recErr.Reason)
+				} else {
+					return err
+				}
+			}
+		}
 		if len(reasons) > 0 {
 			facts.CreationFixedChanged = true
 			facts.CreationFixedReasons = reasons
-		} else {
-			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
-				return err
-			}
 		}
 		if applied != nil {
 			facts.CredentialChanged = applied.CredentialRev != desired.CredentialRev || string(applied.CredentialGen) != desired.CredentialGeneration
@@ -522,7 +529,7 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 	for _, prev := range previousBoundGuestEnvs(applied) {
 		addIfDropped(prev)
 	}
-	for _, persisted := range i.persistedSecretPlaceholderEnvs(ctx) {
+	for _, persisted := range i.persistedSecretEnvs(ctx) {
 		addIfDropped(persisted)
 	}
 	if len(dropped) == 0 {

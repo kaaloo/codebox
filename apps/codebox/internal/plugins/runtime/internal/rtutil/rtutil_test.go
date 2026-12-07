@@ -448,3 +448,72 @@ func TestInstanceLockSerializesRecoversDeadPIDAndHonorsContext(t *testing.T) {
 		release()
 	})
 }
+
+func TestEvaluateBoundEntryChecksRetainedLegacyMarkersAlongsideBoundRecords(t *testing.T) {
+	t.Parallel()
+
+	// 1. Legacy state upgraded with structured BoundRecords for openai-compatible
+	// while retaining github@keychain#github in BoundCredentials during an
+	// interrupted refresh: revoking github from keychain MUST return VerdictThisStore.
+	upgraded := &InstanceState{
+		Instance:  "proj-upgrade",
+		RuntimeID: "microsandbox",
+		BoundRecords: []BoundCredentialRecord{
+			{Entry: "openai-compatible", Store: "keychain", Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		},
+		BoundCredentials: []string{
+			"github@keychain#github",
+			"openai-compatible@keychain#openai-compatible",
+		},
+	}
+	verdict, envs, affectsInf := EvaluateBoundEntry(upgraded, "github", "keychain", nil)
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"GITHUB_TOKEN"}) || affectsInf {
+		t.Fatalf("EvaluateBoundEntry(retained legacy github) = (%v, %v, %v), want (VerdictThisStore, [GITHUB_TOKEN], false)", verdict, envs, affectsInf)
+	}
+
+	// 2. Store switch interrupted mid-refresh: BoundRecords has github@file while
+	// BoundCredentials still retains github@keychain#github. Revoking github from
+	// keychain MUST still match VerdictThisStore.
+	storeSwitch := &InstanceState{
+		Instance:  "proj-switch",
+		RuntimeID: "microsandbox",
+		BoundRecords: []BoundCredentialRecord{
+			{Entry: "github", Store: "file", Kind: "github", GuestEnv: "GITHUB_TOKEN"},
+		},
+		BoundCredentials: []string{
+			"github@file#github",
+			"github@keychain#github",
+		},
+	}
+	verdict, envs, _ = EvaluateBoundEntry(storeSwitch, "github", "keychain", nil)
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"GITHUB_TOKEN"}) {
+		t.Fatalf("EvaluateBoundEntry(interrupted store switch) = (%v, %v), want (VerdictThisStore, [GITHUB_TOKEN])", verdict, envs)
+	}
+
+	// 3. Completed store switch (only file in both BoundRecords and BoundCredentials):
+	// revoking github from keychain MUST return VerdictOther.
+	switched := &InstanceState{
+		Instance:         "proj-switched",
+		RuntimeID:        "microsandbox",
+		BoundRecords:     []BoundCredentialRecord{{Entry: "github", Store: "file", Kind: "github", GuestEnv: "GITHUB_TOKEN"}},
+		BoundCredentials: []string{"github@file#github"},
+	}
+	if v, _, _ := EvaluateBoundEntry(switched, "github", "keychain", nil); v != VerdictOther {
+		t.Fatalf("EvaluateBoundEntry(completed store switch) = %v, want VerdictOther", v)
+	}
+
+	// 4. Structured match for a multi-instance provider must return ONLY the
+	// exact structured GuestEnv without polluting with the legacy kind env.
+	multiInst := &InstanceState{
+		Instance:  "proj-openrouter",
+		RuntimeID: "microsandbox",
+		BoundRecords: []BoundCredentialRecord{
+			{Entry: "openai-compatible:openrouter.ai", Store: "keychain", Kind: "openai-compatible", GuestEnv: "CODEBOX_PROVIDER_OPENROUTER_API_KEY", Provider: true},
+		},
+		BoundCredentials: []string{"openai-compatible:openrouter.ai@keychain#openai-compatible"},
+	}
+	verdict, envs, affectsInf = EvaluateBoundEntry(multiInst, "openai-compatible:openrouter.ai", "keychain", nil)
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"}) || !affectsInf {
+		t.Fatalf("EvaluateBoundEntry(multi-instance) = (%v, %v, %v), want (VerdictThisStore, [CODEBOX_PROVIDER_OPENROUTER_API_KEY], true)", verdict, envs, affectsInf)
+	}
+}

@@ -23,30 +23,32 @@ import (
 type fakeMSBClient struct {
 	mu sync.Mutex
 
-	sandboxes       map[string]microsandbox.SandboxInfo
-	unlabelled      map[string]microsandbox.SandboxInfo
-	workspaceMount  map[string]string
-	workspaceOwned  map[string]bool
-	serverPortFwd   map[string]bool
-	startScripts    map[string]string
-	persistedEnv    map[string]map[string]string
-	appliedPorts    map[string][]plugin.PortMapping
-	writtenFiles    map[string][]byte
-	createdSpecs    []microsandbox.SandboxSpec
-	rotatedBindings [][]microsandbox.SecretBindingSpec
-	modifiedCalls   []modifyCall
-	removedSecrets  []removeSecretCall
-	removedNames    []string
-	attachedCalls   []attachCall
-	lookupCalls     int
-	startCalls      int
-	stopCalls       int
-	execHandler     func(name, cmd string) (plugin.ExecResult, error)
-	onModify        func(name string)
-	rotateErr       error
-	modifyErr       error
-	seenHostEnv     map[string]string
-	streamFactory   func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
+	sandboxes           map[string]microsandbox.SandboxInfo
+	unlabelled          map[string]microsandbox.SandboxInfo
+	workspaceMount      map[string]string
+	workspaceOwned      map[string]bool
+	serverPortFwd       map[string]bool
+	startScripts        map[string]string
+	persistedEnv        map[string]map[string]string
+	persistedSecrets    map[string][]string
+	persistedSecretsErr map[string]error
+	appliedPorts        map[string][]plugin.PortMapping
+	writtenFiles        map[string][]byte
+	createdSpecs        []microsandbox.SandboxSpec
+	rotatedBindings     [][]microsandbox.SecretBindingSpec
+	modifiedCalls       []modifyCall
+	removedSecrets      []removeSecretCall
+	removedNames        []string
+	attachedCalls       []attachCall
+	lookupCalls         int
+	startCalls          int
+	stopCalls           int
+	execHandler         func(name, cmd string) (plugin.ExecResult, error)
+	onModify            func(name string)
+	rotateErr           error
+	modifyErr           error
+	seenHostEnv         map[string]string
+	streamFactory       func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
 }
 
 type modifyCall struct {
@@ -72,16 +74,18 @@ type attachCall struct {
 
 func newFakeMSBClient() *fakeMSBClient {
 	return &fakeMSBClient{
-		sandboxes:      map[string]microsandbox.SandboxInfo{},
-		unlabelled:     map[string]microsandbox.SandboxInfo{},
-		workspaceMount: map[string]string{},
-		workspaceOwned: map[string]bool{},
-		serverPortFwd:  map[string]bool{},
-		startScripts:   map[string]string{},
-		persistedEnv:   map[string]map[string]string{},
-		appliedPorts:   map[string][]plugin.PortMapping{},
-		writtenFiles:   map[string][]byte{},
-		seenHostEnv:    map[string]string{},
+		sandboxes:           map[string]microsandbox.SandboxInfo{},
+		unlabelled:          map[string]microsandbox.SandboxInfo{},
+		workspaceMount:      map[string]string{},
+		workspaceOwned:      map[string]bool{},
+		serverPortFwd:       map[string]bool{},
+		startScripts:        map[string]string{},
+		persistedEnv:        map[string]map[string]string{},
+		persistedSecrets:    map[string][]string{},
+		persistedSecretsErr: map[string]error{},
+		appliedPorts:        map[string][]plugin.PortMapping{},
+		writtenFiles:        map[string][]byte{},
+		seenHostEnv:         map[string]string{},
 	}
 }
 
@@ -228,6 +232,31 @@ func (f *fakeMSBClient) Env(_ context.Context, name string) (map[string]string, 
 	out := make(map[string]string, len(env))
 	for k, v := range env {
 		out[k] = v
+	}
+	return out, nil
+}
+
+func (f *fakeMSBClient) PersistedSecretEnvs(_ context.Context, name string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.persistedSecretsErr[name]; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(k string) {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	for _, k := range f.persistedSecrets[name] {
+		add(k)
+	}
+	for k, v := range f.persistedEnv[name] {
+		if strings.HasPrefix(v, "$MSB_") {
+			add(k)
+		}
 	}
 	return out, nil
 }
@@ -1974,4 +2003,175 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 			t.Fatalf("Reconcile after lock release: %v", err)
 		}
 	})
+}
+
+func TestParsePersistedSecretEnvs(t *testing.T) {
+	t.Parallel()
+
+	localV08 := `{
+		"kind": "local",
+		"spec": {
+			"env": [
+				{"key": "PLAIN_VAR", "value": "hello"},
+				{"key": "GITHUB_TOKEN", "value": "$MSB_GITHUB_TOKEN"}
+			],
+			"network": {
+				"secrets": {
+					"secrets": [
+						{"env_var": "CODEBOX_PROVIDER_OPENROUTER_API_KEY", "placeholder": "$MSB_CODEBOX_PROVIDER_OPENROUTER_API_KEY"},
+						{"env_var": "GITHUB_TOKEN", "placeholder": "$MSB_GITHUB_TOKEN"}
+					]
+				}
+			}
+		}
+	}`
+	got, err := microsandbox.ParsePersistedSecretEnvs(localV08)
+	if err != nil {
+		t.Fatalf("ParsePersistedSecretEnvs(v0.8): %v", err)
+	}
+	want := []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY", "GITHUB_TOKEN"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParsePersistedSecretEnvs = %v, want %v", got, want)
+	}
+
+	remoteRedacted := `{"kind":"remote","spec":{"network":{"secrets":[]},"env":[]}}`
+	if _, err := microsandbox.ParsePersistedSecretEnvs(remoteRedacted); err == nil {
+		t.Fatal("expected fail-closed error on remote/redacted ConfigJSON")
+	}
+}
+
+func TestRestartRevokesWithdrawnBindingsBeforeErrRecreateNeeded(t *testing.T) {
+	// Not parallel: initial Reconcile uses WithHostSecrets.
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name     string
+		status   string
+		wantLive bool
+	}{
+		{name: "running-sandbox", status: "running", wantLive: true},
+		{name: "stopped-sandbox", status: "stopped", wantLive: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			client := newFakeMSBClient()
+			p := microsandbox.New(
+				microsandbox.WithClient(client),
+				microsandbox.WithTimings(0, 0, time.Second, 1),
+				microsandbox.WithOutput(io.Discard, io.Discard),
+			)
+			instName := "proj-restart-revoke-" + tc.status
+			baseSpec := plugin.RuntimeOpenSpec{
+				InstanceName: instName,
+				StateDir:     stateDir,
+				Isolation:    plugin.IsolationFull,
+				ResolvedBindings: []plugin.ResolvedSecretBinding{
+					{
+						Binding: plugin.SecretBinding{
+							Kind:       "openai-compatible",
+							GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
+							AllowHosts: []string{"api.example.com"},
+							Provider:   true,
+						},
+						Value:  "sk-1",
+						Source: "store",
+						Store:  "keychain",
+					},
+					{
+						Binding: plugin.SecretBinding{
+							Kind:       "github",
+							GuestEnv:   "GITHUB_TOKEN",
+							AllowHosts: []string{"github.com"},
+							Optional:   true,
+						},
+						Value:  "ghp-1",
+						Source: "store",
+						Store:  "keychain",
+					},
+				},
+			}
+			inst1, err := p.Open(baseSpec)
+			if err != nil {
+				t.Fatalf("Open(1): %v", err)
+			}
+			if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+				t.Fatalf("Reconcile(initial): %v", err)
+			}
+			if tc.status == "stopped" {
+				if err := client.Stop(ctx, instName); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Withdraw GITHUB_TOKEN AND change CPUs (creation-fixed) at the same time,
+			// then call Restart. Restart MUST revoke GITHUB_TOKEN before returning ErrRecreateNeeded.
+			nextSpec := baseSpec
+			nextSpec.ResolvedBindings = baseSpec.ResolvedBindings[:1]
+			nextSpec.RuntimeConfig = json.RawMessage(`{"cpus":4}`)
+			inst2, err := p.Open(nextSpec)
+			if err != nil {
+				t.Fatalf("Open(2): %v", err)
+			}
+			var recErr *plugin.ErrRecreateNeeded
+			if err := inst2.Restart(ctx); !errors.As(err, &recErr) {
+				t.Fatalf("Restart() = %v, want *plugin.ErrRecreateNeeded", err)
+			}
+			if len(client.removedSecrets) != 1 || client.removedSecrets[0].live != tc.wantLive || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+				t.Fatalf("expected GITHUB_TOKEN revoked (live=%v) before Restart ErrRecreateNeeded, got %+v", tc.wantLive, client.removedSecrets)
+			}
+		})
+	}
+}
+
+func TestRevokeCredentialDiscoversInstanceSpecificProviderVarsAndFailsClosedWhenUnreadable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	client := newFakeMSBClient()
+	client.sandboxes["sb-openrouter"] = microsandbox.SandboxInfo{Name: "sb-openrouter", Status: "running"}
+	client.persistedSecrets["sb-openrouter"] = []string{
+		"CODEBOX_PROVIDER_OPENROUTER_API_KEY",
+		"GITHUB_TOKEN",
+	}
+
+	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+
+	// 1. Missing host state + canonical provider ref "openai-compatible:openrouter.ai"
+	// with only default fallback OPENAI_COMPATIBLE_API_KEY in req.GuestEnvs MUST
+	// discover and revoke persisted CODEBOX_PROVIDER_OPENROUTER_API_KEY as well.
+	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:            "openai-compatible:openrouter.ai",
+		Store:            "keychain",
+		StateDir:         stateDir,
+		GuestEnvs:        []string{"OPENAI_COMPATIBLE_API_KEY"},
+		AffectsInference: true,
+	})
+	if err != nil {
+		t.Fatalf("RevokeCredential(openrouter): %v", err)
+	}
+	wantRemoved := []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY", "OPENAI_COMPATIBLE_API_KEY"}
+	if len(client.removedSecrets) != 1 || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, wantRemoved) {
+		t.Fatalf("removedSecrets = %+v, want %v", client.removedSecrets, wantRemoved)
+	}
+	if !reflect.DeepEqual(res.RevokedEnvs, wantRemoved) {
+		t.Fatalf("RevokedEnvs = %v, want %v", res.RevokedEnvs, wantRemoved)
+	}
+
+	// 2. When host state is absent AND persisted sandbox config cannot be inspected,
+	// revocation MUST fail closed rather than removing only the default env and claiming success.
+	client.removedSecrets = nil
+	client.persistedSecretsErr["sb-openrouter"] = errors.New("configuration redacted")
+	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:            "openai-compatible:openrouter.ai",
+		Store:            "keychain",
+		StateDir:         stateDir,
+		GuestEnvs:        []string{"OPENAI_COMPATIBLE_API_KEY"},
+		AffectsInference: true,
+	}); err == nil || !strings.Contains(err.Error(), "sb-openrouter") {
+		t.Fatalf("expected fail-closed refusal when PersistedSecretEnvs fails, got %v", err)
+	}
+	if len(client.removedSecrets) != 0 {
+		t.Fatalf("expected zero removals on fail-closed refusal, got %+v", client.removedSecrets)
+	}
 }
