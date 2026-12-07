@@ -477,7 +477,7 @@ func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, va
 					fmt.Println("Aucun modèle valide n'est actuellement sélectionné. Saisissez au moins un identifiant de modèle.")
 					continue
 				}
-				model = setupModelRefForSelected(models[0])
+				model = setupModelRefForSelectedWithProviders(providers, models[0])
 			}
 			modelAnswered = true
 			break
@@ -1964,13 +1964,7 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 		}
 	}
 	if model == "" || (setupModelRefManagedForProviders(model, providers) && !setupModelEnabled(model, models)) {
-		if useDefaultOpenAI {
-			model = setupModelRefForSelected(models[0])
-		} else if kind, _ := codebox.SplitModelRef(models[0]); isSetupProviderKind(kind) || setupModelRefManagedForProviders(models[0], providers) {
-			model = models[0]
-		} else {
-			model = string(codebox.ProviderOpenAICompatible) + "/" + models[0]
-		}
+		model = setupModelRefForSelectedWithProviders(providers, models[0])
 	}
 	return models, model
 }
@@ -2030,14 +2024,27 @@ func setupModelRef(id string) string {
 	return string(codebox.ProviderOpenAICompatible) + "/" + id
 }
 
-// setupModelRefForSelected returns the reference to store as default for a
-// selected settings entry: a provider reference stays as-is, a bare value is
-// an OpenAI-compatible model ID.
-func setupModelRefForSelected(id string) string {
+// setupModelRefForSelectedWithProviders returns the reference to store as
+// default for a selected settings entry, preserving configured provider
+// instance prefixes (e.g. "openrouter/gpt-4.1") while canonicalizing bare
+// entries for the default OpenAI-compatible provider.
+func setupModelRefForSelectedWithProviders(providers []codebox.InferenceProvider, id string) string {
+	for _, provider := range providers {
+		if modelID, ok := providerInstanceModelID(id, provider, providers); ok {
+			ref := providerInstanceModelRef(provider, modelID)
+			if isDefaultOpenAICompatibleProvider(provider) {
+				return canonicalSetupModelRef(ref)
+			}
+			return ref
+		}
+	}
 	if kind, _ := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
 		return canonicalSetupModelRef(id)
 	}
-	return setupModelRef(id)
+	if hasDefaultOpenAICompatibleProvider(providers) {
+		return setupModelRef(id)
+	}
+	return string(codebox.ProviderOpenAICompatible) + "/" + id
 }
 
 func isSetupProviderKind(kind codebox.ProviderKind) bool {

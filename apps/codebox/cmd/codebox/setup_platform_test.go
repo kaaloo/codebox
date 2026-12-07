@@ -768,3 +768,112 @@ func TestSetupModelPickerAndFirstRunPreserveProviderInstanceIDs(t *testing.T) {
 		t.Fatal("providersHaveSavedModels rejected valid multi-instance saved models")
 	}
 }
+
+func TestSetupLineModePreservesCustomInstanceModelDefault(t *testing.T) {
+	defaultProv, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRouter, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. reconcileSetupModelsForProviders with both default openai-compatible and
+	// custom openrouter must keep openrouter/<model> without adding openai-compatible/.
+	models, def := reconcileSetupModelsForProviders(
+		[]codebox.InferenceProvider{defaultProv, openRouter},
+		[]string{"openrouter/gpt-4.1"},
+		"",
+	)
+	if len(models) != 1 || models[0] != "openrouter/gpt-4.1" || def != "openrouter/gpt-4.1" {
+		t.Fatalf("reconcileSetupModelsForProviders(mixed, openrouter/gpt-4.1) = (%v, %q), want ([openrouter/gpt-4.1], openrouter/gpt-4.1)", models, def)
+	}
+
+	// 2. Full line-mode setupWizardRun with custom openrouter instance preserves
+	// openrouter/gpt-4.1 as both saved model and default model.
+	for _, tc := range []struct {
+		name      string
+		platforms []codebox.SetupPlatform
+	}{
+		{
+			name: "custom-only openrouter",
+			platforms: []codebox.SetupPlatform{
+				{
+					ID:            "openrouter",
+					Kind:          string(codebox.ProviderOpenAICompatible),
+					Name:          "OpenRouter",
+					BaseURL:       "https://openrouter.ai/api/v1",
+					CredentialRef: "openai-compatible:openrouter.ai",
+				},
+			},
+		},
+		{
+			name: "mixed default and openrouter",
+			platforms: []codebox.SetupPlatform{
+				defaultOpenAISetupPlatform(),
+				{
+					ID:            "openrouter",
+					Kind:          string(codebox.ProviderOpenAICompatible),
+					Name:          "OpenRouter",
+					BaseURL:       "https://openrouter.ai/api/v1",
+					CredentialRef: "openai-compatible:openrouter.ai",
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateDir, settingsPath := setupTestEnv(t)
+			forceLineWizard(t)
+			previousPresent := setupCredentialPresentFn
+			setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return true }
+			t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
+
+			j := resumeTestJournal(tc.platforms, "openai-compatible:openrouter.ai")
+			j.CredentialKinds = []string{string(codebox.CredentialOpenAICompatible), "openai-compatible:openrouter.ai"}
+			j.SkipGitHub = true
+			j.GitName, j.GitEmail = "Test User", "test@example.test"
+			j.Models = nil
+			j.DefaultModel = ""
+			j.ModelChosen = false
+			if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+				t.Fatal(err)
+			}
+
+			var validated []string
+			// Keep platforms (Enter), enter openrouter/gpt-4.1, apply (a).
+			input := "\nopenrouter/gpt-4.1\na\n"
+			code, runErr := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
+				nil, func(context.Context) error { return nil }, func(ref string) string {
+					validated = append(validated, ref)
+					return ""
+				})
+			if code != 0 || runErr != nil {
+				t.Fatalf("setupWizardRun: code=%d err=%v", code, runErr)
+			}
+			settings, readErr := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(settings.Models) != 1 || settings.Models[0] != "openrouter/gpt-4.1" {
+				t.Fatalf("settings.Models = %v, want [openrouter/gpt-4.1]", settings.Models)
+			}
+			if settings.DefaultModel != "openrouter/gpt-4.1" {
+				t.Fatalf("settings.DefaultModel = %q, want openrouter/gpt-4.1", settings.DefaultModel)
+			}
+			if len(validated) != 1 || validated[0] != "openrouter/gpt-4.1" {
+				t.Fatalf("catalogue validated refs = %v, want [openrouter/gpt-4.1]", validated)
+			}
+		})
+	}
+}
