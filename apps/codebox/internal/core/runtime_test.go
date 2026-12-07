@@ -865,6 +865,7 @@ func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) 
 				}
 			}
 			writeExec(binDir, "sudo", "#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"-n\" ]; then shift; fi\nif [ \"${1:-}\" = \"true\" ]; then exit 0; fi\nprintf '%s\\n' \"$*\" >> "+sudoLog+"\nexec \"$@\"\n")
+			writeExec(binDir, "chown", "#!/bin/sh\nexit 0\n")
 			writeExec(binDir, "git", "#!/bin/sh\nexit 0\n")
 			writeExec(binDir, "npm", `#!/bin/sh
 set -eu
