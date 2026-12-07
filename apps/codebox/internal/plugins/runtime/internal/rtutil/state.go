@@ -381,7 +381,7 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 			}
 			if env := legacyGuestEnvForKind(recBinding); env != "" {
 				envs = append(envs, env)
-				if recBinding == "openai-compatible" || recBinding == "mistral" {
+				if recBinding == "openai-compatible" || recBinding == "mistral" || isCustomProviderGuestEnv(recBinding) {
 					affectsInference = true
 				}
 			}
@@ -448,6 +448,10 @@ func parseLegacyBoundMarker(record string) (entry, store, binding string, legacy
 	return entry, store, binding, false
 }
 
+func isCustomProviderGuestEnv(name string) bool {
+	return strings.HasPrefix(name, "CODEBOX_PROVIDER_") && strings.HasSuffix(name, "_API_KEY") && len(name) > len("CODEBOX_PROVIDER__API_KEY")
+}
+
 func legacyGuestEnvForKind(kind string) string {
 	switch kind {
 	case "openai-compatible":
@@ -459,6 +463,9 @@ func legacyGuestEnvForKind(kind string) string {
 	case "context7":
 		return "CONTEXT7_API_KEY"
 	default:
+		if isCustomProviderGuestEnv(kind) {
+			return kind
+		}
 		return ""
 	}
 }

@@ -380,6 +380,13 @@ func (m *MicrosandboxRuntime) projectSecretStore() (*ProjectSecretStore, error) 
 	if root == "" {
 		return nil, ErrProjectSecretNoScope
 	}
+	if storeScope := NormalizeCredentialStoreScope(m.CredentialStore); storeScope != "" {
+		store, err := credentialStoreForKind(storeScope)
+		if err != nil {
+			return nil, err
+		}
+		return NewProjectSecretStore(root, m.stateDirOrDefault(), store)
+	}
 	return projectSecretStoreFor(root, m.stateDirOrDefault())
 }
 

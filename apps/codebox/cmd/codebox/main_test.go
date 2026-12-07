@@ -1152,3 +1152,160 @@ func TestUserDefaultRuntimeConfigAppliesToLaunchedSandbox(t *testing.T) {
 		t.Fatalf("CODEBOX_CPUS did not win over manifest/user: cpus=%d", cfg.CPUs)
 	}
 }
+
+func TestEmptyProjectPortsOverrideUserDefaults(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:        3,
+		DefaultRuntime:       "microsandbox",
+		DefaultRuntimeConfig: json.RawMessage(`{"ports":[{"host":3000,"guest":3000}]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	manifestPath := codebox.ProjectManifestPath(root)
+	// Case 1: Project manifest explicitly declares runtime.config.ports: [].
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, manifestPath, codebox.ProjectManifest{
+		SchemaVersion:   9,
+		Runtime:         "microsandbox",
+		Ports:           []codebox.PortMapping{},
+		PortsConfigured: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime(empty project ports): %v", err)
+	}
+	if !cfg.PortsConfigured || len(cfg.Ports) != 0 {
+		t.Fatalf("explicit empty project ports failed to override user defaults: PortsConfigured=%v Ports=%+v", cfg.PortsConfigured, cfg.Ports)
+	}
+
+	// Case 2: Removing the project's last port via WriteProjectPorts must persist
+	// an explicit empty override rather than falling back to user defaults.
+	if err := codebox.WriteProjectPorts(codebox.DefaultFS, manifestPath, []codebox.PortMapping{{Host: 8080, Guest: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteProjectPorts(codebox.DefaultFS, manifestPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime(after last port removed): %v", err)
+	}
+	if !cfg.PortsConfigured || len(cfg.Ports) != 0 {
+		t.Fatalf("removing last project port silently re-inherited user defaults: PortsConfigured=%v Ports=%+v", cfg.PortsConfigured, cfg.Ports)
+	}
+}
+
+func TestLaunchCredentialStorePrecedence(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := ""
+	for _, s := range reg.CredentialStores() {
+		if s.Capabilities().Native {
+			nativeID = s.Meta().ID
+			break
+		}
+	}
+	if nativeID == "" {
+		t.Skip("no native credential store plugin compiled on this platform")
+	}
+
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	// No selection -> empty (default lookup chain).
+	got, err := resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "" {
+		t.Fatalf("default resolveLaunchCredentialStore = (%q, %v), want (\"\", nil)", got, err)
+	}
+
+	// User v3 settings selection applies when env and flag are unset.
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:   3,
+		CredentialStore: "file",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "file" {
+		t.Fatalf("user-settings resolveLaunchCredentialStore = (%q, %v), want (file, nil)", got, err)
+	}
+
+	// CODEBOX_CREDENTIAL_STORE overrides user settings.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", nativeID)
+	got, err = resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "native" {
+		t.Fatalf("env resolveLaunchCredentialStore = (%q, %v), want (native, nil)", got, err)
+	}
+
+	// Explicit --credential-store flag overrides both env and user settings.
+	got, err = resolveLaunchCredentialStore(reg, "file")
+	if err != nil || got != "file" {
+		t.Fatalf("flag resolveLaunchCredentialStore = (%q, %v), want (file, nil)", got, err)
+	}
+
+	// Unknown credential store fails closed.
+	if _, err := resolveLaunchCredentialStore(reg, "nonexistent-store"); err == nil {
+		t.Fatal("unknown credential store must fail closed")
+	}
+}
+
+func TestLaunchCompatibilityRejectsUnsupportedProviderProtocol(t *testing.T) {
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtPlugin, err := reg.ResolveRuntime("microsandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	responsesProviders, err := codebox.ResolveProviders([]codebox.ProviderSettings{{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "Responses API",
+		BaseURL: "https://api.openai.com/v1",
+		Config:  json.RawMessage(`{"protocol":"openai-responses"}`),
+	}})
+	if err != nil {
+		t.Fatalf("ResolveProviders(responses): %v", err)
+	}
+	for _, agentID := range []string{"opencode", "pi"} {
+		agPlugin, err := reg.ResolveAgent(agentID)
+		if err != nil {
+			t.Fatalf("ResolveAgent(%s): %v", agentID, err)
+		}
+		err = validateLaunchCompatibility(reg, rtPlugin, agPlugin, codebox.Config{
+			Isolation: codebox.IsolationFull,
+			Providers: responsesProviders,
+		}, "start", nil)
+		if err == nil || !strings.Contains(err.Error(), "openai-responses") {
+			t.Fatalf("agent %s must reject openai-responses protocol before launch, got: %v", agentID, err)
+		}
+	}
+
+	completionsProviders, err := codebox.ResolveProviders([]codebox.ProviderSettings{{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "Completions API",
+		BaseURL: "https://api.openai.com/v1",
+		Config:  json.RawMessage(`{"protocol":"openai-completions"}`),
+	}})
+	if err != nil {
+		t.Fatalf("ResolveProviders(completions): %v", err)
+	}
+	agPlugin, err := reg.ResolveAgent("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, codebox.Config{
+		Isolation: codebox.IsolationFull,
+		Providers: completionsProviders,
+	}, "start", nil); err != nil {
+		t.Fatalf("opencode must accept openai-completions protocol, got: %v", err)
+	}
+}

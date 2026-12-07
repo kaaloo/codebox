@@ -297,6 +297,7 @@ func NewMicrosandboxRuntime(cfg Config) *MicrosandboxRuntime {
 	return &MicrosandboxRuntime{
 		cfg:                cfg,
 		instance:           msbSandbox,
+		CredentialStore:    cfg.CredentialStore,
 		Client:             sdkMSBClient{},
 		launchRetryDelay:   msbLaunchRetryDelay,
 		toolchainPollDelay: msbLaunchRetryDelay,
@@ -2099,7 +2100,11 @@ func (m *MicrosandboxRuntime) resolvePersistedBindings(ctx context.Context, refs
 					provider.Host = ref.AllowedHosts[0]
 				}
 				if applied, readErr := ReadInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName())); readErr == nil && applied != nil {
-					if entry := persistedEntryForBinding(applied.BoundCredentials, b.Kind); entry != "" && entry != string(b.Kind) {
+					entry := persistedEntryForBinding(applied.BoundCredentials, b.bindingID())
+					if entry == "" && b.bindingID() == b.Kind {
+						entry = persistedEntryForBinding(applied.BoundCredentials, b.Kind)
+					}
+					if entry != "" && entry != string(b.Kind) {
 						provider.CredentialRef = entry
 					}
 				}

@@ -316,30 +316,41 @@ const (
 // touch the stores, so tests can drive every source without a real keychain.
 type credentialReader func(ctx context.Context, kind CredentialKind, from string) (value, store string, err error)
 
-// readStoredWith reads kind from the requested store only: "native" is the
-// OS-native store (Keychain / Credential Manager / Secret Service), "file"
-// the consented fallback, "" the normal order (native, then fallback). It
-// returns the store that answered. A store operation is scoped to the store
-// being edited; a present-but-failing native store (locked, denied, corrupt)
-// is a hard error for the native choice, never a silent read elsewhere.
+// NormalizeCredentialStoreScope maps a CLI or config credential-store plugin ID
+// onto the internal store scope ("native" for OS keyrings, "file" for the
+// consented file fallback, or "" for the default recorded / native-then-file
+// lookup chain). Unknown non-empty identifiers are returned verbatim so callers
+// fail closed.
+func NormalizeCredentialStoreScope(storeID string) string {
+	switch strings.TrimSpace(storeID) {
+	case "":
+		return ""
+	case "file":
+		return "file"
+	case "native", "keychain", "secret-service", "wincred":
+		return "native"
+	default:
+		return strings.TrimSpace(storeID)
+	}
+}
+
+// readStoredWith reads kind from the requested store only: "native" (or a
+// native plugin ID such as "keychain", "secret-service", "wincred") is the
+// OS-native store, "file" the consented fallback, "" the normal order (recorded
+// file pin or native, then fallback). It returns the store that answered. An
+// explicit native selection bypasses any recorded file-store pin and never
+// falls back silently to the file store.
 func readStoredWith(ctx context.Context, kind CredentialKind, from string) (string, string, error) {
-	switch from {
+	readers := credentialStoreReadersFn()
+	switch NormalizeCredentialStoreScope(from) {
 	case "native":
-		s := DefaultCredentialStore()
-		if s == nil {
-			return "", "", ErrCredentialNotFound
-		}
-		v, err := s.Get(ctx, kind)
+		v, err := readers.native(ctx, kind)
 		if err != nil {
 			return "", "", err
 		}
 		return v, "native", nil
 	case "file":
-		fs, err := NewFileCredentialStore()
-		if err != nil {
-			return "", "", err
-		}
-		v, err := fs.Get(ctx, kind)
+		v, err := readers.file(ctx, kind)
 		if errors.Is(err, ErrFileStoreAbsent) || errors.Is(err, ErrFileStoreNotConsented) {
 			return "", "", ErrCredentialNotFound
 		}
@@ -347,8 +358,10 @@ func readStoredWith(ctx context.Context, kind CredentialKind, from string) (stri
 			return "", "", err
 		}
 		return v, "file", nil
-	default:
+	case "":
 		return readStoredCredential(ctx, kind)
+	default:
+		return "", "", fmt.Errorf("trousseau d'identifiants inconnu %q", from)
 	}
 }
 
@@ -575,6 +588,21 @@ func parseBoundStoreEntry(record string) (boundStoreEntry, boundRecordForm) {
 	return boundStoreEntry{Entry: entry, Store: store, Binding: CredentialKind(binding)}, boundRecordFull
 }
 
+// bindingID returns the persisted binding identifier written after '#' in
+// InstanceState.BoundCredentials. Standard bindings use their CredentialKind
+// (e.g. "openai-compatible", "mistral", "github"), while custom multi-instance
+// providers whose guest variable is CODEBOX_PROVIDER_<ID>_API_KEY persist that
+// exact guest variable so revocation and recovery target the right proxy
+// registration without colliding with the default openai-compatible binding.
+func (b msbSecretBinding) bindingID() CredentialKind {
+	if b.Provider && b.GuestEnv != "" {
+		if def, ok := bindingForKind(b.Kind); !ok || def.GuestEnv != b.GuestEnv {
+			return CredentialKind(b.GuestEnv)
+		}
+	}
+	return b.Kind
+}
+
 // storeBoundEntries lists a resolved set's store-sourced bindings, sorted.
 // It is what InstanceState.BoundCredentials persists. Revocation can only
 // reach store-bound credentials (an env-sourced value is not codebox's to
@@ -589,7 +617,7 @@ func storeBoundEntries(bindings []resolvedBinding) []string {
 			out = append(out, formatBoundStoreEntry(boundStoreEntry{
 				Entry:   b.storeEntry(),
 				Store:   b.store,
-				Binding: b.Kind,
+				Binding: b.bindingID(),
 			}))
 		}
 	}
@@ -883,10 +911,11 @@ func ResolveProviderKeysWith(read credentialReader, ctx context.Context, cfg Con
 	return out, nil
 }
 
-// ResolveProviderKey resolves one platform's key through the production store
-// chain. It never returns the value in an error.
+// ResolveProviderKey resolves one platform's key through the configured store
+// (or the production store chain when cfg.CredentialStore is empty). It never
+// returns the value in an error.
 func ResolveProviderKey(ctx context.Context, cfg Config, provider InferenceProvider) (string, error) {
-	v, _, _, _, err := resolveProviderWith(readStoredWith, ctx, cfg, provider, "")
+	v, _, _, _, err := resolveProviderWith(readStoredWith, ctx, cfg, provider, cfg.CredentialStore)
 	return v, err
 }
 
@@ -953,7 +982,7 @@ func checkLaunchProviderKeyWith(
 	if !found || target.NoKey {
 		return nil
 	}
-	key, source, _, _, err := resolveProviderWith(read, ctx, cfg, target, "")
+	key, source, _, _, err := resolveProviderWith(read, ctx, cfg, target, cfg.CredentialStore)
 	if err != nil || strings.TrimSpace(key) == "" {
 		return nil
 	}

@@ -547,4 +547,17 @@ func TestEvaluateBoundEntryChecksRetainedLegacyMarkersAlongsideBoundRecords(t *t
 	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, wantInFlight) || !affectsInf {
 		t.Fatalf("EvaluateBoundEntry(in-flight multi) = (%v, %v, %v), want (VerdictThisStore, %v, true)", verdict, envs, affectsInf, wantInFlight)
 	}
+
+	// 7. BoundCredentials marker carrying an instance-specific provider guest env
+	// directly (#CODEBOX_PROVIDER_OPENROUTER_API_KEY) resolves that exact env and
+	// marks inference affected even without BoundRecords.
+	legacyCustom := &InstanceState{
+		Instance:         "proj-openrouter-legacy",
+		RuntimeID:        "microsandbox",
+		BoundCredentials: []string{"openai-compatible:openrouter.ai@native#CODEBOX_PROVIDER_OPENROUTER_API_KEY"},
+	}
+	verdict, envs, affectsInf = EvaluateBoundEntry(legacyCustom, "openai-compatible:openrouter.ai", "native", nil)
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"}) || !affectsInf {
+		t.Fatalf("EvaluateBoundEntry(legacy custom env) = (%v, %v, %v), want (VerdictThisStore, [CODEBOX_PROVIDER_OPENROUTER_API_KEY], true)", verdict, envs, affectsInf)
+	}
 }

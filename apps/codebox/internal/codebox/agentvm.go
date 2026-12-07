@@ -406,7 +406,7 @@ func (a *AgentVM) launchBackend(ctx context.Context) error {
 	stageDir := a.StageDir()
 	// The credentials are resolved at launch time (credentialRef, legacy
 	// environment, or the store).
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, a.Config.CredentialStore)
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ func (a *AgentVM) validateConfig(ctx context.Context) error {
 		return fmt.Errorf("agent-vm transmet les identifiants d'inférence à la sandbox en clair, où n'importe quel processus (l'agent compris) peut les lire ; " +
 			"passez --acknowledge-guest-credentials pour l'accepter, ou utilisez '--runtime microsandbox', qui garde l'identifiant derrière le proxy de secrets")
 	}
-	if _, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, ""); err != nil {
+	if _, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, a.Config.CredentialStore); err != nil {
 		return err
 	}
 	warnUnprotectedRuntime("agent-vm")
@@ -787,7 +787,7 @@ func (a *AgentVM) RunAgent(ctx context.Context) error {
 	if err := os.MkdirAll(a.StateDir, 0o755); err != nil {
 		return err
 	}
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, cfg.CredentialStore)
 	if err != nil {
 		return err
 	}
@@ -880,7 +880,7 @@ func (a *AgentVM) runPiAgent(ctx context.Context) error {
 	if err := os.MkdirAll(a.StateDir, 0o755); err != nil {
 		return err
 	}
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, cfg.CredentialStore)
 	if err != nil {
 		return err
 	}

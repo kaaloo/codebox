@@ -395,3 +395,85 @@ func TestRevokeOptionalKindUnblockedByUnrelatedVMRecord(t *testing.T) {
 	}
 	_ = rep
 }
+
+func TestRevokeTargetsCustomProviderInstanceGuestEnv(t *testing.T) {
+	providers, err := ResolveProviders([]ProviderSettings{
+		DefaultProviderSettings()[0],
+		{
+			ID:            "openrouter",
+			Kind:          ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ResolveProviders: %v", err)
+	}
+	bindings := msbSecretBindingsFor(providers)
+	var resolved []resolvedBinding
+	for _, b := range bindings {
+		if !b.Provider {
+			continue
+		}
+		entry := string(b.Kind)
+		if b.ProviderID == "openrouter" {
+			entry = "openai-compatible:openrouter.ai"
+		}
+		resolved = append(resolved, resolvedBinding{
+			msbSecretBinding: b,
+			source:           bindingSourceStore,
+			value:            "secret",
+			store:            "native",
+			entry:            entry,
+		})
+	}
+	persisted := storeBoundEntries(resolved)
+	wantPersisted := []string{
+		"openai-compatible:openrouter.ai@native#CODEBOX_PROVIDER_OPENROUTER_API_KEY",
+		"openai-compatible@native#openai-compatible",
+	}
+	if !reflect.DeepEqual(persisted, wantPersisted) {
+		t.Fatalf("storeBoundEntries = %v, want %v", persisted, wantPersisted)
+	}
+
+	stateDir := t.TempDir()
+	writeBoundState(t, stateDir, "cb-multi", persisted)
+
+	// Revoking openrouter must remove ONLY CODEBOX_PROVIDER_OPENROUTER_API_KEY,
+	// never the default OPENAI_COMPATIBLE_API_KEY.
+	client := &fakeMSBClient{listed: []string{"cb-multi"}, status: "running"}
+	r := revokerForTest(client, stateDir, nil)
+	rep, err := r.Revoke(context.Background(), "openai-compatible:openrouter.ai")
+	if err != nil {
+		t.Fatalf("Revoke(openrouter): %v", err)
+	}
+	if !reflect.DeepEqual(client.removedSecrets, []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"}) {
+		t.Fatalf("removedSecrets = %v, want [CODEBOX_PROVIDER_OPENROUTER_API_KEY]", client.removedSecrets)
+	}
+	if !reflect.DeepEqual(rep.Revolved, []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"}) {
+		t.Fatalf("Revolved = %v, want [CODEBOX_PROVIDER_OPENROUTER_API_KEY]", rep.Revolved)
+	}
+
+	// Revoking the default entry must remove ONLY OPENAI_COMPATIBLE_API_KEY.
+	clientDefault := &fakeMSBClient{listed: []string{"cb-multi"}, status: "running"}
+	rDefault := revokerForTest(clientDefault, stateDir, nil)
+	if _, err := rDefault.Revoke(context.Background(), "openai-compatible"); err != nil {
+		t.Fatalf("Revoke(openai-compatible): %v", err)
+	}
+	if !reflect.DeepEqual(clientDefault.removedSecrets, []string{"OPENAI_COMPATIBLE_API_KEY"}) {
+		t.Fatalf("removedSecrets(default) = %v, want [OPENAI_COMPATIBLE_API_KEY]", clientDefault.removedSecrets)
+	}
+
+	// Running agent-vm holding the custom provider record must block removal.
+	writeBoundState(t, stateDir, "cb-openrouter-vm", []string{"openai-compatible:openrouter.ai@native#CODEBOX_PROVIDER_OPENROUTER_API_KEY"})
+	rVM := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-openrouter-vm"})
+	_, err = rVM.Revoke(context.Background(), "openai-compatible:openrouter.ai")
+	var blocked *ErrRevocationBlocked
+	if !errors.As(err, &blocked) {
+		t.Fatalf("expected ErrRevocationBlocked for custom provider VM, got %v", err)
+	}
+	if !reflect.DeepEqual(blocked.BoundVMs, []string{"opencode-cb-openrouter-vm"}) {
+		t.Fatalf("BoundVMs = %v, want [opencode-cb-openrouter-vm]", blocked.BoundVMs)
+	}
+}

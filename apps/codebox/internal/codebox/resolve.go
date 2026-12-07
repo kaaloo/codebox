@@ -334,14 +334,12 @@ func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) 
 	if nm := strings.TrimSpace(pm.NetworkMode); nm != "" {
 		rtCfgMap["networkMode"] = nm
 	}
-	if pm.PortsConfigured {
+	if pm.PortsConfigured || pm.Ports != nil {
 		if len(pm.Ports) > 0 {
 			rtCfgMap["ports"] = pm.Ports
 		} else {
-			delete(rtCfgMap, "ports")
+			rtCfgMap["ports"] = []PortMapping{}
 		}
-	} else if len(pm.Ports) > 0 {
-		rtCfgMap["ports"] = pm.Ports
 	}
 	if rtID := strings.TrimSpace(pm.Runtime); rtID != "" || len(rtCfgMap) > 0 {
 		if rtID == "" {
@@ -448,24 +446,30 @@ func FromCoreProjectManifest(c core.ProjectManifest) (ProjectManifest, error) {
 		Skills:          append([]string(nil), c.Skills...),
 		SkillsLocalOnly: c.SkillsLocalOnly,
 		DependencySetID: c.DependencySetID,
-		PortsConfigured: true,
 	}
 	if c.Runtime != nil {
 		pm.Runtime = c.Runtime.ID
 		pm.RuntimeConfig = cloneRawJSON(c.Runtime.Config)
 		if trimmed := bytes.TrimSpace(c.Runtime.Config); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 			var known struct {
-				CPUs        int           `json:"cpus"`
-				MemoryMB    int           `json:"memoryMB"`
-				Ports       []PortMapping `json:"ports"`
-				NetworkMode string        `json:"networkMode"`
+				CPUs        int            `json:"cpus"`
+				MemoryMB    int            `json:"memoryMB"`
+				Ports       *[]PortMapping `json:"ports"`
+				NetworkMode string         `json:"networkMode"`
 			}
 			if err := json.Unmarshal(trimmed, &known); err != nil {
 				return ProjectManifest{}, fmt.Errorf("configuration runtime.%s invalide : %w", c.Runtime.ID, err)
 			}
 			pm.CPUs = known.CPUs
 			pm.MemoryMB = known.MemoryMB
-			pm.Ports = known.Ports
+			if known.Ports != nil {
+				pm.PortsConfigured = true
+				if len(*known.Ports) == 0 {
+					pm.Ports = []PortMapping{}
+				} else {
+					pm.Ports = append([]PortMapping(nil), (*known.Ports)...)
+				}
+			}
 			pm.NetworkMode = known.NetworkMode
 		}
 	}

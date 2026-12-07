@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -716,5 +717,83 @@ func TestGitHubBindingAllowsPlaceholderForInferenceHosts(t *testing.T) {
 	overlap.AllowPlaceholderFor = []string{"github.com"}
 	if err := validateSecretBindings([]msbSecretBinding{overlap}); err == nil {
 		t.Fatal("overlapping AllowHosts and AllowPlaceholderFor must be rejected")
+	}
+}
+
+func TestExplicitCredentialStoreBypassesRecordedFilePin(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := RecordCredentialStore(stateDir, CredentialOpenAICompatible, "file"); err != nil {
+		t.Fatalf("RecordCredentialStore: %v", err)
+	}
+
+	prevDir, prevReaders := credentialStateDirFn, credentialStoreReadersFn
+	credentialStateDirFn = func() string { return stateDir }
+	nativeValue := "native-key"
+	var nativeErr error
+	credentialStoreReadersFn = func() credentialStoreReaders {
+		return credentialStoreReaders{
+			native: func(context.Context, CredentialKind) (string, error) {
+				if nativeErr != nil {
+					return "", nativeErr
+				}
+				return nativeValue, nil
+			},
+			file: func(context.Context, CredentialKind) (string, error) {
+				return "file-key", nil
+			},
+		}
+	}
+	t.Cleanup(func() {
+		credentialStateDirFn, credentialStoreReadersFn = prevDir, prevReaders
+	})
+
+	ctx := context.Background()
+	// Default (empty store scope) honors the recorded file pin.
+	v, store, err := readStoredWith(ctx, CredentialOpenAICompatible, "")
+	if err != nil || v != "file-key" || store != "file" {
+		t.Fatalf("readStoredWith(default) = (%q, %q, %v), want (file-key, file, nil)", v, store, err)
+	}
+
+	// Explicit native store IDs bypass the recorded file pin and read native only.
+	for _, storeID := range []string{"native", "secret-service", "keychain", "wincred"} {
+		v, store, err = readStoredWith(ctx, CredentialOpenAICompatible, storeID)
+		if err != nil || v != "native-key" || store != "native" {
+			t.Fatalf("readStoredWith(%q) = (%q, %q, %v), want (native-key, native, nil)", storeID, v, store, err)
+		}
+	}
+
+	// Explicit native selection must never fall back to the file store when absent.
+	nativeErr = ErrCredentialNotFound
+	if _, _, err := readStoredWith(ctx, CredentialOpenAICompatible, "secret-service"); !errors.Is(err, ErrCredentialNotFound) {
+		t.Fatalf("readStoredWith(secret-service missing) = %v, want ErrCredentialNotFound", err)
+	}
+
+	// Explicit file selection ignores native errors.
+	nativeErr = errors.New("dbus unavailable")
+	v, store, err = readStoredWith(ctx, CredentialOpenAICompatible, "file")
+	if err != nil || v != "file-key" || store != "file" {
+		t.Fatalf("readStoredWith(file) = (%q, %q, %v), want (file-key, file, nil)", v, store, err)
+	}
+
+	// NewMicrosandboxRuntime propagates cfg.CredentialStore and CheckLaunchProviderKey forwards it.
+	nativeErr = nil
+	cfg := Config{CredentialStore: "native"}
+	msb := NewMicrosandboxRuntime(cfg)
+	if msb.CredentialStore != "native" {
+		t.Fatalf("NewMicrosandboxRuntime().CredentialStore = %q, want native", msb.CredentialStore)
+	}
+	var seenFrom string
+	err = checkLaunchProviderKeyWith(ctx, cfg, "openai-compatible/gpt-4.1",
+		func(_ context.Context, _ CredentialKind, from string) (string, string, error) {
+			seenFrom = from
+			return "native-key", "native", nil
+		},
+		func(context.Context, InferenceProvider, string) CredentialProbe { return CredentialProbe{} },
+	)
+	if err != nil {
+		t.Fatalf("checkLaunchProviderKeyWith: %v", err)
+	}
+	if seenFrom != "native" {
+		t.Fatalf("checkLaunchProviderKeyWith forwarded from=%q, want native", seenFrom)
 	}
 }

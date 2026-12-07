@@ -355,6 +355,9 @@ func (r Revoker) plaintextVMsFedBy(ctx context.Context, entry string) []string {
 }
 
 func isProviderCredential(kind CredentialKind) bool {
+	if IsProviderAPIKeyEnv(string(kind)) {
+		return true
+	}
 	b, ok := bindingForKind(kind)
 	return ok && b.Provider
 }
@@ -395,8 +398,12 @@ func guestEnvsForEntry(entry string) []string {
 	return envs
 }
 
-// guestEnvForBinding returns the guest variable of a guest binding kind.
+// guestEnvForBinding returns the guest variable of a guest binding kind or
+// custom provider guest-env binding ID.
 func guestEnvForBinding(kind CredentialKind) string {
+	if IsProviderAPIKeyEnv(string(kind)) {
+		return string(kind)
+	}
 	b, ok := bindingForKind(kind)
 	if !ok {
 		return ""

@@ -98,6 +98,11 @@ type Config struct {
 	// chain (OPENAI_COMPATIBLE_API_KEY environment, then the stored
 	// openai-compatible credential).
 	CredentialRef string
+	// CredentialStore scopes launch-time credential reads to an explicit store
+	// ("native" for the platform keyring/secret-service/wincred adapter,
+	// "file" for the consented file fallback, or "" for the default recorded /
+	// native-then-fallback chain).
+	CredentialStore string
 	// Providers are the resolved inference platforms this run may use, in
 	// display order. Empty means the default single-platform OpenAI-compatible
 	// configuration, resolved by the runtime.

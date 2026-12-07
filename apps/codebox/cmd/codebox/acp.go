@@ -29,11 +29,19 @@ func acpCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, input
 	if err != nil {
 		return 2, err
 	}
+	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
+	if err != nil {
+		return 2, fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
+	}
 	if err := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
-		Runtime:   rtPlugin,
-		Agent:     agPlugin,
-		Isolation: plugin.Isolation(cfg.Isolation),
-		UseACP:    true,
+		Runtime:                      rtPlugin,
+		Agent:                        agPlugin,
+		ProviderCaps:                 providerCaps,
+		Endpoints:                    endpoints,
+		Isolation:                    plugin.Isolation(cfg.Isolation),
+		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		UseACP:                       true,
+		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
 	}); err != nil {
 		return 2, err
 	}

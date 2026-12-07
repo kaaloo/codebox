@@ -296,7 +296,11 @@ func WriteProjectPorts(fs FS, path string, ports []PortMapping) error {
 	if err != nil {
 		return err
 	}
-	pm.Ports = append([]PortMapping(nil), ports...)
+	if len(ports) == 0 {
+		pm.Ports = []PortMapping{}
+	} else {
+		pm.Ports = append([]PortMapping(nil), ports...)
+	}
 	pm.PortsConfigured = true
 	return WriteProjectManifest(fs, path, pm)
 }

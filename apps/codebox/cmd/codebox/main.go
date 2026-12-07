@@ -242,6 +242,14 @@ func run(args []string) (int, error) {
 		}
 	}
 	cfg.CredentialRef = resolveCredentialRef(projectRoot)
+	launchStore, storeErr := resolveLaunchCredentialStore(reg, parsed.credentialStore)
+	if storeErr != nil {
+		if parsed.credentialStore != "" || isLaunchAction(parsed.action) || parsed.action == "check" || parsed.action == "doctor" {
+			return 2, storeErr
+		}
+	} else {
+		cfg.CredentialStore = launchStore
+	}
 
 	// Managed OpenCode configuration (P10): the model selection from the
 	// typed resolver (CODEBOX_MODEL > manifest > user settings), the
@@ -466,15 +474,7 @@ func run(args []string) (int, error) {
 		if agErr != nil {
 			return 2, agErr
 		}
-		if err := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
-			Runtime:      rtPlugin,
-			Agent:        agPlugin,
-			Isolation:    plugin.Isolation(cfg.Isolation),
-			NetworkMode:  plugin.NetworkMode(cfg.NetworkMode.Effective()),
-			UseACP:       parsed.action == "acp",
-			UseRemoteMCP: len(mcpSelection) > 0,
-			HasPorts:     len(cfg.Ports) > 0,
-		}); err != nil {
+		if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, cfg, parsed.action, mcpSelection); err != nil {
 			return 2, err
 		}
 	}
@@ -496,6 +496,93 @@ func run(args []string) (int, error) {
 	default:
 		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)
 	}
+}
+
+// resolveLaunchCredentialStore resolves the effective host credential store for
+// launch and catalogue reads using the documented precedence:
+// --credential-store flag > CODEBOX_CREDENTIAL_STORE > v3 user settings
+// credentialStore > "" (default recorded / native-then-fallback chain).
+// Non-empty selections are validated against reg and normalized to the internal
+// store scope ("native" or "file").
+func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
+	selected := strings.TrimSpace(flagValue)
+	if selected == "" {
+		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
+			selected = envStore
+		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) != "" {
+			selected = strings.TrimSpace(us.CredentialStore)
+		}
+	}
+	if selected == "" {
+		return "", nil
+	}
+	if reg == nil {
+		var err error
+		reg, err = newPluginRegistry()
+		if err != nil {
+			return "", err
+		}
+	}
+	if _, err := reg.CredentialStore(selected); err != nil {
+		return "", err
+	}
+	return codebox.NormalizeCredentialStoreScope(selected), nil
+}
+
+// resolveProviderPluginEndpoints resolves each configured provider through its
+// registered ProviderPlugin (applying plugin-owned Config JSON such as
+// {"protocol":"openai-responses"}) so compatibility checks see the true
+// inference protocol, host-loopback requirements, and capabilities.
+func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, providers []codebox.InferenceProvider) ([]plugin.InferenceEndpoint, map[string]plugin.ProviderCapabilities, error) {
+	if len(providers) == 0 {
+		var err error
+		providers, err = codebox.ResolveProviders(nil)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	cfgs := make([]plugin.ProviderInstanceConfig, 0, len(providers))
+	caps := make(map[string]plugin.ProviderCapabilities, len(providers))
+	for _, p := range providers {
+		kind := string(p.Kind)
+		provPlugin, err := reg.Provider(kind)
+		if err != nil {
+			return nil, nil, err
+		}
+		caps[kind] = provPlugin.Capabilities()
+		cfgs = append(cfgs, plugin.ProviderInstanceConfig{
+			ID:            p.InstanceID(),
+			Kind:          kind,
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: strings.TrimSpace(p.CredentialRef),
+			Config:        p.Config,
+		})
+	}
+	endpoints, err := core.ResolveProviderEndpoints(reg, rt, cfgs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return endpoints, caps, nil
+}
+
+func validateLaunchCompatibility(reg *plugin.Registry, rtPlugin plugin.RuntimePlugin, agPlugin plugin.AgentPlugin, cfg codebox.Config, action string, mcpSelection []string) error {
+	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
+	if err != nil {
+		return fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
+	}
+	return plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+		Runtime:                      rtPlugin,
+		Agent:                        agPlugin,
+		ProviderCaps:                 providerCaps,
+		Endpoints:                    endpoints,
+		Isolation:                    plugin.Isolation(cfg.Isolation),
+		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		UseACP:                       action == "acp",
+		UseRemoteMCP:                 len(mcpSelection) > 0,
+		HasPorts:                     len(cfg.Ports) > 0,
+		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
+	})
 }
 
 func runtimePreferenceFromSources(manifestRuntime codebox.Runtime) string {
@@ -1956,11 +2043,11 @@ Isolation :
 }
 
 type runtimePluginResourceConfig struct {
-	CPUs         int                   `json:"cpus"`
-	MemoryMB     int                   `json:"memoryMB"`
-	Ports        []codebox.PortMapping `json:"ports"`
-	GuestImage   string                `json:"guestImage"`
-	BrowserImage string                `json:"browserImage"`
+	CPUs         int                    `json:"cpus"`
+	MemoryMB     int                    `json:"memoryMB"`
+	Ports        *[]codebox.PortMapping `json:"ports"`
+	GuestImage   string                 `json:"guestImage"`
+	BrowserImage string                 `json:"browserImage"`
 	// agent-vm fields
 	Template string `json:"template"`
 	VM       string `json:"vm"`
@@ -2033,11 +2120,15 @@ func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.
 		}
 		return cfg, nil
 	default:
-		if len(rc.Ports) > 0 {
-			if err := codebox.ValidatePortMappings(rc.Ports); err != nil {
+		if rc.Ports != nil {
+			if err := codebox.ValidatePortMappings(*rc.Ports); err != nil {
 				return cfg, fmt.Errorf("correspondance de ports (%s) invalide : %w", sourceLabel, err)
 			}
-			cfg.Ports = append([]codebox.PortMapping(nil), rc.Ports...)
+			if len(*rc.Ports) == 0 {
+				cfg.Ports = nil
+			} else {
+				cfg.Ports = append([]codebox.PortMapping(nil), (*rc.Ports)...)
+			}
 			cfg.PortsConfigured = true
 		}
 		if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
@@ -2113,10 +2204,12 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 		}
 	}
 	if pm.Ports != nil || pm.PortsConfigured {
-		if len(pm.Ports) > 0 || !cfg.PortsConfigured {
+		if len(pm.Ports) == 0 {
+			cfg.Ports = nil
+		} else {
 			cfg.Ports = append([]codebox.PortMapping(nil), pm.Ports...)
-			cfg.PortsConfigured = pm.PortsConfigured || pm.Ports != nil
 		}
+		cfg.PortsConfigured = true
 	}
 	if cfg.PortsConfigured {
 		if err := codebox.ValidatePortMappings(cfg.Ports); err != nil {

@@ -167,9 +167,14 @@ func resolveProviderKeyForCatalogue(provider codebox.InferenceProvider) (string,
 }
 
 func resolveProviderKeyForCatalogueAt(projectRoot string, provider codebox.InferenceProvider) (string, error) {
+	storeScope, err := resolveLaunchCredentialStore(nil, "")
+	if err != nil {
+		return "", err
+	}
 	cfg := codebox.Config{
-		CredentialRef: resolveCredentialRef(projectRoot),
-		APIKey:        os.Getenv(codebox.OpenAICompatibleAPIKeyEnv),
+		CredentialRef:   resolveCredentialRef(projectRoot),
+		CredentialStore: storeScope,
+		APIKey:          os.Getenv(codebox.OpenAICompatibleAPIKeyEnv),
 	}
 	return codebox.ResolveProviderKey(context.Background(), cfg, provider)
 }
@@ -257,7 +262,11 @@ func resolveOpenAICompatibleKeyForCredentialRef(credentialRef string) (string, e
 		}
 		provider.CredentialRef = trimmed
 	}
-	cfg := codebox.Config{CredentialRef: trimmed, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
+	storeScope, err := resolveLaunchCredentialStore(nil, "")
+	if err != nil {
+		return "", err
+	}
+	cfg := codebox.Config{CredentialRef: trimmed, CredentialStore: storeScope, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
 	v, err := codebox.ResolveProviderKey(ctxForCatalogue(), cfg, provider)
 	if err != nil {
 		return "", fmt.Errorf("un identifiant compatible OpenAI est nécessaire pour récupérer le catalogue de modèles : %w", err)

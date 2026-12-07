@@ -186,6 +186,10 @@ type InferenceProvider struct {
 	LocalPort int
 	// NoKey is true for providers that require no API key (ProviderLocal).
 	NoKey bool
+	// Config preserves optional plugin-owned non-secret JSON configuration
+	// (e.g. {"protocol":"openai-responses"}) for plugin resolution and
+	// capability validation.
+	Config json.RawMessage
 }
 
 // InstanceID returns the canonical instance identifier for p, falling back to
@@ -273,7 +277,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		return InferenceProvider{
 			ID: id, Kind: ProviderMistral, Name: name, BaseURL: mistralBaseURL,
 			CatalogueURL: mistralBaseURL + "/models", CredentialKind: CredentialMistral, CredentialRef: s.CredentialRef,
-			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderMistral, id), Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderMistral, id), Host: host, Config: cloneRawJSON(s.Config),
 		}, nil
 	case ProviderOpenAICompatible:
 		name := strings.TrimSpace(s.Name)
@@ -291,7 +295,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		return InferenceProvider{
 			ID: id, Kind: ProviderOpenAICompatible, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialKind: CredentialOpenAICompatible, CredentialRef: s.CredentialRef,
-			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderOpenAICompatible, id), Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderOpenAICompatible, id), Host: host, Config: cloneRawJSON(s.Config),
 		}, nil
 	case ProviderLocal:
 		name := strings.TrimSpace(s.Name)
@@ -305,7 +309,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		return InferenceProvider{
 			ID: id, Kind: ProviderLocal, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialRef: s.CredentialRef,
-			Host: LocalModelHost, LocalPort: port, NoKey: true,
+			Host: LocalModelHost, LocalPort: port, NoKey: true, Config: cloneRawJSON(s.Config),
 		}, nil
 	default:
 		return InferenceProvider{}, fmt.Errorf("type de plateforme d'inférence inconnu %q", s.Kind)
