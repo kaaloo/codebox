@@ -723,64 +723,202 @@ func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 	return nil
 }
 
-// isolationMismatchReason inspects the persisted sandbox startup script to
-// detect a full-vs-backend mode mismatch even when host state tracking is
-// absent (or out of date). Because Microsandbox fixes the startup script and
-// port mappings at creation time, a mismatch always requires recreation.
-func (i *Instance) isolationMismatchReason(ctx context.Context) string {
+// persistedRuntimeMismatchReasons inspects the persisted sandbox startup script
+// and network port mappings to detect creation-fixed incompatibilities (full vs
+// backend mode, full-mode leaked backend port, or backend-mode startup command
+// / published backend port drift) even when host state tracking is absent or
+// predates GuestProfile tracking.
+func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string {
 	script, err := i.plugin.client.StartScript(ctx, i.spec.InstanceName)
-	if err != nil || strings.TrimSpace(script) == "" {
-		return ""
+	if err != nil {
+		return []string{fmt.Sprintf("impossible de lire le script de démarrage persisté de la sandbox : %v", err)}
 	}
-	createdFull := strings.Contains(script, "sleep infinity")
-	desiredFull := i.spec.Isolation == plugin.IsolationFull
-	if createdFull == desiredFull {
-		return ""
+	trimmedScript := strings.TrimSpace(script)
+	if trimmedScript != "" {
+		createdFull := strings.Contains(trimmedScript, "sleep infinity")
+		desiredFull := i.spec.Isolation == plugin.IsolationFull
+		if createdFull != desiredFull {
+			createdMode := plugin.IsolationBackend
+			if createdFull {
+				createdMode = plugin.IsolationFull
+			}
+			requestedMode := i.spec.Isolation
+			if requestedMode == "" {
+				requestedMode = plugin.IsolationFull
+			}
+			return []string{fmt.Sprintf("mode d'isolation du script de démarrage persisté incompatible (%s -> %s)", createdMode, requestedMode)}
+		}
 	}
-	createdMode := plugin.IsolationBackend
-	if createdFull {
-		createdMode = plugin.IsolationFull
+
+	bp := i.backendPort()
+	if i.spec.Isolation == plugin.IsolationFull {
+		forwarded, err := i.plugin.client.ServerPortForwarded(ctx, i.spec.InstanceName, bp)
+		if err != nil {
+			return []string{fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée transmet toujours le port du serveur backend : %v", err)}
+		}
+		if forwarded {
+			return []string{fmt.Sprintf("la sandbox en mode complet transmet encore le port %d réservé au mode backend ; les mappages de ports enregistrés ne peuvent pas être modifiés sur place", bp)}
+		}
+		return nil
 	}
-	requestedMode := i.spec.Isolation
-	if requestedMode == "" {
-		requestedMode = plugin.IsolationFull
+
+	if i.spec.Isolation != plugin.IsolationBackend {
+		return nil
 	}
-	return fmt.Sprintf("mode d'isolation du script de démarrage persisté incompatible (%s -> %s)", createdMode, requestedMode)
+
+	var reasons []string
+	if trimmedScript == "" {
+		reasons = append(reasons, "script de démarrage persisté absent pour le mode backend")
+	} else {
+		execArgs, hasExec := extractExecArgs(trimmedScript)
+		if len(i.spec.AgentSpec.ServerEntrypoint) > 0 {
+			if !hasExec || !stringSlicesEqual(execArgs, i.spec.AgentSpec.ServerEntrypoint) {
+				if persistedPort, ok := extractPortArg(execArgs); ok && persistedPort != strconv.Itoa(int(bp)) {
+					reasons = append(reasons, fmt.Sprintf("commande de démarrage backend persistée incompatible (port %s -> %d)", persistedPort, bp))
+				} else {
+					reasons = append(reasons, "commande de démarrage backend persistée incompatible")
+				}
+			}
+		} else if hasExec {
+			if persistedPort, ok := extractPortArg(execArgs); ok && persistedPort != strconv.Itoa(int(bp)) {
+				reasons = append(reasons, fmt.Sprintf("port du script de démarrage backend persisté incompatible (%s -> %d)", persistedPort, bp))
+			}
+		}
+	}
+
+	ports, err := i.plugin.client.AppliedPortMappings(ctx, i.spec.InstanceName)
+	if err != nil {
+		reasons = append(reasons, fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée publie le port backend %d : %v", bp, err))
+	} else if !hasExactPortMapping(ports, plugin.PortMapping{Host: bp, Guest: bp}) {
+		reasons = append(reasons, fmt.Sprintf("le port backend %d n'est pas publié dans les mappages de ports persistés de la sandbox", bp))
+	}
+	return reasons
 }
 
-func (i *Instance) rejectIsolationMismatch(ctx context.Context) error {
-	reason := i.isolationMismatchReason(ctx)
-	if reason == "" {
+func (i *Instance) rejectPersistedRuntimeMismatch(ctx context.Context) error {
+	reasons := i.persistedRuntimeMismatchReasons(ctx)
+	if len(reasons) == 0 {
 		return nil
 	}
 	return &plugin.ErrRecreateNeeded{
 		RuntimeID: PluginID,
 		Instance:  i.spec.InstanceName,
-		Reason:    formatCreationFixedReasons([]string{reason}),
-		Reasons:   []string{reason},
+		Reason:    formatCreationFixedReasons(reasons),
+		Reasons:   reasons,
 	}
 }
 
-func (i *Instance) rejectFullServerPortForwarding(ctx context.Context) error {
-	if i.spec.Isolation != plugin.IsolationFull {
-		return nil
-	}
-	forwarded, err := i.plugin.client.ServerPortForwarded(ctx, i.spec.InstanceName, i.backendPort())
-	if err != nil {
-		return &plugin.ErrRecreateNeeded{
-			RuntimeID: PluginID,
-			Instance:  i.spec.InstanceName,
-			Reason:    fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée transmet toujours le port du serveur backend : %v", err),
+func hasExactPortMapping(ports []plugin.PortMapping, want plugin.PortMapping) bool {
+	for _, pm := range ports {
+		if pm.Host == want.Host && pm.Guest == want.Guest {
+			return true
 		}
 	}
-	if forwarded {
-		return &plugin.ErrRecreateNeeded{
-			RuntimeID: PluginID,
-			Instance:  i.spec.InstanceName,
-			Reason:    fmt.Sprintf("la sandbox en mode complet transmet encore le port %d réservé au mode backend ; les mappages de ports enregistrés ne peuvent pas être modifiés sur place", i.backendPort()),
+	return false
+}
+
+func extractExecArgs(script string) ([]string, bool) {
+	lines := strings.Split(script, "\n")
+	for idx := len(lines) - 1; idx >= 0; idx-- {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		var rest string
+		switch {
+		case strings.HasPrefix(trimmed, "exec "):
+			rest = strings.TrimSpace(trimmed[len("exec "):])
+		case strings.HasPrefix(trimmed, "exec\t"):
+			rest = strings.TrimSpace(trimmed[len("exec\t"):])
+		default:
+			return nil, false
+		}
+		if rest == "" {
+			return nil, false
+		}
+		return splitShellWords(rest)
+	}
+	return nil, false
+}
+
+func splitShellWords(line string) ([]string, bool) {
+	var words []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	escaped := false
+	hasToken := false
+
+	for idx := 0; idx < len(line); idx++ {
+		ch := line[idx]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			hasToken = true
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(ch)
+			}
+			continue
+		}
+		if inDouble {
+			switch ch {
+			case '"':
+				inDouble = false
+			case '\\':
+				escaped = true
+			default:
+				cur.WriteByte(ch)
+			}
+			continue
+		}
+		switch ch {
+		case ' ', '\t':
+			if hasToken {
+				words = append(words, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		case '\'':
+			inSingle = true
+			hasToken = true
+		case '"':
+			inDouble = true
+			hasToken = true
+		case '\\':
+			escaped = true
+			hasToken = true
+		default:
+			cur.WriteByte(ch)
+			hasToken = true
 		}
 	}
-	return nil
+	if inSingle || inDouble || escaped {
+		return nil, false
+	}
+	if hasToken {
+		words = append(words, cur.String())
+	}
+	return words, len(words) > 0
+}
+
+func extractPortArg(args []string) (string, bool) {
+	for idx := 0; idx < len(args); idx++ {
+		if (args[idx] == "--port" || args[idx] == "-p") && idx+1 < len(args) {
+			return args[idx+1], true
+		}
+		if v, ok := strings.CutPrefix(args[idx], "--port="); ok && v != "" {
+			return v, true
+		}
+		if v, ok := strings.CutPrefix(args[idx], "-p="); ok && v != "" {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 func (i *Instance) relaunchCommand() string {
@@ -829,12 +967,8 @@ var builtinManagedSecretEnvs = []string{
 	"CONTEXT7_API_KEY",
 }
 
-func (i *Instance) persistedSecretEnvs(ctx context.Context) []string {
-	envs, err := i.plugin.client.PersistedSecretEnvs(ctx, i.spec.InstanceName)
-	if err != nil || len(envs) == 0 {
-		return nil
-	}
-	return envs
+func (i *Instance) persistedSecretEnvs(ctx context.Context) ([]string, error) {
+	return i.plugin.client.PersistedSecretEnvs(ctx, i.spec.InstanceName)
 }
 
 func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
@@ -849,9 +983,13 @@ func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
 }
 
 func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []string) error {
+	persistedEnvs, err := i.persistedSecretEnvs(ctx)
+	if err != nil {
+		return fmt.Errorf("inspection des secrets persistés de %s avant mise à jour : %w", i.spec.InstanceName, err)
+	}
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
 	desiredSet := make(map[string]bool, len(bindings))
-	envRemoveSet := make(map[string]bool, len(bindings)+len(builtinManagedSecretEnvs)+len(previouslyBoundEnvs))
+	envRemoveSet := make(map[string]bool, len(bindings)+len(builtinManagedSecretEnvs)+len(previouslyBoundEnvs)+len(persistedEnvs))
 	for _, b := range bindings {
 		desiredSet[b.GuestEnv] = true
 		envRemoveSet[b.GuestEnv] = true
@@ -873,7 +1011,7 @@ func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []st
 	for _, env := range previouslyBoundEnvs {
 		addCandidate(env)
 	}
-	for _, env := range i.persistedSecretEnvs(ctx) {
+	for _, env := range persistedEnvs {
 		addCandidate(env)
 	}
 	envRemove := make([]string, 0, len(envRemoveSet))
@@ -922,7 +1060,10 @@ func (i *Instance) Start(ctx context.Context) error {
 
 func (i *Instance) startLocked(ctx context.Context) error {
 	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
-	applied, _ := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
+	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
+	if err != nil {
+		return err
+	}
 
 	return WithHostSecrets(i.spec.ResolvedBindings, func() error {
 		sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
@@ -936,13 +1077,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			if err := i.rejectLegacyRawKey(ctx); err != nil {
 				return err
 			}
-			if err := i.rejectIsolationMismatch(ctx); err != nil {
-				if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
-					return revErr
-				}
-				return err
-			}
-			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+			if err := i.rejectPersistedRuntimeMismatch(ctx); err != nil {
 				if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
 					return revErr
 				}
@@ -964,11 +1099,34 @@ func (i *Instance) startLocked(ctx context.Context) error {
 					}
 				}
 			}
-			if applied != nil {
-				return nil
-			}
+			// Do not write desired state here: reusing an already-running
+			// sandbox does not reconcile or unregister its live secret proxy
+			// bindings, so untracked sandboxes must retain unknown provenance
+			// until Reconcile (or a cold Start/Restart) reconciles them.
+			return nil
 		case exists:
-			if err := i.modifyNextStart(ctx, previousBoundGuestEnvs(applied)); err != nil {
+			desired := i.desiredState()
+			prevEnvs := previousBoundGuestEnvs(applied)
+			if applied != nil {
+				inFlight := desired.toState()
+				inFlight.CPUs, inFlight.MemoryMB = applied.CPUs, applied.MemoryMB
+				inFlight.PortsConfigured = applied.PortsConfigured
+				inFlight.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+				inFlight.LocalModelPort = applied.LocalModelPort
+				inFlight.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
+				inFlight.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
+				inFlight.NetworkMode = applied.NetworkMode
+				inFlight.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
+				inFlight.Pending = opsToJournal([]ReconcileOp{OpRefreshCredentials, OpStartVM})
+				inFlight.PendingSecretsRemove = subtractedStrings(prevEnvs, desired.AppliedGuestEnvs)
+				inFlight.AppliedGuestEnvs = unionStrings(desired.AppliedGuestEnvs, prevEnvs)
+				inFlight.BoundRecords = unionBoundRecords(applied.BoundRecords, desired.BoundRecords)
+				inFlight.BoundCredentials = unionStrings(applied.BoundCredentials, desired.BoundCredentials)
+				if err := rtutil.WriteInstanceState(statePath, inFlight); err != nil {
+					return fmt.Errorf("enregistrement du journal de démarrage de %s : %w", i.spec.InstanceName, err)
+				}
+			}
+			if err := i.modifyNextStart(ctx, prevEnvs); err != nil {
 				return err
 			}
 			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
@@ -1037,9 +1195,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 	}
 	reasons := creationFixedReasons(applied, i.desiredState())
 	if len(reasons) == 0 {
-		if reason := i.isolationMismatchReason(ctx); reason != "" {
-			reasons = append(reasons, reason)
-		}
+		reasons = append(reasons, i.persistedRuntimeMismatchReasons(ctx)...)
 	}
 	if len(reasons) > 0 {
 		if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); err != nil {
@@ -1051,12 +1207,6 @@ func (i *Instance) Restart(ctx context.Context) error {
 			Reason:    formatCreationFixedReasons(reasons),
 			Reasons:   reasons,
 		}
-	}
-	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
-		if revErr := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); revErr != nil {
-			return revErr
-		}
-		return err
 	}
 	if sb.Status == "running" {
 		if err := i.Stop(ctx); err != nil {

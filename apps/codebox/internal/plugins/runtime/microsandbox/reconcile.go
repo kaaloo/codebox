@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -403,19 +402,7 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 		}
 		reasons := creationFixedReasons(applied, desired)
 		if len(reasons) == 0 {
-			if reason := i.isolationMismatchReason(ctx); reason != "" {
-				reasons = append(reasons, reason)
-			}
-		}
-		if len(reasons) == 0 {
-			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
-				var recErr *plugin.ErrRecreateNeeded
-				if errors.As(err, &recErr) && recErr.Reason != "" {
-					reasons = append(reasons, recErr.Reason)
-				} else {
-					return err
-				}
-			}
+			reasons = append(reasons, i.persistedRuntimeMismatchReasons(ctx)...)
 		}
 		if len(reasons) > 0 {
 			facts.CreationFixedChanged = true
@@ -463,24 +450,32 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 	prevEnvs := previousBoundGuestEnvs(applied)
 	st := desired.toState()
 	st.Pending = opsToJournal(pending)
-	if !plan.CreatesInstance() && applied != nil {
-		st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
-		st.PortsConfigured = applied.PortsConfigured
-		st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
-		st.LocalModelPort = applied.LocalModelPort
-		st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
-		st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
-		st.NetworkMode = applied.NetworkMode
-		st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
-		// Preserve previously applied bindings and withdrawn envs across
-		// in-flight operations so an interrupted refresh or restart never
-		// drops withdrawn bindings from retry removals or live revocation.
-		if hasOp(pending, OpRefreshCredentials) {
-			st.PendingSecretsRemove = subtractedStrings(prevEnvs, desired.AppliedGuestEnvs)
+	if !plan.CreatesInstance() {
+		if applied != nil {
+			st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
+			st.PortsConfigured = applied.PortsConfigured
+			st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+			st.LocalModelPort = applied.LocalModelPort
+			st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
+			st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
+			st.NetworkMode = applied.NetworkMode
+			st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
+			// Preserve previously applied bindings and withdrawn envs across
+			// in-flight operations so an interrupted refresh or restart never
+			// drops withdrawn bindings from retry removals or live revocation.
+			if hasOp(pending, OpRefreshCredentials) {
+				st.PendingSecretsRemove = subtractedStrings(prevEnvs, desired.AppliedGuestEnvs)
+			}
+			st.AppliedGuestEnvs = unionStrings(desired.AppliedGuestEnvs, prevEnvs)
+			st.BoundRecords = unionBoundRecords(applied.BoundRecords, desired.BoundRecords)
+			st.BoundCredentials = unionStrings(applied.BoundCredentials, desired.BoundCredentials)
+		} else {
+			// Adopting an existing sandbox with no prior host state: retain
+			// unknown provenance while refresh and restart/start are in flight
+			// so an interrupted adoption cannot cause RevokeCredential to skip
+			// pre-existing live bindings.
+			st.BoundCredentials = unionStrings(desired.BoundCredentials, []string{rtutil.PendingBoundEntry})
 		}
-		st.AppliedGuestEnvs = unionStrings(desired.AppliedGuestEnvs, prevEnvs)
-		st.BoundRecords = unionBoundRecords(applied.BoundRecords, desired.BoundRecords)
-		st.BoundCredentials = unionStrings(applied.BoundCredentials, desired.BoundCredentials)
 	}
 	if err := rtutil.WriteInstanceState(statePath, st); err != nil {
 		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", i.spec.InstanceName, err)
@@ -513,6 +508,10 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 }
 
 func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, applied *rtutil.InstanceState, statePath string, live bool) error {
+	persistedEnvs, err := i.persistedSecretEnvs(ctx)
+	if err != nil {
+		return fmt.Errorf("inspection des secrets persistés de %s avant recréation : %w", i.spec.InstanceName, err)
+	}
 	desiredEnvs := make(map[string]bool, len(i.spec.ResolvedBindings))
 	for _, b := range i.spec.ResolvedBindings {
 		if b.Binding.GuestEnv != "" {
@@ -529,7 +528,7 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 	for _, prev := range previousBoundGuestEnvs(applied) {
 		addIfDropped(prev)
 	}
-	for _, persisted := range i.persistedSecretEnvs(ctx) {
+	for _, persisted := range persistedEnvs {
 		addIfDropped(persisted)
 	}
 	if len(dropped) == 0 {

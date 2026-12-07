@@ -29,6 +29,7 @@ type fakeMSBClient struct {
 	workspaceOwned      map[string]bool
 	serverPortFwd       map[string]bool
 	startScripts        map[string]string
+	startScriptErr      map[string]error
 	persistedEnv        map[string]map[string]string
 	persistedSecrets    map[string][]string
 	persistedSecretsErr map[string]error
@@ -47,6 +48,7 @@ type fakeMSBClient struct {
 	onModify            func(name string)
 	rotateErr           error
 	modifyErr           error
+	stopErr             error
 	seenHostEnv         map[string]string
 	streamFactory       func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
 }
@@ -80,6 +82,7 @@ func newFakeMSBClient() *fakeMSBClient {
 		workspaceOwned:      map[string]bool{},
 		serverPortFwd:       map[string]bool{},
 		startScripts:        map[string]string{},
+		startScriptErr:      map[string]error{},
 		persistedEnv:        map[string]map[string]string{},
 		persistedSecrets:    map[string][]string{},
 		persistedSecretsErr: map[string]error{},
@@ -95,6 +98,9 @@ func (f *fakeMSBClient) Shell(context.Context, string) error    { return nil }
 func (f *fakeMSBClient) StartScript(_ context.Context, name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.startScriptErr[name]; err != nil {
+		return "", err
+	}
 	return f.startScripts[name], nil
 }
 
@@ -129,6 +135,15 @@ func (f *fakeMSBClient) Create(_ context.Context, spec microsandbox.SandboxSpec)
 	f.sandboxes[spec.Name] = microsandbox.SandboxInfo{Name: spec.Name, Status: "running"}
 	f.workspaceOwned[spec.Name] = spec.SealedWorkspace
 	f.startScripts[spec.Name] = spec.StartScript
+	ports := []plugin.PortMapping{}
+	if spec.Isolation == plugin.IsolationBackend {
+		bp := rtutil.EffectiveBackendPort(int(spec.BackendPort))
+		ports = append(ports, plugin.PortMapping{Host: bp, Guest: bp})
+	}
+	if spec.PortsConfigured {
+		ports = append(ports, spec.Ports...)
+	}
+	f.appliedPorts[spec.Name] = ports
 	f.persistedEnv[spec.Name] = map[string]string{}
 	for _, b := range spec.Bindings {
 		ph := b.Placeholder
@@ -216,10 +231,19 @@ func (f *fakeMSBClient) WorkspaceOwned(_ context.Context, name string) (bool, er
 	return f.workspaceOwned[name], nil
 }
 
-func (f *fakeMSBClient) ServerPortForwarded(_ context.Context, name string, _ uint16) (bool, error) {
+func (f *fakeMSBClient) ServerPortForwarded(_ context.Context, name string, backendPort uint16) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.serverPortFwd[name], nil
+	if fwd, explicit := f.serverPortFwd[name]; explicit {
+		return fwd, nil
+	}
+	bp := rtutil.EffectiveBackendPort(int(backendPort))
+	for _, pm := range f.appliedPorts[name] {
+		if pm.Host == bp || pm.Guest == bp {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeMSBClient) Env(_ context.Context, name string) (map[string]string, error) {
@@ -300,6 +324,9 @@ func (f *fakeMSBClient) Stop(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stopCalls++
+	if f.stopErr != nil {
+		return f.stopErr
+	}
 	sb := f.sandboxes[name]
 	sb.Name = name
 	sb.Status = "stopped"
@@ -2174,4 +2201,439 @@ func TestRevokeCredentialDiscoversInstanceSpecificProviderVarsAndFailsClosedWhen
 	if len(client.removedSecrets) != 0 {
 		t.Fatalf("expected zero removals on fail-closed refusal, got %+v", client.removedSecrets)
 	}
+}
+
+func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
+	// Not parallel: subtests with ResolvedBindings use WithHostSecrets.
+	ctx := context.Background()
+	providerOnly := []plugin.ResolvedSecretBinding{
+		{
+			Binding: plugin.SecretBinding{
+				Kind:       "openai-compatible",
+				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
+				AllowHosts: []string{"api.example.com"},
+				Provider:   true,
+			},
+			Value:  "sk-provider",
+			Source: "store",
+			Store:  "keychain",
+		},
+	}
+
+	t.Run("untracked-backend-different-port-rejected-across-reconcile-start-restart", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-be-port"] = microsandbox.SandboxInfo{Name: "proj-be-port", Status: "running"}
+		client.workspaceOwned["proj-be-port"] = true
+		client.startScripts["proj-be-port"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
+		client.appliedPorts["proj-be-port"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+		client.persistedEnv["proj-be-port"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
+		}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return false }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-be-port",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationBackend,
+			BackendPort:      5000,
+			ResolvedBindings: providerOnly,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "5000"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") || !strings.Contains(recErr.Reason, "5000") {
+			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning 4096 -> 5000", err)
+		}
+		if len(client.modifiedCalls) != 0 || client.stopCalls != 0 || client.startCalls != 0 {
+			t.Fatalf("Reconcile must not mutate backend sandbox on port mismatch: modified=%d stop=%d start=%d",
+				len(client.modifiedCalls), client.stopCalls, client.startCalls)
+		}
+		if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+			t.Fatalf("expected withdrawn GITHUB_TOKEN live-revoked before ErrRecreateNeeded, got %+v", client.removedSecrets)
+		}
+		statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-be-port")
+		if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+			t.Fatalf("Reconcile must not persist port-5000 state over port-4096 sandbox: stat err=%v", err)
+		}
+
+		if err := inst.Start(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") {
+			t.Fatalf("Start() = %v, want *plugin.ErrRecreateNeeded mentioning 4096 -> 5000", err)
+		}
+		if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+			t.Fatalf("Start must not persist port-5000 state over port-4096 sandbox: stat err=%v", err)
+		}
+
+		if err := inst.Restart(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") {
+			t.Fatalf("Restart() = %v, want *plugin.ErrRecreateNeeded mentioning 4096 -> 5000", err)
+		}
+		if client.stopCalls != 0 {
+			t.Fatalf("Restart must not stop sandbox on backend port mismatch, stopCalls=%d", client.stopCalls)
+		}
+	})
+
+	t.Run("untracked-backend-port-mapping-mismatch-with-matching-entrypoint", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-be-map"] = microsandbox.SandboxInfo{Name: "proj-be-map", Status: "running"}
+		client.workspaceOwned["proj-be-map"] = true
+		client.startScripts["proj-be-map"] = "#!/bin/sh\nset -eu\nexec 'custom-agent' 'serve'\n"
+		client.appliedPorts["proj-be-map"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return true }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-be-map",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationBackend,
+			BackendPort:  5000,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"custom-agent", "serve"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "5000") {
+			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning missing backend port 5000", err)
+		}
+	})
+
+	t.Run("untracked-backend-script-port-mismatch-despite-port-mapping", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-be-script"] = microsandbox.SandboxInfo{Name: "proj-be-script", Status: "running"}
+		client.workspaceOwned["proj-be-script"] = true
+		client.startScripts["proj-be-script"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
+		// Port 5000 happened to be published earlier (e.g. as a preview port),
+		// but the persisted server command still serves on 4096.
+		client.appliedPorts["proj-be-script"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}, {Host: 5000, Guest: 5000}}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return true }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-be-script",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationBackend,
+			BackendPort:  5000,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") {
+			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning script port 4096 -> 5000", err)
+		}
+	})
+
+	t.Run("untracked-backend-unreadable-ports-fails-closed", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-be-unreadable"] = microsandbox.SandboxInfo{Name: "proj-be-unreadable", Status: "running"}
+		client.workspaceOwned["proj-be-unreadable"] = true
+		client.startScripts["proj-be-unreadable"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
+		// appliedPorts entry intentionally absent so AppliedPortMappings returns an error.
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return true }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-be-unreadable",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationBackend,
+			BackendPort:  4096,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+			t.Fatalf("Reconcile() = %v, want fail-closed *plugin.ErrRecreateNeeded on unreadable ports", err)
+		}
+	})
+
+	t.Run("untracked-legacy-backend-matching-port-adopts-cleanly", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-be-ok"] = microsandbox.SandboxInfo{Name: "proj-be-ok", Status: "running"}
+		client.workspaceOwned["proj-be-ok"] = true
+		// Unquoted legacy backend start script format matching plugin ServerEntrypoint argv.
+		client.startScripts["proj-be-ok"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
+		client.appliedPorts["proj-be-ok"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return true }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-be-ok",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationBackend,
+			BackendPort:      4096,
+			ResolvedBindings: providerOnly,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(matching backend port): %v", err)
+		}
+		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-be-ok")
+		if err != nil || st == nil || st.Isolation != string(plugin.IsolationBackend) {
+			t.Fatalf("expected persisted backend state after matching adoption, got (%+v, %v)", st, err)
+		}
+	})
+}
+
+func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testing.T) {
+	// Not parallel: Start and Reconcile use WithHostSecrets to set process-global
+	// CODEBOX_HOST_* transport env vars.
+	ctx := context.Background()
+	providerOnly := []plugin.ResolvedSecretBinding{
+		{
+			Binding: plugin.SecretBinding{
+				Kind:       "openai-compatible",
+				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
+				AllowHosts: []string{"api.example.com"},
+				Provider:   true,
+			},
+			Value:  "sk-provider",
+			Source: "store",
+			Store:  "keychain",
+		},
+	}
+
+	t.Run("running-untracked-sandbox-retains-pending-provenance-for-revoke-and-reconcile", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-start-untracked"] = microsandbox.SandboxInfo{Name: "proj-start-untracked", Status: "running"}
+		client.workspaceOwned["proj-start-untracked"] = true
+		client.startScripts["proj-start-untracked"] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+		client.persistedEnv["proj-start-untracked"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
+		}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-start-untracked",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerOnly,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		// Start reuses the already-running untracked sandbox without reconciling
+		// its proxy bindings, so it MUST NOT fabricate desired state on disk.
+		if err := inst.Start(ctx); err != nil {
+			t.Fatalf("Start(): %v", err)
+		}
+		statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-start-untracked")
+		if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+			t.Fatalf("Start on running untracked sandbox must not write host state, stat err=%v", err)
+		}
+		if len(client.modifiedCalls) != 0 {
+			t.Fatalf("expected 0 ModifyNextStart calls on running Start, got %d", len(client.modifiedCalls))
+		}
+
+		// RevokeCredential("github") MUST still see unknown/pending provenance
+		// and live-revoke GITHUB_TOKEN instead of skipping as VerdictOther.
+		revRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:     "github",
+			Store:     "keychain",
+			StateDir:  stateDir,
+			GuestEnvs: []string{"GITHUB_TOKEN"},
+		})
+		if err != nil {
+			t.Fatalf("RevokeCredential(github): %v", err)
+		}
+		if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+			t.Fatalf("expected GITHUB_TOKEN live-revoked after Start on untracked sandbox, got %+v", client.removedSecrets)
+		}
+		if !reflect.DeepEqual(revRes.LiveRevoked, []string{"proj-start-untracked"}) {
+			t.Fatalf("LiveRevoked = %v, want [proj-start-untracked]", revRes.LiveRevoked)
+		}
+
+		// Subsequent Reconcile MUST NOT take the healthy no-op path; it must
+		// refresh credentials (removing GITHUB_TOKEN) and restart before writing state.
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(): %v", err)
+		}
+		if len(client.modifiedCalls) != 1 || client.stopCalls != 1 || client.startCalls != 1 {
+			t.Fatalf("expected Reconcile to refresh and restart untracked sandbox, modified=%d stop=%d start=%d",
+				len(client.modifiedCalls), client.stopCalls, client.startCalls)
+		}
+		foundGitHub := false
+		for _, env := range client.modifiedCalls[0].secretsRemove {
+			if env == "GITHUB_TOKEN" {
+				foundGitHub = true
+			}
+		}
+		if !foundGitHub {
+			t.Fatalf("expected GITHUB_TOKEN in Reconcile secretsRemove, got %v", client.modifiedCalls[0].secretsRemove)
+		}
+
+		// Only AFTER Reconcile finishes cleanly should RevokeCredential("github")
+		// classify the sandbox as VerdictOther (zero further removals).
+		client.removedSecrets = nil
+		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:     "github",
+			Store:     "keychain",
+			StateDir:  stateDir,
+			GuestEnvs: []string{"GITHUB_TOKEN"},
+		}); err != nil {
+			t.Fatalf("RevokeCredential(after reconcile): %v", err)
+		}
+		if len(client.removedSecrets) != 0 {
+			t.Fatalf("expected zero removals once reconciled state excludes github, got %+v", client.removedSecrets)
+		}
+	})
+
+	t.Run("start-fails-closed-on-corrupt-or-unsupported-host-state", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{name: "corrupt-json", content: "{not-json"},
+			{name: "future-schema", content: `{"schemaVersion":99,"instance":"proj-bad-state"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				stateDir := t.TempDir()
+				statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-bad-state")
+				if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(statePath, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				client := newFakeMSBClient()
+				client.sandboxes["proj-bad-state"] = microsandbox.SandboxInfo{Name: "proj-bad-state", Status: "running"}
+				client.workspaceOwned["proj-bad-state"] = true
+
+				p := microsandbox.New(
+					microsandbox.WithClient(client),
+					microsandbox.WithTimings(0, 0, time.Second, 1),
+					microsandbox.WithOutput(io.Discard, io.Discard),
+				)
+				inst, err := p.Open(plugin.RuntimeOpenSpec{
+					InstanceName:     "proj-bad-state",
+					StateDir:         stateDir,
+					Isolation:        plugin.IsolationFull,
+					ResolvedBindings: providerOnly,
+				})
+				if err != nil {
+					t.Fatalf("Open(): %v", err)
+				}
+				if err := inst.Start(ctx); err == nil {
+					t.Fatalf("Start() succeeded with %s state file, want fail-closed error", tc.name)
+				}
+				got, err := os.ReadFile(statePath)
+				if err != nil || string(got) != tc.content {
+					t.Fatalf("Start must not overwrite %s state file; got (%q, %v)", tc.name, string(got), err)
+				}
+			})
+		}
+	})
+
+	t.Run("interrupted-untracked-reconcile-retains-pending-provenance-until-restart-completes", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-adopt-fail"] = microsandbox.SandboxInfo{Name: "proj-adopt-fail", Status: "running"}
+		client.workspaceOwned["proj-adopt-fail"] = true
+		client.startScripts["proj-adopt-fail"] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+		client.persistedEnv["proj-adopt-fail"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
+		}
+		client.stopErr = errors.New("stop failed transiently")
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-adopt-fail",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerOnly,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		// Adoption refreshes next-start config then fails on Stop before restart.
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err == nil {
+			t.Fatal("expected Reconcile to fail when Stop fails")
+		}
+		// While restart is pending, live GITHUB_TOKEN is STILL active inside the
+		// running sandbox, so RevokeCredential("github") MUST still live-revoke it!
+		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:     "github",
+			Store:     "keychain",
+			StateDir:  stateDir,
+			GuestEnvs: []string{"GITHUB_TOKEN"},
+		}); err != nil {
+			t.Fatalf("RevokeCredential(during interrupted adoption): %v", err)
+		}
+		if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+			t.Fatalf("expected GITHUB_TOKEN live-revoked during interrupted adoption, got %+v", client.removedSecrets)
+		}
+
+		// Once Stop succeeds, resuming Reconcile finishes the restart and clears PendingBoundEntry.
+		client.stopErr = nil
+		client.removedSecrets = nil
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(resume): %v", err)
+		}
+		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:     "github",
+			Store:     "keychain",
+			StateDir:  stateDir,
+			GuestEnvs: []string{"GITHUB_TOKEN"},
+		}); err != nil {
+			t.Fatalf("RevokeCredential(after resume): %v", err)
+		}
+		if len(client.removedSecrets) != 0 {
+			t.Fatalf("expected zero removals after adoption completes cleanly, got %+v", client.removedSecrets)
+		}
+	})
 }
