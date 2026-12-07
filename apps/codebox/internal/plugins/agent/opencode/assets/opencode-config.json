@@ -1,0 +1,59 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "openai-compatible": {
+      "package": "@ai-sdk/openai-compatible",
+      "name": "OpenAI Compatible",
+      "settings": {
+        "baseURL": "https://api.openai.com/v1",
+        "apiKey": "{env:OPENAI_COMPATIBLE_API_KEY}"
+      },
+      "models": {
+        "gpt-4.1": {
+          "name": "GPT-4.1",
+          "modelID": "gpt-4.1",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 1047576,
+            "output": 32768
+          }
+        },
+        "gpt-4.1-mini": {
+          "name": "GPT-4.1 Mini",
+          "modelID": "gpt-4.1-mini",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 1047576,
+            "output": 32768
+          }
+        }
+      }
+    }
+  },
+  "model": "openai-compatible/gpt-4.1",
+  "permissions": [
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "external_directory", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "git push* --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push* -f*", "effect": "deny" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "*", "effect": "allow" },
+    { "action": "subagent", "resource": "*", "effect": "allow" }
+  ],
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "openai-compatible", "effect": "allow" },
+    { "action": "integration.connect", "resource": "*", "effect": "deny" }
+  ]
+}
