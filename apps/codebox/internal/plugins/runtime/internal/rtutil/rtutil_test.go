@@ -3,13 +3,18 @@ package rtutil
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
@@ -300,4 +305,146 @@ func TestAppliedGuestEnvsFromResolvedTracksEnvAndStoreExcludesInert(t *testing.T
 	if len(records) != 1 || records[0].GuestEnv != "OPENAI_COMPATIBLE_API_KEY" {
 		t.Fatalf("BoundRecordsFromResolved must still exclude env-sourced bindings, got %+v", records)
 	}
+}
+
+func TestInstanceStateEffectiveAgentIDLegacyHarnessMigration(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		jsonBody string
+		want     string
+	}{
+		{
+			name:     "plugin-agent-id",
+			jsonBody: `{"schemaVersion":2,"instance":"p","runtimeID":"microsandbox","agentID":"pi","isolation":"full"}`,
+			want:     "pi",
+		},
+		{
+			name:     "legacy-harness-opencode",
+			jsonBody: `{"schemaVersion":2,"instance":"p","harness":"opencode","isolation":"full"}`,
+			want:     "opencode",
+		},
+		{
+			name:     "legacy-harness-pi",
+			jsonBody: `{"schemaVersion":2,"instance":"p","harness":"pi","isolation":"full"}`,
+			want:     "pi",
+		},
+		{
+			name:     "legacy-pre-harness-defaults-opencode",
+			jsonBody: `{"schemaVersion":2,"instance":"p","isolation":"full"}`,
+			want:     "opencode",
+		},
+		{
+			name:     "plugin-state-without-agent-id-stays-empty",
+			jsonBody: `{"schemaVersion":2,"instance":"p","runtimeID":"microsandbox","isolation":"full"}`,
+			want:     "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(path, []byte(tc.jsonBody), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := ReadInstanceState(path)
+			if err != nil {
+				t.Fatalf("ReadInstanceState(): %v", err)
+			}
+			if got := st.EffectiveAgentID(); got != tc.want {
+				t.Fatalf("EffectiveAgentID() = %q, want %q (state=%+v)", got, tc.want, st)
+			}
+		})
+	}
+}
+
+func TestInstanceLockSerializesRecoversDeadPIDAndHonorsContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("serializes-concurrent-waiters", func(t *testing.T) {
+		t.Parallel()
+		lockPath := InstanceLockPath(t.TempDir(), "proj-concurrent")
+		var active int32
+		var maxActive int32
+		var wg sync.WaitGroup
+		const workers = 4
+		errs := make(chan error, workers)
+
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				l := &InstanceLock{Path: lockPath, WaitTimeout: 5 * time.Second, PollInterval: 5 * time.Millisecond}
+				release, err := l.Acquire(context.Background())
+				if err != nil {
+					errs <- err
+					return
+				}
+				cur := atomic.AddInt32(&active, 1)
+				for {
+					prev := atomic.LoadInt32(&maxActive)
+					if cur <= prev || atomic.CompareAndSwapInt32(&maxActive, prev, cur) {
+						break
+					}
+				}
+				time.Sleep(15 * time.Millisecond)
+				atomic.AddInt32(&active, -1)
+				release()
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("concurrent Acquire failed: %v", err)
+		}
+		if maxActive != 1 {
+			t.Fatalf("max concurrent holders = %d, want 1", maxActive)
+		}
+	})
+
+	t.Run("timeout-and-context-cancel-on-live-holder", func(t *testing.T) {
+		t.Parallel()
+		lockPath := InstanceLockPath(t.TempDir(), "proj-live")
+		holder := &InstanceLock{Path: lockPath}
+		release, err := holder.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("holder Acquire: %v", err)
+		}
+		defer release()
+
+		waiter := &InstanceLock{Path: lockPath, WaitTimeout: 60 * time.Millisecond, PollInterval: 5 * time.Millisecond}
+		if _, err := waiter.Acquire(context.Background()); err == nil || !strings.Contains(err.Error(), "PID") {
+			t.Fatalf("expected timeout error naming PID, got %v", err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		longWaiter := &InstanceLock{Path: lockPath, WaitTimeout: 5 * time.Second, PollInterval: 5 * time.Millisecond}
+		if _, err := longWaiter.Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+	})
+
+	t.Run("reclaims-dead-pid-lock-on-unix", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows processAlive is intentionally conservative")
+		}
+		t.Parallel()
+		lockPath := InstanceLockPath(t.TempDir(), "proj-stale")
+		if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// PID 99999999 is non-existent on Linux/macOS and must be reclaimed.
+		if err := os.WriteFile(lockPath, []byte("99999999 1 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := &InstanceLock{Path: lockPath, WaitTimeout: 2 * time.Second, PollInterval: 5 * time.Millisecond}
+		release, err := l.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("Acquire over stale dead PID failed: %v", err)
+		}
+		release()
+	})
 }

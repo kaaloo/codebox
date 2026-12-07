@@ -61,10 +61,14 @@ type BoundCredentialRecord struct {
 // InstanceState is the non-secret host-side applied/desired state record for
 // one managed runtime instance. It never stores raw secret values.
 type InstanceState struct {
-	SchemaVersion              int                     `json:"schemaVersion"`
-	Instance                   string                  `json:"instance"`
-	RuntimeID                  string                  `json:"runtimeID,omitempty"`
-	AgentID                    string                  `json:"agentID,omitempty"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Instance      string `json:"instance"`
+	RuntimeID     string `json:"runtimeID,omitempty"`
+	AgentID       string `json:"agentID,omitempty"`
+	// Harness is the legacy pre-plugin agent identifier persisted in historical
+	// reconcile.json files. New state writes populate AgentID; EffectiveAgentID
+	// translates legacy Harness (including the historical OpenCode default).
+	Harness                    string                  `json:"harness,omitempty"`
 	Isolation                  string                  `json:"isolation"`
 	Image                      string                  `json:"image"`
 	GuestProfile               string                  `json:"guestProfile,omitempty"`
@@ -91,6 +95,25 @@ type InstanceState struct {
 	// retries until credential refresh succeeds.
 	PendingSecretsRemove []string `json:"pendingSecretsRemove,omitempty"`
 	Pending              []string `json:"pending,omitempty"`
+}
+
+// EffectiveAgentID resolves the agent plugin ID represented by s, translating
+// legacy reconcile.json files that stored the agent under Harness or predated
+// harness tracking altogether (where OpenCode was the sole historical default).
+func (s *InstanceState) EffectiveAgentID() string {
+	if s == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(s.AgentID); id != "" {
+		return id
+	}
+	if h := strings.TrimSpace(s.Harness); h != "" {
+		return h
+	}
+	if strings.TrimSpace(s.RuntimeID) == "" {
+		return "opencode"
+	}
+	return ""
 }
 
 // InstanceStateDir returns the host state directory scoped to one instance.

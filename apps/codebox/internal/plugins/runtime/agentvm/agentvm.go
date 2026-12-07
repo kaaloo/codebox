@@ -971,12 +971,32 @@ func (i *Instance) launchBackend(ctx context.Context) error {
 	return i.plugin.starter.Start(nil, i.logPath(), "limactl", "shell", i.vmName, "sh", "-c", launch)
 }
 
+func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
+	lock := &rtutil.InstanceLock{
+		Path: rtutil.InstanceLockPath(i.spec.StateDir, i.instanceKey()),
+	}
+	release, err := lock.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("une autre opération codebox est en cours pour %s : %w", i.vmName, err)
+	}
+	return release, nil
+}
+
 // Start brings the managed Lima VM up, pushes the 0600 guest environment, runs
 // any agent preparation script, and starts the backend server in backend mode.
 func (i *Instance) Start(ctx context.Context) error {
 	if err := i.runPreflights(ctx); err != nil {
 		return err
 	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return i.startLocked(ctx)
+}
+
+func (i *Instance) startLocked(ctx context.Context) error {
 	if err := os.MkdirAll(i.stateDir(), 0o755); err != nil {
 		return err
 	}
@@ -1056,10 +1076,15 @@ func (i *Instance) Restart(ctx context.Context) error {
 	if err := i.runPreflights(ctx); err != nil {
 		return err
 	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := i.Stop(ctx); err != nil {
 		return err
 	}
-	return i.Start(ctx)
+	return i.startLocked(ctx)
 }
 
 func (i *Instance) Recreate(ctx context.Context) error {
@@ -1067,10 +1092,15 @@ func (i *Instance) Recreate(ctx context.Context) error {
 	if err := i.runPreflights(ctx); err != nil {
 		return err
 	}
-	if err := i.Clean(ctx); err != nil {
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
 		return err
 	}
-	if err := i.Start(ctx); err != nil {
+	defer release()
+	if err := i.cleanLocked(ctx); err != nil {
+		return err
+	}
+	if err := i.startLocked(ctx); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréé.\n", i.vmName)
@@ -1078,6 +1108,15 @@ func (i *Instance) Recreate(ctx context.Context) error {
 }
 
 func (i *Instance) Clean(ctx context.Context) error {
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return i.cleanLocked(ctx)
+}
+
+func (i *Instance) cleanLocked(ctx context.Context) error {
 	exists, running, err := i.vmStatus(ctx)
 	if err != nil {
 		return err

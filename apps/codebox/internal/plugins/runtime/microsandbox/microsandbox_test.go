@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,9 +38,11 @@ type fakeMSBClient struct {
 	removedSecrets  []removeSecretCall
 	removedNames    []string
 	attachedCalls   []attachCall
+	lookupCalls     int
 	startCalls      int
 	stopCalls       int
 	execHandler     func(name, cmd string) (plugin.ExecResult, error)
+	onModify        func(name string)
 	rotateErr       error
 	modifyErr       error
 	seenHostEnv     map[string]string
@@ -93,6 +97,7 @@ func (f *fakeMSBClient) StartScript(_ context.Context, name string) (string, err
 func (f *fakeMSBClient) Lookup(_ context.Context, name string) (microsandbox.SandboxInfo, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lookupCalls++
 	if sb, ok := f.sandboxes[name]; ok {
 		return sb, true, nil
 	}
@@ -145,9 +150,11 @@ func (f *fakeMSBClient) Start(_ context.Context, name string) error {
 
 func (f *fakeMSBClient) ModifyNextStart(_ context.Context, name string, env map[string]string, envRemove []string, bindings []microsandbox.SecretBindingSpec, secretsRemove []string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	onModify := f.onModify
 	if f.modifyErr != nil {
-		return f.modifyErr
+		err := f.modifyErr
+		f.mu.Unlock()
+		return err
 	}
 	for _, b := range bindings {
 		f.seenHostEnv[b.HostEnv] = os.Getenv(b.HostEnv)
@@ -159,6 +166,10 @@ func (f *fakeMSBClient) ModifyNextStart(_ context.Context, name string, env map[
 		bindings:      bindings,
 		secretsRemove: secretsRemove,
 	})
+	f.mu.Unlock()
+	if onModify != nil {
+		onModify(name)
+	}
 	return nil
 }
 
@@ -1586,6 +1597,381 @@ func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWith
 		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-mode-ok")
 		if err != nil || st == nil || st.Isolation != string(plugin.IsolationFull) {
 			t.Fatalf("expected persisted full state after matching reconcile, got (%+v, %v)", st, err)
+		}
+	})
+}
+
+func TestModifyNextStartAndRecreateRemoveWithdrawnBindingsWithoutHostState(t *testing.T) {
+	// Not parallel: Reconcile uses WithHostSecrets to set process-global
+	// CODEBOX_HOST_* transport env vars.
+	ctx := context.Background()
+	providerOnly := []plugin.ResolvedSecretBinding{
+		{
+			Binding: plugin.SecretBinding{
+				Kind:       "openai-compatible",
+				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
+				AllowHosts: []string{"api.example.com"},
+				Provider:   true,
+			},
+			Value:  "sk-provider",
+			Source: "store",
+			Store:  "keychain",
+		},
+	}
+
+	t.Run("missing-host-state-removes-withdrawn-builtins-and-persisted-custom", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-nostate-withdraw"] = microsandbox.SandboxInfo{Name: "proj-nostate-withdraw", Status: "running"}
+		client.workspaceOwned["proj-nostate-withdraw"] = true
+		client.persistedEnv["proj-nostate-withdraw"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
+			"ACME_CUSTOM_TOKEN":         "$MSB_ACME_CUSTOM_TOKEN",
+		}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-nostate-withdraw",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerOnly,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(): %v", err)
+		}
+		if len(client.modifiedCalls) != 1 {
+			t.Fatalf("expected 1 ModifyNextStart call, got %d", len(client.modifiedCalls))
+		}
+		gotRemove := make(map[string]bool)
+		for _, env := range client.modifiedCalls[0].secretsRemove {
+			gotRemove[env] = true
+		}
+		for _, want := range []string{"ALBERT_API_KEY", "CONTEXT7_API_KEY", "GITHUB_TOKEN", "MISTRAL_API_KEY", "ACME_CUSTOM_TOKEN"} {
+			if !gotRemove[want] {
+				t.Fatalf("secretsRemove = %v, missing withdrawn/managed binding %q", client.modifiedCalls[0].secretsRemove, want)
+			}
+		}
+		if gotRemove["OPENAI_COMPATIBLE_API_KEY"] {
+			t.Fatalf("secretsRemove must not drop desired binding OPENAI_COMPATIBLE_API_KEY: %v", client.modifiedCalls[0].secretsRemove)
+		}
+	})
+
+	t.Run("legacy-state-omitting-env-sourced-github-still-removes-github", func(t *testing.T) {
+		stateDir := t.TempDir()
+		legacyPath := rtutil.InstanceStatePath(stateDir, "proj-legacy-env-omit")
+		if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		legacyJSON := `{"schemaVersion":2,"instance":"proj-legacy-env-omit","isolation":"full","image":"` + microsandbox.DefaultGuestImage + `","configRevision":"stale-rev","boundCredentials":["openai-compatible@keychain"]}`
+		if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		client := newFakeMSBClient()
+		client.sandboxes["proj-legacy-env-omit"] = microsandbox.SandboxInfo{Name: "proj-legacy-env-omit", Status: "running"}
+		client.workspaceOwned["proj-legacy-env-omit"] = true
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-legacy-env-omit",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerOnly,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(): %v", err)
+		}
+		if len(client.modifiedCalls) != 1 {
+			t.Fatalf("expected 1 ModifyNextStart call, got %d", len(client.modifiedCalls))
+		}
+		foundGitHub := false
+		for _, env := range client.modifiedCalls[0].secretsRemove {
+			if env == "GITHUB_TOKEN" {
+				foundGitHub = true
+			}
+		}
+		if !foundGitHub {
+			t.Fatalf("expected GITHUB_TOKEN in secretsRemove despite legacy state omitting it, got %v", client.modifiedCalls[0].secretsRemove)
+		}
+	})
+
+	t.Run("missing-host-state-live-revokes-persisted-withdrawn-before-recreate", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-nostate-recreate"] = microsandbox.SandboxInfo{Name: "proj-nostate-recreate", Status: "running"}
+		client.workspaceOwned["proj-nostate-recreate"] = true
+		client.startScripts["proj-nostate-recreate"] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+		client.persistedEnv["proj-nostate-recreate"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
+		}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-nostate-recreate",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationBackend,
+			ResolvedBindings: providerOnly,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"opencode", "serve"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+			t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
+		}
+		if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+			t.Fatalf("expected GITHUB_TOKEN live-revoked before ErrRecreateNeeded without host state, got %+v", client.removedSecrets)
+		}
+	})
+}
+
+func TestReconcileDetectsLegacyHarnessChangeFromOpenCodeToPi(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cases := []struct {
+		name           string
+		legacyJSON     string
+		desiredAgentID string
+		wantRecreate   string
+	}{
+		{
+			name:           "legacy-harness-opencode-to-pi",
+			legacyJSON:     `{"schemaVersion":2,"instance":"proj-h1","isolation":"full","image":"` + microsandbox.DefaultGuestImage + `","harness":"opencode","configRevision":"old"}`,
+			desiredAgentID: "pi",
+			wantRecreate:   "opencode -> pi",
+		},
+		{
+			name:           "legacy-pre-harness-default-opencode-to-pi",
+			legacyJSON:     `{"schemaVersion":2,"instance":"proj-h2","isolation":"full","image":"` + microsandbox.DefaultGuestImage + `","configRevision":"old"}`,
+			desiredAgentID: "pi",
+			wantRecreate:   "opencode -> pi",
+		},
+		{
+			name:           "legacy-harness-pi-to-opencode",
+			legacyJSON:     `{"schemaVersion":2,"instance":"proj-h3","isolation":"full","image":"` + microsandbox.DefaultGuestImage + `","harness":"pi","configRevision":"old"}`,
+			desiredAgentID: "opencode",
+			wantRecreate:   "pi -> opencode",
+		},
+		{
+			name:           "legacy-pre-harness-default-matches-opencode",
+			legacyJSON:     `{"schemaVersion":2,"instance":"proj-h4","isolation":"full","image":"` + microsandbox.DefaultGuestImage + `","configRevision":"old"}`,
+			desiredAgentID: "opencode",
+			wantRecreate:   "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stateDir := t.TempDir()
+			var decoded struct {
+				Instance string `json:"instance"`
+			}
+			if err := json.Unmarshal([]byte(tc.legacyJSON), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			legacyPath := rtutil.InstanceStatePath(stateDir, decoded.Instance)
+			if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacyPath, []byte(tc.legacyJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			client := newFakeMSBClient()
+			client.sandboxes[decoded.Instance] = microsandbox.SandboxInfo{Name: decoded.Instance, Status: "running"}
+			client.workspaceOwned[decoded.Instance] = true
+			client.startScripts[decoded.Instance] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+
+			p := microsandbox.New(
+				microsandbox.WithClient(client),
+				microsandbox.WithTimings(0, 0, time.Second, 1),
+				microsandbox.WithOutput(io.Discard, io.Discard),
+			)
+			inst, err := p.Open(plugin.RuntimeOpenSpec{
+				InstanceName: decoded.Instance,
+				AgentID:      tc.desiredAgentID,
+				StateDir:     stateDir,
+				Isolation:    plugin.IsolationFull,
+			})
+			if err != nil {
+				t.Fatalf("Open(): %v", err)
+			}
+			err = inst.(plugin.Reconciler).Reconcile(ctx)
+			if tc.wantRecreate != "" {
+				var recErr *plugin.ErrRecreateNeeded
+				if !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, tc.wantRecreate) {
+					t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded containing %q", err, tc.wantRecreate)
+				}
+				if len(client.modifiedCalls) != 0 || client.stopCalls != 0 {
+					t.Fatalf("legacy harness mismatch must not mutate sandbox: modified=%d stop=%d", len(client.modifiedCalls), client.stopCalls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Reconcile(matching legacy opencode): %v", err)
+			}
+			st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, decoded.Instance)
+			if err != nil || st == nil || st.AgentID != "opencode" {
+				t.Fatalf("expected migrated state with agentID=opencode, got (%+v, %v)", st, err)
+			}
+		})
+	}
+}
+
+func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("serializes-overlapping-reconciles-without-stale-overwrite", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-lock"] = microsandbox.SandboxInfo{Name: "proj-lock", Status: "running"}
+		client.workspaceOwned["proj-lock"] = true
+
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var inCritical int32
+		var maxConcurrent int32
+		var callNum int32
+
+		client.onModify = func(_ string) {
+			cur := atomic.AddInt32(&inCritical, 1)
+			defer atomic.AddInt32(&inCritical, -1)
+			for {
+				prev := atomic.LoadInt32(&maxConcurrent)
+				if cur <= prev || atomic.CompareAndSwapInt32(&maxConcurrent, prev, cur) {
+					break
+				}
+			}
+			if atomic.AddInt32(&callNum, 1) == 1 {
+				close(firstEntered)
+				<-releaseFirst
+			}
+		}
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		instA, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-lock",
+			AgentID:      "opencode",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationFull,
+			AgentSpec:    plugin.AgentGuestSpec{ConfigDigest: "config-A"},
+		})
+		if err != nil {
+			t.Fatalf("Open(A): %v", err)
+		}
+		instB, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-lock",
+			AgentID:      "opencode",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationFull,
+			AgentSpec:    plugin.AgentGuestSpec{ConfigDigest: "config-B"},
+		})
+		if err != nil {
+			t.Fatalf("Open(B): %v", err)
+		}
+
+		errA := make(chan error, 1)
+		go func() { errA <- instA.(plugin.Reconciler).Reconcile(ctx) }()
+		<-firstEntered
+
+		errB := make(chan error, 1)
+		go func() { errB <- instB.(plugin.Reconciler).Reconcile(ctx) }()
+
+		// Give B ample time to attempt acquiring the instance lock while A is paused.
+		time.Sleep(80 * time.Millisecond)
+		if got := atomic.LoadInt32(&callNum); got != 1 {
+			t.Fatalf("second reconcile entered ModifyNextStart while first held lock (calls=%d)", got)
+		}
+
+		close(releaseFirst)
+		if err := <-errA; err != nil {
+			t.Fatalf("Reconcile(A): %v", err)
+		}
+		if err := <-errB; err != nil {
+			t.Fatalf("Reconcile(B): %v", err)
+		}
+		if maxConcurrent != 1 {
+			t.Fatalf("max concurrent reconciles in critical section = %d, want 1", maxConcurrent)
+		}
+
+		// Reconcile(B) ran strictly after Reconcile(A) finished and wrote state,
+		// so a subsequent reconcile for B must be a healthy no-op (zero extra modifies).
+		modsAfterB := len(client.modifiedCalls)
+		if err := instB.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(B no-op check): %v", err)
+		}
+		if len(client.modifiedCalls) != modsAfterB {
+			t.Fatalf("final state did not reflect second serialized reconcile B (mods before=%d after=%d)", modsAfterB, len(client.modifiedCalls))
+		}
+	})
+
+	t.Run("external-lock-blocks-reconcile-until-released", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		lock := &rtutil.InstanceLock{Path: rtutil.InstanceLockPath(stateDir, "proj-ext-lock")}
+		release, err := lock.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("external lock Acquire: %v", err)
+		}
+
+		client := newFakeMSBClient()
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-ext-lock",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		shortCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancel()
+		if err := inst.(plugin.Reconciler).Reconcile(shortCtx); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected lock wait to fail with DeadlineExceeded while external lock is held, got %v", err)
+		}
+		if client.lookupCalls != 0 {
+			t.Fatalf("Reconcile must not touch sandbox before acquiring lock (lookupCalls=%d)", client.lookupCalls)
+		}
+
+		release()
+		if err := inst.(plugin.Reconciler).Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile after lock release: %v", err)
 		}
 	})
 }

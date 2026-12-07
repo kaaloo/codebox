@@ -785,26 +785,71 @@ func (i *Instance) launchStartScript(ctx context.Context) error {
 	return fmt.Errorf("échec du lancement du script de démarrage dans %s : %w", i.spec.InstanceName, lastErr)
 }
 
+// builtinManagedSecretEnvs lists every built-in managed secret guest env var
+// (plus legacy pre-rename aliases) that must be unregistered from the
+// Microsandbox proxy whenever absent from the desired binding set, even when
+// host-side provenance is missing or predates AppliedGuestEnvs.
+var builtinManagedSecretEnvs = []string{
+	"OPENAI_COMPATIBLE_API_KEY",
+	"MISTRAL_API_KEY",
+	legacyPreProxyAPIKeyEnv,
+	"GITHUB_TOKEN",
+	"CONTEXT7_API_KEY",
+}
+
+func (i *Instance) persistedSecretPlaceholderEnvs(ctx context.Context) []string {
+	env, err := i.plugin.client.Env(ctx, i.spec.InstanceName)
+	if err != nil || len(env) == 0 {
+		return nil
+	}
+	var out []string
+	for k, v := range env {
+		if k != "" && strings.HasPrefix(v, "$MSB_") {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
+	lock := &rtutil.InstanceLock{
+		Path: rtutil.InstanceLockPath(i.spec.StateDir, i.spec.InstanceName),
+	}
+	release, err := lock.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("une autre opération codebox est en cours pour %s : %w", i.spec.InstanceName, err)
+	}
+	return release, nil
+}
+
 func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []string) error {
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
 	desiredSet := make(map[string]bool, len(bindings))
-	envRemoveSet := map[string]bool{legacyPreProxyAPIKeyEnv: true}
+	envRemoveSet := make(map[string]bool, len(bindings)+len(builtinManagedSecretEnvs)+len(previouslyBoundEnvs))
 	for _, b := range bindings {
 		desiredSet[b.GuestEnv] = true
 		envRemoveSet[b.GuestEnv] = true
 	}
 	var secretsRemove []string
-	if !desiredSet[legacyPreProxyAPIKeyEnv] {
-		secretsRemove = append(secretsRemove, legacyPreProxyAPIKeyEnv)
+	addCandidate := func(env string) {
+		env = strings.TrimSpace(env)
+		if env == "" {
+			return
+		}
+		envRemoveSet[env] = true
+		if !desiredSet[env] {
+			secretsRemove = appendUnique(secretsRemove, env)
+		}
 	}
-	for _, prev := range previouslyBoundEnvs {
-		if prev == "" {
-			continue
-		}
-		envRemoveSet[prev] = true
-		if !desiredSet[prev] {
-			secretsRemove = appendUnique(secretsRemove, prev)
-		}
+	for _, env := range builtinManagedSecretEnvs {
+		addCandidate(env)
+	}
+	for _, env := range previouslyBoundEnvs {
+		addCandidate(env)
+	}
+	for _, env := range i.persistedSecretPlaceholderEnvs(ctx) {
+		addCandidate(env)
 	}
 	envRemove := make([]string, 0, len(envRemoveSet))
 	for k := range envRemoveSet {
@@ -842,6 +887,15 @@ func (i *Instance) Start(ctx context.Context) error {
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return i.startLocked(ctx)
+}
+
+func (i *Instance) startLocked(ctx context.Context) error {
 	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	applied, _ := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 
@@ -923,12 +977,21 @@ func (i *Instance) Stop(ctx context.Context) error {
 }
 
 func (i *Instance) Restart(ctx context.Context) error {
+	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
+		return err
+	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return i.Reconcile(ctx)
+		return i.reconcileLocked(ctx)
 	}
 	if err := i.requireSealedWorkspace(ctx); err != nil {
 		return err
@@ -962,15 +1025,24 @@ func (i *Instance) Restart(ctx context.Context) error {
 			return err
 		}
 	}
-	return i.Start(ctx)
+	return i.startLocked(ctx)
 }
 
 func (i *Instance) Recreate(ctx context.Context) error {
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.spec.InstanceName)
-	if err := i.Clean(ctx); err != nil {
+	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
-	if err := i.Reconcile(ctx); err != nil {
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.spec.InstanceName)
+	if err := i.cleanLocked(ctx); err != nil {
+		return err
+	}
+	if err := i.reconcileLocked(ctx); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréée.\n", i.spec.InstanceName)
@@ -978,6 +1050,15 @@ func (i *Instance) Recreate(ctx context.Context) error {
 }
 
 func (i *Instance) Clean(ctx context.Context) error {
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return i.cleanLocked(ctx)
+}
+
+func (i *Instance) cleanLocked(ctx context.Context) error {
 	_, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 	if err != nil {
 		return err

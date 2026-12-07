@@ -212,8 +212,8 @@ func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) [
 	if applied.Image != "" && applied.Image != desired.Image {
 		reasons = append(reasons, "image invitée modifiée")
 	}
-	if applied.AgentID != "" && desired.AgentID != "" && applied.AgentID != desired.AgentID {
-		reasons = append(reasons, fmt.Sprintf("agent modifié (%s -> %s)", applied.AgentID, desired.AgentID))
+	if prevAgent := applied.EffectiveAgentID(); prevAgent != "" && desired.AgentID != "" && prevAgent != desired.AgentID {
+		reasons = append(reasons, fmt.Sprintf("agent modifié (%s -> %s)", prevAgent, desired.AgentID))
 	}
 	if applied.GuestProfile != "" && desired.GuestProfile != "" && applied.GuestProfile != desired.GuestProfile {
 		reasons = append(reasons, "script de préparation invité modifié")
@@ -365,6 +365,15 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return i.reconcileLocked(ctx)
+}
+
+func (i *Instance) reconcileLocked(ctx context.Context) error {
 	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
@@ -420,7 +429,7 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 
 	plan := PlanReconcile(applied, desired, facts)
 	if plan.NeedsRecreate() {
-		if facts.Exists && applied != nil {
+		if facts.Exists {
 			if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, facts.Running); err != nil {
 				return err
 			}
@@ -504,10 +513,17 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 		}
 	}
 	var dropped []string
-	for _, prev := range previousBoundGuestEnvs(applied) {
-		if !desiredEnvs[prev] {
-			dropped = appendUnique(dropped, prev)
+	addIfDropped := func(env string) {
+		env = strings.TrimSpace(env)
+		if env != "" && !desiredEnvs[env] {
+			dropped = appendUnique(dropped, env)
 		}
+	}
+	for _, prev := range previousBoundGuestEnvs(applied) {
+		addIfDropped(prev)
+	}
+	for _, persisted := range i.persistedSecretPlaceholderEnvs(ctx) {
+		addIfDropped(persisted)
 	}
 	if len(dropped) == 0 {
 		return nil
@@ -516,11 +532,17 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 	if err := i.plugin.client.RemoveSecrets(ctx, i.spec.InstanceName, dropped, live); err != nil {
 		return fmt.Errorf("révocation des secrets retirés sur %s avant recréation : %w", i.spec.InstanceName, err)
 	}
+	if applied == nil {
+		return nil
+	}
 	droppedSet := make(map[string]bool, len(dropped))
 	for _, env := range dropped {
 		droppedSet[env] = true
 	}
 	updated := *applied
+	if updated.AgentID == "" {
+		updated.AgentID = applied.EffectiveAgentID()
+	}
 	var keptRecords []rtutil.BoundCredentialRecord
 	for _, rec := range applied.BoundRecords {
 		if rec.GuestEnv == "" || !droppedSet[rec.GuestEnv] {
