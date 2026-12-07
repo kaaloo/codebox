@@ -89,6 +89,11 @@ func run(args []string) (int, error) {
 	if parsed.action == "stats" {
 		return statsCmd(parsed.statsArgs)
 	}
+	// plugins prints the compiled-in plugin inventory and defaults without
+	// requiring a project or credentials.
+	if parsed.action == "plugins" {
+		return pluginsCmd(parsed.pluginsArgs)
+	}
 
 	cfg := codebox.LoadConfigEnvQuiet()
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
@@ -646,6 +651,8 @@ type parsedArgs struct {
 	statsArgs []string
 	// updateArgs holds the words after the update command.
 	updateArgs []string
+	// pluginsArgs holds the words after the plugins command.
+	pluginsArgs []string
 }
 
 // actionNames lists the commands that can be typed. It deliberately excludes
@@ -804,6 +811,11 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the update command belongs to it.
 			p.updateArgs = args[i+1:]
+			return p, nil
+		case a == "plugins" && !actionSet:
+			p.action = "plugins"
+			actionSet = true
+			p.pluginsArgs = args[i+1:]
 			return p, nil
 		case a == "mcp" && !actionSet:
 			p.action = "mcp"
@@ -1805,6 +1817,7 @@ Commandes :
              puis installer le runtime géré (setup doctor pour le diagnostic
              en lecture seule)
   stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
+  plugins    Afficher les plugins compilés, leurs capacités et les défauts
   update     Relire et appliquer les mises à jour de skills pinnées du projet
   version    Afficher l'identité de compilation
   help       Afficher cette aide
