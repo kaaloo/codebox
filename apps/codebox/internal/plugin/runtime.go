@@ -3,8 +3,10 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 // ExecResult is the outcome of a guest or host command execution. A nonzero
@@ -60,10 +62,31 @@ func (m NetworkMode) Valid() bool {
 	}
 }
 
+// Effective normalizes an empty NetworkMode to NetworkModeStrict.
+func (m NetworkMode) Effective() NetworkMode {
+	if m == "" {
+		return NetworkModeStrict
+	}
+	return m
+}
+
+// AllowsWebTools reports whether web fetch/search agent tools should be
+// enabled under this egress mode.
+func (m NetworkMode) AllowsWebTools() bool {
+	return m.Effective() == NetworkModeOpen
+}
+
 // PortMapping maps one host TCP port to a guest TCP port.
 type PortMapping struct {
 	Host  uint16 `json:"host"`
 	Guest uint16 `json:"guest"`
+}
+
+// EgressDestination identifies one host (exact domain or ".suffix") and TCP
+// port permitted for outbound traffic under strict/registries network modes.
+type EgressDestination struct {
+	Host string `json:"host"`
+	Port string `json:"port"`
 }
 
 // SecretBinding describes non-secret metadata for one credential bound into a
@@ -84,6 +107,7 @@ type ResolvedSecretBinding struct {
 	Binding   SecretBinding
 	Value     string
 	Source    string
+	Store     string
 	Reference string
 }
 
@@ -145,18 +169,37 @@ type StreamExecutor interface {
 // RuntimeInstance without passing a giant runtime-coupled Config struct.
 type RuntimeOpenSpec struct {
 	InstanceName                 string
+	ProjectName                  string
 	ProjectRoot                  string
 	StateDir                     string
 	Isolation                    Isolation
 	NetworkMode                  NetworkMode
+	AgentID                      string
 	AgentSpec                    AgentGuestSpec
 	RuntimeConfig                json.RawMessage
+	ResolvedBindings             []ResolvedSecretBinding
+	Ports                        []PortMapping
+	PortsConfigured              bool
+	BackendPort                  int
+	BackendUsername              string
+	BackendPassword              string
+	LocalModelPort               int
+	AllowedEgressDestinations    []EgressDestination
+	GitName                      string
+	GitEmail                     string
+	CredentialRevision           string
+	CredentialGeneration         string
+	BoundCredentialEntries       []string
+	StartTimeout                 time.Duration
 	GuestCredentialsAcknowledged bool
 }
 
 // RuntimeInstance is the project-scoped lifecycle handle for one sandbox.
 type RuntimeInstance interface {
 	PluginID() string
+	// InstanceName returns the runtime-native identifier used by host-level
+	// sweeps (RunningInstances, StopInstance, InstancePortMappings).
+	InstanceName() string
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
 	Restart(ctx context.Context) error
@@ -184,12 +227,81 @@ type PortInspector interface {
 	PortMappings(ctx context.Context) ([]PortMapping, error)
 }
 
+// DesiredPortReporter is optionally implemented by a RuntimeInstance to report
+// the host-to-guest TCP port mappings its configuration will bind on creation
+// or recreation.
+type DesiredPortReporter interface {
+	DesiredPorts() []PortMapping
+}
+
+// InstancePortInspector is optionally implemented by a RuntimePlugin whose
+// host-level running instances can report their active host-to-guest port
+// mappings by runtime-native instance name (used for cross-project host port
+// collision checks).
+type InstancePortInspector interface {
+	InstancePortMappings(ctx context.Context, name string) ([]PortMapping, error)
+}
+
+// ErrRevocationBlocked refuses a credential removal that cannot take effect
+// because one or more running plaintext-transport instances already hold the
+// raw credential inside the guest.
+type ErrRevocationBlocked struct {
+	RuntimeID      string
+	Kind           CredentialKind
+	Instances      []string
+	BoundInstances []string
+}
+
+func (e *ErrRevocationBlocked) Error() string {
+	return fmt.Sprintf("l'identifiant %q est détenu en clair par des instances en cours d'exécution %v ; "+
+		"arrêtez-les d'abord (codebox stop) — supprimer l'identifiant stocké ne peut pas révoquer la copie que la sandbox détient déjà",
+		e.Kind, e.Instances)
+}
+
+// ErrRecreateNeeded is the typed refusal returned when a creation-fixed
+// sandbox attribute changed and cannot be applied non-destructively in place.
+type ErrRecreateNeeded struct {
+	RuntimeID string
+	Instance  string
+	Reason    string
+	Reasons   []string
+}
+
+func (e *ErrRecreateNeeded) Error() string {
+	cmd := "codebox recreate"
+	if e.RuntimeID != "" {
+		cmd = fmt.Sprintf("codebox recreate --runtime %s", e.RuntimeID)
+	}
+	return fmt.Sprintf("%s ne peut pas appliquer ce changement sur place : %s. "+
+		"La recréation est destructive et fait perdre les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox. "+
+		"Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'. "+
+		"Lancez ensuite '%s' si cela est acceptable",
+		e.Instance, e.Reason, cmd)
+}
+
 // RevokeRequest describes a host credential removal that every registered
 // runtime must evaluate against its active and stopped instances.
 type RevokeRequest struct {
-	Kind     CredentialKind
-	Store    string
-	StateDir string
+	// Entry names the credential-store entry being deleted (usually a
+	// CredentialKind or a host-bound credentialRef). Falls back to string(Kind)
+	// when empty.
+	Entry            string
+	Kind             CredentialKind
+	Store            string
+	StateDir         string
+	GuestEnvs        []string
+	AffectsInference bool
+	// DryRun instructs the runtime to evaluate and report what would be revoked
+	// or blocked without mutating any instance state.
+	DryRun bool
+}
+
+// EffectiveEntry returns Entry when set, or string(Kind) otherwise.
+func (r RevokeRequest) EffectiveEntry() string {
+	if r.Entry != "" {
+		return r.Entry
+	}
+	return string(r.Kind)
 }
 
 // RevokeResult reports what a runtime did (or refused to do) when revoking a

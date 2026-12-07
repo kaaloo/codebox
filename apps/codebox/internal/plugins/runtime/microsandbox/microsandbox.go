@@ -1,0 +1,1145 @@
+// Package microsandbox implements the Microsandbox Sandbox Runtime plugin
+// (plugin.RuntimePlugin, plugin.InstancePortInspector, plugin.RuntimeInstance,
+// plugin.Reconciler, plugin.PortInspector, plugin.DesiredPortReporter,
+// plugin.GuestSession, and plugin.StreamExecutor).
+//
+// It depends exclusively on internal/plugin, rtutil, the Microsandbox Go SDK,
+// and the Go standard library — never on internal/core, internal/codebox, or
+// any coding agent or inference provider plugin.
+package microsandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	msb "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+const (
+	defaultGuestLogPath   = "/var/log/codebox-agent.log"
+	defaultStartTimeout   = 300 * time.Second
+	defaultHardCap        = 30 * time.Minute
+	defaultLaunchAttempts = 10
+	defaultLaunchDelay    = 2 * time.Second
+	defaultPollDelay      = 2 * time.Second
+	defaultRelaunchLimit  = 3
+	doctorTimeout         = 5 * time.Minute
+
+	prepareExitReady    = 0
+	prepareExitProgress = 2
+	prepareExitIdle     = 3
+)
+
+var (
+	_ plugin.RuntimePlugin         = (*Plugin)(nil)
+	_ plugin.InstancePortInspector = (*Plugin)(nil)
+	_ plugin.RuntimeInstance       = (*Instance)(nil)
+	_ plugin.Reconciler            = (*Instance)(nil)
+	_ plugin.PortInspector         = (*Instance)(nil)
+	_ plugin.DesiredPortReporter   = (*Instance)(nil)
+	_ plugin.GuestSession          = (*msbSession)(nil)
+	_ plugin.StreamExecutor        = (*msbSession)(nil)
+
+	errLegacyRawKeySandbox = errors.New("sandbox historique contenant une clé API en clair")
+)
+
+// Config holds the runtime-specific JSON configuration for Microsandbox.
+type Config struct {
+	CPUs           int                  `json:"cpus,omitempty"`
+	MemoryMB       int                  `json:"memoryMB,omitempty"`
+	GuestImage     string               `json:"guestImage,omitempty"`
+	BrowserImage   string               `json:"browserImage,omitempty"`
+	DNSNameservers []string             `json:"dnsNameservers,omitempty"`
+	Ports          []plugin.PortMapping `json:"ports,omitempty"`
+	NetworkMode    plugin.NetworkMode   `json:"networkMode,omitempty"`
+}
+
+func decodeConfig(raw json.RawMessage, reservedBackendPort uint16) (Config, error) {
+	cfg := Config{
+		CPUs:         DefaultCPUs,
+		MemoryMB:     DefaultMemoryMB,
+		GuestImage:   DefaultGuestImage,
+		BrowserImage: DefaultBrowserImage,
+	}
+	if err := rtutil.DecodeStrictJSON(raw, &cfg); err != nil {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide : %w", err)
+	}
+	if cfg.CPUs < 1 || cfg.CPUs > MaxCPUs {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide : cpus doit être compris entre 1 et %d (reçu %d)", MaxCPUs, cfg.CPUs)
+	}
+	if cfg.MemoryMB < 1 || cfg.MemoryMB > MaxMemoryMB {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide : memoryMB doit être compris entre 1 et %d (reçu %d)", MaxMemoryMB, cfg.MemoryMB)
+	}
+	if err := ValidatePinnedImageRef(cfg.GuestImage); err != nil {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide (guestImage) : %w", err)
+	}
+	if err := ValidatePinnedImageRef(cfg.BrowserImage); err != nil {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide (browserImage) : %w", err)
+	}
+	for _, ns := range cfg.DNSNameservers {
+		if _, err := netip.ParseAddr(strings.TrimSpace(ns)); err != nil {
+			return Config{}, fmt.Errorf("configuration microsandbox invalide : adresse DNS %q invalide", ns)
+		}
+	}
+	if cfg.NetworkMode != "" && !cfg.NetworkMode.Valid() {
+		return Config{}, fmt.Errorf("configuration microsandbox invalide : mode réseau %q non pris en charge", cfg.NetworkMode)
+	}
+	if len(cfg.Ports) > 0 {
+		if err := rtutil.ValidatePortMappings(cfg.Ports, reservedBackendPort); err != nil {
+			return Config{}, fmt.Errorf("configuration microsandbox invalide (ports) : %w", err)
+		}
+	}
+	return cfg, nil
+}
+
+// Option customizes a Plugin instance (primarily for testing).
+type Option func(*Plugin)
+
+// WithClient overrides the Microsandbox SDK client.
+func WithClient(c Client) Option {
+	return func(p *Plugin) {
+		if c != nil {
+			p.client = c
+		}
+	}
+}
+
+// WithCheckInstalled overrides the read-only host runtime probe.
+func WithCheckInstalled(fn func(ctx context.Context) (bool, string)) Option {
+	return func(p *Plugin) {
+		if fn != nil {
+			p.checkInstalled = fn
+		}
+	}
+}
+
+// WithHealthProbe overrides backend HTTP health probing.
+func WithHealthProbe(fn func(ctx context.Context, endpoint, username, password string) bool) Option {
+	return func(p *Plugin) {
+		if fn != nil {
+			p.healthProbe = fn
+		}
+	}
+}
+
+// WithOutput redirects informational and diagnostic writers.
+func WithOutput(stdout, stderr io.Writer) Option {
+	return func(p *Plugin) {
+		if stdout != nil {
+			p.stdout = stdout
+		}
+		if stderr != nil {
+			p.stderr = stderr
+		}
+	}
+}
+
+// WithTimings customizes retry/polling intervals and hard caps for deterministic tests.
+func WithTimings(launchDelay, pollDelay, hardCap time.Duration, launchAttempts int) Option {
+	return func(p *Plugin) {
+		if launchDelay >= 0 {
+			p.launchDelay = launchDelay
+		}
+		if pollDelay >= 0 {
+			p.pollDelay = pollDelay
+		}
+		if hardCap > 0 {
+			p.hardCap = hardCap
+		}
+		if launchAttempts > 0 {
+			p.launchAttempts = launchAttempts
+		}
+	}
+}
+
+// Plugin registers the Microsandbox microVM sandbox runtime.
+type Plugin struct {
+	client         Client
+	checkInstalled func(ctx context.Context) (bool, string)
+	healthProbe    func(ctx context.Context, endpoint, username, password string) bool
+	stdout         io.Writer
+	stderr         io.Writer
+	launchDelay    time.Duration
+	pollDelay      time.Duration
+	hardCap        time.Duration
+	launchAttempts int
+}
+
+// New constructs a Microsandbox RuntimePlugin configured with opts.
+func New(opts ...Option) *Plugin {
+	p := &Plugin{
+		client: SDKClient{},
+		checkInstalled: func(_ context.Context) (bool, string) {
+			_, err := msb.ResolveRuntime(msb.RuntimeConfig{})
+			return err == nil, ""
+		},
+		healthProbe: func(ctx context.Context, endpoint, user, pass string) bool {
+			return rtutil.ProbeHTTPHealth(ctx, nil, endpoint, user, pass)
+		},
+		stdout:         os.Stdout,
+		stderr:         os.Stderr,
+		launchDelay:    defaultLaunchDelay,
+		pollDelay:      defaultPollDelay,
+		hardCap:        defaultHardCap,
+		launchAttempts: defaultLaunchAttempts,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(p)
+		}
+	}
+	return p
+}
+
+func (p *Plugin) Meta() plugin.PluginMeta {
+	return plugin.PluginMeta{
+		ID:          PluginID,
+		DisplayName: "Microsandbox",
+		Description: "MicroVM isolée avec workspace scellé, proxy de secrets réseau et contrôle des flux sortants.",
+	}
+}
+
+func (p *Plugin) Capabilities() plugin.RuntimeCapabilities {
+	return plugin.RuntimeCapabilities{
+		WorkspaceMode:        plugin.WorkspaceSealed,
+		SecretTransport:      plugin.SecretTransportProxy,
+		SupportsBackendMode:  true,
+		SupportsNonTTYStream: true,
+		SupportsHostLoopback: true,
+		SupportsPortForward:  true,
+		SupportsEgressPolicy: true,
+		SupportsBrowserImage: true,
+		SupportsReconcile:    true,
+	}
+}
+
+func (p *Plugin) ConfigFields() []plugin.FieldSpec {
+	return []plugin.FieldSpec{
+		{
+			Key:         "cpus",
+			Label:       "CPU alloués",
+			Description: "Nombre de vCPU alloués à la microVM Microsandbox.",
+			Kind:        plugin.FieldInt,
+			Advanced:    true,
+			Default:     DefaultCPUs,
+			EnvVar:      "CODEBOX_CPUS",
+		},
+		{
+			Key:         "memoryMB",
+			Label:       "Mémoire (Mio)",
+			Description: "Mémoire vive en Mio allouée à la microVM Microsandbox.",
+			Kind:        plugin.FieldInt,
+			Advanced:    true,
+			Default:     DefaultMemoryMB,
+			EnvVar:      "CODEBOX_MEMORY_MB",
+		},
+		{
+			Key:         "guestImage",
+			Label:       "Image invitée standard",
+			Description: "Référence OCI épinglée par empreinte @sha256 utilisée pour la microVM.",
+			Kind:        plugin.FieldString,
+			Advanced:    true,
+			Default:     DefaultGuestImage,
+			EnvVar:      "CODEBOX_GUEST_IMAGE",
+			Validate: func(v any) error {
+				s, ok := v.(string)
+				if !ok || strings.TrimSpace(s) == "" {
+					return nil
+				}
+				return ValidatePinnedImageRef(s)
+			},
+		},
+		{
+			Key:         "browserImage",
+			Label:       "Image invitée navigateur",
+			Description: "Référence OCI épinglée par empreinte @sha256 utilisée avec le profil navigateur MCP.",
+			Kind:        plugin.FieldString,
+			Advanced:    true,
+			Default:     DefaultBrowserImage,
+			EnvVar:      "CODEBOX_BROWSER_IMAGE",
+			Validate: func(v any) error {
+				s, ok := v.(string)
+				if !ok || strings.TrimSpace(s) == "" {
+					return nil
+				}
+				return ValidatePinnedImageRef(s)
+			},
+		},
+	}
+}
+
+func (p *Plugin) CheckInstalled(ctx context.Context) (bool, string) {
+	return p.checkInstalled(ctx)
+}
+
+// GuestLoopbackURL maps a host loopback TCP port to the guest-reachable
+// Microsandbox loopback gateway URL.
+func (p *Plugin) GuestLoopbackURL(port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", fmt.Errorf("port loopback hôte invalide %d (attendu entre 1 et 65535)", port)
+	}
+	return fmt.Sprintf("http://%s:%d/v1", LocalModelHost, port), nil
+}
+
+func (p *Plugin) RunningInstances(ctx context.Context) ([]string, error) {
+	sandboxes, err := p.client.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, sb := range sandboxes {
+		if sb.Status == "running" {
+			names = append(names, sb.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func (p *Plugin) StopInstance(ctx context.Context, name string) error {
+	sb, exists, err := p.client.Lookup(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		_, _ = fmt.Fprintf(p.stdout, "%s n'existe pas.\n", name)
+		return nil
+	}
+	if sb.Status != "running" {
+		_, _ = fmt.Fprintf(p.stdout, "%s n'est pas en cours d'exécution.\n", name)
+		return nil
+	}
+	_, _ = fmt.Fprintf(p.stdout, "Arrêt de %s...\n", name)
+	return p.client.Stop(ctx, name)
+}
+
+func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugin.PortMapping, error) {
+	return p.client.AppliedPortMappings(ctx, name)
+}
+
+// RevokeCredential drops proxy registrations for the removed host credential
+// across all managed Microsandbox instances — live (NoRestart) for running
+// instances and next-start for stopped instances. When req.DryRun is true, it
+// reports affected instances and guest env names without mutating any sandbox.
+func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	sandboxes, err := p.client.List(ctx)
+	if err != nil {
+		return plugin.RevokeResult{}, err
+	}
+	sort.Slice(sandboxes, func(i, j int) bool { return sandboxes[i].Name < sandboxes[j].Name })
+
+	entry := req.EffectiveEntry()
+	stateDir := req.StateDir
+	if strings.TrimSpace(stateDir) == "" {
+		stateDir = rtutil.DefaultStateDir()
+	}
+
+	var res plugin.RevokeResult
+	type planned struct {
+		instance  string
+		guestEnvs []string
+		live      bool
+	}
+	var removals []planned
+
+	for _, sb := range sandboxes {
+		st, readErr := rtutil.ReadInstanceState(rtutil.InstanceStatePath(stateDir, sb.Name))
+		if readErr != nil {
+			// Unreadable state fails conservatively as pending.
+			st = nil
+		}
+		verdict, guestEnvs, _ := rtutil.EvaluateBoundEntry(st, entry, req.Store, req.GuestEnvs)
+		switch verdict {
+		case rtutil.VerdictOther:
+			res.SkippedEnv = append(res.SkippedEnv, sb.Name)
+			continue
+		case rtutil.VerdictPending:
+			res.Pending = append(res.Pending, sb.Name)
+		}
+		if len(guestEnvs) == 0 {
+			continue
+		}
+		removals = append(removals, planned{
+			instance:  sb.Name,
+			guestEnvs: guestEnvs,
+			live:      sb.Status == "running",
+		})
+	}
+
+	for _, rm := range removals {
+		if !req.DryRun {
+			if err := p.client.RemoveSecrets(ctx, rm.instance, rm.guestEnvs, rm.live); err != nil {
+				return res, fmt.Errorf("révocation de %s sur %s : %w", entry, rm.instance, err)
+			}
+		}
+		for _, env := range rm.guestEnvs {
+			res.RevokedEnvs = appendUnique(res.RevokedEnvs, env)
+		}
+		if rm.live {
+			res.LiveRevoked = append(res.LiveRevoked, rm.instance)
+			res.PlaceholderDangles = true
+		} else {
+			res.StoppedCleared = append(res.StoppedCleared, rm.instance)
+		}
+	}
+	sort.Strings(res.RevokedEnvs)
+	return res, nil
+}
+
+// Open validates spec and returns a project-scoped Microsandbox RuntimeInstance.
+func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	if strings.TrimSpace(spec.InstanceName) == "" {
+		return nil, errors.New("microsandbox : le nom d'instance du projet est requis")
+	}
+	iso := spec.Isolation
+	if iso == "" {
+		iso = plugin.IsolationFull
+	}
+	if !iso.Valid() {
+		return nil, fmt.Errorf("microsandbox : niveau d'isolation invalide %q", iso)
+	}
+	spec.Isolation = iso
+
+	bp := rtutil.EffectiveBackendPort(spec.BackendPort)
+	cfg, err := decodeConfig(spec.RuntimeConfig, bp)
+	if err != nil {
+		return nil, err
+	}
+	if spec.NetworkMode != "" && !spec.NetworkMode.Valid() {
+		return nil, fmt.Errorf("microsandbox : mode réseau invalide %q", spec.NetworkMode)
+	}
+	if spec.PortsConfigured && len(spec.Ports) > 0 {
+		portsCopy := append([]plugin.PortMapping(nil), spec.Ports...)
+		if err := rtutil.ValidatePortMappings(portsCopy, bp); err != nil {
+			return nil, fmt.Errorf("microsandbox : %w", err)
+		}
+		spec.Ports = portsCopy
+	}
+	if strings.TrimSpace(spec.StateDir) == "" {
+		spec.StateDir = rtutil.DefaultStateDir()
+	}
+	return &Instance{
+		plugin: p,
+		spec:   spec,
+		cfg:    cfg,
+	}, nil
+}
+
+// Instance is a project-scoped Microsandbox microVM lifecycle handle.
+type Instance struct {
+	plugin *Plugin
+	spec   plugin.RuntimeOpenSpec
+	cfg    Config
+}
+
+func (i *Instance) PluginID() string     { return PluginID }
+func (i *Instance) InstanceName() string { return i.spec.InstanceName }
+
+func (i *Instance) backendPort() uint16 {
+	return rtutil.EffectiveBackendPort(i.spec.BackendPort)
+}
+
+func (i *Instance) portsConfigured() bool {
+	return i.spec.PortsConfigured || len(i.cfg.Ports) > 0
+}
+
+func (i *Instance) effectivePorts() []plugin.PortMapping {
+	if i.spec.PortsConfigured {
+		return append([]plugin.PortMapping(nil), i.spec.Ports...)
+	}
+	if len(i.cfg.Ports) > 0 {
+		return append([]plugin.PortMapping(nil), i.cfg.Ports...)
+	}
+	return nil
+}
+
+func (i *Instance) effectiveNetworkMode() plugin.NetworkMode {
+	if i.spec.NetworkMode != "" {
+		return i.spec.NetworkMode.Effective()
+	}
+	return i.cfg.NetworkMode.Effective()
+}
+
+func (i *Instance) effectiveImage() string {
+	if i.spec.AgentSpec.NeedsBrowser {
+		return i.cfg.BrowserImage
+	}
+	return i.cfg.GuestImage
+}
+
+func (i *Instance) guestLogPath() string {
+	if p := strings.TrimSpace(i.spec.AgentSpec.GuestLogPath); p != "" {
+		return p
+	}
+	return defaultGuestLogPath
+}
+
+// DesiredPorts reports all host TCP ports this instance will bind on creation
+// or recreation (backend server port in backend mode + user-configured ports).
+func (i *Instance) DesiredPorts() []plugin.PortMapping {
+	var out []plugin.PortMapping
+	if i.spec.Isolation == plugin.IsolationBackend {
+		bp := i.backendPort()
+		out = append(out, plugin.PortMapping{Host: bp, Guest: bp})
+	}
+	if i.portsConfigured() {
+		out = append(out, i.effectivePorts()...)
+	}
+	return out
+}
+
+func (i *Instance) PortMappings(ctx context.Context) ([]plugin.PortMapping, error) {
+	return i.plugin.client.AppliedPortMappings(ctx, i.spec.InstanceName)
+}
+
+func (i *Instance) composeGuestEnv() map[string]string {
+	env := make(map[string]string, len(i.spec.AgentSpec.BootEnv)+5)
+	for k, v := range i.spec.AgentSpec.BootEnv {
+		env[k] = v
+	}
+	if i.spec.GitName != "" {
+		env["CODEBOX_GIT_NAME"] = i.spec.GitName
+	}
+	if i.spec.GitEmail != "" {
+		env["CODEBOX_GIT_EMAIL"] = i.spec.GitEmail
+	}
+	if i.spec.Isolation == plugin.IsolationBackend {
+		if i.spec.BackendUsername != "" {
+			if _, ok := env["OPENCODE_SERVER_USERNAME"]; !ok {
+				env["OPENCODE_SERVER_USERNAME"] = i.spec.BackendUsername
+			}
+		}
+		if i.spec.BackendPassword != "" {
+			if _, ok := env["OPENCODE_SERVER_PASSWORD"]; !ok {
+				env["OPENCODE_SERVER_PASSWORD"] = i.spec.BackendPassword
+			}
+			if _, ok := env["OPENCODE_PASSWORD"]; !ok {
+				env["OPENCODE_PASSWORD"] = i.spec.BackendPassword
+			}
+		}
+	}
+	return env
+}
+
+func (i *Instance) composeStartScript() string {
+	tail := "exec sleep infinity"
+	if i.spec.Isolation == plugin.IsolationBackend && len(i.spec.AgentSpec.ServerEntrypoint) > 0 {
+		tail = "exec " + rtutil.ShellJoin(i.spec.AgentSpec.ServerEntrypoint)
+	}
+	prep := i.spec.AgentSpec.PrepScript
+	if prep != "" && !strings.HasSuffix(prep, "\n") {
+		prep += "\n"
+	}
+	if prep == "" {
+		return "#!/bin/sh\nset -eu\n" + tail + "\n"
+	}
+	return prep + tail + "\n"
+}
+
+func (i *Instance) sandboxSpec() SandboxSpec {
+	image := i.effectiveImage()
+	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
+	return SandboxSpec{
+		Name:                i.spec.InstanceName,
+		Image:               image,
+		Isolation:           i.spec.Isolation,
+		Env:                 i.composeGuestEnv(),
+		CPUs:                i.cfg.CPUs,
+		MemoryMB:            i.cfg.MemoryMB,
+		BackendPort:         i.backendPort(),
+		Ports:               i.effectivePorts(),
+		PortsConfigured:     i.portsConfigured(),
+		LocalModelPort:      i.spec.LocalModelPort,
+		DNSNameservers:      append([]string(nil), i.cfg.DNSNameservers...),
+		NetworkMode:         i.effectiveNetworkMode(),
+		AllowedDestinations: StrictAllowedDestinations(image, i.spec.AllowedEgressDestinations, bindings),
+		SealedWorkspace:     true,
+		Bindings:            bindings,
+		StartScript:         i.composeStartScript(),
+	}
+}
+
+func (i *Instance) requireSealedWorkspace(ctx context.Context) error {
+	mounted, err := i.plugin.client.WorkspaceMount(ctx, i.spec.InstanceName)
+	if err != nil {
+		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée : %w", i.spec.InstanceName, err)
+	}
+	if mounted != "" {
+		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox ; recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox'", i.spec.InstanceName, mounted)
+	}
+	owned, err := i.plugin.client.WorkspaceOwned(ctx, i.spec.InstanceName)
+	if err != nil {
+		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox : %w", i.spec.InstanceName, err)
+	}
+	if !owned {
+		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox ; recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox'", i.spec.InstanceName)
+	}
+	return nil
+}
+
+// rejectLegacyRawKey fails closed if the persisted guest environment cannot be
+// read or holds any plaintext secret value instead of the exact expected
+// Microsandbox placeholder ("$MSB_<VAR>" or custom Placeholder).
+func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
+	env, err := i.plugin.client.Env(ctx, i.spec.InstanceName)
+	if err != nil {
+		return fmt.Errorf("impossible de lire l'environnement de la sandbox %s pour vérifier l'absence de secrets en clair : %w", i.spec.InstanceName, err)
+	}
+	checked := map[string]string{
+		"OPENAI_COMPATIBLE_API_KEY": PlaceholderFor("OPENAI_COMPATIBLE_API_KEY"),
+		legacyPreProxyAPIKeyEnv:     PlaceholderFor(legacyPreProxyAPIKeyEnv),
+	}
+	for _, b := range i.spec.ResolvedBindings {
+		if b.Binding.GuestEnv == "" {
+			continue
+		}
+		expected := b.Binding.Placeholder
+		if expected == "" {
+			expected = PlaceholderFor(b.Binding.GuestEnv)
+		}
+		checked[b.Binding.GuestEnv] = expected
+	}
+	names := make([]string, 0, len(checked))
+	for name := range checked {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		val, ok := env[name]
+		if !ok {
+			continue
+		}
+		if val == checked[name] {
+			continue
+		}
+		return fmt.Errorf("%s stocke %s en clair dans l'environnement persisté de la sandbox ; lancez 'codebox recreate --runtime microsandbox' pour la recréer derrière le proxy de secrets : %w",
+			i.spec.InstanceName, name, errLegacyRawKeySandbox)
+	}
+	return nil
+}
+
+func (i *Instance) rejectFullServerPortForwarding(ctx context.Context) error {
+	if i.spec.Isolation != plugin.IsolationFull {
+		return nil
+	}
+	forwarded, err := i.plugin.client.ServerPortForwarded(ctx, i.spec.InstanceName, i.backendPort())
+	if err != nil {
+		return &plugin.ErrRecreateNeeded{
+			RuntimeID: PluginID,
+			Instance:  i.spec.InstanceName,
+			Reason:    fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée transmet toujours le port du serveur backend : %v", err),
+		}
+	}
+	if forwarded {
+		return &plugin.ErrRecreateNeeded{
+			RuntimeID: PluginID,
+			Instance:  i.spec.InstanceName,
+			Reason:    fmt.Sprintf("la sandbox en mode complet transmet encore le port %d réservé au mode backend ; les mappages de ports enregistrés ne peuvent pas être modifiés sur place", i.backendPort()),
+		}
+	}
+	return nil
+}
+
+func (i *Instance) relaunchCommand() string {
+	return "nohup sh " + GuestEntrypoint + " >" + rtutil.ShellQuote(i.guestLogPath()) + " 2>&1 & pid=$!; sleep 1; kill -0 \"$pid\" 2>/dev/null"
+}
+
+func (i *Instance) launchStartScript(ctx context.Context) error {
+	attempts := i.plugin.launchAttempts
+	if attempts <= 0 {
+		attempts = defaultLaunchAttempts
+	}
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		res, err := i.plugin.client.Exec(ctx, i.spec.InstanceName, i.relaunchCommand())
+		if err == nil && res.ExitCode == 0 {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("l'exécution dans la sandbox s'est terminée avec le code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		}
+		if attempt == attempts {
+			break
+		}
+		if i.plugin.launchDelay > 0 {
+			select {
+			case <-time.After(i.plugin.launchDelay):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return fmt.Errorf("échec du lancement du script de démarrage dans %s : %w", i.spec.InstanceName, lastErr)
+}
+
+func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []string) error {
+	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
+	desiredSet := make(map[string]bool, len(bindings))
+	envRemoveSet := map[string]bool{legacyPreProxyAPIKeyEnv: true}
+	for _, b := range bindings {
+		desiredSet[b.GuestEnv] = true
+		envRemoveSet[b.GuestEnv] = true
+	}
+	var secretsRemove []string
+	if !desiredSet[legacyPreProxyAPIKeyEnv] {
+		secretsRemove = append(secretsRemove, legacyPreProxyAPIKeyEnv)
+	}
+	for _, prev := range previouslyBoundEnvs {
+		if prev == "" {
+			continue
+		}
+		envRemoveSet[prev] = true
+		if !desiredSet[prev] {
+			secretsRemove = appendUnique(secretsRemove, prev)
+		}
+	}
+	envRemove := make([]string, 0, len(envRemoveSet))
+	for k := range envRemoveSet {
+		envRemove = append(envRemove, k)
+	}
+	sort.Strings(envRemove)
+	sort.Strings(secretsRemove)
+	return i.plugin.client.ModifyNextStart(ctx, i.spec.InstanceName, i.composeGuestEnv(), envRemove, bindings, secretsRemove)
+}
+
+func (i *Instance) createAndBoot(ctx context.Context) error {
+	spec := i.sandboxSpec()
+	_, _ = fmt.Fprintf(i.plugin.stdout, "Création de la microVM %s...\n", i.spec.InstanceName)
+	if err := i.plugin.client.Create(ctx, spec); err != nil {
+		return err
+	}
+	if len(spec.Bindings) > 0 {
+		if err := i.plugin.client.RotateSecretsLive(ctx, i.spec.InstanceName, spec.Bindings); err != nil {
+			_ = i.plugin.client.Remove(ctx, i.spec.InstanceName)
+			return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", i.spec.InstanceName, err)
+		}
+	}
+	if err := i.launchStartScript(ctx); err != nil {
+		return err
+	}
+	if i.spec.Isolation == plugin.IsolationFull {
+		return i.WaitReady(ctx)
+	}
+	return nil
+}
+
+// Start creates or boots the Microsandbox instance with sealed workspace and
+// secret-proxy invariants enforced fail-closed.
+func (i *Instance) Start(ctx context.Context) error {
+	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
+		return err
+	}
+	statePath := rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName)
+	applied, _ := rtutil.ReadInstanceState(statePath)
+
+	return WithHostSecrets(i.spec.ResolvedBindings, func() error {
+		sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if err := i.requireSealedWorkspace(ctx); err != nil {
+				return err
+			}
+			if err := i.rejectLegacyRawKey(ctx); err != nil {
+				return err
+			}
+			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+				return err
+			}
+		}
+
+		switch {
+		case exists && sb.Status == "running":
+			if i.spec.Isolation == plugin.IsolationFull {
+				if err := i.WaitReady(ctx); err != nil {
+					return err
+				}
+			} else {
+				endpoint, epErr := i.Endpoint(ctx)
+				if epErr != nil || !i.plugin.healthProbe(ctx, endpoint, i.spec.BackendUsername, i.spec.BackendPassword) {
+					if err := i.launchStartScript(ctx); err != nil {
+						return err
+					}
+				}
+			}
+		case exists:
+			if err := i.modifyNextStart(ctx, previousBoundGuestEnvs(applied)); err != nil {
+				return err
+			}
+			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
+				return err
+			}
+			if err := i.launchStartScript(ctx); err != nil {
+				return err
+			}
+			if i.spec.Isolation == plugin.IsolationFull {
+				if err := i.WaitReady(ctx); err != nil {
+					return err
+				}
+			}
+		default:
+			if err := i.createAndBoot(ctx); err != nil {
+				return err
+			}
+		}
+
+		return rtutil.WriteInstanceState(statePath, i.desiredState().toState())
+	})
+}
+
+func (i *Instance) Stop(ctx context.Context) error {
+	return i.plugin.StopInstance(ctx, i.spec.InstanceName)
+}
+
+func (i *Instance) Restart(ctx context.Context) error {
+	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return i.Reconcile(ctx)
+	}
+	if err := i.requireSealedWorkspace(ctx); err != nil {
+		return err
+	}
+	if err := i.rejectLegacyRawKey(ctx); err != nil {
+		return err
+	}
+	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+		return err
+	}
+	statePath := rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName)
+	applied, err := rtutil.ReadInstanceState(statePath)
+	if err != nil {
+		return err
+	}
+	if reasons := creationFixedReasons(applied, i.desiredState()); len(reasons) > 0 {
+		return &plugin.ErrRecreateNeeded{
+			RuntimeID: PluginID,
+			Instance:  i.spec.InstanceName,
+			Reason:    formatCreationFixedReasons(reasons),
+			Reasons:   reasons,
+		}
+	}
+	if sb.Status == "running" {
+		if err := i.Stop(ctx); err != nil {
+			return err
+		}
+	}
+	return i.Start(ctx)
+}
+
+func (i *Instance) Recreate(ctx context.Context) error {
+	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.spec.InstanceName)
+	if err := i.Clean(ctx); err != nil {
+		return err
+	}
+	if err := i.Reconcile(ctx); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréée.\n", i.spec.InstanceName)
+	return nil
+}
+
+func (i *Instance) Clean(ctx context.Context) error {
+	_, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.spec.InstanceName)
+		_ = os.Remove(rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName))
+		return nil
+	}
+	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (sandbox et état local)...\n", i.spec.InstanceName)
+	if err := i.plugin.client.Remove(ctx, i.spec.InstanceName); err != nil {
+		return err
+	}
+	_ = os.Remove(rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName))
+	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimée.\n", i.spec.InstanceName)
+	return nil
+}
+
+func (i *Instance) Doctor(ctx context.Context) error {
+	dctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
+	output, err := i.plugin.client.Doctor(dctx)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprint(i.plugin.stdout, output)
+	if !strings.HasSuffix(output, "\n") {
+		_, _ = fmt.Fprintln(i.plugin.stdout)
+	}
+	_, _ = fmt.Fprintln(i.plugin.stdout, "Le runtime Microsandbox est prêt.")
+	return nil
+}
+
+func (i *Instance) Logs(ctx context.Context, follow bool) error {
+	logPath := i.guestLogPath()
+	if follow {
+		code, err := i.plugin.client.AttachInteractive(ctx, i.spec.InstanceName, "tail", []string{"-f", logPath}, "/")
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return err
+		}
+		if code != 0 && code != -1 && code != 130 {
+			return fmt.Errorf("le suivi de %s dans la sandbox s'est terminé avec le code %d", logPath, code)
+		}
+		return nil
+	}
+	res, err := i.plugin.client.Exec(ctx, i.spec.InstanceName, "cat "+rtutil.ShellQuote(logPath))
+	if res.Stdout != "" {
+		_, _ = fmt.Fprint(i.plugin.stdout, res.Stdout)
+	}
+	if res.Stderr != "" {
+		_, _ = fmt.Fprint(i.plugin.stderr, res.Stderr)
+	}
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("la lecture de %s dans la sandbox s'est terminée avec le code %d", logPath, res.ExitCode)
+	}
+	return nil
+}
+
+func (i *Instance) Shell(ctx context.Context) error {
+	return i.plugin.client.Shell(ctx, i.spec.InstanceName)
+}
+
+func (i *Instance) IsRunning(ctx context.Context) (bool, error) {
+	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+	if err != nil {
+		return false, err
+	}
+	return exists && sb.Status == "running", nil
+}
+
+func (i *Instance) Endpoint(_ context.Context) (string, error) {
+	return "http://localhost:" + strconv.Itoa(int(i.backendPort())), nil
+}
+
+func (i *Instance) Status(ctx context.Context) (string, error) {
+	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return fmt.Sprintf("%s n'existe pas", i.spec.InstanceName), nil
+	}
+	return fmt.Sprintf("%s : %s", i.spec.InstanceName, sb.Status), nil
+}
+
+func (i *Instance) readinessProbeScript() string {
+	probe := strings.TrimSpace(i.spec.AgentSpec.ReadinessProbe)
+	if probe == "" {
+		probe = "true"
+	}
+	logPath := rtutil.ShellQuote(i.guestLogPath())
+	return fmt.Sprintf(
+		"if ( %s ); then exit %d; fi; "+
+			"activity=$(stat -c '%%s:%%Y' %s 2>/dev/null || printf 'missing'); "+
+			"self=$$; "+
+			"for p in /proc/[0-9]*/cmdline; do "+
+			"[ \"$p\" = \"/proc/$self/cmdline\" ] && continue; "+
+			"tr '\\0' ' ' < \"$p\" 2>/dev/null | grep -q '%s' && { printf '%%s\\n' \"$activity\" >&2; exit %d; }; "+
+			"done; exit %d",
+		probe, prepareExitReady, logPath, GuestEntrypoint, prepareExitProgress, prepareExitIdle,
+	)
+}
+
+func (i *Instance) WaitReady(ctx context.Context) error {
+	inactivity := i.spec.StartTimeout
+	if inactivity <= 0 {
+		inactivity = defaultStartTimeout
+	}
+	if i.spec.Isolation == plugin.IsolationBackend {
+		endpoint, err := i.Endpoint(ctx)
+		if err != nil {
+			return err
+		}
+		wctx, cancel := context.WithTimeout(ctx, inactivity)
+		defer cancel()
+		for {
+			if i.plugin.healthProbe(wctx, endpoint, i.spec.BackendUsername, i.spec.BackendPassword) {
+				return nil
+			}
+			delay := i.plugin.pollDelay
+			if delay <= 0 {
+				delay = 10 * time.Millisecond
+			}
+			select {
+			case <-time.After(delay):
+			case <-wctx.Done():
+				return fmt.Errorf("le backend dans %s n'est pas devenu sain dans le délai imparti (%s) : %w", i.spec.InstanceName, inactivity, wctx.Err())
+			}
+		}
+	}
+
+	hardCap := i.plugin.hardCap
+	if hardCap <= 0 {
+		hardCap = defaultHardCap
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, hardCap)
+	defer cancel()
+
+	lastProgress := time.Now()
+	lastActivity := ""
+	relaunches := 0
+	probeScript := i.readinessProbeScript()
+
+	for {
+		if time.Since(lastProgress) >= inactivity {
+			return fmt.Errorf("la préparation de la sandbox %s est sans nouvelle activité depuis %s ; consultez 'codebox logs --runtime microsandbox' (%s) : %w",
+				i.spec.InstanceName, inactivity, i.guestLogPath(), context.DeadlineExceeded)
+		}
+		res, err := i.plugin.client.Exec(waitCtx, i.spec.InstanceName, probeScript)
+		if err == nil {
+			switch res.ExitCode {
+			case prepareExitReady:
+				return nil
+			case prepareExitProgress:
+				activity := strings.TrimSpace(res.Stderr)
+				if activity != "" && activity != lastActivity {
+					lastActivity = activity
+					lastProgress = time.Now()
+				}
+			case prepareExitIdle:
+				if relaunches < defaultRelaunchLimit {
+					relaunches++
+					lastActivity = ""
+					lastProgress = time.Now()
+					if lerr := i.launchStartScript(waitCtx); lerr != nil {
+						return lerr
+					}
+				}
+			}
+		}
+		delay := i.plugin.pollDelay
+		if delay <= 0 {
+			delay = 5 * time.Millisecond
+		}
+		select {
+		case <-time.After(delay):
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("la préparation de la sandbox %s n'a pas abouti dans le délai maximal de %s : %w", i.spec.InstanceName, hardCap, waitCtx.Err())
+		}
+	}
+}
+
+// Session returns a GuestSession (also implementing StreamExecutor for ACP)
+// connected to this running Microsandbox microVM.
+func (i *Instance) Session(ctx context.Context) (plugin.GuestSession, error) {
+	running, err := i.IsRunning(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !running {
+		return nil, fmt.Errorf("la sandbox %s n'est pas en cours d'exécution", i.spec.InstanceName)
+	}
+	return &msbSession{inst: i}, nil
+}
+
+type msbSession struct {
+	inst *Instance
+}
+
+func (s *msbSession) WorkspacePath() string { return GuestWorkspacePath }
+
+func (s *msbSession) Exec(ctx context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+	return s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, rtutil.ShellJoin(append([]string{cmd}, args...)))
+}
+
+func (s *msbSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
+	return s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, script)
+}
+
+func (s *msbSession) ExecInteractive(ctx context.Context, cwd string, env map[string]string, cmd string, args ...string) error {
+	if strings.TrimSpace(cwd) == "" {
+		cwd = GuestWorkspacePath
+	}
+	execCmd, execArgs := cmd, args
+	if len(env) > 0 {
+		keys := make([]string, 0, len(env))
+		for k := range env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var b strings.Builder
+		for _, k := range keys {
+			fmt.Fprintf(&b, "export %s=%s; ", k, rtutil.ShellQuote(env[k]))
+		}
+		fmt.Fprintf(&b, "exec %s", rtutil.ShellJoin(append([]string{cmd}, args...)))
+		execCmd = "/bin/sh"
+		execArgs = []string{"-c", b.String()}
+	}
+	code, err := s.inst.plugin.client.AttachInteractive(ctx, s.inst.spec.InstanceName, execCmd, execArgs, cwd)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("la commande %s s'est terminée avec le code %d dans %s", cmd, code, s.inst.spec.InstanceName)
+	}
+	return nil
+}
+
+func (s *msbSession) CopyFile(ctx context.Context, hostPath, guestPath string, mode os.FileMode) error {
+	data, err := os.ReadFile(hostPath)
+	if err != nil {
+		return err
+	}
+	return s.WriteBytes(ctx, data, guestPath, mode)
+}
+
+func (s *msbSession) WriteBytes(ctx context.Context, data []byte, guestPath string, mode os.FileMode) error {
+	if err := s.inst.plugin.client.WriteFile(ctx, s.inst.spec.InstanceName, guestPath, data); err != nil {
+		return err
+	}
+	if mode != 0 {
+		perm := fmt.Sprintf("%04o", mode.Perm())
+		res, err := s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, "chmod "+perm+" "+rtutil.ShellQuote(guestPath))
+		if err != nil {
+			return err
+		}
+		if res.ExitCode != 0 {
+			return fmt.Errorf("échec de chmod sur %s dans %s (code %d) : %s", guestPath, s.inst.spec.InstanceName, res.ExitCode, rtutil.CommandDiagnostic(res))
+		}
+	}
+	return nil
+}
+
+func (s *msbSession) ExecStream(ctx context.Context, cwd, cmd string, args ...string) (plugin.BidirectionalStream, error) {
+	if strings.TrimSpace(cwd) == "" {
+		cwd = GuestWorkspacePath
+	}
+	return s.inst.plugin.client.ExecStream(ctx, s.inst.spec.InstanceName, cmd, args, cwd)
+}
+
+func appendUnique(list []string, item string) []string {
+	for _, s := range list {
+		if s == item {
+			return list
+		}
+	}
+	return append(list, item)
+}

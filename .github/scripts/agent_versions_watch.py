@@ -141,6 +141,11 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "--version {new} --no-modify-path",
             ),
             ReplacementRule(
+                "apps/codebox/internal/plugins/runtime/agentvm/assets/agentvm-base-prep.sh",
+                "--version {old} --no-modify-path",
+                "--version {new} --no-modify-path",
+            ),
+            ReplacementRule(
                 "apps/codebox/tests/integration/guest-capabilities/pin.json",
                 '"opencode_version": "{old}"',
                 '"opencode_version": "{new}"',

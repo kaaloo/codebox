@@ -1,0 +1,651 @@
+package core_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/local"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/mistral"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
+)
+
+// --- Fake Proxy Reconciling Runtime (pure Go, tests core.Dispatcher & core.Revoker) ---
+
+type fakeProxyRuntime struct {
+	mu               sync.Mutex
+	id               string
+	running          map[string]bool
+	instancePorts    map[string][]plugin.PortMapping
+	portInspectErr   map[string]error
+	stoppedCalls     []string
+	revokeDryCalls   []plugin.RevokeRequest
+	revokeLiveCalls  []plugin.RevokeRequest
+	dryRevokedEnvs   []string
+	liveRevokeResult plugin.RevokeResult
+	instances        map[string]*fakeProxyInstance
+}
+
+func newFakeProxyRuntime(id string) *fakeProxyRuntime {
+	return &fakeProxyRuntime{
+		id:             id,
+		running:        map[string]bool{},
+		instancePorts:  map[string][]plugin.PortMapping{},
+		portInspectErr: map[string]error{},
+		instances:      map[string]*fakeProxyInstance{},
+	}
+}
+
+func (r *fakeProxyRuntime) Meta() plugin.PluginMeta {
+	return plugin.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Runtime proxy de test."}
+}
+
+func (r *fakeProxyRuntime) Capabilities() plugin.RuntimeCapabilities {
+	return plugin.RuntimeCapabilities{
+		WorkspaceMode:        plugin.WorkspaceSealed,
+		SecretTransport:      plugin.SecretTransportProxy,
+		SupportsBackendMode:  true,
+		SupportsNonTTYStream: true,
+		SupportsHostLoopback: true,
+		SupportsPortForward:  true,
+		SupportsEgressPolicy: true,
+		SupportsBrowserImage: true,
+		SupportsReconcile:    true,
+	}
+}
+
+func (r *fakeProxyRuntime) ConfigFields() []plugin.FieldSpec              { return nil }
+func (r *fakeProxyRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
+func (r *fakeProxyRuntime) GuestLoopbackURL(port int) (string, error) {
+	return "http://host.test.internal:" + strings.TrimSpace(json.Number(string(rune('0'))).String()), nil
+}
+
+func (r *fakeProxyRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing, ok := r.instances[spec.InstanceName]; ok {
+		existing.spec = spec
+		return existing, nil
+	}
+	inst := &fakeProxyInstance{
+		rt:   r,
+		spec: spec,
+		sess: &fakeGuestSession{workspace: "/workspace"},
+	}
+	r.instances[spec.InstanceName] = inst
+	return inst, nil
+}
+
+func (r *fakeProxyRuntime) RunningInstances(context.Context) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for name, on := range r.running {
+		if on {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeProxyRuntime) StopInstance(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stoppedCalls = append(r.stoppedCalls, name)
+	r.running[name] = false
+	return nil
+}
+
+func (r *fakeProxyRuntime) InstancePortMappings(_ context.Context, name string) ([]plugin.PortMapping, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err, hasErr := r.portInspectErr[name]; hasErr {
+		return nil, err
+	}
+	ports, ok := r.instancePorts[name]
+	if !ok {
+		return nil, errors.New("instance absente")
+	}
+	return append([]plugin.PortMapping(nil), ports...), nil
+}
+
+func (r *fakeProxyRuntime) RevokeCredential(_ context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if req.DryRun {
+		r.revokeDryCalls = append(r.revokeDryCalls, req)
+		return plugin.RevokeResult{RevokedEnvs: append([]string(nil), r.dryRevokedEnvs...)}, nil
+	}
+	r.revokeLiveCalls = append(r.revokeLiveCalls, req)
+	return r.liveRevokeResult, nil
+}
+
+type fakeProxyInstance struct {
+	rt              *fakeProxyRuntime
+	spec            plugin.RuntimeOpenSpec
+	reconcileCalled int
+	startCalled     int
+	sess            *fakeGuestSession
+}
+
+func (i *fakeProxyInstance) PluginID() string     { return i.rt.id }
+func (i *fakeProxyInstance) InstanceName() string { return i.spec.InstanceName }
+func (i *fakeProxyInstance) Start(context.Context) error {
+	i.startCalled++
+	i.rt.mu.Lock()
+	i.rt.running[i.spec.InstanceName] = true
+	i.rt.mu.Unlock()
+	return nil
+}
+func (i *fakeProxyInstance) Reconcile(context.Context) error {
+	i.reconcileCalled++
+	i.rt.mu.Lock()
+	i.rt.running[i.spec.InstanceName] = true
+	i.rt.mu.Unlock()
+	return nil
+}
+func (i *fakeProxyInstance) Stop(ctx context.Context) error {
+	return i.rt.StopInstance(ctx, i.spec.InstanceName)
+}
+func (i *fakeProxyInstance) Restart(ctx context.Context) error  { return i.Start(ctx) }
+func (i *fakeProxyInstance) Recreate(ctx context.Context) error { return i.Start(ctx) }
+func (i *fakeProxyInstance) Clean(context.Context) error        { return nil }
+func (i *fakeProxyInstance) Doctor(context.Context) error       { return nil }
+func (i *fakeProxyInstance) Logs(context.Context, bool) error   { return nil }
+func (i *fakeProxyInstance) Shell(context.Context) error        { return nil }
+func (i *fakeProxyInstance) IsRunning(context.Context) (bool, error) {
+	i.rt.mu.Lock()
+	defer i.rt.mu.Unlock()
+	return i.rt.running[i.spec.InstanceName], nil
+}
+func (i *fakeProxyInstance) Endpoint(context.Context) (string, error) {
+	return "http://127.0.0.1:4096", nil
+}
+func (i *fakeProxyInstance) Status(context.Context) (string, error) {
+	return i.spec.InstanceName + " : running", nil
+}
+func (i *fakeProxyInstance) WaitReady(context.Context) error { return nil }
+func (i *fakeProxyInstance) Session(context.Context) (plugin.GuestSession, error) {
+	return i.sess, nil
+}
+func (i *fakeProxyInstance) PortMappings(ctx context.Context) ([]plugin.PortMapping, error) {
+	return i.rt.InstancePortMappings(ctx, i.spec.InstanceName)
+}
+func (i *fakeProxyInstance) DesiredPorts() []plugin.PortMapping {
+	var out []plugin.PortMapping
+	if i.spec.Isolation == plugin.IsolationBackend {
+		out = append(out, plugin.PortMapping{Host: 4096, Guest: 4096})
+	}
+	if i.spec.PortsConfigured {
+		out = append(out, i.spec.Ports...)
+	}
+	return out
+}
+
+type fakeGuestSession struct {
+	mu               sync.Mutex
+	workspace        string
+	written          map[string][]byte
+	shellScripts     []string
+	interactiveCmd   string
+	interactiveArgs  []string
+	interactiveCwd   string
+	execShellHandler func(script string) (plugin.ExecResult, error)
+}
+
+func (s *fakeGuestSession) WorkspacePath() string { return s.workspace }
+func (s *fakeGuestSession) Exec(_ context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+	if cmd == "opencode" && len(args) == 1 && args[0] == "--help" {
+		return plugin.ExecResult{Stdout: "opencode [--continue]"}, nil
+	}
+	return plugin.ExecResult{}, nil
+}
+func (s *fakeGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+	s.mu.Lock()
+	s.shellScripts = append(s.shellScripts, script)
+	h := s.execShellHandler
+	s.mu.Unlock()
+	if h != nil {
+		return h(script)
+	}
+	return plugin.ExecResult{}, nil
+}
+func (s *fakeGuestSession) ExecInteractive(_ context.Context, cwd string, _ map[string]string, cmd string, args ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.interactiveCwd = cwd
+	s.interactiveCmd = cmd
+	s.interactiveArgs = append([]string(nil), args...)
+	return nil
+}
+func (s *fakeGuestSession) CopyFile(_ context.Context, hostPath, guestPath string, mode os.FileMode) error {
+	data, err := os.ReadFile(hostPath)
+	if err != nil {
+		return err
+	}
+	return s.WriteBytes(context.Background(), data, guestPath, mode)
+}
+func (s *fakeGuestSession) WriteBytes(_ context.Context, data []byte, guestPath string, _ os.FileMode) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.written == nil {
+		s.written = map[string][]byte{}
+	}
+	s.written[guestPath] = append([]byte(nil), data...)
+	return nil
+}
+
+// --- Fake Lima runner for real agentvm.Plugin ---
+
+type fakeLimaRunner struct {
+	mu  sync.Mutex
+	vms map[string]string // name -> "Running"|"Stopped"
+}
+
+func (f *fakeLimaRunner) Run(_ context.Context, _ string, args ...string) (plugin.ExecResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case len(args) >= 1 && args[0] == "list":
+		var b strings.Builder
+		for name, status := range f.vms {
+			b.WriteString(name + "|" + status + "\n")
+		}
+		return plugin.ExecResult{Stdout: b.String()}, nil
+	case len(args) >= 2 && args[0] == "stop":
+		f.vms[args[1]] = "Stopped"
+		return plugin.ExecResult{}, nil
+	case len(args) >= 2 && args[0] == "shell" && args[2] == "sh" && strings.Contains(strings.Join(args, " "), "/proc/net/tcp"):
+		return plugin.ExecResult{Stdout: "00000000:1000\n"}, nil // 4096
+	default:
+		return plugin.ExecResult{}, nil
+	}
+}
+
+func (f *fakeLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugin.ExecResult, error) {
+	return f.Run(ctx, name, args...)
+}
+
+func (f *fakeLimaRunner) RunStdin(ctx context.Context, _ io.Reader, name string, args ...string) (plugin.ExecResult, error) {
+	return f.Run(ctx, name, args...)
+}
+
+type noopStarter struct{}
+
+func (noopStarter) Start(io.Reader, string, string, ...string) error { return nil }
+
+func buildTestRegistry(t *testing.T, proxyRT *fakeProxyRuntime, limaRunner *fakeLimaRunner) *plugin.Registry {
+	t.Helper()
+	reg := plugin.NewRegistry(
+		plugin.WithGOOS("linux"),
+		plugin.WithDefaults(plugin.BuildDefaults{
+			Runtime:  proxyRT.Meta().ID,
+			Agent:    "opencode",
+			Provider: "openai-compatible",
+		}),
+	)
+	if err := reg.RegisterRuntime(proxyRT); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterRuntime(agentvm.New(
+		agentvm.WithRunner(limaRunner),
+		agentvm.WithStarter(noopStarter{}),
+		agentvm.WithOutput(io.Discard, io.Discard),
+		agentvm.WithTimings(0, 2, 0, 1),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterAgent(opencode.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterAgent(pi.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterProvider(openaicompat.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterProvider(mistral.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterProvider(local.New()); err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func sampleEndpoint() plugin.InferenceEndpoint {
+	return plugin.InferenceEndpoint{
+		InstanceID:     "openai-compatible",
+		Kind:           "openai-compatible",
+		DisplayName:    "OpenAI Compatible",
+		Protocol:       plugin.ProtocolOpenAICompletions,
+		HostBaseURL:    "https://api.example.com/v1",
+		GuestBaseURL:   "https://api.example.com/v1",
+		AllowHosts:     []string{"api.example.com"},
+		GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+		RequiresKey:    true,
+		CredentialRef:  "openai-compatible:api.example.com",
+		Models: []plugin.ModelSpec{{
+			Alias:      "deepseek-v4",
+			APIModelID: "deepseek-v4",
+			Name:       "DeepSeek v4",
+			Context:    64000,
+			Output:     8192,
+			Default:    true,
+		}},
+	}
+}
+
+func TestDispatcherStartOrReconcileAndLaunchInteractiveCrossMatrix(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	for _, agentID := range []string{"opencode", "pi"} {
+		agentID := agentID
+		t.Run("proxy-runtime/"+agentID, func(t *testing.T) {
+			t.Parallel()
+			proxyRT := newFakeProxyRuntime("proxy-vm")
+			lima := &fakeLimaRunner{vms: map[string]string{}}
+			reg := buildTestRegistry(t, proxyRT, lima)
+
+			d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+				RuntimeID:     "proxy-vm",
+				AgentID:       agentID,
+				InstanceName:  "proj-matrix",
+				ProjectName:   "mon-projet",
+				ProjectRoot:   t.TempDir(),
+				StateDir:      t.TempDir(),
+				Isolation:     plugin.IsolationFull,
+				NetworkMode:   plugin.NetworkModeStrict,
+				Endpoints:     []plugin.InferenceEndpoint{sampleEndpoint()},
+				SelectedModel: "openai-compatible/deepseek-v4",
+			}, core.WithOutput(io.Discard, io.Discard))
+			if err != nil {
+				t.Fatalf("NewDispatcher(): %v", err)
+			}
+
+			inst, err := d.StartOrReconcile(ctx, "proxy-vm")
+			if err != nil {
+				t.Fatalf("StartOrReconcile(%s): %v", agentID, err)
+			}
+			// Proxy runtime implements plugin.Reconciler -> Reconcile must be called, not Start.
+			fi := inst.(*fakeProxyInstance)
+			if fi.reconcileCalled != 1 || fi.startCalled != 0 {
+				t.Fatalf("expected Reconcile=1 Start=0, got Reconcile=%d Start=%d", fi.reconcileCalled, fi.startCalled)
+			}
+			if len(fi.spec.AgentSpec.BootEnv) == 0 || fi.spec.AgentSpec.PrepScript == "" {
+				t.Fatalf("AgentGuestSpec not propagated to RuntimeOpenSpec: %+v", fi.spec.AgentSpec)
+			}
+
+			if err := d.LaunchInteractive(ctx, "proxy-vm"); err != nil {
+				t.Fatalf("LaunchInteractive(%s): %v", agentID, err)
+			}
+			// Status bar archive must have been uploaded before launching TUI.
+			foundArchive := false
+			for path := range fi.sess.written {
+				if strings.HasPrefix(path, "/tmp/codebox-status-") && strings.HasSuffix(path, ".tar.gz") {
+					foundArchive = true
+				}
+			}
+			if !foundArchive {
+				t.Fatalf("expected managed status bar archive written to guest, wrote: %v", fi.sess.written)
+			}
+			if fi.sess.interactiveCmd != agentID {
+				t.Fatalf("interactiveCmd = %q, want %q", fi.sess.interactiveCmd, agentID)
+			}
+		})
+	}
+}
+
+func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	lima := &fakeLimaRunner{vms: map[string]string{}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	// 1. Pi + backend isolation -> refused upfront.
+	dPiBackend, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID: "proxy-vm",
+		AgentID:   "pi",
+		Isolation: plugin.IsolationBackend,
+		Endpoints: []plugin.InferenceEndpoint{sampleEndpoint()},
+	})
+	if err := dPiBackend.ValidateCompatibility("proxy-vm"); err == nil {
+		t.Fatal("expected refusal for Pi in backend isolation")
+	}
+
+	// 2. agent-vm + ACP -> refused upfront (no non-TTY stream).
+	dAVMACP, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:                    "agent-vm",
+		AgentID:                      "opencode",
+		Isolation:                    plugin.IsolationFull,
+		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		GuestCredentialsAcknowledged: true,
+	})
+	if err := dAVMACP.RunACP(ctx, "agent-vm", io.NopCloser(strings.NewReader("")), io.Discard, io.Discard); err == nil {
+		t.Fatal("expected refusal for ACP on agent-vm")
+	}
+
+	// 3. agent-vm + local loopback provider -> refused upfront.
+	dAVMLocal, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID: "agent-vm",
+		AgentID:   "opencode",
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:  "local",
+			Kind:        "local",
+			Protocol:    plugin.ProtocolOpenAICompletions,
+			LocalPort:   11434,
+			RequiresKey: false,
+		}},
+	})
+	if err := dAVMLocal.ValidateCompatibility("agent-vm"); err == nil {
+		t.Fatal("expected refusal for local loopback provider on agent-vm")
+	}
+
+	// 4. Mounted workspace runtime triggers core WorkspaceGate BEFORE Start!
+	gateTriggered := false
+	dGate, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:                    "agent-vm",
+		AgentID:                      "opencode",
+		InstanceName:                 "proj-gate",
+		ProjectRoot:                  t.TempDir(),
+		StateDir:                     t.TempDir(),
+		Isolation:                    plugin.IsolationFull,
+		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		GuestCredentialsAcknowledged: true,
+	}, core.WithWorkspaceGate(func(_ context.Context, _ string) error {
+		gateTriggered = true
+		return errors.New("blocage workspace gate")
+	}))
+	if _, err := dGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !gateTriggered {
+		t.Fatalf("expected WorkspaceGate refusal before Start, gateTriggered=%v err=%v", gateTriggered, err)
+	}
+}
+
+func TestDispatcherPrepareDetectsSameProjectAndPortConflictsFailClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	proxyRT.running["other-proj-disjoint"] = true
+	proxyRT.instancePorts["other-proj-disjoint"] = []plugin.PortMapping{{Host: 5173, Guest: 5173}}
+	proxyRT.running["other-proj-overlap"] = true
+	proxyRT.instancePorts["other-proj-overlap"] = []plugin.PortMapping{{Host: 3000, Guest: 3000}}
+
+	// Same project running on agent-vm ("opencode-proj-a").
+	lima := &fakeLimaRunner{vms: map[string]string{"opencode-proj-a": "Running"}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	var seenTitle, seenDesc string
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:       "proxy-vm",
+		AgentID:         "opencode",
+		InstanceName:    "proj-a",
+		ProjectName:     "mon-app",
+		ProjectRoot:     t.TempDir(),
+		StateDir:        t.TempDir(),
+		Isolation:       plugin.IsolationFull,
+		PortsConfigured: true,
+		Ports:           []plugin.PortMapping{{Host: 3000, Guest: 3000}},
+	}, core.WithConfirmStopConflict(func(title, description string) (bool, error) {
+		seenTitle, seenDesc = title, description
+		return true, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.Prepare(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Prepare(): %v", err)
+	}
+	// Must stop opencode-proj-a (same project other runtime) AND other-proj-overlap (port 3000),
+	// while leaving other-proj-disjoint (port 5173) running!
+	if !strings.Contains(seenTitle, "mon-app") || !strings.Contains(seenDesc, "3000") {
+		t.Fatalf("unexpected conflict prompt: title=%q desc=%q", seenTitle, seenDesc)
+	}
+	if !proxyRT.running["other-proj-disjoint"] {
+		t.Fatal("disjoint project instance must NOT be stopped")
+	}
+	if proxyRT.running["other-proj-overlap"] {
+		t.Fatal("overlapping port instance should have been stopped")
+	}
+	if lima.vms["opencode-proj-a"] == "Running" {
+		t.Fatal("same-project agent-vm instance should have been stopped")
+	}
+
+	// Unreadable ports on another project's running instance must fail closed when wantPorts is non-empty!
+	proxyRT.running["other-proj-unreadable"] = true
+	proxyRT.portInspectErr["other-proj-unreadable"] = errors.New("inspection impossible")
+	dNoPrompt, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:       "proxy-vm",
+		AgentID:         "opencode",
+		InstanceName:    "proj-a",
+		ProjectRoot:     t.TempDir(),
+		PortsConfigured: true,
+		Ports:           []plugin.PortMapping{{Host: 3000, Guest: 3000}},
+	})
+	if err := dNoPrompt.Prepare(ctx, "proxy-vm"); err == nil || !strings.Contains(err.Error(), "other-proj-unreadable") {
+		t.Fatalf("expected fail-closed refusal when other instance ports are unreadable, got %v", err)
+	}
+}
+
+func TestDispatcherStopProjectScopedVsStopAll(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	proxyRT.running["proj-a"] = true
+	proxyRT.running["proj-b"] = true
+	lima := &fakeLimaRunner{vms: map[string]string{
+		"opencode-proj-a": "Running",
+		"opencode-proj-b": "Running",
+	}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	var out bytes.Buffer
+	d, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		InstanceName: "proj-a",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+	}, core.WithOutput(&out, &out))
+
+	// Project-scoped Stop touches only proj-a across both runtimes.
+	stopped, err := d.Stop(ctx)
+	if err != nil {
+		t.Fatalf("Stop(): %v", err)
+	}
+	if !reflect.DeepEqual(stopped, []string{"proxy-vm", "agent-vm"}) {
+		t.Fatalf("Stop() = %v, want [proxy-vm agent-vm]", stopped)
+	}
+	if !proxyRT.running["proj-b"] || lima.vms["opencode-proj-b"] != "Running" {
+		t.Fatal("project-scoped Stop touched proj-b")
+	}
+
+	// Global StopAll stops remaining proj-b instances across all runtimes.
+	allStopped, err := d.StopAll(ctx)
+	if err != nil {
+		t.Fatalf("StopAll(): %v", err)
+	}
+	if len(allStopped) != 2 || proxyRT.running["proj-b"] || lima.vms["opencode-proj-b"] == "Running" {
+		t.Fatalf("StopAll() did not stop all remaining instances: stopped=%v", allStopped)
+	}
+}
+
+func TestRevokerTwoPhaseFailClosedBlocksBeforeMutatingProxyRuntime(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	// Simulate persisted credentialRef where "github" fed OPENAI_COMPATIBLE_API_KEY in proxy runtime!
+	proxyRT.dryRevokedEnvs = []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}
+	proxyRT.liveRevokeResult = plugin.RevokeResult{
+		LiveRevoked:        []string{"proj-proxy"},
+		RevokedEnvs:        []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"},
+		PlaceholderDangles: true,
+	}
+
+	// Plaintext agent-vm VM is running (even without its own state file, proxy dry-run
+	// escalated AffectsInference=true because "github" fed OPENAI_COMPATIBLE_API_KEY!).
+	lima := &fakeLimaRunner{vms: map[string]string{"opencode-proj-vm": "Running"}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	revoker := core.Revoker{Registry: reg, StateDir: stateDir}
+	_, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+		Entry: "github",
+		Store: "keychain",
+	})
+	var blocked *plugin.ErrRevocationBlocked
+	if !errors.As(err, &blocked) {
+		t.Fatalf("expected *plugin.ErrRevocationBlocked, got %v", err)
+	}
+	if len(proxyRT.revokeDryCalls) != 1 {
+		t.Fatalf("expected 1 dry-run call on proxy runtime, got %d", len(proxyRT.revokeDryCalls))
+	}
+	if len(proxyRT.revokeLiveCalls) != 0 {
+		t.Fatalf("CRITICAL: proxy runtime was mutated before plaintext refusal! calls=%+v", proxyRT.revokeLiveCalls)
+	}
+
+	// Stop the plaintext VM -> Phase 1b passes -> Phase 2 mutates proxy runtime and returns report!
+	lima.vms["opencode-proj-vm"] = "Stopped"
+	stateFile := filepath.Join(stateDir, "instances", "proj-vm", "reconcile.json")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte(`{"schemaVersion":2,"instance":"proj-vm","runtimeID":"agent-vm","boundRecords":[{"entry":"github","store":"keychain","guestEnv":"OPENAI_COMPATIBLE_API_KEY","provider":true}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+		Entry: "github",
+		Store: "keychain",
+	})
+	if err != nil {
+		t.Fatalf("Revoke() after stopping plaintext VM: %v", err)
+	}
+	if len(proxyRT.revokeLiveCalls) != 1 {
+		t.Fatalf("expected 1 live revoke call on proxy runtime, got %d", len(proxyRT.revokeLiveCalls))
+	}
+	if !rep.PlaceholderDangles || !reflect.DeepEqual(rep.LiveRevoked, []string{"proj-proxy"}) {
+		t.Fatalf("unexpected revoke report: %+v", rep)
+	}
+	summary := core.FormatRevokeSummary("github", rep)
+	if !strings.Contains(summary, "proj-proxy") {
+		t.Fatalf("unexpected revoke summary: %q", summary)
+	}
+}
