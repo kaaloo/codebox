@@ -1135,6 +1135,77 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		}
 	})
 
+	t.Run("stopped-existing-missing-state-failed-copy-stays-pending", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		vmStatus := "Stopped"
+		failCopy := true
+		runner := &fakeRunner{
+			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+				switch args[0] {
+				case "list":
+					return plugin.ExecResult{Stdout: "opencode-proj-stopped-nostate|" + vmStatus + "\n"}, nil
+				case "copy":
+					if failCopy {
+						return plugin.ExecResult{ExitCode: 1, Stderr: "copy failed"}, nil
+					}
+					return plugin.ExecResult{}, nil
+				default:
+					return plugin.ExecResult{}, nil
+				}
+			},
+		}
+		p := agentvm.New(
+			agentvm.WithRunner(runner),
+			agentvm.WithStarter(&fakeStarter{}),
+			agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+			agentvm.WithTimings(0, 2, 0, 2),
+			agentvm.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:                 "proj-stopped-nostate",
+			ProjectRoot:                  projectDir,
+			StateDir:                     stateDir,
+			Isolation:                    plugin.IsolationFull,
+			GuestCredentialsAcknowledged: true,
+			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		// Stopped existing VM with no state file: limactl start boots it, then
+		// pushGuestEnv fails before replacing any prior /tmp env file.
+		if err := inst.Start(ctx); err == nil {
+			t.Fatal("expected Start to fail when copy fails")
+		}
+		vmStatus = "Running"
+		var blocked *plugin.ErrRevocationBlocked
+		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); !errors.As(err, &blocked) || !reflect.DeepEqual(res.Pending, []string{"opencode-proj-stopped-nostate"}) {
+			t.Fatalf("expected pending block after failed cold-boot copy on untracked VM, got (%+v, %v)", res, err)
+		}
+		// Once cold boot succeeds cleanly, pending marker is cleared.
+		vmStatus = "Stopped"
+		failCopy = false
+		if err := inst.Start(ctx); err != nil {
+			t.Fatalf("Start(retry cold boot): %v", err)
+		}
+		vmStatus = "Running"
+		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); err != nil || len(res.BlockedInstances) != 0 {
+			t.Fatalf("expected unblocked revocation after clean cold boot, got (%+v, %v)", res, err)
+		}
+	})
+
 	t.Run("unwritable-state-dir-aborts-before-copy", func(t *testing.T) {
 		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 			t.Skip("POSIX directory permission enforcement requires non-root Unix")

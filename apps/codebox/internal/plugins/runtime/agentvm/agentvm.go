@@ -794,9 +794,11 @@ func (i *Instance) persistState(retainPrior, markMissingPending bool) (bool, err
 			legacy = unionStrings(prev.BoundCredentials, legacy)
 			appliedEnvs = unionStrings(prev.AppliedGuestEnvs, appliedEnvs)
 		} else if markMissingPending {
-			// An already-running VM with no prior host state file may hold
-			// plaintext credentials delivered earlier in this boot lifetime;
-			// mark prior provenance pending until the VM stops and cold-boots.
+			// An existing VM with no prior host state file may still hold
+			// plaintext credentials delivered earlier (in running sessions or a
+			// persisted /tmp env file); mark prior provenance pending until a
+			// cold-boot pushGuestEnv replaces the guest env file.
+			hadPrior = true
 			legacy = unionStrings(legacy, []string{rtutil.PendingBoundEntry})
 		}
 	}
@@ -1009,7 +1011,7 @@ func (i *Instance) Start(ctx context.Context) error {
 	if err := i.waitForAgent(ctx); err != nil {
 		return err
 	}
-	prevRetained, err := i.persistState(true, running)
+	prevRetained, err := i.persistState(true, exists)
 	if err != nil {
 		return err
 	}
