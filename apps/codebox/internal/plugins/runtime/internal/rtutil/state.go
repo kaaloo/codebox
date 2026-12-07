@@ -329,42 +329,35 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 	}
 
 	// Structured records (preferred: carry exact GuestEnv and Provider flag).
-	if len(st.BoundRecords) > 0 {
-		matchedThisStore := false
-		var envs []string
-		for _, rec := range st.BoundRecords {
-			if rec.Entry != entry {
-				continue
+	var envs []string
+	matchedThisStore := false
+	coveredStructuredKinds := make(map[string]bool)
+	for _, rec := range st.BoundRecords {
+		if rec.Entry != entry {
+			continue
+		}
+		if store == "" || rec.Store == "" || rec.Store == store {
+			matchedThisStore = true
+			if rec.GuestEnv != "" {
+				envs = append(envs, rec.GuestEnv)
+				if rec.Kind != "" {
+					coveredStructuredKinds[rec.Kind] = true
+				}
 			}
-			if store == "" || rec.Store == "" || rec.Store == store {
-				matchedThisStore = true
-				if rec.GuestEnv != "" {
-					envs = append(envs, rec.GuestEnv)
-				}
-				if rec.Provider {
-					affectsInference = true
-				}
+			if rec.Provider {
+				affectsInference = true
 			}
 		}
-		if matchedThisStore {
-			if len(envs) == 0 {
-				envs = fallbackEnvs
-			}
-			return VerdictThisStore, dedupeStrings(envs), affectsInference
-		}
-		// Do not return VerdictOther before checking st.BoundCredentials:
-		// an interrupted upgrade or store switch can hold structured records
-		// for desired bindings while retaining older legacy markers (or
-		// PendingBoundEntry) in BoundCredentials until refresh completes.
 	}
 
-	// Legacy string markers ("entry", "entry@store", "entry@store#binding", "?@?").
-	if len(st.BoundCredentials) == 0 {
-		return VerdictOther, nil, false
-	}
+	// Always inspect legacy string markers ("entry", "entry@store",
+	// "entry@store#binding", "?@?") as well: during an interrupted upgrade or
+	// store switch, the same entry can match both a newly structured record
+	// (e.g. credentialRef="github" for openai-compatible) and a retained legacy
+	// marker (e.g. github@keychain#github) until refresh completes.
 	hasPending := false
-	matchedThisStore := false
-	var matchedBindings []string
+	hasUnqualifiedLegacyMatch := false
+	inFlight := len(st.Pending) > 0
 	for _, raw := range st.BoundCredentials {
 		if raw == PendingBoundEntry {
 			hasPending = true
@@ -376,23 +369,28 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		}
 		if legacyBare || store == "" || recStore == "" || recStore == store {
 			matchedThisStore = true
-			if recBinding != "" {
-				matchedBindings = append(matchedBindings, recBinding)
+			if recBinding == "" {
+				hasUnqualifiedLegacyMatch = true
+				continue
 			}
-		}
-	}
-	if matchedThisStore {
-		var envs []string
-		for _, b := range matchedBindings {
-			if env := legacyGuestEnvForKind(b); env != "" {
+			// Skip legacy kind->env synthesis when a settled structured record
+			// for the exact same (entry, store, kind) already supplies the
+			// precise GuestEnv (e.g. CODEBOX_PROVIDER_OPENROUTER_API_KEY).
+			if !inFlight && coveredStructuredKinds[recBinding] {
+				continue
+			}
+			if env := legacyGuestEnvForKind(recBinding); env != "" {
 				envs = append(envs, env)
-				if b == "openai-compatible" || b == "mistral" {
+				if recBinding == "openai-compatible" || recBinding == "mistral" {
 					affectsInference = true
 				}
 			}
 		}
-		if len(envs) == 0 {
-			envs = fallbackEnvs
+	}
+
+	if matchedThisStore {
+		if len(envs) == 0 || hasUnqualifiedLegacyMatch || hasPending {
+			envs = append(envs, fallbackEnvs...)
 		}
 		return VerdictThisStore, dedupeStrings(envs), affectsInference
 	}

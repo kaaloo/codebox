@@ -502,8 +502,8 @@ func TestEvaluateBoundEntryChecksRetainedLegacyMarkersAlongsideBoundRecords(t *t
 		t.Fatalf("EvaluateBoundEntry(completed store switch) = %v, want VerdictOther", v)
 	}
 
-	// 4. Structured match for a multi-instance provider must return ONLY the
-	// exact structured GuestEnv without polluting with the legacy kind env.
+	// 4. Structured match for a settled multi-instance provider must return ONLY
+	// the exact structured GuestEnv without polluting with the legacy kind env.
 	multiInst := &InstanceState{
 		Instance:  "proj-openrouter",
 		RuntimeID: "microsandbox",
@@ -515,5 +515,36 @@ func TestEvaluateBoundEntryChecksRetainedLegacyMarkersAlongsideBoundRecords(t *t
 	verdict, envs, affectsInf = EvaluateBoundEntry(multiInst, "openai-compatible:openrouter.ai", "keychain", nil)
 	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"}) || !affectsInf {
 		t.Fatalf("EvaluateBoundEntry(multi-instance) = (%v, %v, %v), want (VerdictThisStore, [CODEBOX_PROVIDER_OPENROUTER_API_KEY], true)", verdict, envs, affectsInf)
+	}
+
+	// 5. Same store entry ("github") feeding BOTH a newly structured inference
+	// binding (credentialRef="github") AND a retained legacy optional binding
+	// (github@keychain#github) during an interrupted upgrade: MUST union both
+	// GITHUB_TOKEN and OPENAI_COMPATIBLE_API_KEY.
+	sameEntryDual := &InstanceState{
+		Instance:  "proj-dual-github",
+		RuntimeID: "microsandbox",
+		BoundRecords: []BoundCredentialRecord{
+			{Entry: "github", Store: "keychain", Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		},
+		BoundCredentials: []string{
+			"github@keychain#github",
+			"github@keychain#openai-compatible",
+		},
+	}
+	verdict, envs, affectsInf = EvaluateBoundEntry(sameEntryDual, "github", "keychain", nil)
+	wantDual := []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, wantDual) || !affectsInf {
+		t.Fatalf("EvaluateBoundEntry(same-entry dual) = (%v, %v, %v), want (VerdictThisStore, %v, true)", verdict, envs, affectsInf, wantDual)
+	}
+
+	// 6. Interrupted in-flight migration from legacy kind env to instance-specific
+	// provider env (Pending non-empty): MUST union both guest vars.
+	inFlightMulti := *multiInst
+	inFlightMulti.Pending = []string{"refresh-credentials"}
+	verdict, envs, affectsInf = EvaluateBoundEntry(&inFlightMulti, "openai-compatible:openrouter.ai", "keychain", nil)
+	wantInFlight := []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY", "OPENAI_COMPATIBLE_API_KEY"}
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, wantInFlight) || !affectsInf {
+		t.Fatalf("EvaluateBoundEntry(in-flight multi) = (%v, %v, %v), want (VerdictThisStore, %v, true)", verdict, envs, affectsInf, wantInFlight)
 	}
 }
