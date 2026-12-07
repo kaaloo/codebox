@@ -434,8 +434,9 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 		us.Providers = make([]ProviderSettings, 0, len(providers))
 		for _, p := range providers {
 			ref := strings.TrimSpace(p.CredentialRef)
+			isDefaultOpenAI := p.Kind == ProviderOpenAICompatible && p.InstanceID() == string(ProviderOpenAICompatible)
 			if p.Kind == ProviderOpenAICompatible && ref == "" {
-				if existingRef != "" {
+				if isDefaultOpenAI && existingRef != "" {
 					ref = existingRef
 				} else if hostRef := ProviderCredentialRef(p); ValidateProviderCredentialRef(p, hostRef) == nil && ContainsCredentialKind(j.CredentialKinds, hostRef) {
 					ref = hostRef
@@ -447,12 +448,13 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 				Name:          p.Name,
 				BaseURL:       p.BaseURL,
 				CredentialRef: ref,
+				Config:        cloneRawJSON(p.Config),
 			})
 		}
-		// Keep top-level mirror consistent with the OpenAI-compatible provider entry.
+		// Keep top-level mirror consistent with the default OpenAI-compatible provider entry.
 		us.CredentialRef = ""
 		for _, p := range us.Providers {
-			if p.Kind == ProviderOpenAICompatible && strings.TrimSpace(p.CredentialRef) != "" {
+			if isDefaultOpenAICompatiblePluginRef(p.ID, string(p.Kind)) && strings.TrimSpace(p.CredentialRef) != "" {
 				us.CredentialRef = strings.TrimSpace(p.CredentialRef)
 				break
 			}

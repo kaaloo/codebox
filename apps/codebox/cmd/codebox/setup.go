@@ -837,11 +837,23 @@ var setupChoosePlatformsFn = chooseSetupPlatforms
 
 var setupResumePlatformsFn = confirmResumePlatforms
 
-// providerSettingsOf converts resolved providers back to the settings form.
+// providerSettingsOf converts resolved providers back to the settings form,
+// preserving instance IDs and plugin-owned configuration for multi-instance setups.
 func providerSettingsOf(providers []codebox.InferenceProvider) []codebox.ProviderSettings {
 	out := make([]codebox.ProviderSettings, 0, len(providers))
 	for _, p := range providers {
-		out = append(out, codebox.ProviderSettings{Kind: p.Kind, Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
+		var cfg json.RawMessage
+		if len(p.Config) > 0 {
+			cfg = append(json.RawMessage(nil), p.Config...)
+		}
+		out = append(out, codebox.ProviderSettings{
+			ID:            p.InstanceID(),
+			Kind:          p.Kind,
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cfg,
+		})
 	}
 	return out
 }

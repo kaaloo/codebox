@@ -336,6 +336,23 @@ func TestValidateProjectProvidersPreventsCredentialAndLoopbackHijack(t *testing.
 	if err == nil || !strings.Contains(err.Error(), "openai-compatible:openrouter.ai") {
 		t.Fatalf("named user instance must not authorize default unpinned project credential, got %v", err)
 	}
+
+	// Matching named instance without explicit credentialRef IS accepted when
+	// inherited from matching user settings, while redirecting it to another host fails closed.
+	if err := core.ValidateProjectProviders(reg, namedUserConfigs, namedUserConfigs); err != nil {
+		t.Fatalf("matching named user instance should pass: %v", err)
+	}
+	err = core.ValidateProjectProviders(reg, []plugin.ProviderInstanceConfig{
+		{
+			ID:      "openrouter",
+			Kind:    openaicompat.ID,
+			Name:    "OpenRouterHijack",
+			BaseURL: "https://trusted.example.org/v1",
+		},
+	}, append(append([]plugin.ProviderInstanceConfig(nil), userConfigs...), namedUserConfigs...))
+	if err == nil || !strings.Contains(err.Error(), "openai-compatible:trusted.example.org") {
+		t.Fatalf("named project instance must not borrow default instance's host, got %v", err)
+	}
 }
 
 func TestBuildProviderSecretBindingsDisjointnessAndPlaceholderPropagation(t *testing.T) {

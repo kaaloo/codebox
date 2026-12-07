@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -495,5 +496,54 @@ func TestModelsCmdForwardsExplicitCredentialStoreFlag(t *testing.T) {
 	gotKey, err := resolveModelsProviderKey(withCredentialStoreScope(context.Background(), "file"), providers[0])
 	if err != nil || gotKey != "file-catalogue-key" {
 		t.Fatalf("resolveModelsProviderKey(file) = (%q, %v), want (file-catalogue-key, nil)", gotKey, err)
+	}
+}
+
+func TestResolveInitProvidersPreservesMultiInstanceIDsAndConfig(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	root := t.TempDir()
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		Providers: []codebox.ProviderSettings{
+			{
+				ID:            "openai-compatible",
+				Kind:          codebox.ProviderOpenAICompatible,
+				Name:          "HostA",
+				BaseURL:       "https://host-a.example/v1",
+				CredentialRef: "openai-compatible:host-a.example",
+			},
+			{
+				ID:      "openrouter",
+				Kind:    codebox.ProviderOpenAICompatible,
+				Name:    "OpenRouter",
+				BaseURL: "https://openrouter.ai/api/v1",
+				Config:  json.RawMessage(`{"protocol":"openai-chat"}`),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("WriteUserSettings: %v", err)
+	}
+
+	answers, err := resolveInitProviders(initOptions{Set: map[string]bool{}}, codebox.InitAnswers{
+		Root:          root,
+		CredentialRef: "openai-compatible:host-a.example",
+	})
+	if err != nil {
+		t.Fatalf("resolveInitProviders failed on multi-instance user settings: %v", err)
+	}
+	if len(answers.Providers) != 2 {
+		t.Fatalf("got %d providers, want 2: %+v", len(answers.Providers), answers.Providers)
+	}
+	if answers.Providers[0].ID != "openai-compatible" || answers.Providers[0].CredentialRef != "openai-compatible:host-a.example" {
+		t.Fatalf("unexpected first provider: %+v", answers.Providers[0])
+	}
+	if answers.Providers[1].ID != "openrouter" {
+		t.Fatalf("second provider lost ID: %+v", answers.Providers[1])
+	}
+	if answers.Providers[1].CredentialRef != "" {
+		t.Fatalf("legacy CredentialRef leaked onto sibling openrouter instance: %+v", answers.Providers[1])
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(answers.Providers[1].Config, &cfg); err != nil || cfg["protocol"] != "openai-chat" {
+		t.Fatalf("second provider lost plugin Config: %q (err=%v)", string(answers.Providers[1].Config), err)
 	}
 }

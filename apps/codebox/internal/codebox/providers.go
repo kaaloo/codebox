@@ -453,15 +453,17 @@ func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error
 }
 
 // ValidateProjectProviders ensures a repository-controlled project manifest
-// cannot redirect a host-owned legacy OpenAI-compatible credential
-// (OPENAI_COMPATIBLE_API_KEY or the fixed "openai-compatible" store entry) to
-// an endpoint the host never configured.
+// cannot redirect a host-owned OpenAI-compatible credential (either the
+// default OPENAI_COMPATIBLE_API_KEY / fixed "openai-compatible" store entry or
+// a custom instance's CODEBOX_PROVIDER_<ID>_API_KEY) to an endpoint the host
+// never configured for that instance.
 //
 // Mistral has a fixed, code-owned host. A project OpenAI-compatible provider
 // with an explicit host-bound credentialRef resolves only the store entry
 // bound to that exact host. Without a credentialRef, a project-defined
 // OpenAI-compatible provider is accepted only when the host's own user
-// settings already configure the legacy credential path for the same canonical
+// settings already configure that same credential-bearing instance (same
+// instance ID and API-key env) without a credentialRef for the same canonical
 // host.
 func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings) error {
 	if len(projectProviders) == 0 {
@@ -475,7 +477,12 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 	if len(effectiveUserProviders) == 0 {
 		effectiveUserProviders = DefaultProviderSettings()
 	}
-	legacyUserHosts := map[string]bool{}
+	type instanceHostKey struct {
+		instanceID string
+		apiKeyEnv  string
+		host       string
+	}
+	approvedUserInstances := map[instanceHostKey]bool{}
 	approvedLocalPorts := map[int]bool{}
 	for _, us := range effectiveUserProviders {
 		if us.Kind == ProviderLocal {
@@ -488,7 +495,11 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 			continue
 		}
 		if p, rerr := ResolveProvider(us); rerr == nil {
-			legacyUserHosts[p.Host] = true
+			approvedUserInstances[instanceHostKey{
+				instanceID: p.InstanceID(),
+				apiKeyEnv:  p.APIKeyEnv,
+				host:       p.Host,
+			}] = true
 		}
 	}
 	for _, p := range resolvedProject {
@@ -504,7 +515,12 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if p.Kind != ProviderOpenAICompatible || strings.TrimSpace(p.CredentialRef) != "" {
 			continue
 		}
-		if !legacyUserHosts[p.Host] {
+		key := instanceHostKey{
+			instanceID: p.InstanceID(),
+			apiKeyEnv:  p.APIKeyEnv,
+			host:       p.Host,
+		}
+		if !approvedUserInstances[key] {
 			ref := ProviderCredentialRef(p)
 			return fmt.Errorf(
 				"la plateforme compatible OpenAI du projet (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux pour un identifiant hérité ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",

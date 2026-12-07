@@ -1208,6 +1208,10 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		if answers.Providers[i].Kind != codebox.ProviderOpenAICompatible {
 			continue
 		}
+		id := strings.TrimSpace(answers.Providers[i].ID)
+		if id != "" && id != string(codebox.ProviderOpenAICompatible) {
+			continue
+		}
 		if opts.Set["credential-ref"] {
 			answers.Providers[i].CredentialRef = legacyRef
 		} else if legacyRef != "" && strings.TrimSpace(answers.Providers[i].CredentialRef) == "" {

@@ -231,14 +231,13 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 			continue
 		}
 		credKind := effectiveCredentialKind(ep)
-		// Only a user instance that actually uses the unpinned kind credential
-		// (default instance ID == kind) approves the legacy credential chain for
-		// its host; named instances resolve to host-bound "<kind>:<host>" keys.
-		if credKind != plugin.CredentialKind(ep.Kind) {
-			continue
-		}
+		// Bind host approval to the exact credential-bearing instance (kind,
+		// instance ID, guest env, host) so neither a named instance nor the
+		// default instance can authorize redirecting another instance's
+		// credential to a different host, while matching multi-instance
+		// user settings remain accepted when inherited into a project.
 		for _, host := range ep.AllowHosts {
-			approvedUnpinnedCreds[string(credKind)+"\x00"+strings.ToLower(host)] = true
+			approvedUnpinnedCreds[unpinnedApprovalKey(credKind, ep.InstanceID, ep.GuestAPIKeyEnv, host)] = true
 		}
 	}
 
@@ -262,7 +261,7 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 		}
 		credKind := effectiveCredentialKind(ep)
 		for _, host := range ep.AllowHosts {
-			if !approvedUnpinnedCreds[string(credKind)+"\x00"+strings.ToLower(host)] {
+			if !approvedUnpinnedCreds[unpinnedApprovalKey(credKind, ep.InstanceID, ep.GuestAPIKeyEnv, host)] {
 				ref := CanonicalCredentialRef(ep)
 				return fmt.Errorf(
 					"le fournisseur du projet %q (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",
@@ -272,6 +271,10 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 		}
 	}
 	return nil
+}
+
+func unpinnedApprovalKey(credKind plugin.CredentialKind, instanceID, guestEnv, host string) string {
+	return string(credKind) + "\x00" + strings.TrimSpace(instanceID) + "\x00" + strings.TrimSpace(guestEnv) + "\x00" + strings.ToLower(strings.TrimSpace(host))
 }
 
 // BuildProviderSecretBindings constructs non-secret proxy binding metadata for

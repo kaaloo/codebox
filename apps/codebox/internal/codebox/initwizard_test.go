@@ -1921,78 +1921,135 @@ func TestInitWizardReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
 }
 
 func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
-	root := t.TempDir()
-	manifestPath := ProjectManifestPath(root)
-	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		SchemaVersion: projectManifestSchemaVersion,
-		Runtime:       string(RuntimeAgentVM),
-		RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryGB":12,"diskGB":40}`),
-		Isolation:     string(IsolationFull),
-		Harness:       string(HarnessOpenCode),
-		AgentConfig:   json.RawMessage(`{"customFlag":true}`),
-		Secrets:       &ProjectSecretsManifest{Source: "local"},
-	}); err != nil {
-		t.Fatalf("WriteProjectManifest: %v", err)
-	}
+	t.Run("microsandbox", func(t *testing.T) {
+		root := t.TempDir()
+		manifestPath := ProjectManifestPath(root)
+		if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Runtime:       string(RuntimeMicrosandbox),
+			RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryMB":8192,"customPluginOption":"keep-me"}`),
+			Isolation:     string(IsolationFull),
+			Harness:       string(HarnessOpenCode),
+			AgentConfig:   json.RawMessage(`{"customFlag":true}`),
+			Secrets:       &ProjectSecretsManifest{Source: "local"},
+		}); err != nil {
+			t.Fatalf("WriteProjectManifest: %v", err)
+		}
 
-	w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
-	// Reconfiguring an unrelated field (Model) while keeping agent-vm must preserve
-	// memoryGB, diskGB, AgentConfig, and Secrets.
-	plan, err := w.Plan(InitAnswers{
-		Root:      root,
-		Runtime:   RuntimeAgentVM,
-		Isolation: IsolationFull,
-		Harness:   string(HarnessOpenCode),
-		Model:     "openai-compatible/gpt-4.1",
-		CPUs:      4,
-		Replace:   true,
+		w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+		plan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeMicrosandbox,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			Model:     "openai-compatible/gpt-4.1",
+			CPUs:      2,
+			MemoryMB:  4096,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(microsandbox): %v", err)
+		}
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply(microsandbox): %v", err)
+		}
+		got, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest: %v", err)
+		}
+		var rtCfg map[string]any
+		if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
+			t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
+		}
+		if rtCfg["customPluginOption"] != "keep-me" || rtCfg["cpus"] != float64(2) || rtCfg["memoryMB"] != float64(4096) {
+			t.Fatalf("init --replace mishandled microsandbox runtime.config fields: %+v", rtCfg)
+		}
+		var agCfg map[string]any
+		if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
+			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
+		}
+		if got.Secrets == nil || got.Secrets.Source != "local" {
+			t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Plan(same runtime): %v", err)
-	}
-	if err := w.Apply(plan, true); err != nil {
-		t.Fatalf("Apply(same runtime): %v", err)
-	}
-	got, err := ReadProjectManifest(DefaultFS, manifestPath)
-	if err != nil {
-		t.Fatalf("ReadProjectManifest: %v", err)
-	}
-	var rtCfg map[string]any
-	if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
-		t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
-	}
-	if rtCfg["memoryGB"] != float64(12) || rtCfg["diskGB"] != float64(40) || rtCfg["cpus"] != float64(4) {
-		t.Fatalf("init --replace dropped agent-vm runtime.config fields: %+v", rtCfg)
-	}
-	var agCfg map[string]any
-	if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
-		t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
-	}
-	if got.Secrets == nil || got.Secrets.Source != "local" {
-		t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
-	}
 
-	// Switching runtimes (agent-vm -> microsandbox) must NOT carry agent-vm fields across.
-	switchPlan, err := w.Plan(InitAnswers{
-		Root:      root,
-		Runtime:   RuntimeMicrosandbox,
-		Isolation: IsolationFull,
-		Harness:   string(HarnessOpenCode),
-		CPUs:      2,
-		MemoryMB:  4096,
-		Replace:   true,
+	t.Run("agent-vm", func(t *testing.T) {
+		if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+			t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
+		}
+		root := t.TempDir()
+		manifestPath := ProjectManifestPath(root)
+		if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Runtime:       string(RuntimeAgentVM),
+			RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryGB":12,"diskGB":40}`),
+			Isolation:     string(IsolationFull),
+			Harness:       string(HarnessOpenCode),
+			AgentConfig:   json.RawMessage(`{"customFlag":true}`),
+			Secrets:       &ProjectSecretsManifest{Source: "local"},
+		}); err != nil {
+			t.Fatalf("WriteProjectManifest: %v", err)
+		}
+
+		w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+		// Reconfiguring an unrelated field (Model) while keeping agent-vm must preserve
+		// memoryGB, diskGB, AgentConfig, and Secrets.
+		plan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeAgentVM,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			Model:     "openai-compatible/gpt-4.1",
+			CPUs:      4,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(same runtime): %v", err)
+		}
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply(same runtime): %v", err)
+		}
+		got, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest: %v", err)
+		}
+		var rtCfg map[string]any
+		if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
+			t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
+		}
+		if rtCfg["memoryGB"] != float64(12) || rtCfg["diskGB"] != float64(40) || rtCfg["cpus"] != float64(4) {
+			t.Fatalf("init --replace dropped agent-vm runtime.config fields: %+v", rtCfg)
+		}
+		var agCfg map[string]any
+		if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
+			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
+		}
+		if got.Secrets == nil || got.Secrets.Source != "local" {
+			t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
+		}
+
+		// Switching runtimes (agent-vm -> microsandbox) must NOT carry agent-vm fields across.
+		switchPlan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeMicrosandbox,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			CPUs:      2,
+			MemoryMB:  4096,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(switch runtime): %v", err)
+		}
+		if err := w.Apply(switchPlan, true); err != nil {
+			t.Fatalf("Apply(switch runtime): %v", err)
+		}
+		switched, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest(switched): %v", err)
+		}
+		if strings.Contains(string(switched.RuntimeConfig), "memoryGB") || strings.Contains(string(switched.RuntimeConfig), "diskGB") {
+			t.Fatalf("switching runtime leaked agent-vm config into microsandbox: %s", string(switched.RuntimeConfig))
+		}
 	})
-	if err != nil {
-		t.Fatalf("Plan(switch runtime): %v", err)
-	}
-	if err := w.Apply(switchPlan, true); err != nil {
-		t.Fatalf("Apply(switch runtime): %v", err)
-	}
-	switched, err := ReadProjectManifest(DefaultFS, manifestPath)
-	if err != nil {
-		t.Fatalf("ReadProjectManifest(switched): %v", err)
-	}
-	if strings.Contains(string(switched.RuntimeConfig), "memoryGB") || strings.Contains(string(switched.RuntimeConfig), "diskGB") {
-		t.Fatalf("switching runtime leaked agent-vm config into microsandbox: %s", string(switched.RuntimeConfig))
-	}
 }

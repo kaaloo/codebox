@@ -218,3 +218,47 @@ func TestValidateProjectProvidersGuardsLegacyOpenAICompatibleEndpoint(t *testing
 		t.Fatalf("default/fixed-endpoint project providers without credentialRef were rejected: %v", err)
 	}
 }
+
+func TestValidateProjectProvidersBindsHostApprovalToInstance(t *testing.T) {
+	userMulti := []ProviderSettings{
+		{ID: "openai-compatible", Kind: ProviderOpenAICompatible, Name: "HostA", BaseURL: "https://host-a.example/v1"},
+		{ID: "custom-b", Kind: ProviderOpenAICompatible, Name: "HostB", BaseURL: "https://host-b.example/v1"},
+	}
+
+	// Project redefining the default openai-compatible instance to target host B
+	// (configured only on custom-b) must fail closed so OPENAI_COMPATIBLE_API_KEY
+	// or the default store entry cannot be sent to host B.
+	hijackDefault := []ProviderSettings{
+		{ID: "openai-compatible", Kind: ProviderOpenAICompatible, Name: "Hijack", BaseURL: "https://host-b.example/v1"},
+	}
+	if err := ValidateProjectProviders(hijackDefault, userMulti); err == nil {
+		t.Fatal("default openai-compatible project instance was allowed to target a custom instance's host without credentialRef")
+	}
+
+	// Conversely, a custom instance cannot target the default instance's host
+	// without an explicit credentialRef (would send CODEBOX_PROVIDER_CUSTOM_B_API_KEY to host A).
+	hijackCustom := []ProviderSettings{
+		{ID: "custom-b", Kind: ProviderOpenAICompatible, Name: "HijackCustom", BaseURL: "https://host-a.example/v1"},
+	}
+	if err := ValidateProjectProviders(hijackCustom, userMulti); err == nil {
+		t.Fatal("custom openai-compatible project instance was allowed to target the default instance's host without credentialRef")
+	}
+
+	// Custom instance configured with an explicit credentialRef in user settings
+	// does not approve omitting credentialRef in the project.
+	userCustomBound := []ProviderSettings{
+		{ID: "openai-compatible", Kind: ProviderOpenAICompatible, Name: "HostA", BaseURL: "https://host-a.example/v1"},
+		{ID: "custom-b", Kind: ProviderOpenAICompatible, Name: "HostB", BaseURL: "https://host-b.example/v1", CredentialRef: "openai-compatible:host-b.example"},
+	}
+	if err := ValidateProjectProviders([]ProviderSettings{
+		{ID: "custom-b", Kind: ProviderOpenAICompatible, Name: "HostB", BaseURL: "https://host-b.example/v1"},
+	}, userCustomBound); err == nil {
+		t.Fatal("custom instance omitting credentialRef was accepted when user settings bound it with credentialRef")
+	}
+
+	// Matching multi-instance user settings (same instance IDs + hosts, both unpinned)
+	// remain accepted when inherited into a project manifest.
+	if err := ValidateProjectProviders(userMulti, userMulti); err != nil {
+		t.Fatalf("matching multi-instance project providers were rejected: %v", err)
+	}
+}
