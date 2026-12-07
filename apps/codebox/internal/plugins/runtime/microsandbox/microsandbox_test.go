@@ -361,7 +361,7 @@ func TestBuildNetworkConfigAndPersistedParsers(t *testing.T) {
 }
 
 func TestStartRotatesSecretsFromBootstrapSentinelAndCleansUpOnRotationFailure(t *testing.T) {
-	t.Parallel()
+	// Serialized: WithHostSecrets mutates process-global CODEBOX_HOST_* env vars.
 
 	secretVal := "sk-proxy-only-secret-xyz"
 	client := newFakeMSBClient()
@@ -673,7 +673,7 @@ func TestSessionImplementsStreamExecutorAndWritesFiles(t *testing.T) {
 }
 
 func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterruptedJournal(t *testing.T) {
-	t.Parallel()
+	// Serialized: WithHostSecrets mutates process-global CODEBOX_HOST_* env vars.
 
 	ctx := context.Background()
 	client := newFakeMSBClient()
@@ -787,7 +787,7 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 }
 
 func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.T) {
-	t.Parallel()
+	// Serialized: WithHostSecrets mutates process-global CODEBOX_HOST_* env vars.
 
 	ctx := context.Background()
 	client := newFakeMSBClient()
@@ -890,7 +890,7 @@ func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.
 }
 
 func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
-	t.Parallel()
+	// Serialized: WithHostSecrets mutates process-global CODEBOX_HOST_* env vars.
 
 	ctx := context.Background()
 	client := newFakeMSBClient()
@@ -1267,7 +1267,7 @@ func TestLegacyUnlabelledSandboxIncludedInRevocationAndRunningInstances(t *testi
 }
 
 func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
-	t.Parallel()
+	// Serialized: WithHostSecrets mutates process-global CODEBOX_HOST_* env vars.
 
 	ctx := context.Background()
 	stateDir := t.TempDir()
