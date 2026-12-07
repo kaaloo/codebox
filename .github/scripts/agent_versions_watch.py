@@ -121,6 +121,11 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 'const OpenCodeVersion = "{new}"',
             ),
             ReplacementRule(
+                "apps/codebox/internal/plugins/agent/opencode/opencode.go",
+                'Version = "{old}"',
+                'Version = "{new}"',
+            ),
+            ReplacementRule(
                 "apps/codebox/tests/integration/opencode/pin.json",
                 '"version": "{old}"',
                 '"version": "{new}"',
@@ -199,6 +204,11 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "apps/codebox/internal/codebox/harness.go",
                 'PiVersion = "{old}"',
                 'PiVersion = "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/internal/plugins/agent/pi/pi.go",
+                'Version = "{old}"',
+                'Version = "{new}"',
             ),
             ReplacementRule(
                 "apps/codebox/internal/codebox/pi_runtime_test.go",

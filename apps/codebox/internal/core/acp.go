@@ -184,14 +184,33 @@ func relayACPStream(
 			outErrCh <- nil
 			return
 		}
-		if _, err := io.Copy(dst, src); err != nil {
-			wrapped := fmt.Errorf("%s : %w", label, err)
-			cancelRelay(wrapped)
-			_ = killACPStream(stream)
-			outErrCh <- wrapped
-			return
+		buf := make([]byte, 32*1024)
+		for {
+			n, readErr := src.Read(buf)
+			if n > 0 {
+				chunk := append([]byte(nil), buf[:n]...)
+				if writeErr := writeACPChunkContext(relayCtx, dst, chunk); writeErr != nil {
+					wrapped := fmt.Errorf("%s : %w", label, writeErr)
+					cancelRelay(wrapped)
+					_ = killACPStream(stream)
+					_ = stream.Close()
+					outErrCh <- wrapped
+					return
+				}
+			}
+			if readErr != nil {
+				if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrClosedPipe) || errors.Is(readErr, os.ErrClosed) || relayCtx.Err() != nil {
+					outErrCh <- nil
+					return
+				}
+				wrapped := fmt.Errorf("%s : %w", label, readErr)
+				cancelRelay(wrapped)
+				_ = killACPStream(stream)
+				_ = stream.Close()
+				outErrCh <- wrapped
+				return
+			}
 		}
-		outErrCh <- nil
 	}
 	wg.Add(2)
 	go copyOut(stream.Stdout(), stdout, "écriture de la sortie ACP")
@@ -212,7 +231,9 @@ func relayACPStream(
 	inFinishedBeforeWait := false
 	select {
 	case <-ctx.Done():
+		cancelRelay(ctx.Err())
 		_ = killACPStream(stream)
+		_ = stream.Close()
 		_ = mediated.Close()
 		<-waitCh
 		wg.Wait()
@@ -222,7 +243,9 @@ func relayACPStream(
 		select {
 		case waitRes = <-waitCh:
 		case <-ctx.Done():
+			cancelRelay(ctx.Err())
 			_ = killACPStream(stream)
+			_ = stream.Close()
 			<-waitCh
 			wg.Wait()
 			return ctx.Err()
@@ -236,6 +259,9 @@ func relayACPStream(
 	outErr1 := <-outErrCh
 	outErr2 := <-outErrCh
 
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if !inFinishedBeforeWait && (errors.Is(inErr, os.ErrClosed) || errors.Is(inErr, io.ErrClosedPipe)) {
 		inErr = nil
 	}
@@ -252,6 +278,26 @@ func relayACPStream(
 		return fmt.Errorf("le processus ACP %s s'est terminé avec le code %d", agentName, waitRes.code)
 	}
 	return nil
+}
+
+// writeACPChunkContext prevents a blocked client writer from stalling ACP
+// cancellation. The caller retains ownership of writer and must unblock or
+// close it after RunACP returns.
+func writeACPChunkContext(ctx context.Context, writer io.Writer, data []byte) error {
+	done := make(chan error, 1)
+	go func() {
+		n, err := writer.Write(data)
+		if err == nil && n != len(data) {
+			err = io.ErrShortWrite
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
 }
 
 func killACPStream(stream plugin.BidirectionalStream) error {

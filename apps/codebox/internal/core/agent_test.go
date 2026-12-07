@@ -6,12 +6,14 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
@@ -405,5 +407,64 @@ func TestCoreRunACPMediatesHostCapabilitiesAndEnforcesAgentAndRuntimeGates(t *te
 	}
 	if err := core.RunACP(ctx, stubACPRuntime{nonTTY: false}, oc, sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
 		t.Fatal("RunACP allowed non-streaming runtime")
+	}
+}
+
+type blockingWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingWriter) Write(p []byte) (int, error) {
+	select {
+	case <-b.started:
+	default:
+		close(b.started)
+	}
+	<-b.release
+	return len(p), nil
+}
+
+func TestCoreRunACPCancellationUnblocksBlockedClientWriter(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	bw := &blockingWriter{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(bw.release) })
+
+	stream := newFakeBidiStream(`{"jsonrpc":"2.0","id":1,"result":{}}`+"\n", "", 0)
+	sess := &fakeStreamSession{workspace: "/workspace", stream: stream}
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close(); _ = inR.Close() })
+
+	errCh := make(chan error, 1)
+	go func() {
+		var stderr bytes.Buffer
+		errCh <- core.RunACP(ctx, stubACPRuntime{nonTTY: true}, opencode.New(), sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, inR, bw, &stderr)
+	}()
+
+	select {
+	case <-bw.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked client writer was never reached")
+	}
+
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunACP error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunACP hung waiting on blocked client writer after context cancellation")
+	}
+	if !stream.killed.Load() {
+		t.Fatal("guest ACP stream was not killed on cancellation")
 	}
 }
