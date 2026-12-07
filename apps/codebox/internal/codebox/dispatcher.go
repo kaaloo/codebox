@@ -53,6 +53,19 @@ func (d *Dispatcher) SetGatewayProjectSecrets(source ProjectSecretValueSource, m
 	}
 }
 
+// SetProjectSecretSourceOverride records an explicit secret-source override
+// (such as CODEBOX_SECRET_SOURCE=local) on the Microsandbox backend.
+func (d *Dispatcher) SetProjectSecretSourceOverride(sourceID string) {
+	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
+		m.ProjectSecretsSourceOverride = strings.TrimSpace(sourceID)
+		if m.ProjectSecretsSourceOverride == "local" {
+			m.ProjectSecretsManifest = nil
+			m.ProjectSecretValues = nil
+			m.ProjectSecretsDeclared = false
+		}
+	}
+}
+
 // SetProjectSecretApprovalGate sets a launch gate for new Microsandbox
 // instances. Existing instances bypass the gate so revocation cleanup can run.
 func (d *Dispatcher) SetProjectSecretApprovalGate(gate func() error) {

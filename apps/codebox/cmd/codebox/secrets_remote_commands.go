@@ -240,7 +240,7 @@ func ensureDeclaredBindingApprovals(root string) error {
 		}
 		return err
 	}
-	if manifest.Secrets == nil || len(manifest.Secrets.Bindings) == 0 {
+	if strings.TrimSpace(os.Getenv("CODEBOX_SECRET_SOURCE")) == "local" || !manifest.Secrets.UsesRemoteSource() || len(manifest.Secrets.Bindings) == 0 {
 		return nil
 	}
 	store, err := projectSecretStoreForCLI(root, false)
@@ -309,6 +309,9 @@ func ensureDeclaredBindingApprovals(root string) error {
 }
 
 func projectDeclaresSharedSecrets(root string) bool {
+	if strings.TrimSpace(os.Getenv("CODEBOX_SECRET_SOURCE")) == "local" {
+		return false
+	}
 	manifest, err := projectSecretsManifest(root)
 	return err == nil && manifest.Secrets.UsesRemoteSource()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -97,16 +98,28 @@ func (m *MicrosandboxRuntime) resolveProjectSecretValueSet(ctx context.Context, 
 	if len(requests) == 0 {
 		return resolvedSecretSet{values: map[ProjectSecretIdentity]ProjectSecretValue{}}, nil
 	}
-	// A caller may set ProjectSecretsDeclared explicitly (the CLI will, once
-	// it has loaded the manifest). Also derive it here from the project's own
-	// manifest when a workspace root is available, so a declared remote source
-	// fails closed on every path that reaches this resolver while an explicit
-	// local source ("source": "local") continues using the local host store.
-	declared := m.ProjectSecretsDeclared
-	if !declared && m.cfg.WorkspaceDir != "" {
-		if manifest, err := ReadProjectManifest(DefaultFS, ProjectManifestPath(m.cfg.WorkspaceDir)); err == nil {
-			declared = manifest.Secrets.UsesRemoteSource()
+	// Precedence: explicit runtime/env override (CODEBOX_SECRET_SOURCE) >
+	// ProjectSecretsDeclared > project manifest secrets.source. An explicit
+	// "local" override uses the local host store even when the manifest names
+	// a gateway project; any non-local override or remote manifest fails closed
+	// when no value source is configured.
+	override := strings.TrimSpace(m.ProjectSecretsSourceOverride)
+	if override == "" {
+		override = strings.TrimSpace(os.Getenv("CODEBOX_SECRET_SOURCE"))
+	}
+	var declared bool
+	switch override {
+	case "local":
+		declared = false
+	case "":
+		declared = m.ProjectSecretsDeclared
+		if !declared && m.cfg.WorkspaceDir != "" {
+			if manifest, err := ReadProjectManifest(DefaultFS, ProjectManifestPath(m.cfg.WorkspaceDir)); err == nil {
+				declared = manifest.Secrets.UsesRemoteSource()
+			}
 		}
+	default:
+		declared = true
 	}
 	if declared && m.ProjectSecretValues == nil {
 		return resolvedSecretSet{}, ErrProjectSecretValueSourceUnconfigured

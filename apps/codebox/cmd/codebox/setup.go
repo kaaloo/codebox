@@ -2495,7 +2495,7 @@ func validateModelAgainstCatalogue(model string) string {
 }
 
 func validateModelAgainstProviderCatalogue(provider codebox.InferenceProvider, model string) string {
-	apiKey, err := modelsProviderKeyFn(provider)
+	apiKey, err := resolveModelsProviderKey(context.Background(), provider)
 	if err != nil {
 		return "" // no key resolvable yet: nothing to validate against
 	}

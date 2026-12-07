@@ -129,6 +129,47 @@ func TestResolveProjectSecretValueSetManifestLocalSourceUsesLocalStore(t *testin
 	}
 }
 
+func TestResolveProjectSecretValueSetEnvOverrideLocalBypassesGatewayManifest(t *testing.T) {
+	tmp := t.TempDir()
+	stateDir := t.TempDir()
+	path := ProjectManifestPath(tmp)
+	manifest := ProjectManifest{Secrets: &ProjectSecretsManifest{
+		Source:    "gateway",
+		ProjectID: "22222222-2222-4222-8222-222222222222",
+	}}
+	if err := WriteProjectManifest(DefaultFS, path, manifest); err != nil {
+		t.Fatalf("WriteProjectManifest: %v", err)
+	}
+	fileStore := &FileCredentialStore{Path: filepath.Join(t.TempDir(), "credentials.json"), CreateOnConsent: true}
+	projectStore, err := NewProjectSecretStore(tmp, stateDir, fileStore)
+	if err != nil {
+		t.Fatalf("NewProjectSecretStore: %v", err)
+	}
+	if _, err := projectStore.Import(context.Background(), "development", ".env", map[string]string{"API_KEY": "override-local-value"}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
+		Profile: "development", Component: ".env", Name: "API_KEY",
+	}}}
+
+	t.Setenv("CODEBOX_SECRET_SOURCE", "local")
+	runtime := &MicrosandboxRuntime{cfg: Config{WorkspaceDir: tmp}, StateDir: stateDir}
+	got, err := runtime.resolveProjectSecretValueSet(context.Background(), projectStore, deliveries)
+	if err != nil {
+		t.Fatalf("CODEBOX_SECRET_SOURCE=local must resolve locally on gateway manifest, got: %v", err)
+	}
+	val, err := got.get(ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_KEY"})
+	if err != nil || val.Value != "override-local-value" {
+		t.Fatalf("resolved secret = (%+v, %v), want override-local-value", val, err)
+	}
+
+	// Unknown/unconfigured env override must fail closed.
+	t.Setenv("CODEBOX_SECRET_SOURCE", "vault")
+	if _, err := runtime.resolveProjectSecretValueSet(context.Background(), projectStore, deliveries); !errors.Is(err, ErrProjectSecretValueSourceUnconfigured) {
+		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want ErrProjectSecretValueSourceUnconfigured", err)
+	}
+}
+
 func TestGatewayRevisionMarkerChangesBindingsRevision(t *testing.T) {
 	makeBinding := func(reference string) resolvedBinding {
 		return resolvedBinding{

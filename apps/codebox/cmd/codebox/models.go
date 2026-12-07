@@ -10,26 +10,76 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
+type credentialStoreScopeCtxKey struct{}
+
+func withCredentialStoreScope(ctx context.Context, storeScope string) context.Context {
+	return context.WithValue(ctx, credentialStoreScopeCtxKey{}, storeScope)
+}
+
+func credentialStoreScopeFromContext(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	v, ok := ctx.Value(credentialStoreScopeCtxKey{}).(string)
+	return v, ok
+}
+
 // modelsCmd implements `codebox models` (P10): the validated model catalogue.
 // A network failure falls back to the last-known-good cache (a stale list beats
 // no list); the model selection is validated against whichever list won, and
 // stale selections are called out rather than silently kept.
 func modelsCmd(args []string) (int, error) {
-	if len(args) == 0 {
+	return modelsCmdWithStore(args, "")
+}
+
+func modelsCmdWithStore(args []string, storeFlag string) (int, error) {
+	explicitStore := strings.TrimSpace(storeFlag)
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--credential-store" || strings.HasPrefix(a, "--credential-store=") {
+			val, err := consumeFlagValue(args, &i, "--credential-store", "--credential-store exige un identifiant de trousseau")
+			if err != nil {
+				return 2, err
+			}
+			if explicitStore != "" && explicitStore != val {
+				return 2, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			}
+			explicitStore = val
+			continue
+		}
+		positional = append(positional, a)
+	}
+	storeScope, err := resolveLaunchCredentialStore(nil, explicitStore)
+	if err != nil {
+		return 2, err
+	}
+	if len(positional) == 0 {
 		// Default view: list the usable models and validate the current
 		// selection against the catalogue.
-		return modelsListCmd()
+		return modelsListCmdWithStore(storeScope)
 	}
-	switch args[0] {
+	switch positional[0] {
 	case "list":
-		return modelsListCmd()
+		if len(positional) > 1 {
+			return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[1])
+		}
+		return modelsListCmdWithStore(storeScope)
 	default:
-		return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", args[0])
+		return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[0])
 	}
 }
 
 func modelsListCmd() (int, error) {
-	ctx := context.Background()
+	storeScope, err := resolveLaunchCredentialStore(nil, "")
+	if err != nil {
+		return 2, err
+	}
+	return modelsListCmdWithStore(storeScope)
+}
+
+func modelsListCmdWithStore(storeScope string) (int, error) {
+	ctx := withCredentialStoreScope(context.Background(), storeScope)
 	settings, ok := currentUserSettings()
 	if !ok {
 		settings = codebox.UserSettings{SchemaVersion: core.UserSettingsSchemaVersion}
@@ -55,9 +105,20 @@ func modelsListCmd() (int, error) {
 // production uses the real catalogue path.
 var modelsListProviderFn = modelsListProvider
 
-// modelsProviderKeyFn resolves the credential for the selected provider.
-// Tests inject a synthetic key.
-var modelsProviderKeyFn = resolveProviderKeyForCatalogue
+// modelsProviderKeyFn overrides provider key resolution for catalogue reads in
+// tests. Nil in production so the explicit credential-store scope carried in
+// context is always honored.
+var modelsProviderKeyFn func(codebox.InferenceProvider) (string, error)
+
+func resolveModelsProviderKey(ctx context.Context, provider codebox.InferenceProvider) (string, error) {
+	if modelsProviderKeyFn != nil {
+		return modelsProviderKeyFn(provider)
+	}
+	if storeScope, ok := credentialStoreScopeFromContext(ctx); ok {
+		return resolveProviderKeyForCatalogueAtWithStore(resolveProjectRootForAux(), provider, storeScope)
+	}
+	return resolveProviderKeyForCatalogue(provider)
+}
 
 // modelsListProvider lists one platform's usable models and marks the checked
 // ones. The default OpenAI-compatible platform keeps a last-known-good cache;
@@ -66,7 +127,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 	var models []codebox.CatalogueModel
 	source := "live"
 	if isDefaultOpenAICompatibleProvider(provider) {
-		apiKey, err := modelsProviderKeyFn(provider)
+		apiKey, err := resolveModelsProviderKey(ctx, provider)
 		if err != nil {
 			return err
 		}
@@ -109,7 +170,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 			}
 		}
 	} else {
-		apiKey, keyErr := modelsProviderKeyFn(provider)
+		apiKey, keyErr := resolveModelsProviderKey(ctx, provider)
 		if keyErr != nil {
 			fmt.Fprintf(os.Stderr, "Attention : %s : %v\n", provider.Name, keyErr)
 			models = providerFallbackModels(settings.Models, provider)
@@ -133,15 +194,15 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 	for _, model := range models {
 		marker := "  "
 		checked := false
-		if provider.Kind == codebox.ProviderOpenAICompatible {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			checked = selection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID || matchesAlias(selection, model.Alias)
-			for _, id := range codebox.ProviderModelIDs(settings.Models, provider.Kind) {
+			for _, id := range codebox.ProviderInstanceModelIDs(settings.Models, provider.InstanceID(), provider.Kind) {
 				if id == model.ID {
 					checked = true
 				}
 			}
 		} else {
-			checked = containsString(codebox.ProviderModelIDs(settings.Models, provider.Kind), model.ID)
+			checked = containsString(codebox.ProviderInstanceModelIDs(settings.Models, provider.InstanceID(), provider.Kind), model.ID)
 		}
 		if checked {
 			marker = "->"
@@ -154,7 +215,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 
 func providerFallbackModels(refs []string, provider codebox.InferenceProvider) []codebox.CatalogueModel {
 	var out []codebox.CatalogueModel
-	for _, id := range codebox.ProviderModelIDs(refs, provider.Kind) {
+	for _, id := range codebox.ProviderInstanceModelIDs(refs, provider.InstanceID(), provider.Kind) {
 		out = append(out, codebox.CatalogueModel{ID: id})
 	}
 	return out
@@ -171,6 +232,10 @@ func resolveProviderKeyForCatalogueAt(projectRoot string, provider codebox.Infer
 	if err != nil {
 		return "", err
 	}
+	return resolveProviderKeyForCatalogueAtWithStore(projectRoot, provider, storeScope)
+}
+
+func resolveProviderKeyForCatalogueAtWithStore(projectRoot string, provider codebox.InferenceProvider, storeScope string) (string, error) {
 	cfg := codebox.Config{
 		CredentialRef:   resolveCredentialRef(projectRoot),
 		CredentialStore: storeScope,

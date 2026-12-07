@@ -226,6 +226,10 @@ type MicrosandboxRuntime struct {
 	// values. The flag is host state derived from the manifest, never a grant
 	// of access.
 	ProjectSecretsDeclared bool
+	// ProjectSecretsSourceOverride records an explicit launch-time secret
+	// source override (e.g. CODEBOX_SECRET_SOURCE=local or gateway) that takes
+	// precedence over the repository manifest's secrets.source declaration.
+	ProjectSecretsSourceOverride string
 	// ProjectSecretApprovalGate is checked only before creating a new
 	// instance. It is host state, never a grant of access. Existing
 	// instances must reconcile first so revoked bindings can be unregistered

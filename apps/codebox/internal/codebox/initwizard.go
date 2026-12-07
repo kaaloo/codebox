@@ -3,6 +3,7 @@ package codebox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1391,9 +1392,49 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		MCPConnectors:   append([]string(nil), plan.Answers.MCPConnectors...),
 		DependencySetID: dependencySetID,
 	}
-	if readErr == nil && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {
-		pm.Ports = append([]PortMapping(nil), existingManifest.Ports...)
-		pm.PortsConfigured = true
+	if readErr == nil {
+		existingRT := strings.TrimSpace(existingManifest.Runtime)
+		if existingRT == "" {
+			existingRT = string(RuntimeMicrosandbox)
+		}
+		targetRT := strings.TrimSpace(pm.Runtime)
+		if targetRT == "" {
+			targetRT = string(RuntimeMicrosandbox)
+		}
+		if existingRT == targetRT && len(existingManifest.RuntimeConfig) > 0 {
+			if targetRT == string(RuntimeMicrosandbox) {
+				pm.RuntimeConfig = stripRuntimeConfigKeys(existingManifest.RuntimeConfig, "cpus", "memoryMB", "ports")
+			} else {
+				pm.RuntimeConfig = cloneRawJSON(existingManifest.RuntimeConfig)
+			}
+		}
+		existingAgent := strings.TrimSpace(existingManifest.Harness)
+		if existingAgent == "" {
+			existingAgent = string(HarnessOpenCode)
+		}
+		targetAgent := strings.TrimSpace(pm.Harness)
+		if targetAgent == "" {
+			targetAgent = string(HarnessOpenCode)
+		}
+		if existingAgent == targetAgent && len(existingManifest.AgentConfig) > 0 {
+			pm.AgentConfig = cloneRawJSON(existingManifest.AgentConfig)
+		}
+		if targetRT == string(RuntimeMicrosandbox) && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {
+			if len(existingManifest.Ports) == 0 {
+				pm.Ports = []PortMapping{}
+			} else {
+				pm.Ports = append([]PortMapping(nil), existingManifest.Ports...)
+			}
+			pm.PortsConfigured = true
+		}
+		if existingManifest.Secrets != nil {
+			sec := *existingManifest.Secrets
+			sec.Config = cloneRawJSON(sec.Config)
+			if len(sec.Bindings) > 0 {
+				sec.Bindings = append([]ProjectSecretBindingHint(nil), sec.Bindings...)
+			}
+			pm.Secrets = &sec
+		}
 	}
 	if !plan.Answers.SkillsLocalOnly {
 		pm.Skills = append([]string(nil), plan.Answers.Skills...)
@@ -1441,4 +1482,26 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		w.print("Skills conservés sur ce poste, hors du projet.\n")
 	}
 	return nil
+}
+
+func stripRuntimeConfigKeys(raw json.RawMessage, keys ...string) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil {
+		return cloneRawJSON(raw)
+	}
+	for _, k := range keys {
+		delete(m, k)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return cloneRawJSON(raw)
+	}
+	return out
 }

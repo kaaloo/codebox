@@ -431,3 +431,69 @@ func TestResolveProviderOverlaysPreservesMultipleOpenAICompatibleInstanceIDs(t *
 		}
 	}
 }
+
+func TestModelsCmdForwardsExplicitCredentialStoreFlag(t *testing.T) {
+	setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := ""
+	for _, s := range reg.CredentialStores() {
+		if s.Capabilities().Native {
+			nativeID = s.Meta().ID
+			break
+		}
+	}
+	if nativeID == "" {
+		t.Skip("no native credential store compiled on this platform")
+	}
+
+	origList := modelsListProviderFn
+	var seenScope string
+	modelsListProviderFn = func(ctx context.Context, _ codebox.InferenceProvider, _ codebox.UserSettings, _ string) error {
+		seenScope, _ = credentialStoreScopeFromContext(ctx)
+		return nil
+	}
+	t.Cleanup(func() { modelsListProviderFn = origList })
+
+	// Global --credential-store <nativeID> before `models` must override CODEBOX_CREDENTIAL_STORE=file.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "file")
+	code, err := run([]string{"--credential-store", nativeID, "models"})
+	if code != 0 || err != nil {
+		t.Fatalf("run(--credential-store %s models): code=%d err=%v", nativeID, code, err)
+	}
+	if seenScope != "native" {
+		t.Fatalf("modelsListProvider received store scope %q, want native", seenScope)
+	}
+
+	// Subcommand flag `models --credential-store file` must override CODEBOX_CREDENTIAL_STORE=<nativeID>.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", nativeID)
+	seenScope = ""
+	code, err = run([]string{"models", "--credential-store", "file"})
+	if code != 0 || err != nil {
+		t.Fatalf("run(models --credential-store file): code=%d err=%v", code, err)
+	}
+	if seenScope != "file" {
+		t.Fatalf("modelsListProvider received store scope %q, want file", seenScope)
+	}
+
+	// End-to-end catalogue key read: explicit file scope in context must read from the file store
+	// even while CODEBOX_CREDENTIAL_STORE points to the native store.
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+	store, err := codebox.ConsentFileStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, "file-catalogue-key"); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := codebox.ResolveProviders(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotKey, err := resolveModelsProviderKey(withCredentialStoreScope(context.Background(), "file"), providers[0])
+	if err != nil || gotKey != "file-catalogue-key" {
+		t.Fatalf("resolveModelsProviderKey(file) = (%q, %v), want (file-catalogue-key, nil)", gotKey, err)
+	}
+}

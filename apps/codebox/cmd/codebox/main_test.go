@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -1307,5 +1308,42 @@ func TestLaunchCompatibilityRejectsUnsupportedProviderProtocol(t *testing.T) {
 		Providers: completionsProviders,
 	}, "start", nil); err != nil {
 		t.Fatalf("opencode must accept openai-completions protocol, got: %v", err)
+	}
+}
+
+func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
+	setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Secrets: &codebox.ProjectSecretsManifest{
+			Source:    "gateway",
+			ProjectID: "22222222-2222-4222-8222-222222222222",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	d := codebox.NewDispatcher(codebox.Config{WorkspaceDir: root})
+	// CODEBOX_SECRET_SOURCE=local overrides the gateway manifest without requiring a gateway session.
+	t.Setenv("CODEBOX_SECRET_SOURCE", "local")
+	if err := configureGatewayProjectSecrets(d, reg, root); err != nil {
+		t.Fatalf("configureGatewayProjectSecrets with CODEBOX_SECRET_SOURCE=local failed: %v", err)
+	}
+	if projectDeclaresSharedSecrets(root) {
+		t.Fatal("projectDeclaresSharedSecrets must be false when CODEBOX_SECRET_SOURCE=local")
+	}
+	if err := ensureDeclaredBindingApprovals(root); err != nil {
+		t.Fatalf("ensureDeclaredBindingApprovals with CODEBOX_SECRET_SOURCE=local failed: %v", err)
+	}
+
+	// Unknown CODEBOX_SECRET_SOURCE must fail closed with plugin.ErrSecretSourceUnconfigured.
+	t.Setenv("CODEBOX_SECRET_SOURCE", "nonexistent-source")
+	if err := configureGatewayProjectSecrets(d, reg, root); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
+		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want plugin.ErrSecretSourceUnconfigured", err)
 	}
 }

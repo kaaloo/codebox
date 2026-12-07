@@ -358,7 +358,7 @@ func run(args []string) (int, error) {
 	// models shows the validated provider model catalogues (P10). It runs
 	// before any runtime is constructed and needs no project.
 	if parsed.action == "models" {
-		return modelsCmd(parsed.modelsArgs)
+		return modelsCmdWithStore(parsed.modelsArgs, parsed.credentialStore)
 	}
 
 	// trust manages the host-local approval of execution-relevant project
@@ -697,46 +697,60 @@ func sameWorkspacePath(a, b string) bool {
 	return ca == cb
 }
 
-// configureGatewayProjectSecrets reads the project's non-secret `secrets`
-// declaration, verifies the declared secret source plugin against reg (failing
-// closed with plugin.ErrSecretSourceUnconfigured if absent or excluded at
-// compile time), and injects the remote value source into the Microsandbox
-// backend when the gateway source is selected.
+// configureGatewayProjectSecrets resolves the effective project secret source
+// (CODEBOX_SECRET_SOURCE > project manifest secrets.source), verifies the
+// selected secret source plugin against reg (failing closed with
+// plugin.ErrSecretSourceUnconfigured if absent or excluded at compile time),
+// propagates any explicit override to the Microsandbox backend, and injects the
+// remote value source when the gateway source is selected.
 func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry, projectRoot string) error {
+	envSource := strings.TrimSpace(os.Getenv(core.EnvSecretSource))
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+		if !os.IsNotExist(err) {
+			return err
 		}
-		return err
+		manifest = codebox.ProjectManifest{}
 	}
-	if manifest.Secrets == nil {
+	if manifest.Secrets != nil {
+		if err := codebox.ValidateProjectSecretsManifest(manifest.Secrets); err != nil {
+			return err
+		}
+	}
+	effective := envSource
+	if effective == "" && manifest.Secrets != nil {
+		effective = strings.TrimSpace(manifest.Secrets.Source)
+		if effective == "" && strings.TrimSpace(manifest.Secrets.ProjectID) != "" {
+			effective = "gateway"
+		}
+	}
+	if effective == "" {
 		return nil
 	}
-	if err := codebox.ValidateProjectSecretsManifest(manifest.Secrets); err != nil {
-		return err
+	if reg == nil {
+		reg, err = newPluginRegistry()
+		if err != nil {
+			return err
+		}
 	}
-	declared := strings.TrimSpace(manifest.Secrets.Source)
-	if declared == "" && strings.TrimSpace(manifest.Secrets.ProjectID) != "" {
-		declared = "gateway"
+	srcPlugin, serr := reg.SecretSource(effective)
+	if serr != nil {
+		return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
 	}
-	if declared != "" {
-		if reg == nil {
-			reg, err = newPluginRegistry()
-			if err != nil {
-				return err
-			}
+	if srcPlugin.Meta().ID == "local" {
+		if d != nil {
+			d.SetProjectSecretSourceOverride("local")
 		}
-		srcPlugin, serr := reg.SecretSource(declared)
-		if serr != nil {
-			return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
-		}
-		if srcPlugin.Meta().ID == "local" {
-			return nil
-		}
-		if srcPlugin.Meta().ID != "gateway" {
-			return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugin.ErrSecretSourceUnconfigured, declared)
-		}
+		return nil
+	}
+	if srcPlugin.Meta().ID != "gateway" {
+		return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugin.ErrSecretSourceUnconfigured, effective)
+	}
+	if manifest.Secrets == nil || strings.TrimSpace(manifest.Secrets.ProjectID) == "" {
+		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugin.ErrSecretSourceUnconfigured, effective)
+	}
+	if d != nil && envSource != "" {
+		d.SetProjectSecretSourceOverride("gateway")
 	}
 	store := codebox.DefaultCredentialStore()
 	if store == nil {
@@ -746,7 +760,9 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry,
 	if err != nil {
 		return err
 	}
-	d.SetGatewayProjectSecrets(source, manifest.Secrets)
+	if d != nil {
+		d.SetGatewayProjectSecrets(source, manifest.Secrets)
+	}
 	return nil
 }
 
