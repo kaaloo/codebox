@@ -120,7 +120,24 @@ func decodeConfig(raw json.RawMessage) (Config, error) {
 	if cfg.DiskGB < 1 {
 		return Config{}, fmt.Errorf("configuration agent-vm invalide : diskGB doit être au moins 1 (reçu %d)", cfg.DiskGB)
 	}
+	cfg.VMName = strings.TrimSpace(cfg.VMName)
+	if cfg.VMName != "" {
+		if err := validateManagedVMName(cfg.VMName); err != nil {
+			return Config{}, fmt.Errorf("configuration agent-vm invalide (vmName) : %w", err)
+		}
+	}
 	return cfg, nil
+}
+
+func validateManagedVMName(vmName string) error {
+	if !IsManagedVM(vmName) {
+		return fmt.Errorf("le nom de VM %q doit commencer par le préfixe géré %q afin de rester détectable lors de la révocation", vmName, ManagedVMPrefix)
+	}
+	suffix := strings.TrimPrefix(vmName, ManagedVMPrefix)
+	if suffix == "" || suffix == "." || suffix == ".." || strings.ContainsAny(suffix, "/\\ \t\r\n") {
+		return fmt.Errorf("nom de VM géré invalide %q", vmName)
+	}
+	return nil
 }
 
 // Option customizes a Plugin instance (primarily for testing).
@@ -502,8 +519,11 @@ func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, erro
 		spec.StateDir = rtutil.DefaultStateDir()
 	}
 	vmName := cfg.VMName
-	if strings.TrimSpace(vmName) == "" {
-		vmName = ManagedVMName(spec.InstanceName)
+	if vmName == "" {
+		vmName = ManagedVMName(strings.TrimSpace(spec.InstanceName))
+	}
+	if err := validateManagedVMName(vmName); err != nil {
+		return nil, fmt.Errorf("agent-vm : %w", err)
 	}
 	return &Instance{
 		plugin: p,
@@ -525,9 +545,6 @@ func (i *Instance) PluginID() string     { return PluginID }
 func (i *Instance) InstanceName() string { return i.vmName }
 
 func (i *Instance) instanceKey() string {
-	if strings.TrimSpace(i.spec.InstanceName) != "" {
-		return i.spec.InstanceName
-	}
 	return strings.TrimPrefix(i.vmName, ManagedVMPrefix)
 }
 

@@ -714,3 +714,92 @@ func TestBasePrepAndLimaGuestPrepScriptAvoidApkOnDebian(t *testing.T) {
 		}
 	}
 }
+
+func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	projectDir := t.TempDir()
+	stateDir := t.TempDir()
+
+	// Unprefixed, empty-suffix, or path-traversing vmName overrides MUST be rejected
+	// so agent-vm never delivers plaintext secrets to a VM invisible to RevokeCredential.
+	pReject := agentvm.New(agentvm.WithRunner(&fakeRunner{}), agentvm.WithOutput(io.Discard, io.Discard))
+	for _, badCfg := range []string{
+		`{"vmName":"my-custom-vm"}`,
+		`{"vmName":"opencode-"}`,
+		`{"vmName":"opencode-../escape"}`,
+		`{"vmName":"opencode-bad name"}`,
+	} {
+		if _, err := pReject.Open(plugin.RuntimeOpenSpec{
+			InstanceName:  "proj-a",
+			ProjectRoot:   projectDir,
+			StateDir:      stateDir,
+			RuntimeConfig: json.RawMessage(badCfg),
+		}); err == nil {
+			t.Errorf("expected Open to reject invalid vmName config %s", badCfg)
+		}
+	}
+
+	// Valid managed-prefix vmName override ("opencode-custom") with a distinct
+	// spec.InstanceName ("proj-orig") must persist state under "custom" so
+	// RunningInstances and RevokeCredential stay linked.
+	runner := &fakeRunner{
+		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			switch args[0] {
+			case "list":
+				return plugin.ExecResult{Stdout: "opencode-custom|Running\n"}, nil
+			default:
+				return plugin.ExecResult{}, nil
+			}
+		},
+	}
+	p := agentvm.New(
+		agentvm.WithRunner(runner),
+		agentvm.WithStarter(&fakeStarter{}),
+		agentvm.WithOutput(io.Discard, io.Discard),
+		agentvm.WithTimings(0, 2, 0, 2),
+	)
+	inst, err := p.Open(plugin.RuntimeOpenSpec{
+		InstanceName:                 "proj-orig",
+		ProjectRoot:                  projectDir,
+		StateDir:                     stateDir,
+		Isolation:                    plugin.IsolationFull,
+		RuntimeConfig:                json.RawMessage(`{"vmName":"opencode-custom"}`),
+		GuestCredentialsAcknowledged: true,
+		ResolvedBindings: []plugin.ResolvedSecretBinding{{
+			Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
+			Value:     "ghp-override",
+			Source:    "store",
+			Store:     "keychain",
+			Reference: "github",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Open(opencode-custom): %v", err)
+	}
+	if inst.InstanceName() != "opencode-custom" {
+		t.Fatalf("InstanceName() = %q, want opencode-custom", inst.InstanceName())
+	}
+	if err := inst.Start(ctx); err != nil {
+		t.Fatalf("Start(): %v", err)
+	}
+
+	running, err := p.RunningInstances(ctx)
+	if err != nil || !reflect.DeepEqual(running, []string{"opencode-custom"}) {
+		t.Fatalf("RunningInstances() = (%v, %v), want [opencode-custom]", running, err)
+	}
+
+	var blocked *plugin.ErrRevocationBlocked
+	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:            "github",
+		Store:            "keychain",
+		StateDir:         stateDir,
+		AffectsInference: false,
+	}); !errors.As(err, &blocked) {
+		t.Fatalf("expected *plugin.ErrRevocationBlocked for overridden VM, got %v", err)
+	}
+	if !reflect.DeepEqual(blocked.BoundInstances, []string{"opencode-custom"}) {
+		t.Fatalf("BoundInstances = %v, want [opencode-custom]", blocked.BoundInstances)
+	}
+}
