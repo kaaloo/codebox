@@ -112,7 +112,24 @@ type Option func(*Plugin)
 func WithClient(c Client) Option {
 	return func(p *Plugin) {
 		if c != nil {
+			if sdk, ok := c.(SDKClient); ok && sdk.EnsureInstalledFn == nil && p.runtimeInstaller != nil {
+				sdk.EnsureInstalledFn = p.runtimeInstaller
+				c = sdk
+			}
 			p.client = c
+		}
+	}
+}
+
+// WithRuntimeInstaller configures the verified Microsandbox runtime installer
+// invoked by the default SDKClient.EnsureInstalled when the managed runtime is
+// absent.
+func WithRuntimeInstaller(fn func(ctx context.Context) error) Option {
+	return func(p *Plugin) {
+		p.runtimeInstaller = fn
+		if sdk, ok := p.client.(SDKClient); ok {
+			sdk.EnsureInstalledFn = fn
+			p.client = sdk
 		}
 	}
 }
@@ -167,15 +184,16 @@ func WithTimings(launchDelay, pollDelay, hardCap time.Duration, launchAttempts i
 
 // Plugin registers the Microsandbox microVM sandbox runtime.
 type Plugin struct {
-	client         Client
-	checkInstalled func(ctx context.Context) (bool, string)
-	healthProbe    func(ctx context.Context, endpoint, username, password string) bool
-	stdout         io.Writer
-	stderr         io.Writer
-	launchDelay    time.Duration
-	pollDelay      time.Duration
-	hardCap        time.Duration
-	launchAttempts int
+	client           Client
+	runtimeInstaller func(ctx context.Context) error
+	checkInstalled   func(ctx context.Context) (bool, string)
+	healthProbe      func(ctx context.Context, endpoint, username, password string) bool
+	stdout           io.Writer
+	stderr           io.Writer
+	launchDelay      time.Duration
+	pollDelay        time.Duration
+	hardCap          time.Duration
+	launchAttempts   int
 }
 
 // New constructs a Microsandbox RuntimePlugin configured with opts.
@@ -673,6 +691,44 @@ func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 	return nil
 }
 
+// isolationMismatchReason inspects the persisted sandbox startup script to
+// detect a full-vs-backend mode mismatch even when host state tracking is
+// absent (or out of date). Because Microsandbox fixes the startup script and
+// port mappings at creation time, a mismatch always requires recreation.
+func (i *Instance) isolationMismatchReason(ctx context.Context) string {
+	script, err := i.plugin.client.StartScript(ctx, i.spec.InstanceName)
+	if err != nil || strings.TrimSpace(script) == "" {
+		return ""
+	}
+	createdFull := strings.Contains(script, "sleep infinity")
+	desiredFull := i.spec.Isolation == plugin.IsolationFull
+	if createdFull == desiredFull {
+		return ""
+	}
+	createdMode := plugin.IsolationBackend
+	if createdFull {
+		createdMode = plugin.IsolationFull
+	}
+	requestedMode := i.spec.Isolation
+	if requestedMode == "" {
+		requestedMode = plugin.IsolationFull
+	}
+	return fmt.Sprintf("mode d'isolation du script de démarrage persisté incompatible (%s -> %s)", createdMode, requestedMode)
+}
+
+func (i *Instance) rejectIsolationMismatch(ctx context.Context) error {
+	reason := i.isolationMismatchReason(ctx)
+	if reason == "" {
+		return nil
+	}
+	return &plugin.ErrRecreateNeeded{
+		RuntimeID: PluginID,
+		Instance:  i.spec.InstanceName,
+		Reason:    formatCreationFixedReasons([]string{reason}),
+		Reasons:   []string{reason},
+	}
+}
+
 func (i *Instance) rejectFullServerPortForwarding(ctx context.Context) error {
 	if i.spec.Isolation != plugin.IsolationFull {
 		return nil
@@ -801,6 +857,9 @@ func (i *Instance) Start(ctx context.Context) error {
 			if err := i.rejectLegacyRawKey(ctx); err != nil {
 				return err
 			}
+			if err := i.rejectIsolationMismatch(ctx); err != nil {
+				return err
+			}
 			if err := i.rejectFullServerPortForwarding(ctx); err != nil {
 				return err
 			}
@@ -877,20 +936,26 @@ func (i *Instance) Restart(ctx context.Context) error {
 	if err := i.rejectLegacyRawKey(ctx); err != nil {
 		return err
 	}
-	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
-		return err
-	}
 	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
-	if reasons := creationFixedReasons(applied, i.desiredState()); len(reasons) > 0 {
+	reasons := creationFixedReasons(applied, i.desiredState())
+	if len(reasons) == 0 {
+		if reason := i.isolationMismatchReason(ctx); reason != "" {
+			reasons = append(reasons, reason)
+		}
+	}
+	if len(reasons) > 0 {
 		return &plugin.ErrRecreateNeeded{
 			RuntimeID: PluginID,
 			Instance:  i.spec.InstanceName,
 			Reason:    formatCreationFixedReasons(reasons),
 			Reasons:   reasons,
 		}
+	}
+	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
+		return err
 	}
 	if sb.Status == "running" {
 		if err := i.Stop(ctx); err != nil {

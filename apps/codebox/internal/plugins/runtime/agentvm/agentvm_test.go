@@ -936,3 +936,279 @@ func TestRevokeCredentialBlocksOnMissingCorruptUnsupportedOrPendingState(t *test
 		})
 	}
 }
+
+func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	providerBinding := plugin.ResolvedSecretBinding{
+		Binding: plugin.SecretBinding{
+			Kind:     plugin.CredentialKind("openai-compatible"),
+			GuestEnv: "OPENAI_COMPATIBLE_API_KEY",
+			Provider: true,
+		},
+		Value:  "sk-provider-secret",
+		Source: "store",
+		Store:  "keychain",
+	}
+	githubBinding := plugin.ResolvedSecretBinding{
+		Binding: plugin.SecretBinding{
+			Kind:     plugin.CredentialKind("github"),
+			GuestEnv: "GITHUB_TOKEN",
+		},
+		Value:  "ghp-added-secret",
+		Source: "store",
+		Store:  "keychain",
+	}
+
+	t.Run("state-written-before-copy-and-failed-copy-blocks-revocation", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+
+		vmStatus := "Stopped"
+		failCopy := false
+		sawGitHubBeforeCopy := false
+		runner := &fakeRunner{
+			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+				switch args[0] {
+				case "list":
+					return plugin.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-order|" + vmStatus + "\n"}, nil
+				case "copy":
+					st, err := rtutil.ReadRuntimeInstanceState(stateDir, agentvm.PluginID, "proj-order")
+					if err == nil && st != nil {
+						verdict, _, _ := rtutil.EvaluateBoundEntry(st, "github", "keychain", nil)
+						if verdict == rtutil.VerdictThisStore {
+							sawGitHubBeforeCopy = true
+						}
+					}
+					if failCopy {
+						return plugin.ExecResult{ExitCode: 1, Stderr: "copy interrupted"}, nil
+					}
+					return plugin.ExecResult{}, nil
+				default:
+					return plugin.ExecResult{}, nil
+				}
+			},
+		}
+		p := agentvm.New(
+			agentvm.WithRunner(runner),
+			agentvm.WithStarter(&fakeStarter{}),
+			agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+			agentvm.WithTimings(0, 2, 0, 2),
+			agentvm.WithOutput(io.Discard, io.Discard),
+		)
+
+		// 1. Initial boot with provider binding only.
+		specProviderOnly := plugin.RuntimeOpenSpec{
+			InstanceName:                 "proj-order",
+			ProjectRoot:                  projectDir,
+			StateDir:                     stateDir,
+			Isolation:                    plugin.IsolationFull,
+			GuestCredentialsAcknowledged: true,
+			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+		}
+		inst1, err := p.Open(specProviderOnly)
+		if err != nil {
+			t.Fatalf("Open(1): %v", err)
+		}
+		if err := inst1.Start(ctx); err != nil {
+			t.Fatalf("Start(1): %v", err)
+		}
+		vmStatus = "Running"
+
+		// 2. While running, add github binding and inject a copy failure.
+		// Provenance MUST already be persisted before limactl copy runs, so
+		// RevokeCredential still blocks even after Start returns an error.
+		failCopy = true
+		specWithGitHub := specProviderOnly
+		specWithGitHub.ResolvedBindings = []plugin.ResolvedSecretBinding{providerBinding, githubBinding}
+		inst2, err := p.Open(specWithGitHub)
+		if err != nil {
+			t.Fatalf("Open(2): %v", err)
+		}
+		if err := inst2.Start(ctx); err == nil {
+			t.Fatal("expected Start(2) to fail when limactl copy fails")
+		}
+		if !sawGitHubBeforeCopy {
+			t.Fatal("expected github provenance to be persisted BEFORE limactl copy executed")
+		}
+		var blocked *plugin.ErrRevocationBlocked
+		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); !errors.As(err, &blocked) {
+			t.Fatalf("expected *plugin.ErrRevocationBlocked after failed copy, got %v", err)
+		}
+
+		// 3. Cold boot removing github: if limactl copy fails before overwriting
+		// the guest env file, github MUST remain tracked conservatively.
+		vmStatus = "Stopped"
+		if err := inst1.Start(ctx); err == nil {
+			t.Fatal("expected cold-boot Start with failing copy to return error")
+		}
+		vmStatus = "Running"
+		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); !errors.As(err, &blocked) {
+			t.Fatalf("expected conservative block after failed cold-boot copy, got %v", err)
+		}
+
+		// 4. Subsequent successful cold boot narrows state and unblocks revocation.
+		vmStatus = "Stopped"
+		failCopy = false
+		if err := inst1.Start(ctx); err != nil {
+			t.Fatalf("Start(cold boot retry): %v", err)
+		}
+		vmStatus = "Running"
+		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); err != nil || len(res.BlockedInstances) != 0 {
+			t.Fatalf("expected revocation allowed after clean cold boot, got (%+v, %v)", res, err)
+		}
+	})
+
+	t.Run("already-running-missing-state-stays-pending-until-cold-boot", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		vmStatus := "Running"
+		runner := &fakeRunner{
+			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+				if args[0] == "list" {
+					return plugin.ExecResult{Stdout: "opencode-proj-nostate|" + vmStatus + "\n"}, nil
+				}
+				return plugin.ExecResult{}, nil
+			},
+		}
+		p := agentvm.New(
+			agentvm.WithRunner(runner),
+			agentvm.WithStarter(&fakeStarter{}),
+			agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+			agentvm.WithTimings(0, 2, 0, 2),
+			agentvm.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:                 "proj-nostate",
+			ProjectRoot:                  projectDir,
+			StateDir:                     stateDir,
+			Isolation:                    plugin.IsolationFull,
+			GuestCredentialsAcknowledged: true,
+			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		if err := inst.Start(ctx); err != nil {
+			t.Fatalf("Start(running without state): %v", err)
+		}
+		var blocked *plugin.ErrRevocationBlocked
+		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); !errors.As(err, &blocked) || !reflect.DeepEqual(res.Pending, []string{"opencode-proj-nostate"}) {
+			t.Fatalf("expected pending block for already-running VM with missing prior state, got (%+v, %v)", res, err)
+		}
+		// After stop + cold boot, pending marker clears and github revocation succeeds.
+		vmStatus = "Stopped"
+		if err := inst.Start(ctx); err != nil {
+			t.Fatalf("Start(cold boot): %v", err)
+		}
+		vmStatus = "Running"
+		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			Entry:            "github",
+			Store:            "keychain",
+			StateDir:         stateDir,
+			AffectsInference: false,
+		}); err != nil || len(res.BlockedInstances) != 0 {
+			t.Fatalf("expected unblocked revocation after cold boot, got (%+v, %v)", res, err)
+		}
+	})
+
+	t.Run("unwritable-state-dir-aborts-before-copy", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX directory permission enforcement requires non-root Unix")
+		}
+		t.Parallel()
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		vmStatus := "Stopped"
+		copyCalls := 0
+		runner := &fakeRunner{
+			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+				switch args[0] {
+				case "list":
+					return plugin.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-ro|" + vmStatus + "\n"}, nil
+				case "copy":
+					copyCalls++
+					return plugin.ExecResult{}, nil
+				default:
+					return plugin.ExecResult{}, nil
+				}
+			},
+		}
+		p := agentvm.New(
+			agentvm.WithRunner(runner),
+			agentvm.WithStarter(&fakeStarter{}),
+			agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+			agentvm.WithTimings(0, 2, 0, 2),
+			agentvm.WithOutput(io.Discard, io.Discard),
+		)
+
+		spec1 := plugin.RuntimeOpenSpec{
+			InstanceName:                 "proj-ro",
+			ProjectRoot:                  projectDir,
+			StateDir:                     stateDir,
+			Isolation:                    plugin.IsolationFull,
+			GuestCredentialsAcknowledged: true,
+			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+		}
+		inst1, err := p.Open(spec1)
+		if err != nil {
+			t.Fatalf("Open(1): %v", err)
+		}
+		if err := inst1.Start(ctx); err != nil {
+			t.Fatalf("Start(1): %v", err)
+		}
+		vmStatus = "Running"
+
+		// Make the instance directory read-only while leaving its staging
+		// subdirectory writable, reproducing a state-write failure after startup.
+		instDir := rtutil.InstanceStateDir(stateDir, "proj-ro")
+		if err := os.Chmod(instDir, 0o500); err != nil {
+			t.Fatalf("chmod instDir: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(instDir, 0o755) })
+
+		copiesBefore := copyCalls
+		spec2 := spec1
+		spec2.ResolvedBindings = []plugin.ResolvedSecretBinding{providerBinding, githubBinding}
+		inst2, err := p.Open(spec2)
+		if err != nil {
+			t.Fatalf("Open(2): %v", err)
+		}
+		if err := inst2.Start(ctx); err == nil {
+			t.Fatal("expected Start(2) to fail when instance state directory is read-only")
+		}
+		if copyCalls != copiesBefore {
+			t.Fatalf("limactl copy MUST NOT run when state persistence fails (before=%d, after=%d)", copiesBefore, copyCalls)
+		}
+		staged, err := os.ReadFile(filepath.Join(instDir, "agent-vm", "guest.env"))
+		if err != nil {
+			t.Fatalf("read staged guest.env: %v", err)
+		}
+		if strings.Contains(string(staged), "ghp-added-secret") || strings.Contains(string(staged), "GITHUB_TOKEN") {
+			t.Fatalf("failed Start leaked added secret into staged guest.env:\n%s", string(staged))
+		}
+	})
+}

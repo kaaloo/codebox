@@ -26,6 +26,7 @@ type fakeMSBClient struct {
 	workspaceMount  map[string]string
 	workspaceOwned  map[string]bool
 	serverPortFwd   map[string]bool
+	startScripts    map[string]string
 	persistedEnv    map[string]map[string]string
 	appliedPorts    map[string][]plugin.PortMapping
 	writtenFiles    map[string][]byte
@@ -35,6 +36,8 @@ type fakeMSBClient struct {
 	removedSecrets  []removeSecretCall
 	removedNames    []string
 	attachedCalls   []attachCall
+	startCalls      int
+	stopCalls       int
 	execHandler     func(name, cmd string) (plugin.ExecResult, error)
 	rotateErr       error
 	modifyErr       error
@@ -70,6 +73,7 @@ func newFakeMSBClient() *fakeMSBClient {
 		workspaceMount: map[string]string{},
 		workspaceOwned: map[string]bool{},
 		serverPortFwd:  map[string]bool{},
+		startScripts:   map[string]string{},
 		persistedEnv:   map[string]map[string]string{},
 		appliedPorts:   map[string][]plugin.PortMapping{},
 		writtenFiles:   map[string][]byte{},
@@ -77,10 +81,14 @@ func newFakeMSBClient() *fakeMSBClient {
 	}
 }
 
-func (f *fakeMSBClient) EnsureInstalled(context.Context) error               { return nil }
-func (f *fakeMSBClient) Doctor(context.Context) (string, error)              { return "doctor ok\n", nil }
-func (f *fakeMSBClient) Shell(context.Context, string) error                 { return nil }
-func (f *fakeMSBClient) StartScript(context.Context, string) (string, error) { return "", nil }
+func (f *fakeMSBClient) EnsureInstalled(context.Context) error  { return nil }
+func (f *fakeMSBClient) Doctor(context.Context) (string, error) { return "doctor ok\n", nil }
+func (f *fakeMSBClient) Shell(context.Context, string) error    { return nil }
+func (f *fakeMSBClient) StartScript(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.startScripts[name], nil
+}
 
 func (f *fakeMSBClient) Lookup(_ context.Context, name string) (microsandbox.SandboxInfo, bool, error) {
 	f.mu.Lock()
@@ -111,6 +119,7 @@ func (f *fakeMSBClient) Create(_ context.Context, spec microsandbox.SandboxSpec)
 	f.createdSpecs = append(f.createdSpecs, spec)
 	f.sandboxes[spec.Name] = microsandbox.SandboxInfo{Name: spec.Name, Status: "running"}
 	f.workspaceOwned[spec.Name] = spec.SealedWorkspace
+	f.startScripts[spec.Name] = spec.StartScript
 	f.persistedEnv[spec.Name] = map[string]string{}
 	for _, b := range spec.Bindings {
 		ph := b.Placeholder
@@ -126,6 +135,7 @@ func (f *fakeMSBClient) Create(_ context.Context, spec microsandbox.SandboxSpec)
 func (f *fakeMSBClient) Start(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.startCalls++
 	sb := f.sandboxes[name]
 	sb.Name = name
 	sb.Status = "running"
@@ -249,6 +259,7 @@ func (f *fakeMSBClient) ExecStream(_ context.Context, name, cmd string, args []s
 func (f *fakeMSBClient) Stop(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stopCalls++
 	sb := f.sandboxes[name]
 	sb.Name = name
 	sb.Status = "stopped"
@@ -1412,4 +1423,169 @@ func TestRevokeCredentialResolvesBuiltInFallbackAndFailsClosedOnUnknownUntracked
 	if len(client.removedSecrets) != 0 {
 		t.Fatalf("expected zero removals on fail-closed refusal, got %+v", client.removedSecrets)
 	}
+}
+
+func TestWithRuntimeInstallerInvokedOnStartAndReconcile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	sentinel := errors.New("installer-called-sentinel")
+	calls := 0
+	installer := func(context.Context) error {
+		calls++
+		return sentinel
+	}
+
+	// Verify both default SDKClient and explicit WithClient(SDKClient{}) pick up
+	// WithRuntimeInstaller regardless of option order.
+	for _, opts := range [][]microsandbox.Option{
+		{microsandbox.WithRuntimeInstaller(installer), microsandbox.WithOutput(io.Discard, io.Discard)},
+		{microsandbox.WithRuntimeInstaller(installer), microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithOutput(io.Discard, io.Discard)},
+		{microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithRuntimeInstaller(installer), microsandbox.WithOutput(io.Discard, io.Discard)},
+	} {
+		p := microsandbox.New(opts...)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-installer",
+			StateDir:     t.TempDir(),
+			Isolation:    plugin.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		before := calls
+		if err := inst.Start(ctx); !errors.Is(err, sentinel) {
+			t.Fatalf("Start() = %v, want %v", err, sentinel)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, sentinel) {
+			t.Fatalf("Reconcile() = %v, want %v", err, sentinel)
+		}
+		if calls != before+2 {
+			t.Fatalf("installer calls = %d, want %d", calls-before, 2)
+		}
+	}
+}
+
+func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWithoutStateFile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("full-sandbox-requested-in-backend-mode-without-state", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-mode"] = microsandbox.SandboxInfo{Name: "proj-mode", Status: "running"}
+		client.workspaceOwned["proj-mode"] = true
+		client.startScripts["proj-mode"] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithHealthProbe(func(context.Context, string, string, string) bool { return false }),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-mode",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationBackend,
+			AgentSpec: plugin.AgentGuestSpec{
+				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "full -> backend") {
+			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning full -> backend", err)
+		}
+		if len(client.modifiedCalls) != 0 || client.stopCalls != 0 || client.startCalls != 0 {
+			t.Fatalf("Reconcile must not mutate sandbox on isolation mismatch: modified=%d stop=%d start=%d",
+				len(client.modifiedCalls), client.stopCalls, client.startCalls)
+		}
+		statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-mode")
+		if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+			t.Fatalf("Reconcile must not persist backend state over full sandbox: stat err=%v", err)
+		}
+
+		if err := inst.Start(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "full -> backend") {
+			t.Fatalf("Start() = %v, want *plugin.ErrRecreateNeeded mentioning full -> backend", err)
+		}
+		if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+			t.Fatalf("Start must not persist backend state over full sandbox: stat err=%v", err)
+		}
+
+		if err := inst.Restart(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "full -> backend") {
+			t.Fatalf("Restart() = %v, want *plugin.ErrRecreateNeeded mentioning full -> backend", err)
+		}
+		if client.stopCalls != 0 {
+			t.Fatalf("Restart must not stop sandbox on isolation mismatch, stopCalls=%d", client.stopCalls)
+		}
+	})
+
+	t.Run("backend-sandbox-requested-in-full-mode-without-state", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-mode-rev"] = microsandbox.SandboxInfo{Name: "proj-mode-rev", Status: "running"}
+		client.workspaceOwned["proj-mode-rev"] = true
+		client.serverPortFwd["proj-mode-rev"] = false
+		client.startScripts["proj-mode-rev"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-mode-rev",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+
+		var recErr *plugin.ErrRecreateNeeded
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
+			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning backend -> full", err)
+		}
+		if err := inst.Start(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
+			t.Fatalf("Start() = %v, want *plugin.ErrRecreateNeeded mentioning backend -> full", err)
+		}
+		if err := inst.Restart(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
+			t.Fatalf("Restart() = %v, want *plugin.ErrRecreateNeeded mentioning backend -> full", err)
+		}
+	})
+
+	t.Run("matching-full-sandbox-without-state-reconciles-cleanly", func(t *testing.T) {
+		t.Parallel()
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		client.sandboxes["proj-mode-ok"] = microsandbox.SandboxInfo{Name: "proj-mode-ok", Status: "running"}
+		client.workspaceOwned["proj-mode-ok"] = true
+		client.startScripts["proj-mode-ok"] = "#!/bin/sh\nset -eu\nexec sleep infinity\n"
+
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+		)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-mode-ok",
+			StateDir:     stateDir,
+			Isolation:    plugin.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(matching full mode): %v", err)
+		}
+		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-mode-ok")
+		if err != nil || st == nil || st.Isolation != string(plugin.IsolationFull) {
+			t.Fatalf("expected persisted full state after matching reconcile, got (%+v, %v)", st, err)
+		}
+	})
 }

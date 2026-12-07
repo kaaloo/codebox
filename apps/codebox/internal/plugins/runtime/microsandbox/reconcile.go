@@ -200,6 +200,9 @@ func formatCreationFixedReasons(reasons []string) string {
 
 func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) []string {
 	if applied == nil {
+		if desired.PortsConfigured {
+			return []string{"les ports publiés Microsandbox ont été configurés sur une instance antérieure au suivi d'état"}
+		}
 		return nil
 	}
 	var reasons []string
@@ -389,6 +392,11 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 			return err
 		}
 		reasons := creationFixedReasons(applied, desired)
+		if len(reasons) == 0 {
+			if reason := i.isolationMismatchReason(ctx); reason != "" {
+				reasons = append(reasons, reason)
+			}
+		}
 		if len(reasons) > 0 {
 			facts.CreationFixedChanged = true
 			facts.CreationFixedReasons = reasons

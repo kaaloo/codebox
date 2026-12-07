@@ -771,25 +771,33 @@ func (i *Instance) pushGuestEnv(ctx context.Context) error {
 	return rtutil.RunOK(i.plugin.runner, ctx, "limactl", "shell", i.vmName, "chmod", "600", guestSecretsEnvPath)
 }
 
-func (i *Instance) persistState(alreadyRunning bool) error {
+func (i *Instance) persistState(retainPrior, markMissingPending bool) (bool, error) {
 	records, legacy := rtutil.BoundRecordsFromResolved(i.spec.ResolvedBindings)
 	if len(legacy) == 0 && len(i.spec.BoundCredentialEntries) > 0 {
 		legacy = append([]string(nil), i.spec.BoundCredentialEntries...)
 	}
 	appliedEnvs := rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings)
-	if alreadyRunning {
-		// Rewriting the guest env file on an already-running Lima VM does not
-		// terminate existing interactive or background sessions that already
-		// read earlier plaintext credentials. Retain the union of all bindings
-		// delivered during this VM boot lifetime until the VM actually stops.
+	hadPrior := false
+	if retainPrior {
+		// Retain the union of all previously persisted bindings and the
+		// bindings about to be delivered: on a running VM existing sessions
+		// may still hold earlier plaintext credentials, and before pushGuestEnv
+		// runs this ensures a failed or partial delivery never leaves untracked
+		// plaintext secrets behind.
 		prev, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
 		if err != nil {
-			return err
+			return false, err
 		}
 		if prev != nil {
+			hadPrior = true
 			records = unionBoundRecords(prev.BoundRecords, records)
 			legacy = unionStrings(prev.BoundCredentials, legacy)
 			appliedEnvs = unionStrings(prev.AppliedGuestEnvs, appliedEnvs)
+		} else if markMissingPending {
+			// An already-running VM with no prior host state file may hold
+			// plaintext credentials delivered earlier in this boot lifetime;
+			// mark prior provenance pending until the VM stops and cold-boots.
+			legacy = unionStrings(legacy, []string{rtutil.PendingBoundEntry})
 		}
 	}
 	st := rtutil.InstanceState{
@@ -807,7 +815,10 @@ func (i *Instance) persistState(alreadyRunning bool) error {
 		BoundRecords:     records,
 		AppliedGuestEnvs: appliedEnvs,
 	}
-	return rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.instanceKey()), st)
+	if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.instanceKey()), st); err != nil {
+		return false, err
+	}
+	return hadPrior, nil
 }
 
 func unionStrings(a, b []string) []string {
@@ -998,11 +1009,17 @@ func (i *Instance) Start(ctx context.Context) error {
 	if err := i.waitForAgent(ctx); err != nil {
 		return err
 	}
+	prevRetained, err := i.persistState(true, running)
+	if err != nil {
+		return err
+	}
 	if err := i.pushGuestEnv(ctx); err != nil {
 		return err
 	}
-	if err := i.persistState(running); err != nil {
-		return err
+	if !running && prevRetained {
+		if _, err := i.persistState(false, false); err != nil {
+			return err
+		}
 	}
 	if err := i.ensureGuestPrepared(ctx); err != nil {
 		return err

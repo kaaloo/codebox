@@ -138,3 +138,40 @@ func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
 		t.Fatalf("expected production agent-vm workspace gate to block .env file, got %v", err)
 	}
 }
+
+func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
+	// Not parallel: exercises process-wide MSB_PATH/MSB_LIBKRUNFW_PATH handling
+	// inside codebox.EnsureMSBRuntime without performing network I/O.
+	t.Setenv("MSB_PATH", filepath.Join(t.TempDir(), "msb"))
+	t.Setenv("MSB_LIBKRUNFW_PATH", "")
+
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatalf("newPluginRegistry(): %v", err)
+	}
+	rt, err := reg.Runtime("microsandbox")
+	if err != nil {
+		t.Fatalf("Runtime(microsandbox): %v", err)
+	}
+	inst, err := rt.Open(plugin.RuntimeOpenSpec{
+		InstanceName: "proj-install-wiring",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		Isolation:    plugin.IsolationFull,
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+
+	const wantManagedInstallerMsg = "MSB_PATH et MSB_LIBKRUNFW_PATH"
+	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), wantManagedInstallerMsg) {
+		t.Fatalf("compiled microsandbox Start() = %v, want managed installer error containing %q", err, wantManagedInstallerMsg)
+	}
+	rec, ok := inst.(plugin.Reconciler)
+	if !ok {
+		t.Fatal("expected microsandbox instance to implement plugin.Reconciler")
+	}
+	if err := rec.Reconcile(context.Background()); err == nil || !strings.Contains(err.Error(), wantManagedInstallerMsg) {
+		t.Fatalf("compiled microsandbox Reconcile() = %v, want managed installer error containing %q", err, wantManagedInstallerMsg)
+	}
+}

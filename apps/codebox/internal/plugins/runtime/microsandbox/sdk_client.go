@@ -29,11 +29,18 @@ const (
 )
 
 // SDKClient implements Client directly over the embedded Microsandbox Go SDK.
-type SDKClient struct{}
+type SDKClient struct {
+	// EnsureInstalledFn optionally installs and verifies the managed
+	// Microsandbox runtime before falling back to SDK runtime resolution.
+	EnsureInstalledFn func(ctx context.Context) error
+}
 
 var _ Client = SDKClient{}
 
-func (SDKClient) EnsureInstalled(_ context.Context) error {
+func (c SDKClient) EnsureInstalled(ctx context.Context) error {
+	if c.EnsureInstalledFn != nil {
+		return c.EnsureInstalledFn(ctx)
+	}
 	if _, err := msb.ResolveRuntime(msb.RuntimeConfig{}); err != nil {
 		return fmt.Errorf("le runtime Microsandbox n'est pas installé ou résolvable : %w", err)
 	}
