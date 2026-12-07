@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -240,7 +241,7 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 					t.Errorf("limactl copy source missing: %v", err)
 				} else {
 					info, _ := os.Stat(args[1])
-					if info != nil && info.Mode().Perm() != 0o600 {
+					if runtime.GOOS != "windows" && info != nil && info.Mode().Perm() != 0o600 {
 						t.Errorf("staged env file mode = %o, want 0600", info.Mode().Perm())
 					}
 					copiedEnvContent = string(data)
@@ -317,8 +318,8 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 	if !strings.Contains(copiedEnvContent, "OPENAI_COMPATIBLE_API_KEY="+rtutil.ShellQuote(secretVal)) {
 		t.Fatalf("secret not safely single-quoted in pushed guest env: %q", copiedEnvContent)
 	}
-	// Verify persisted state records metadata WITHOUT raw secret value.
-	stateBytes, err := os.ReadFile(rtutil.InstanceStatePath(stateDir, "proj-a"))
+	// Verify persisted state records metadata WITHOUT raw secret value under agent-vm.json.
+	stateBytes, err := os.ReadFile(rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-a"))
 	if err != nil {
 		t.Fatalf("persisted state missing: %v", err)
 	}

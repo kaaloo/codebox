@@ -649,3 +649,73 @@ func TestRevokerTwoPhaseFailClosedBlocksBeforeMutatingProxyRuntime(t *testing.T)
 		t.Fatalf("unexpected revoke summary: %q", summary)
 	}
 }
+
+func TestDispatcherPropagatesBackendPortAndMultipleLocalModelPorts(t *testing.T) {
+	t.Parallel()
+
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	lima := &fakeLimaRunner{}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	launch := core.ProjectLaunchContext{
+		InstanceName: "proj-ports",
+		ProjectName:  "proj-ports",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		RuntimeID:    "proxy-vm",
+		AgentID:      "opencode",
+		Isolation:    plugin.IsolationBackend,
+		BackendPort:  5000,
+		NetworkMode:  plugin.NetworkModeStrict,
+		Endpoints: []plugin.InferenceEndpoint{
+			{
+				InstanceID:   "ollama",
+				Kind:         "local",
+				DisplayName:  "Ollama",
+				Protocol:     plugin.ProtocolOpenAICompletions,
+				HostBaseURL:  "http://127.0.0.1:11434/v1",
+				GuestBaseURL: "http://host.microsandbox.internal:11434/v1",
+				LocalPort:    11434,
+				Models:       []plugin.ModelSpec{{APIModelID: "qwen2.5-coder:7b", Name: "Qwen"}},
+			},
+			{
+				InstanceID:   "lmstudio",
+				Kind:         "local",
+				DisplayName:  "LM Studio",
+				Protocol:     plugin.ProtocolOpenAICompletions,
+				HostBaseURL:  "http://127.0.0.1:1234/v1",
+				GuestBaseURL: "http://host.microsandbox.internal:1234/v1",
+				LocalPort:    1234,
+				Models:       []plugin.ModelSpec{{APIModelID: "llama-3.1", Name: "Llama"}},
+			},
+		},
+		SelectedModel: "ollama/qwen2.5-coder:7b",
+	}
+
+	d, err := core.NewDispatcher(reg, launch)
+	if err != nil {
+		t.Fatalf("NewDispatcher(): %v", err)
+	}
+	agent, err := reg.ResolveAgent("opencode")
+	if err != nil {
+		t.Fatalf("ResolveAgent(opencode): %v", err)
+	}
+	spec, _, renderInput, err := d.BuildOpenSpec(proxyRT, agent)
+	if err != nil {
+		t.Fatalf("BuildOpenSpec(): %v", err)
+	}
+
+	if renderInput.BackendPort != 5000 || spec.BackendPort != 5000 {
+		t.Fatalf("BackendPort renderInput=%d spec=%d, want 5000", renderInput.BackendPort, spec.BackendPort)
+	}
+	wantEntrypoint := []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "5000"}
+	if !reflect.DeepEqual(spec.AgentSpec.ServerEntrypoint, wantEntrypoint) {
+		t.Fatalf("ServerEntrypoint = %v, want %v", spec.AgentSpec.ServerEntrypoint, wantEntrypoint)
+	}
+	if !reflect.DeepEqual(spec.LocalModelPorts, []int{1234, 11434}) {
+		t.Fatalf("spec.LocalModelPorts = %v, want [1234 11434]", spec.LocalModelPorts)
+	}
+	if spec.LocalModelPort != 1234 {
+		t.Fatalf("spec.LocalModelPort = %d, want 1234", spec.LocalModelPort)
+	}
+}

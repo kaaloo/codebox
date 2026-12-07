@@ -76,6 +76,7 @@ func (c AgentCapabilities) SupportsProtocol(protocol WireProtocol) bool {
 // raw credential values.
 type AgentRenderInput struct {
 	Isolation     Isolation
+	BackendPort   int
 	Endpoints     []InferenceEndpoint
 	SelectedModel string
 	MCPConnectors []MCPConnector

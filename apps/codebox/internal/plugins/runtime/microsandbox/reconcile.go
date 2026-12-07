@@ -70,6 +70,8 @@ type DesiredState struct {
 	PortsConfigured            bool
 	Ports                      []plugin.PortMapping
 	LocalModelPort             int
+	LocalModelPorts            []int
+	DNSNameservers             []string
 	NetworkMode                plugin.NetworkMode
 	NetworkAllowedDestinations []string
 	AgentConfigDigest          string
@@ -78,6 +80,7 @@ type DesiredState struct {
 	BackendUsername            string
 	BoundCredentials           []string
 	BoundRecords               []rtutil.BoundCredentialRecord
+	AppliedGuestEnvs           []string
 }
 
 // ConfigRevision hashes strictly non-secret configuration fields to detect
@@ -103,6 +106,11 @@ func (d DesiredState) ConfigRevision() string {
 }
 
 func (d DesiredState) toState() rtutil.InstanceState {
+	localPorts := effectiveLocalModelPorts(d.LocalModelPort, d.LocalModelPorts)
+	firstPort := 0
+	if len(localPorts) > 0 {
+		firstPort = localPorts[0]
+	}
 	return rtutil.InstanceState{
 		SchemaVersion:              rtutil.InstanceStateSchemaVersion,
 		Instance:                   d.Instance,
@@ -115,7 +123,9 @@ func (d DesiredState) toState() rtutil.InstanceState {
 		MemoryMB:                   d.MemoryMB,
 		PortsConfigured:            d.PortsConfigured,
 		Ports:                      append([]plugin.PortMapping(nil), d.Ports...),
-		LocalModelPort:             d.LocalModelPort,
+		LocalModelPort:             firstPort,
+		LocalModelPorts:            localPorts,
+		DNSNameservers:             normalizeDNSNameservers(d.DNSNameservers),
 		NetworkMode:                string(d.NetworkMode),
 		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
 		ConfigRevision:             d.ConfigRevision(),
@@ -123,6 +133,7 @@ func (d DesiredState) toState() rtutil.InstanceState {
 		CredentialGen:              rtutil.CredentialGenJSON(d.CredentialGeneration),
 		BoundCredentials:           append([]string(nil), d.BoundCredentials...),
 		BoundRecords:               append([]rtutil.BoundCredentialRecord(nil), d.BoundRecords...),
+		AppliedGuestEnvs:           append([]string(nil), d.AppliedGuestEnvs...),
 	}
 }
 
@@ -213,8 +224,24 @@ func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) [
 	if rtutil.PortMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
 		reasons = append(reasons, "ports publiés modifiés")
 	}
-	if applied.LocalModelPort != desired.LocalModelPort {
-		reasons = append(reasons, fmt.Sprintf("port du serveur de modèles local modifié (%d -> %d)", applied.LocalModelPort, desired.LocalModelPort))
+	appliedLocalPorts := effectiveLocalModelPorts(applied.LocalModelPort, applied.LocalModelPorts)
+	desiredLocalPorts := effectiveLocalModelPorts(desired.LocalModelPort, desired.LocalModelPorts)
+	if !intSlicesEqual(appliedLocalPorts, desiredLocalPorts) {
+		if len(appliedLocalPorts) <= 1 && len(desiredLocalPorts) <= 1 {
+			var oldPort, newPort int
+			if len(appliedLocalPorts) == 1 {
+				oldPort = appliedLocalPorts[0]
+			}
+			if len(desiredLocalPorts) == 1 {
+				newPort = desiredLocalPorts[0]
+			}
+			reasons = append(reasons, fmt.Sprintf("port du serveur de modèles local modifié (%d -> %d)", oldPort, newPort))
+		} else {
+			reasons = append(reasons, fmt.Sprintf("ports des serveurs de modèles locaux modifiés (%s -> %s)", formatPortList(appliedLocalPorts), formatPortList(desiredLocalPorts)))
+		}
+	}
+	if !stringSlicesEqual(normalizeDNSNameservers(applied.DNSNameservers), normalizeDNSNameservers(desired.DNSNameservers)) {
+		reasons = append(reasons, "serveurs DNS modifiés")
 	}
 	if applied.NetworkMode != "" && applied.NetworkMode != string(desired.NetworkMode) {
 		reasons = append(reasons, fmt.Sprintf("mode réseau modifié (%s -> %s)", applied.NetworkMode, desired.NetworkMode))
@@ -246,6 +273,15 @@ func joinOps(ops []ReconcileOp) string {
 	return strings.Join(parts, ", ")
 }
 
+func hasOp(ops []ReconcileOp, target ReconcileOp) bool {
+	for _, op := range ops {
+		if op == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (i *Instance) desiredState() DesiredState {
 	image := i.effectiveImage()
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
@@ -258,6 +294,11 @@ func (i *Instance) desiredState() DesiredState {
 	if len(legacy) == 0 && len(i.spec.BoundCredentialEntries) > 0 {
 		legacy = append([]string(nil), i.spec.BoundCredentialEntries...)
 	}
+	localPorts := i.effectiveLocalModelPorts()
+	firstLocalPort := 0
+	if len(localPorts) > 0 {
+		firstLocalPort = localPorts[0]
+	}
 	scriptHash := sha256.Sum256([]byte(i.composeStartScript()))
 	return DesiredState{
 		Instance:                   i.spec.InstanceName,
@@ -269,7 +310,9 @@ func (i *Instance) desiredState() DesiredState {
 		MemoryMB:                   i.cfg.MemoryMB,
 		PortsConfigured:            i.portsConfigured(),
 		Ports:                      i.effectivePorts(),
-		LocalModelPort:             i.spec.LocalModelPort,
+		LocalModelPort:             firstLocalPort,
+		LocalModelPorts:            localPorts,
+		DNSNameservers:             normalizeDNSNameservers(i.cfg.DNSNameservers),
 		NetworkMode:                netMode,
 		NetworkAllowedDestinations: netAllowed,
 		AgentConfigDigest:          i.spec.AgentSpec.ConfigDigest,
@@ -278,6 +321,7 @@ func (i *Instance) desiredState() DesiredState {
 		BackendUsername:            i.spec.BackendUsername,
 		BoundCredentials:           legacy,
 		BoundRecords:               records,
+		AppliedGuestEnvs:           rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings),
 	}
 }
 
@@ -318,8 +362,8 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
-	statePath := rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName)
-	applied, err := rtutil.ReadInstanceState(statePath)
+	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
+	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
@@ -328,6 +372,9 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 	if err != nil {
 		return err
+	}
+	if !exists {
+		applied = nil
 	}
 
 	facts := ReconcileFacts{
@@ -366,7 +413,7 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 	plan := PlanReconcile(applied, desired, facts)
 	if plan.NeedsRecreate() {
 		if facts.Exists && applied != nil {
-			if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, desired, statePath, facts.Running); err != nil {
+			if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, facts.Running); err != nil {
 				return err
 			}
 		}
@@ -379,7 +426,7 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 	}
 
 	pending := plan.Ops
-	if applied != nil && applied.ConfigRevision == desired.ConfigRevision() && len(applied.Pending) > 0 {
+	if facts.Exists && applied != nil && applied.ConfigRevision == desired.ConfigRevision() && len(applied.Pending) > 0 {
 		pending = journalToOps(applied.Pending)
 		_, _ = fmt.Fprintf(i.plugin.stdout, "Reprise de l'application interrompue de %s à l'étape : %s\n", i.spec.InstanceName, joinOps(pending))
 	} else if plan.IsNoOp() {
@@ -389,24 +436,41 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 		return nil
 	}
 
+	prevEnvs := previousBoundGuestEnvs(applied)
 	st := desired.toState()
 	st.Pending = opsToJournal(pending)
 	if !plan.CreatesInstance() && applied != nil {
 		st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
+		st.PortsConfigured = applied.PortsConfigured
+		st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+		st.LocalModelPort = applied.LocalModelPort
+		st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
+		st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
 		st.NetworkMode = applied.NetworkMode
 		st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
+		// Preserve previously applied bindings and withdrawn envs across
+		// in-flight operations so an interrupted refresh or restart never
+		// drops withdrawn bindings from retry removals or live revocation.
+		if hasOp(pending, OpRefreshCredentials) {
+			st.PendingSecretsRemove = subtractedStrings(prevEnvs, desired.AppliedGuestEnvs)
+		}
+		st.AppliedGuestEnvs = unionStrings(desired.AppliedGuestEnvs, prevEnvs)
+		st.BoundRecords = unionBoundRecords(applied.BoundRecords, desired.BoundRecords)
+		st.BoundCredentials = unionStrings(applied.BoundCredentials, desired.BoundCredentials)
 	}
 	if err := rtutil.WriteInstanceState(statePath, st); err != nil {
 		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", i.spec.InstanceName, err)
 	}
 
-	prevEnvs := previousBoundGuestEnvs(applied)
 	return WithHostSecrets(i.spec.ResolvedBindings, func() error {
 		for idx, op := range pending {
 			if err := i.applyReconcileOp(ctx, op, prevEnvs); err != nil {
 				st.Pending = opsToJournal(pending[idx:])
 				_ = rtutil.WriteInstanceState(statePath, st)
 				return fmt.Errorf("mise à jour de %s : échec à l'étape %s (reprise à cette étape) : %w", i.spec.InstanceName, op, err)
+			}
+			if op == OpRefreshCredentials || op == OpCreate {
+				st.PendingSecretsRemove = nil
 			}
 			if idx < len(pending)-1 {
 				st.Pending = opsToJournal(pending[idx+1:])
@@ -416,11 +480,15 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 			}
 		}
 		st.Pending = nil
+		st.PendingSecretsRemove = nil
+		st.AppliedGuestEnvs = append([]string(nil), desired.AppliedGuestEnvs...)
+		st.BoundRecords = append([]rtutil.BoundCredentialRecord(nil), desired.BoundRecords...)
+		st.BoundCredentials = append([]string(nil), desired.BoundCredentials...)
 		return rtutil.WriteInstanceState(statePath, st)
 	})
 }
 
-func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, applied *rtutil.InstanceState, desired DesiredState, statePath string, live bool) error {
+func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, applied *rtutil.InstanceState, statePath string, live bool) error {
 	desiredEnvs := make(map[string]bool, len(i.spec.ResolvedBindings))
 	for _, b := range i.spec.ResolvedBindings {
 		if b.Binding.GuestEnv != "" {
@@ -440,15 +508,27 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 	if err := i.plugin.client.RemoveSecrets(ctx, i.spec.InstanceName, dropped, live); err != nil {
 		return fmt.Errorf("révocation des secrets retirés sur %s avant recréation : %w", i.spec.InstanceName, err)
 	}
+	droppedSet := make(map[string]bool, len(dropped))
+	for _, env := range dropped {
+		droppedSet[env] = true
+	}
 	updated := *applied
 	var keptRecords []rtutil.BoundCredentialRecord
 	for _, rec := range applied.BoundRecords {
-		if rec.GuestEnv == "" || desiredEnvs[rec.GuestEnv] {
+		if rec.GuestEnv == "" || !droppedSet[rec.GuestEnv] {
 			keptRecords = append(keptRecords, rec)
 		}
 	}
+	var keptApplied []string
+	for _, env := range applied.AppliedGuestEnvs {
+		if !droppedSet[env] {
+			keptApplied = append(keptApplied, env)
+		}
+	}
 	updated.BoundRecords = keptRecords
-	updated.BoundCredentials = desired.BoundCredentials
+	updated.AppliedGuestEnvs = keptApplied
+	updated.PendingSecretsRemove = nil
+	updated.BoundCredentials = filterLegacyBoundCredentials(applied.BoundCredentials, droppedSet)
 	return rtutil.WriteInstanceState(statePath, updated)
 }
 
@@ -497,31 +577,166 @@ func previousBoundGuestEnvs(applied *rtutil.InstanceState) []string {
 		return nil
 	}
 	var out []string
+	for _, env := range applied.AppliedGuestEnvs {
+		if trimmed := strings.TrimSpace(env); trimmed != "" {
+			out = appendUnique(out, trimmed)
+		}
+	}
+	for _, env := range applied.PendingSecretsRemove {
+		if trimmed := strings.TrimSpace(env); trimmed != "" {
+			out = appendUnique(out, trimmed)
+		}
+	}
 	for _, rec := range applied.BoundRecords {
 		if rec.GuestEnv != "" {
 			out = appendUnique(out, rec.GuestEnv)
 		}
 	}
 	for _, raw := range applied.BoundCredentials {
-		if raw == rtutil.PendingBoundEntry {
-			continue
-		}
-		_, rest, hasHash := strings.Cut(raw, "#")
-		kind := rest
-		if !hasHash {
-			kind, _, _ = strings.Cut(raw, "@")
-		}
-		switch kind {
-		case "openai-compatible":
-			out = appendUnique(out, "OPENAI_COMPATIBLE_API_KEY")
-		case "mistral":
-			out = appendUnique(out, "MISTRAL_API_KEY")
-		case "github":
-			out = appendUnique(out, "GITHUB_TOKEN")
-		case "context7":
-			out = appendUnique(out, "CONTEXT7_API_KEY")
+		if env := legacyBoundMarkerGuestEnv(raw); env != "" {
+			out = appendUnique(out, env)
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+func legacyBoundMarkerGuestEnv(raw string) string {
+	if raw == rtutil.PendingBoundEntry {
+		return ""
+	}
+	_, rest, hasHash := strings.Cut(raw, "#")
+	kind := rest
+	if !hasHash {
+		kind, _, _ = strings.Cut(raw, "@")
+	}
+	switch kind {
+	case "openai-compatible":
+		return "OPENAI_COMPATIBLE_API_KEY"
+	case "mistral":
+		return "MISTRAL_API_KEY"
+	case "github":
+		return "GITHUB_TOKEN"
+	case "context7":
+		return "CONTEXT7_API_KEY"
+	default:
+		return ""
+	}
+}
+
+func filterLegacyBoundCredentials(existing []string, dropped map[string]bool) []string {
+	if len(existing) == 0 {
+		return nil
+	}
+	var kept []string
+	for _, raw := range existing {
+		if env := legacyBoundMarkerGuestEnv(raw); env != "" && dropped[env] {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	return kept
+}
+
+func normalizeDNSNameservers(in []string) []string {
+	var out []string
+	for _, ns := range in {
+		if trimmed := strings.TrimSpace(ns); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func intSlicesEqual(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func formatPortList(ports []int) string {
+	if len(ports) == 0 {
+		return "aucun"
+	}
+	parts := make([]string, len(ports))
+	for i, p := range ports {
+		parts[i] = fmt.Sprintf("%d", p)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func subtractedStrings(all, exclude []string) []string {
+	ex := make(map[string]bool, len(exclude))
+	for _, s := range exclude {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			ex[trimmed] = true
+		}
+	}
+	var out []string
+	for _, s := range all {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && !ex[trimmed] {
+			out = appendUnique(out, trimmed)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func unionStrings(a, b []string) []string {
+	var out []string
+	for _, s := range a {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = appendUnique(out, trimmed)
+		}
+	}
+	for _, s := range b {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = appendUnique(out, trimmed)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func unionBoundRecords(a, b []rtutil.BoundCredentialRecord) []rtutil.BoundCredentialRecord {
+	type key struct {
+		entry    string
+		store    string
+		kind     string
+		guestEnv string
+	}
+	seen := make(map[key]bool, len(a)+len(b))
+	var out []rtutil.BoundCredentialRecord
+	add := func(recs []rtutil.BoundCredentialRecord) {
+		for _, rec := range recs {
+			k := key{entry: rec.Entry, store: rec.Store, kind: rec.Kind, guestEnv: rec.GuestEnv}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, rec)
+		}
+	}
+	add(a)
+	add(b)
 	return out
 }

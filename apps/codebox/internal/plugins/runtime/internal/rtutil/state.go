@@ -73,6 +73,8 @@ type InstanceState struct {
 	PortsConfigured            bool                    `json:"portsConfigured,omitempty"`
 	Ports                      []plugin.PortMapping    `json:"ports,omitempty"`
 	LocalModelPort             int                     `json:"localModelPort,omitempty"`
+	LocalModelPorts            []int                   `json:"localModelPorts,omitempty"`
+	DNSNameservers             []string                `json:"dnsNameservers,omitempty"`
 	NetworkMode                string                  `json:"networkMode,omitempty"`
 	NetworkAllowedDestinations []string                `json:"networkAllowedDestinations,omitempty"`
 	ConfigRevision             string                  `json:"configRevision"`
@@ -80,7 +82,15 @@ type InstanceState struct {
 	CredentialGen              CredentialGenJSON       `json:"credentialGen,omitempty"`
 	BoundCredentials           []string                `json:"boundCredentials,omitempty"`
 	BoundRecords               []BoundCredentialRecord `json:"boundRecords,omitempty"`
-	Pending                    []string                `json:"pending,omitempty"`
+	// AppliedGuestEnvs lists every guest environment variable registered with
+	// the runtime proxy regardless of source (store or host env), so lifting
+	// an approval or removing an env-sourced binding unregisters it reliably.
+	AppliedGuestEnvs []string `json:"appliedGuestEnvs,omitempty"`
+	// PendingSecretsRemove records withdrawn guest environment variables whose
+	// proxy unregistration has not yet completed, surviving interrupted apply
+	// retries until credential refresh succeeds.
+	PendingSecretsRemove []string `json:"pendingSecretsRemove,omitempty"`
+	Pending              []string `json:"pending,omitempty"`
 }
 
 // InstanceStateDir returns the host state directory scoped to one instance.
@@ -91,9 +101,60 @@ func InstanceStateDir(stateDir, instance string) string {
 	return filepath.Join(stateDir, "instances", instance)
 }
 
-// InstanceStatePath returns the path to an instance's reconcile.json file.
+// InstanceStatePath returns the legacy shared path to an instance's
+// reconcile.json file. New callers should prefer RuntimeInstanceStatePath so
+// concurrent or alternating runtimes on the same project keep isolated state.
 func InstanceStatePath(stateDir, instance string) string {
 	return filepath.Join(InstanceStateDir(stateDir, instance), "reconcile.json")
+}
+
+// RuntimeInstanceStatePath returns the runtime-namespaced host state path for
+// (runtimeID, instance), preventing one runtime from overwriting another's
+// reconciliation or revocation state on the same project.
+func RuntimeInstanceStatePath(stateDir, runtimeID, instance string) string {
+	rt := strings.TrimSpace(runtimeID)
+	if rt == "" {
+		return InstanceStatePath(stateDir, instance)
+	}
+	return filepath.Join(InstanceStateDir(stateDir, instance), rt+".json")
+}
+
+// ReadRuntimeInstanceState loads the runtime-namespaced state file for
+// (runtimeID, instance). When that file does not yet exist, it falls back to
+// legacy reconcile.json only when the legacy file carries no conflicting
+// RuntimeID (empty or matching runtimeID).
+func ReadRuntimeInstanceState(stateDir, runtimeID, instance string) (*InstanceState, error) {
+	path := RuntimeInstanceStatePath(stateDir, runtimeID, instance)
+	st, err := ReadInstanceState(path)
+	if err != nil || st != nil {
+		return st, err
+	}
+	if strings.TrimSpace(runtimeID) == "" {
+		return nil, nil
+	}
+	legacy, err := ReadInstanceState(InstanceStatePath(stateDir, instance))
+	if err != nil || legacy == nil {
+		return legacy, err
+	}
+	if legacy.RuntimeID != "" && legacy.RuntimeID != runtimeID {
+		return nil, nil
+	}
+	return legacy, nil
+}
+
+// RemoveRuntimeInstanceState deletes the runtime-namespaced state file for
+// (runtimeID, instance), and removes legacy reconcile.json only when it
+// explicitly declares ownership by runtimeID so another runtime's state is
+// never disturbed.
+func RemoveRuntimeInstanceState(stateDir, runtimeID, instance string) {
+	_ = os.Remove(RuntimeInstanceStatePath(stateDir, runtimeID, instance))
+	if strings.TrimSpace(runtimeID) == "" {
+		return
+	}
+	legacyPath := InstanceStatePath(stateDir, instance)
+	if legacy, err := ReadInstanceState(legacyPath); err == nil && legacy != nil && legacy.RuntimeID == runtimeID {
+		_ = os.Remove(legacyPath)
+	}
 }
 
 // ReadInstanceState reads a persisted InstanceState file. A missing file
@@ -130,6 +191,17 @@ func WriteInstanceState(path string, st InstanceState) error {
 		sort.Strings(bound)
 		st.BoundCredentials = bound
 	}
+	if len(st.AppliedGuestEnvs) > 0 {
+		st.AppliedGuestEnvs = dedupeStrings(st.AppliedGuestEnvs)
+	}
+	if len(st.PendingSecretsRemove) > 0 {
+		st.PendingSecretsRemove = dedupeStrings(st.PendingSecretsRemove)
+	}
+	if len(st.LocalModelPorts) > 0 {
+		ports := append([]int(nil), st.LocalModelPorts...)
+		sort.Ints(ports)
+		st.LocalModelPorts = ports
+	}
 	if len(st.BoundRecords) > 0 {
 		recs := append([]BoundCredentialRecord(nil), st.BoundRecords...)
 		sort.Slice(recs, func(i, j int) bool {
@@ -148,6 +220,22 @@ func WriteInstanceState(path string, st InstanceState) error {
 		return err
 	}
 	return AtomicWriteFile(path, append(data, '\n'), 0o600)
+}
+
+// AppliedGuestEnvsFromResolved returns the sorted unique guest environment
+// variable names delivered by bindings regardless of credential source (store
+// or host env), excluding inert bootstrap placeholders.
+func AppliedGuestEnvsFromResolved(bindings []plugin.ResolvedSecretBinding) []string {
+	var out []string
+	for _, b := range bindings {
+		if strings.EqualFold(strings.TrimSpace(b.Source), "inert") {
+			continue
+		}
+		if env := strings.TrimSpace(b.Binding.GuestEnv); env != "" {
+			out = append(out, env)
+		}
+	}
+	return dedupeStrings(out)
 }
 
 // BoundRecordsFromResolved builds strictly non-secret BoundCredentialRecord

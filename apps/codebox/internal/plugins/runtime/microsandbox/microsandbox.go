@@ -87,10 +87,12 @@ func decodeConfig(raw json.RawMessage, reservedBackendPort uint16) (Config, erro
 	if err := ValidatePinnedImageRef(cfg.BrowserImage); err != nil {
 		return Config{}, fmt.Errorf("configuration microsandbox invalide (browserImage) : %w", err)
 	}
-	for _, ns := range cfg.DNSNameservers {
-		if _, err := netip.ParseAddr(strings.TrimSpace(ns)); err != nil {
+	for idx, ns := range cfg.DNSNameservers {
+		trimmed := strings.TrimSpace(ns)
+		if _, err := netip.ParseAddr(trimmed); err != nil {
 			return Config{}, fmt.Errorf("configuration microsandbox invalide : adresse DNS %q invalide", ns)
 		}
+		cfg.DNSNameservers[idx] = trimmed
 	}
 	if cfg.NetworkMode != "" && !cfg.NetworkMode.Valid() {
 		return Config{}, fmt.Errorf("configuration microsandbox invalide : mode réseau %q non pris en charge", cfg.NetworkMode)
@@ -354,7 +356,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	var removals []planned
 
 	for _, sb := range sandboxes {
-		st, readErr := rtutil.ReadInstanceState(rtutil.InstanceStatePath(stateDir, sb.Name))
+		st, readErr := rtutil.ReadRuntimeInstanceState(stateDir, PluginID, sb.Name)
 		if readErr != nil {
 			// Unreadable state fails conservatively as pending.
 			st = nil
@@ -547,9 +549,18 @@ func (i *Instance) composeStartScript() string {
 	return prep + tail + "\n"
 }
 
+func (i *Instance) effectiveLocalModelPorts() []int {
+	return effectiveLocalModelPorts(i.spec.LocalModelPort, i.spec.LocalModelPorts)
+}
+
 func (i *Instance) sandboxSpec() SandboxSpec {
 	image := i.effectiveImage()
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
+	localPorts := i.effectiveLocalModelPorts()
+	firstLocalPort := 0
+	if len(localPorts) > 0 {
+		firstLocalPort = localPorts[0]
+	}
 	return SandboxSpec{
 		Name:                i.spec.InstanceName,
 		Image:               image,
@@ -560,8 +571,9 @@ func (i *Instance) sandboxSpec() SandboxSpec {
 		BackendPort:         i.backendPort(),
 		Ports:               i.effectivePorts(),
 		PortsConfigured:     i.portsConfigured(),
-		LocalModelPort:      i.spec.LocalModelPort,
-		DNSNameservers:      append([]string(nil), i.cfg.DNSNameservers...),
+		LocalModelPort:      firstLocalPort,
+		LocalModelPorts:     localPorts,
+		DNSNameservers:      normalizeDNSNameservers(i.cfg.DNSNameservers),
 		NetworkMode:         i.effectiveNetworkMode(),
 		AllowedDestinations: StrictAllowedDestinations(image, i.spec.AllowedEgressDestinations, bindings),
 		SealedWorkspace:     true,
@@ -742,8 +754,8 @@ func (i *Instance) Start(ctx context.Context) error {
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
-	statePath := rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName)
-	applied, _ := rtutil.ReadInstanceState(statePath)
+	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
+	applied, _ := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 
 	return WithHostSecrets(i.spec.ResolvedBindings, func() error {
 		sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
@@ -776,6 +788,9 @@ func (i *Instance) Start(ctx context.Context) error {
 					}
 				}
 			}
+			if applied != nil {
+				return nil
+			}
 		case exists:
 			if err := i.modifyNextStart(ctx, previousBoundGuestEnvs(applied)); err != nil {
 				return err
@@ -797,7 +812,18 @@ func (i *Instance) Start(ctx context.Context) error {
 			}
 		}
 
-		return rtutil.WriteInstanceState(statePath, i.desiredState().toState())
+		st := i.desiredState().toState()
+		if exists && applied != nil {
+			st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
+			st.PortsConfigured = applied.PortsConfigured
+			st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+			st.LocalModelPort = applied.LocalModelPort
+			st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
+			st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
+			st.NetworkMode = applied.NetworkMode
+			st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
+		}
+		return rtutil.WriteInstanceState(statePath, st)
 	})
 }
 
@@ -822,8 +848,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 	if err := i.rejectFullServerPortForwarding(ctx); err != nil {
 		return err
 	}
-	statePath := rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName)
-	applied, err := rtutil.ReadInstanceState(statePath)
+	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
@@ -862,14 +887,14 @@ func (i *Instance) Clean(ctx context.Context) error {
 	}
 	if !exists {
 		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.spec.InstanceName)
-		_ = os.Remove(rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName))
+		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 		return nil
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (sandbox et état local)...\n", i.spec.InstanceName)
 	if err := i.plugin.client.Remove(ctx, i.spec.InstanceName); err != nil {
 		return err
 	}
-	_ = os.Remove(rtutil.InstanceStatePath(i.spec.StateDir, i.spec.InstanceName))
+	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimée.\n", i.spec.InstanceName)
 	return nil
 }

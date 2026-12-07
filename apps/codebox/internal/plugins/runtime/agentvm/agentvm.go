@@ -454,7 +454,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	var boundVMs []string
 	for _, vm := range running {
 		instance := strings.TrimPrefix(vm, ManagedVMPrefix)
-		st, readErr := rtutil.ReadInstanceState(rtutil.InstanceStatePath(stateDir, instance))
+		st, readErr := rtutil.ReadRuntimeInstanceState(stateDir, PluginID, instance)
 		if readErr != nil || st == nil {
 			continue
 		}
@@ -762,8 +762,9 @@ func (i *Instance) persistState() error {
 		CredentialGen:    rtutil.CredentialGenJSON(i.spec.CredentialGeneration),
 		BoundCredentials: legacy,
 		BoundRecords:     records,
+		AppliedGuestEnvs: rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings),
 	}
-	return rtutil.WriteInstanceState(rtutil.InstanceStatePath(i.spec.StateDir, i.instanceKey()), st)
+	return rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.instanceKey()), st)
 }
 
 func (i *Instance) ensureGuestPrepared(ctx context.Context) error {
@@ -953,6 +954,7 @@ func (i *Instance) Clean(ctx context.Context) error {
 	if !exists {
 		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.vmName)
 		_ = os.RemoveAll(i.stageDir())
+		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
 		return nil
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (VM et état local)...\n", i.vmName)
@@ -964,6 +966,7 @@ func (i *Instance) Clean(ctx context.Context) error {
 		return fmt.Errorf("échec de limactl delete (code de sortie %d) : %s", res.ExitCode, res.Stderr)
 	}
 	_ = os.RemoveAll(i.stageDir())
+	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimé.\n", i.vmName)
 	return nil
 }

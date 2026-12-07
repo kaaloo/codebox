@@ -90,12 +90,35 @@ type SandboxSpec struct {
 	Ports               []plugin.PortMapping
 	PortsConfigured     bool
 	LocalModelPort      int
+	LocalModelPorts     []int
 	DNSNameservers      []string
 	NetworkMode         plugin.NetworkMode
 	AllowedDestinations []plugin.EgressDestination
 	SealedWorkspace     bool
 	Bindings            []SecretBindingSpec
 	StartScript         string
+}
+
+func effectiveLocalModelPorts(single int, multi []int) []int {
+	seen := make(map[int]bool, len(multi)+1)
+	var out []int
+	add := func(p int) {
+		if p > 0 && p <= 65535 && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	add(single)
+	for _, p := range multi {
+		add(p)
+	}
+	// Simple insertion sort keeps client.go free of extra imports if small; use sort below.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
 }
 
 // Client is the narrowed Microsandbox SDK surface, injectable for tests.

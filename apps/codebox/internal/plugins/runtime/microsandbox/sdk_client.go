@@ -161,7 +161,7 @@ func BuildCreateOptions(spec SandboxSpec) []msb.SandboxOption {
 		msb.WithRootDisk(msb.RootDisk.Managed(rootDiskMiB)),
 		msb.WithEnv(spec.Env),
 		msb.WithMounts(workspaceMounts(spec.SealedWorkspace)),
-		msb.WithNetwork(BuildNetworkConfig(spec.NetworkMode, spec.AllowedDestinations, spec.LocalModelPort, spec.DNSNameservers)),
+		msb.WithNetwork(BuildNetworkConfig(spec.NetworkMode, spec.AllowedDestinations, effectiveLocalModelPorts(spec.LocalModelPort, spec.LocalModelPorts), spec.DNSNameservers)),
 		msb.WithPortBindings(buildPortBindings(spec.Ports, spec.PortsConfigured, spec.Isolation, spec.BackendPort)...),
 		msb.WithSecrets(secrets...),
 		msb.WithScripts(map[string]string{"start": spec.StartScript}),
@@ -193,8 +193,8 @@ func buildPortBindings(configured []plugin.PortMapping, portsConfigured bool, is
 }
 
 // BuildNetworkConfig renders the Microsandbox egress policy for mode,
-// allowlisted destinations, optional host loopback port, and DNS resolvers.
-func BuildNetworkConfig(mode plugin.NetworkMode, destinations []plugin.EgressDestination, localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
+// allowlisted destinations, optional host loopback ports, and DNS resolvers.
+func BuildNetworkConfig(mode plugin.NetworkMode, destinations []plugin.EgressDestination, localModelPorts []int, dnsNameservers []string) *msb.NetworkConfig {
 	var cfg *msb.NetworkConfig
 	switch mode.Effective() {
 	case plugin.NetworkModeOpen:
@@ -250,13 +250,13 @@ func BuildNetworkConfig(mode plugin.NetworkMode, destinations []plugin.EgressDes
 			cfg.TLS = &msb.TLSConfig{}
 		}
 	}
-	if localModelPort > 0 && localModelPort <= 65535 {
+	for _, port := range effectiveLocalModelPorts(0, localModelPorts) {
 		cfg.Rules = append(cfg.Rules, msb.PolicyRule{
 			Action:      msb.PolicyActionAllow,
 			Direction:   msb.PolicyDirectionEgress,
 			Destination: string(msb.NetworkProfileHost),
 			Protocols:   []msb.PolicyProtocol{msb.PolicyProtocolTCP},
-			Port:        strconv.Itoa(localModelPort),
+			Port:        strconv.Itoa(port),
 		})
 	}
 	if len(dnsNameservers) > 0 {

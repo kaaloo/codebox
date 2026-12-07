@@ -384,3 +384,50 @@ func TestOpenCodeVersionMatchesIntegrationPin(t *testing.T) {
 		t.Fatalf("integration pin = (%q, %q), plugin constants = (%q, %q)", pin.NPMPackage, pin.Version, NPMPackage, Version)
 	}
 }
+
+func TestBuildGuestSpecUsesConfiguredBackendPort(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	base := plugin.AgentRenderInput{
+		Isolation: plugin.IsolationBackend,
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:     "openai-compatible",
+			Kind:           "openai-compatible",
+			DisplayName:    "OpenAI-compatible",
+			Protocol:       plugin.ProtocolOpenAICompletions,
+			GuestBaseURL:   "https://api.example.com/v1",
+			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+			Models:         []plugin.ModelSpec{{APIModelID: "m1", Name: "M1"}},
+		}},
+		SelectedModel: "openai-compatible/m1",
+	}
+
+	defSpec, err := p.BuildGuestSpec(base)
+	if err != nil {
+		t.Fatalf("BuildGuestSpec(default): %v", err)
+	}
+	wantDefault := []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"}
+	if !reflect.DeepEqual(defSpec.ServerEntrypoint, wantDefault) {
+		t.Fatalf("default ServerEntrypoint = %v, want %v", defSpec.ServerEntrypoint, wantDefault)
+	}
+
+	custom := base
+	custom.BackendPort = 5000
+	customSpec, err := p.BuildGuestSpec(custom)
+	if err != nil {
+		t.Fatalf("BuildGuestSpec(5000): %v", err)
+	}
+	wantCustom := []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "5000"}
+	if !reflect.DeepEqual(customSpec.ServerEntrypoint, wantCustom) {
+		t.Fatalf("custom ServerEntrypoint = %v, want %v", customSpec.ServerEntrypoint, wantCustom)
+	}
+
+	for _, badPort := range []int{-1, 65536} {
+		bad := base
+		bad.BackendPort = badPort
+		if _, err := p.BuildGuestSpec(bad); err == nil {
+			t.Errorf("expected error for invalid BackendPort %d", badPort)
+		}
+	}
+}

@@ -194,3 +194,110 @@ func TestProbeHTTPHealth(t *testing.T) {
 		t.Fatal("expected unhealthy with wrong password")
 	}
 }
+
+func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	msbPath := RuntimeInstanceStatePath(dir, "microsandbox", "proj-shared")
+	avmPath := RuntimeInstanceStatePath(dir, "agent-vm", "proj-shared")
+	if msbPath == avmPath {
+		t.Fatalf("expected distinct state paths per runtime, both %q", msbPath)
+	}
+
+	if err := WriteInstanceState(msbPath, InstanceState{
+		Instance:  "proj-shared",
+		RuntimeID: "microsandbox",
+		CPUs:      2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteInstanceState(avmPath, InstanceState{
+		Instance:  "proj-shared",
+		RuntimeID: "agent-vm",
+		CPUs:      8,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	msbSt, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-shared")
+	if err != nil || msbSt == nil || msbSt.CPUs != 2 || msbSt.RuntimeID != "microsandbox" {
+		t.Fatalf("microsandbox state = (%+v, %v)", msbSt, err)
+	}
+	avmSt, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-shared")
+	if err != nil || avmSt == nil || avmSt.CPUs != 8 || avmSt.RuntimeID != "agent-vm" {
+		t.Fatalf("agent-vm state = (%+v, %v)", avmSt, err)
+	}
+
+	// Removing microsandbox state leaves agent-vm state untouched.
+	RemoveRuntimeInstanceState(dir, "microsandbox", "proj-shared")
+	if got, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-shared"); err != nil || got != nil {
+		t.Fatalf("expected microsandbox state removed, got (%+v, %v)", got, err)
+	}
+	if got, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-shared"); err != nil || got == nil || got.CPUs != 8 {
+		t.Fatalf("agent-vm state should survive microsandbox removal, got (%+v, %v)", got, err)
+	}
+
+	// Legacy reconcile.json with empty RuntimeID remains readable, while a legacy
+	// file tagged for another runtime is ignored.
+	legacyOwnedPath := InstanceStatePath(dir, "proj-legacy")
+	if err := WriteInstanceState(legacyOwnedPath, InstanceState{
+		Instance:  "proj-legacy",
+		RuntimeID: "agent-vm",
+		CPUs:      6,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-legacy"); err != nil || got != nil {
+		t.Fatalf("microsandbox must ignore agent-vm legacy reconcile.json, got (%+v, %v)", got, err)
+	}
+	if got, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-legacy"); err != nil || got == nil || got.CPUs != 6 {
+		t.Fatalf("agent-vm should read matching legacy reconcile.json, got (%+v, %v)", got, err)
+	}
+
+	legacyUntaggedPath := InstanceStatePath(dir, "proj-untagged")
+	if err := WriteInstanceState(legacyUntaggedPath, InstanceState{
+		Instance: "proj-untagged",
+		CPUs:     3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-untagged"); err != nil || got == nil || got.CPUs != 3 {
+		t.Fatalf("microsandbox should fall back to untagged legacy reconcile.json, got (%+v, %v)", got, err)
+	}
+	// RemoveRuntimeInstanceState must NOT delete untagged legacy reconcile.json.
+	RemoveRuntimeInstanceState(dir, "agent-vm", "proj-untagged")
+	if _, err := os.Stat(legacyUntaggedPath); err != nil {
+		t.Fatalf("untagged legacy reconcile.json should remain intact after agent-vm clean: %v", err)
+	}
+}
+
+func TestAppliedGuestEnvsFromResolvedTracksEnvAndStoreExcludesInert(t *testing.T) {
+	t.Parallel()
+
+	bindings := []plugin.ResolvedSecretBinding{
+		{
+			Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+			Source:    "store",
+			Store:     "keychain",
+			Reference: "openai-compatible",
+		},
+		{
+			Binding: plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
+			Source:  "env",
+		},
+		{
+			Binding: plugin.SecretBinding{Kind: "context7", GuestEnv: "CONTEXT7_API_KEY", Optional: true},
+			Source:  "inert",
+		},
+	}
+
+	applied := AppliedGuestEnvsFromResolved(bindings)
+	if !reflect.DeepEqual(applied, []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}) {
+		t.Fatalf("AppliedGuestEnvsFromResolved = %v, want [GITHUB_TOKEN OPENAI_COMPATIBLE_API_KEY]", applied)
+	}
+	records, _ := BoundRecordsFromResolved(bindings)
+	if len(records) != 1 || records[0].GuestEnv != "OPENAI_COMPATIBLE_API_KEY" {
+		t.Fatalf("BoundRecordsFromResolved must still exclude env-sourced bindings, got %+v", records)
+	}
+}

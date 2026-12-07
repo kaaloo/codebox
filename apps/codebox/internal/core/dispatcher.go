@@ -192,6 +192,7 @@ func (d *Dispatcher) providerCapsMap() map[string]plugin.ProviderCapabilities {
 func (d *Dispatcher) buildRenderInput() plugin.AgentRenderInput {
 	return plugin.AgentRenderInput{
 		Isolation:     d.effectiveIsolation(),
+		BackendPort:   int(d.effectiveBackendPort()),
 		Endpoints:     append([]plugin.InferenceEndpoint(nil), d.launch.Endpoints...),
 		SelectedModel: d.launch.SelectedModel,
 		MCPConnectors: append([]plugin.MCPConnector(nil), d.launch.MCPConnectors...),
@@ -260,6 +261,12 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		rawCfg = d.launch.RuntimeConfigs[rt.Meta().ID]
 	}
 
+	localPorts := localModelPortsFromEndpoints(d.launch.Endpoints)
+	firstLocalPort := 0
+	if len(localPorts) > 0 {
+		firstLocalPort = localPorts[0]
+	}
+
 	spec := plugin.RuntimeOpenSpec{
 		InstanceName:                 d.launch.InstanceName,
 		ProjectName:                  d.launch.ProjectName,
@@ -276,7 +283,8 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		BackendPort:                  int(d.effectiveBackendPort()),
 		BackendUsername:              d.launch.BackendUsername,
 		BackendPassword:              d.launch.BackendPassword,
-		LocalModelPort:               localModelPortFromEndpoints(d.launch.Endpoints),
+		LocalModelPort:               firstLocalPort,
+		LocalModelPorts:              localPorts,
 		AllowedEgressDestinations:    deriveEgressDestinations(d.launch.Endpoints, d.launch.MCPConnectors),
 		GitName:                      d.launch.GitName,
 		GitEmail:                     d.launch.GitEmail,
@@ -900,13 +908,17 @@ func defaultHealthCheck(ctx context.Context, endpoint, username, password string
 	return fmt.Errorf("le backend %s n'est pas joignable", endpoint)
 }
 
-func localModelPortFromEndpoints(endpoints []plugin.InferenceEndpoint) int {
+func localModelPortsFromEndpoints(endpoints []plugin.InferenceEndpoint) []int {
+	seen := make(map[int]bool)
+	var out []int
 	for _, ep := range endpoints {
-		if ep.LocalPort > 0 {
-			return ep.LocalPort
+		if ep.LocalPort > 0 && ep.LocalPort <= 65535 && !seen[ep.LocalPort] {
+			seen[ep.LocalPort] = true
+			out = append(out, ep.LocalPort)
 		}
 	}
-	return 0
+	sort.Ints(out)
+	return out
 }
 
 func deriveEgressDestinations(endpoints []plugin.InferenceEndpoint, mcps []plugin.MCPConnector) []plugin.EgressDestination {

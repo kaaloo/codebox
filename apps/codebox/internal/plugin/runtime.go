@@ -184,6 +184,7 @@ type RuntimeOpenSpec struct {
 	BackendUsername              string
 	BackendPassword              string
 	LocalModelPort               int
+	LocalModelPorts              []int
 	AllowedEgressDestinations    []EgressDestination
 	GitName                      string
 	GitEmail                     string

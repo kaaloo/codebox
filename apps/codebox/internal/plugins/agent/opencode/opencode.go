@@ -118,6 +118,9 @@ func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
 	if !iso.Valid() {
 		return fmt.Errorf("niveau d'isolation invalide %q pour OpenCode", iso)
 	}
+	if input.BackendPort < 0 || input.BackendPort > 65535 {
+		return fmt.Errorf("port serveur backend OpenCode invalide %d (attendu entre 1 et 65535)", input.BackendPort)
+	}
 
 	caps := p.Capabilities()
 	seenInstances := make(map[string]bool, len(input.Endpoints))
@@ -223,6 +226,10 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 		)
 	}
 
+	backendPort := DefaultPort
+	if input.BackendPort > 0 {
+		backendPort = input.BackendPort
+	}
 	digest := computeConfigDigest(Version, configContent, prepScript, browserFingerprint)
 	return plugin.AgentGuestSpec{
 		BootEnv:        bootEnv,
@@ -231,7 +238,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 		ServerEntrypoint: []string{
 			"opencode", "serve",
 			"--hostname", "0.0.0.0",
-			"--port", strconv.Itoa(DefaultPort),
+			"--port", strconv.Itoa(backendPort),
 		},
 		GuestLogPath:    GuestLogPath,
 		NeedsBrowser:    needsBrowser,

@@ -36,6 +36,7 @@ type fakeMSBClient struct {
 	attachedCalls   []attachCall
 	execHandler     func(name, cmd string) (plugin.ExecResult, error)
 	rotateErr       error
+	modifyErr       error
 	seenHostEnv     map[string]string
 	streamFactory   func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
 }
@@ -127,6 +128,9 @@ func (f *fakeMSBClient) Start(_ context.Context, name string) error {
 func (f *fakeMSBClient) ModifyNextStart(_ context.Context, name string, env map[string]string, envRemove []string, bindings []microsandbox.SecretBindingSpec, secretsRemove []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.modifyErr != nil {
+		return f.modifyErr
+	}
 	for _, b := range bindings {
 		f.seenHostEnv[b.HostEnv] = os.Getenv(b.HostEnv)
 	}
@@ -303,7 +307,7 @@ func TestBuildNetworkConfigAndPersistedParsers(t *testing.T) {
 		{Host: "127.0.0.1", Port: "8080"}, // non-public IP rejected
 		{Host: "*", Port: "443"},          // wildcard rejected
 		{Host: "private", Port: "443"},    // reserved group rejected
-	}, 11434, []string{"1.1.1.1"})
+	}, []int{11434, 1234, 11434}, []string{"1.1.1.1"})
 	if strict.DefaultEgress != msb.PolicyActionDeny {
 		t.Fatalf("strict DefaultEgress = %v, want Deny", strict.DefaultEgress)
 	}
@@ -313,9 +317,18 @@ func TestBuildNetworkConfigAndPersistedParsers(t *testing.T) {
 	if strict.DNS == nil || !reflect.DeepEqual(strict.DNS.Nameservers, []string{"1.1.1.1"}) {
 		t.Fatalf("unexpected DNS config: %+v", strict.DNS)
 	}
-	// Rules: AllowDNS + api.example.com:443 + host:11434.
-	if len(strict.Rules) != 3 {
-		t.Fatalf("expected 3 rules (DNS + api.example.com + host:11434), got %d: %+v", len(strict.Rules), strict.Rules)
+	// Rules: AllowDNS + api.example.com:443 + host:1234 + host:11434.
+	if len(strict.Rules) != 4 {
+		t.Fatalf("expected 4 rules (DNS + api.example.com + host:1234 + host:11434), got %d: %+v", len(strict.Rules), strict.Rules)
+	}
+	var hostPorts []string
+	for _, r := range strict.Rules {
+		if r.Destination == string(msb.NetworkProfileHost) {
+			hostPorts = append(hostPorts, r.Port)
+		}
+	}
+	if !reflect.DeepEqual(hostPorts, []string{"53", "1234", "11434"}) {
+		t.Fatalf("host loopback egress ports = %v, want [53 1234 11434]", hostPorts)
 	}
 
 	// Persisted ConfigJSON parsers fail closed on non-local (redacted) envelopes and host mounts.
@@ -549,7 +562,7 @@ func TestRevokeCredentialDryRunLiveStoppedAndStoreScoping(t *testing.T) {
 	writeState := func(name string, recs []rtutil.BoundCredentialRecord) {
 		t.Helper()
 		st := rtutil.InstanceState{Instance: name, RuntimeID: microsandbox.PluginID, BoundRecords: recs}
-		if err := rtutil.WriteInstanceState(rtutil.InstanceStatePath(stateDir, name), st); err != nil {
+		if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, name), st); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -719,7 +732,7 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 
 	// Interrupted journal resume: simulate a config update that succeeds at
 	// OpRefreshCredentials and fails at OpRestartVM's start script launch.
-	statePath := rtutil.InstanceStatePath(stateDir, "proj-revoke-rec")
+	statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-revoke-rec")
 	resumeSpec := initial
 	resumeSpec.ResolvedBindings = initial.ResolvedBindings[:1]
 	resumeSpec.AgentSpec.ConfigDigest = "d-journal"
@@ -738,7 +751,7 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 		t.Fatal("expected first reconcile to fail at relaunch step")
 	}
 	afterFail, err := rtutil.ReadInstanceState(statePath)
-	if err != nil || len(afterFail.Pending) == 0 {
+	if err != nil || afterFail == nil || len(afterFail.Pending) == 0 {
 		t.Fatalf("expected non-empty Pending journal after interruption, got %+v", afterFail)
 	}
 
@@ -760,8 +773,362 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 		t.Fatalf("resumed reconcile should not replay completed OpRefreshCredentials (before=%d after=%d)", modCountBefore, len(client.modifiedCalls))
 	}
 	afterResume, err := rtutil.ReadInstanceState(statePath)
-	if err != nil || len(afterResume.Pending) != 0 {
+	if err != nil || afterResume == nil || len(afterResume.Pending) != 0 {
 		t.Fatalf("expected Pending cleared after resume, got %+v", afterResume)
+	}
+}
+
+func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := newFakeMSBClient()
+	stateDir := t.TempDir()
+	p := microsandbox.New(
+		microsandbox.WithClient(client),
+		microsandbox.WithOutput(io.Discard, io.Discard),
+		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
+	)
+
+	base := plugin.RuntimeOpenSpec{
+		InstanceName: "proj-retry-drop",
+		StateDir:     stateDir,
+		Isolation:    plugin.IsolationFull,
+		NetworkMode:  plugin.NetworkModeStrict,
+		AgentID:      "opencode",
+		AgentSpec: plugin.AgentGuestSpec{
+			PrepScript:     "#!/bin/sh\necho ok\n",
+			ReadinessProbe: "true",
+			ConfigDigest:   "d1",
+		},
+		ResolvedBindings: []plugin.ResolvedSecretBinding{
+			{
+				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+				Value:     "sk-1",
+				Source:    "store",
+				Store:     "keychain",
+				Reference: "openai-compatible:api.example.com",
+			},
+			{
+				Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
+				Value:     "ghp-1",
+				Source:    "store",
+				Store:     "keychain",
+				Reference: "github",
+			},
+		},
+	}
+
+	inst1, err := p.Open(base)
+	if err != nil {
+		t.Fatalf("Open(1): %v", err)
+	}
+	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(create): %v", err)
+	}
+
+	// Withdraw GITHUB_TOKEN and fail OpRefreshCredentials on the first attempt.
+	dropped := base
+	dropped.ResolvedBindings = base.ResolvedBindings[:1]
+	client.modifyErr = errors.New("transient modify failure")
+	inst2, err := p.Open(dropped)
+	if err != nil {
+		t.Fatalf("Open(2): %v", err)
+	}
+	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err == nil {
+		t.Fatal("expected first reconcile to fail at OpRefreshCredentials")
+	}
+
+	statePath := rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "proj-retry-drop")
+	failedSt, err := rtutil.ReadInstanceState(statePath)
+	if err != nil || failedSt == nil {
+		t.Fatalf("ReadInstanceState after failure: (%+v, %v)", failedSt, err)
+	}
+	if !reflect.DeepEqual(failedSt.PendingSecretsRemove, []string{"GITHUB_TOKEN"}) {
+		t.Fatalf("PendingSecretsRemove after failed refresh = %v, want [GITHUB_TOKEN]", failedSt.PendingSecretsRemove)
+	}
+	if !reflect.DeepEqual(failedSt.AppliedGuestEnvs, []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}) {
+		t.Fatalf("AppliedGuestEnvs after failed refresh = %v, want both envs preserved", failedSt.AppliedGuestEnvs)
+	}
+
+	// Retry after clearing transient error: ModifyNextStart MUST still receive GITHUB_TOKEN in secretsRemove.
+	client.modifyErr = nil
+	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(retry): %v", err)
+	}
+	if len(client.modifiedCalls) != 1 {
+		t.Fatalf("expected 1 ModifyNextStart call on retry, got %d", len(client.modifiedCalls))
+	}
+	foundGitHub := false
+	for _, env := range client.modifiedCalls[0].secretsRemove {
+		if env == "GITHUB_TOKEN" {
+			foundGitHub = true
+		}
+	}
+	if !foundGitHub {
+		t.Fatalf("retry ModifyNextStart lost withdrawn GITHUB_TOKEN; secretsRemove=%v", client.modifiedCalls[0].secretsRemove)
+	}
+
+	finalSt, err := rtutil.ReadInstanceState(statePath)
+	if err != nil || finalSt == nil {
+		t.Fatalf("ReadInstanceState after success: (%+v, %v)", finalSt, err)
+	}
+	if len(finalSt.Pending) != 0 || len(finalSt.PendingSecretsRemove) != 0 {
+		t.Fatalf("expected Pending and PendingSecretsRemove cleared, got %+v", finalSt)
+	}
+	if !reflect.DeepEqual(finalSt.AppliedGuestEnvs, []string{"OPENAI_COMPATIBLE_API_KEY"}) {
+		t.Fatalf("final AppliedGuestEnvs = %v, want [OPENAI_COMPATIBLE_API_KEY]", finalSt.AppliedGuestEnvs)
+	}
+}
+
+func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := newFakeMSBClient()
+	stateDir := t.TempDir()
+	p := microsandbox.New(
+		microsandbox.WithClient(client),
+		microsandbox.WithOutput(io.Discard, io.Discard),
+		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
+	)
+
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName: "proj-env-drop",
+		StateDir:     stateDir,
+		Isolation:    plugin.IsolationFull,
+		NetworkMode:  plugin.NetworkModeStrict,
+		AgentID:      "opencode",
+		AgentSpec: plugin.AgentGuestSpec{
+			PrepScript:     "#!/bin/sh\necho ok\n",
+			ReadinessProbe: "true",
+			ConfigDigest:   "d1",
+		},
+		ResolvedBindings: []plugin.ResolvedSecretBinding{
+			{
+				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+				Value:     "sk-1",
+				Source:    "store",
+				Store:     "keychain",
+				Reference: "openai-compatible:api.example.com",
+			},
+			{
+				Binding: plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
+				Value:   "ghp-from-host-env",
+				Source:  "env",
+			},
+		},
+	}
+
+	inst1, err := p.Open(spec)
+	if err != nil {
+		t.Fatalf("Open(1): %v", err)
+	}
+	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(create): %v", err)
+	}
+
+	// Host-store RevokeCredential must STILL skip env-sourced GITHUB_TOKEN.
+	dryRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:     "github",
+		Store:     "keychain",
+		StateDir:  stateDir,
+		GuestEnvs: []string{"GITHUB_TOKEN"},
+		DryRun:    true,
+	})
+	if err != nil {
+		t.Fatalf("RevokeCredential(dry): %v", err)
+	}
+	if !reflect.DeepEqual(dryRes.SkippedEnv, []string{"proj-env-drop"}) {
+		t.Fatalf("expected env-sourced binding skipped by store revoke, got %+v", dryRes)
+	}
+
+	// Withdrawing env-sourced GITHUB_TOKEN via Reconcile must still pass it in secretsRemove.
+	withoutGH := spec
+	withoutGH.ResolvedBindings = spec.ResolvedBindings[:1]
+	inst2, err := p.Open(withoutGH)
+	if err != nil {
+		t.Fatalf("Open(2): %v", err)
+	}
+	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(withdraw env): %v", err)
+	}
+	if len(client.modifiedCalls) != 1 {
+		t.Fatalf("expected 1 ModifyNextStart call, got %d", len(client.modifiedCalls))
+	}
+	found := false
+	for _, env := range client.modifiedCalls[0].secretsRemove {
+		if env == "GITHUB_TOKEN" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected GITHUB_TOKEN in secretsRemove for withdrawn env-sourced binding, got %v", client.modifiedCalls[0].secretsRemove)
+	}
+
+	// Also verify live revocation before ErrRecreateNeeded when withdrawing an env-sourced binding + CPU change.
+	spec2 := spec
+	spec2.InstanceName = "proj-env-recreate"
+	inst3, _ := p.Open(spec2)
+	if err := inst3.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(create 2): %v", err)
+	}
+	dropAndResize := spec2
+	dropAndResize.ResolvedBindings = spec2.ResolvedBindings[:1]
+	dropAndResize.RuntimeConfig = json.RawMessage(`{"cpus":4}`)
+	inst4, _ := p.Open(dropAndResize)
+	var recErr *plugin.ErrRecreateNeeded
+	if err := inst4.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+		t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
+	}
+	if len(client.removedSecrets) != 1 || client.removedSecrets[0].name != "proj-env-recreate" || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
+		t.Fatalf("expected live revocation of env-sourced GITHUB_TOKEN before ErrRecreateNeeded, got %+v", client.removedSecrets)
+	}
+}
+
+func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := newFakeMSBClient()
+	stateDir := t.TempDir()
+	p := microsandbox.New(
+		microsandbox.WithClient(client),
+		microsandbox.WithOutput(io.Discard, io.Discard),
+		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
+	)
+
+	base := plugin.RuntimeOpenSpec{
+		InstanceName:    "proj-net-drift",
+		StateDir:        stateDir,
+		Isolation:       plugin.IsolationFull,
+		NetworkMode:     plugin.NetworkModeStrict,
+		RuntimeConfig:   json.RawMessage(`{"dnsNameservers":["1.1.1.1","9.9.9.9"]}`),
+		LocalModelPorts: []int{11434, 1234},
+		AgentID:         "opencode",
+		AgentSpec: plugin.AgentGuestSpec{
+			PrepScript:     "#!/bin/sh\necho ok\n",
+			ReadinessProbe: "true",
+			ConfigDigest:   "d1",
+		},
+	}
+
+	inst1, err := p.Open(base)
+	if err != nil {
+		t.Fatalf("Open(1): %v", err)
+	}
+	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(create): %v", err)
+	}
+	if !reflect.DeepEqual(client.createdSpecs[0].LocalModelPorts, []int{1234, 11434}) {
+		t.Fatalf("created LocalModelPorts = %v, want [1234 11434]", client.createdSpecs[0].LocalModelPorts)
+	}
+	if !reflect.DeepEqual(client.createdSpecs[0].DNSNameservers, []string{"1.1.1.1", "9.9.9.9"}) {
+		t.Fatalf("created DNSNameservers = %v, want [1.1.1.1 9.9.9.9]", client.createdSpecs[0].DNSNameservers)
+	}
+
+	// Identical config -> no-op.
+	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(noop): %v", err)
+	}
+
+	// Reordered DNS nameservers -> ErrRecreateNeeded.
+	dnsReordered := base
+	dnsReordered.RuntimeConfig = json.RawMessage(`{"dnsNameservers":["9.9.9.9","1.1.1.1"]}`)
+	instDNS, err := p.Open(dnsReordered)
+	if err != nil {
+		t.Fatalf("Open(dns): %v", err)
+	}
+	var recErr *plugin.ErrRecreateNeeded
+	if err := instDNS.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
+		t.Fatalf("expected DNS ErrRecreateNeeded, got %v", err)
+	}
+
+	// Removed DNS nameservers -> ErrRecreateNeeded.
+	dnsCleared := base
+	dnsCleared.RuntimeConfig = nil
+	instDNSCleared, err := p.Open(dnsCleared)
+	if err != nil {
+		t.Fatalf("Open(dns cleared): %v", err)
+	}
+	recErr = nil
+	if err := instDNSCleared.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
+		t.Fatalf("expected DNS cleared ErrRecreateNeeded, got %v", err)
+	}
+
+	// Added local model port -> ErrRecreateNeeded.
+	morePorts := base
+	morePorts.LocalModelPorts = []int{11434, 1234, 8000}
+	instPorts, err := p.Open(morePorts)
+	if err != nil {
+		t.Fatalf("Open(ports): %v", err)
+	}
+	recErr = nil
+	if err := instPorts.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "modèles locaux") {
+		t.Fatalf("expected local ports ErrRecreateNeeded, got %v", err)
+	}
+}
+
+func TestReconcileIsolatesStateFromAgentVMRuntime(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := newFakeMSBClient()
+	stateDir := t.TempDir()
+
+	// Seed agent-vm state AND a legacy reconcile.json tagged for agent-vm under the same project instance.
+	avmPath := rtutil.RuntimeInstanceStatePath(stateDir, "agent-vm", "shared-proj")
+	if err := rtutil.WriteInstanceState(avmPath, rtutil.InstanceState{
+		Instance:  "shared-proj",
+		RuntimeID: "agent-vm",
+		CPUs:      8,
+		Image:     "template://debian-12",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtutil.WriteInstanceState(rtutil.InstanceStatePath(stateDir, "shared-proj"), rtutil.InstanceState{
+		Instance:  "shared-proj",
+		RuntimeID: "agent-vm",
+		CPUs:      8,
+		Image:     "template://debian-12",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p := microsandbox.New(
+		microsandbox.WithClient(client),
+		microsandbox.WithOutput(io.Discard, io.Discard),
+		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
+	)
+	inst, err := p.Open(plugin.RuntimeOpenSpec{
+		InstanceName: "shared-proj",
+		StateDir:     stateDir,
+		Isolation:    plugin.IsolationFull,
+		AgentID:      "opencode",
+		AgentSpec:    plugin.AgentGuestSpec{PrepScript: "#!/bin/sh\necho ok\n", ReadinessProbe: "true", ConfigDigest: "d1"},
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(): %v", err)
+	}
+
+	// Subsequent Reconcile must be a clean no-op without seeing agent-vm's CPUs/Image.
+	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile(2): %v", err)
+	}
+
+	// agent-vm.json must remain intact with its original values, even after microsandbox Clean().
+	if err := inst.Clean(ctx); err != nil {
+		t.Fatalf("Clean(): %v", err)
+	}
+	avmAfter, err := rtutil.ReadInstanceState(avmPath)
+	if err != nil || avmAfter == nil || avmAfter.CPUs != 8 || avmAfter.Image != "template://debian-12" {
+		t.Fatalf("agent-vm.json was modified or deleted by microsandbox: (%+v, %v)", avmAfter, err)
+	}
+	if msbAfter, err := rtutil.ReadInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "shared-proj")); err != nil || msbAfter != nil {
+		t.Fatalf("microsandbox.json should be removed by Clean(), got (%+v, %v)", msbAfter, err)
 	}
 }
 
