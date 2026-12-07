@@ -591,14 +591,18 @@ func ProviderModelIDs(refs []string, kind ProviderKind) []string {
 }
 
 // ProviderInstanceModelIDs returns the checked model IDs belonging to one
-// specific provider instance from a mixed settings list. When instanceID equals
-// string(kind), it matches the same references as ProviderModelIDs(refs, kind).
-// For custom instance IDs (e.g. "openrouter"), it matches only explicit
-// "<instanceID>/<model>" references so models never leak across instances.
+// specific provider instance from a canonical v3/v9 model reference list
+// ("<instanceID>/<modelID>"). It matches strictly by "<instanceID>/" prefix
+// (including for the default "openai-compatible" instance) so models belonging
+// to sibling instances such as "openrouter" never leak into the default
+// instance.
 func ProviderInstanceModelIDs(refs []string, instanceID string, kind ProviderKind) []string {
 	id := strings.TrimSpace(instanceID)
-	if id == "" || id == string(kind) {
-		return ProviderModelIDs(refs, kind)
+	if id == "" {
+		id = string(kind)
+	}
+	if id == "" {
+		return nil
 	}
 	prefix := id + "/"
 	var out []string

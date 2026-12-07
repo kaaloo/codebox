@@ -374,7 +374,7 @@ func run(args []string) (int, error) {
 	// any runtime is constructed and needs only a directory, so a machine that
 	// cannot run a guest yet can still be configured.
 	if parsed.action == "init" {
-		return initCmd(parsed.initArgs)
+		return initCmd(forwardGlobalInitArgs(parsed))
 	}
 
 	// workspace manages the sealed guest workspace (P22): the transfer
@@ -498,12 +498,31 @@ func run(args []string) (int, error) {
 	}
 }
 
+// forwardGlobalInitArgs prepends explicit global plugin/mode flags parsed
+// before the `init` subcommand (such as `codebox --agent pi --runtime agent-vm
+// init --root /repo --yes`) so flag order never silently changes the persisted
+// manifest.
+func forwardGlobalInitArgs(parsed parsedArgs) []string {
+	var out []string
+	if parsed.runtime != "" {
+		out = append(out, "--runtime", parsed.runtime)
+	}
+	if parsed.agent != "" {
+		out = append(out, "--agent", parsed.agent)
+	}
+	if parsed.isolation != "" {
+		out = append(out, "--isolation", parsed.isolation)
+	}
+	return append(out, parsed.initArgs...)
+}
+
 // resolveLaunchCredentialStore resolves the effective host credential store for
 // launch and catalogue reads using the documented precedence:
 // --credential-store flag > CODEBOX_CREDENTIAL_STORE > v3 user settings
 // credentialStore > "" (default recorded / native-then-fallback chain).
-// Non-empty selections are validated against reg and normalized to the internal
-// store scope ("native" or "file").
+// Non-empty selections are validated against reg (including any configured
+// plugin config block) and normalized to the internal store scope ("native" or
+// "file").
 func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
 	selected := strings.TrimSpace(flagValue)
 	if selected == "" {
@@ -523,8 +542,17 @@ func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (strin
 			return "", err
 		}
 	}
-	if _, err := reg.CredentialStore(selected); err != nil {
+	p, err := reg.CredentialStore(selected)
+	if err != nil {
 		return "", err
+	}
+	if storeCfg := configuredCredentialStoreConfig(selected); len(storeCfg) > 0 {
+		if _, oerr := p.Open(storeCfg); oerr != nil {
+			return "", oerr
+		}
+	}
+	if p.Capabilities().Native {
+		return "native", nil
 	}
 	return codebox.NormalizeCredentialStoreScope(selected), nil
 }
@@ -1291,10 +1319,8 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 			var activeID string
 			if prefix, rest, ok := strings.Cut(activeModel, "/"); ok && prefix == instID && rest != "" {
 				activeID = rest
-			} else if instID == string(provider.Kind) {
-				if activeKind, rest := codebox.ProviderModelID(activeModel); activeKind == provider.Kind && rest != "" {
-					activeID = rest
-				}
+			} else if !strings.Contains(activeModel, "/") && instID == string(codebox.ProviderOpenAICompatible) {
+				activeID = activeModel
 			}
 			if activeID != "" && !containsString(ids, activeID) {
 				ids = append(ids, activeID)
@@ -1378,7 +1404,7 @@ func resolveEnabledOpenAICompatibleModelsForProject(projectRoot string, activeMo
 	projectModels := projectManifestModels(projectRoot)
 	hasProjectModels := len(projectModels) > 0
 	if hasProjectModels {
-		for _, ref := range codebox.ProviderModelIDs(projectModels, codebox.ProviderOpenAICompatible) {
+		for _, ref := range codebox.ProviderInstanceModelIDs(projectModels, string(codebox.ProviderOpenAICompatible), codebox.ProviderOpenAICompatible) {
 			addID(ref)
 		}
 	} else {
@@ -1386,7 +1412,7 @@ func resolveEnabledOpenAICompatibleModelsForProject(projectRoot string, activeMo
 		if path, err := codebox.UserSettingsPath(); err == nil {
 			if settings, readErr := codebox.ReadUserSettings(codebox.DefaultFS, path); readErr == nil && len(settings.Models) > 0 {
 				hasUserModels = true
-				for _, ref := range codebox.ProviderModelIDs(settings.Models, codebox.ProviderOpenAICompatible) {
+				for _, ref := range codebox.ProviderInstanceModelIDs(settings.Models, string(codebox.ProviderOpenAICompatible), codebox.ProviderOpenAICompatible) {
 					addID(ref)
 				}
 			}

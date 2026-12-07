@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -186,6 +187,13 @@ func authStore(fallback bool) (codebox.CredentialStore, error) {
 	return store, err
 }
 
+func configuredCredentialStoreConfig(storeID string) json.RawMessage {
+	if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) == strings.TrimSpace(storeID) {
+		return us.CredentialStoreConfig
+	}
+	return nil
+}
+
 func authStoreFor(storeID string, fallback bool) (codebox.CredentialStore, string, error) {
 	reg, err := newPluginRegistry()
 	if err != nil {
@@ -210,8 +218,16 @@ func authStoreFor(storeID string, fallback bool) (codebox.CredentialStore, strin
 		if err != nil {
 			return nil, "", err
 		}
+		storeCfg := configuredCredentialStoreConfig(explicit)
 		if explicit == "file" {
-			fsStore, ferr := codebox.ConsentFileStore()
+			if _, oerr := p.Open(storeCfg); oerr != nil {
+				return nil, "", oerr
+			}
+			customPath, perr := codebox.ParseFileCredentialStorePath(storeCfg)
+			if perr != nil {
+				return nil, "", perr
+			}
+			fsStore, ferr := codebox.ConsentFileStoreAt(customPath)
 			return fsStore, "file", ferr
 		}
 		if p.Capabilities().Native {
@@ -221,7 +237,7 @@ func authStoreFor(storeID string, fallback bool) (codebox.CredentialStore, strin
 			}
 			return s, "native", nil
 		}
-		opened, oerr := p.Open(nil)
+		opened, oerr := p.Open(storeCfg)
 		if oerr != nil {
 			return nil, "", oerr
 		}

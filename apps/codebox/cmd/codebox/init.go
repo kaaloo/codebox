@@ -344,11 +344,26 @@ func parseInitArgs(args []string) (initOptions, error) {
 					return opts, fmt.Errorf("--runtime exige une valeur")
 				}
 			}
+			if opts.Set["runtime"] && opts.Runtime != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un runtime.")
+			}
 			opts.Runtime, opts.Set["runtime"] = v, true
-		case a == "--isolation":
-			v, err := value()
-			if err != nil {
-				return opts, err
+		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
+			var v string
+			if a == "--isolation" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--isolation="))
+				if v == "" {
+					return opts, fmt.Errorf("--isolation exige une valeur")
+				}
+			}
+			if opts.Set["isolation"] && opts.Isolation != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
 			}
 			opts.Isolation, opts.Set["isolation"] = v, true
 		case a == "--harness" || strings.HasPrefix(a, "--harness="):
@@ -376,6 +391,9 @@ func parseInitArgs(args []string) (initOptions, error) {
 			}
 			if _, err := codebox.ResolveHarness(v); err != nil {
 				return opts, err
+			}
+			if opts.Set["harness"] && opts.Harness != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un agent.")
 			}
 			opts.Harness, opts.Set["harness"] = v, true
 		case a == "--model":

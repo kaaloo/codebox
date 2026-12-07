@@ -3034,3 +3034,42 @@ func TestInitRunReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
 		t.Fatalf("unexpected regenerated manifest: %+v", pm)
 	}
 }
+
+func TestRunForwardsGlobalPluginFlagsToInit(t *testing.T) {
+	setupTestEnv(t)
+	origHostResources := detectHostResourcesFn
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+	}
+	t.Cleanup(func() { detectHostResourcesFn = origHostResources })
+	origTTY := initTTYFn
+	initTTYFn = func() bool { return false }
+	t.Cleanup(func() { initTTYFn = origTTY })
+
+	root := t.TempDir()
+	code, err := run([]string{
+		"--agent", "pi",
+		"--runtime", "microsandbox",
+		"--isolation", "full",
+		"init", "--root", root, "--clear-skills", "--clear-mcps", "--yes",
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("run(--agent pi ... init): code=%d err=%v", code, err)
+	}
+	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if pm.Harness != "pi" || pm.Runtime != "microsandbox" || pm.Isolation != "full" {
+		t.Fatalf("global flags were not forwarded to init: %+v", pm)
+	}
+
+	// Conflicting global and subcommand --agent flags must be rejected.
+	code, err = run([]string{
+		"--agent", "pi",
+		"init", "--agent", "opencode", "--root", root, "--replace", "--yes",
+	})
+	if code != 2 || err == nil {
+		t.Fatalf("conflicting --agent flags = (%d, %v), want (2, error)", code, err)
+	}
+}

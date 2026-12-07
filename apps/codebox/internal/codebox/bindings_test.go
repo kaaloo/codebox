@@ -755,7 +755,7 @@ func TestExplicitCredentialStoreBypassesRecordedFilePin(t *testing.T) {
 	}
 
 	// Explicit native store IDs bypass the recorded file pin and read native only.
-	for _, storeID := range []string{"native", "secret-service", "keychain", "wincred"} {
+	for _, storeID := range []string{"native", "secret-service", "keychain", "credential-manager", "wincred"} {
 		v, store, err = readStoredWith(ctx, CredentialOpenAICompatible, storeID)
 		if err != nil || v != "native-key" || store != "native" {
 			t.Fatalf("readStoredWith(%q) = (%q, %q, %v), want (native-key, native, nil)", storeID, v, store, err)

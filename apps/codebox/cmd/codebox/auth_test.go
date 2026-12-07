@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -265,4 +267,62 @@ func withAuthTestStdin(t *testing.T, input string) {
 		os.Stdin = previous
 		_ = reader.Close()
 	})
+}
+
+func TestAuthAndLaunchHonorConfiguredFileCredentialStorePath(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+
+	customPath := filepath.Join(t.TempDir(), "custom-creds.json")
+	cfgJSON, err := json.Marshal(map[string]string{"path": customPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:         3,
+		CredentialStore:       "file",
+		CredentialStoreConfig: cfgJSON,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// authStoreFor must open and write to customPath, leaving the default path untouched.
+	store, storeKind, err := authStoreFor("", false)
+	if err != nil || storeKind != "file" {
+		t.Fatalf("authStoreFor = (%v, %q, %v), want file store", store, storeKind, err)
+	}
+	const wantSecret = "custom-path-secret-value"
+	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, wantSecret); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	if _, err := os.Stat(customPath); err != nil {
+		t.Fatalf("custom credential file was not created at %s: %v", customPath, err)
+	}
+	defaultDir, err := codebox.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(defaultDir, "credentials.json")); !os.IsNotExist(err) {
+		t.Fatalf("default credentials.json must not be created when custom path is configured, stat err=%v", err)
+	}
+
+	// Launch-time credential resolution (ResolveProviderKey with CredentialStore: "file")
+	// must read from customPath.
+	providers, err := codebox.ResolveProviders(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := codebox.ResolveProviderKey(context.Background(), codebox.Config{CredentialStore: "file"}, providers[0])
+	if err != nil || got != wantSecret {
+		t.Fatalf("ResolveProviderKey(file) = (%q, %v), want (%q, nil)", got, err, wantSecret)
+	}
+
+	// Removing from the configured file store must delete from customPath.
+	if err := store.Remove(context.Background(), codebox.CredentialOpenAICompatible); err != nil {
+		t.Fatalf("store.Remove: %v", err)
+	}
+	if _, err := codebox.ResolveProviderKey(context.Background(), codebox.Config{CredentialStore: "file"}, providers[0]); err == nil {
+		t.Fatal("credential must be absent after removal from configured custom file store")
+	}
 }

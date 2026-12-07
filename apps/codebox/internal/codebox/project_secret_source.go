@@ -4,7 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
+
+// UsesRemoteSource reports whether s declares a remote secret source (such as
+// "gateway") rather than the local host credential store ("local").
+func (s *ProjectSecretsManifest) UsesRemoteSource() bool {
+	if s == nil {
+		return false
+	}
+	src := strings.TrimSpace(s.Source)
+	if src == "local" {
+		return false
+	}
+	return src != "" || strings.TrimSpace(s.ProjectID) != ""
+}
 
 // ProjectSecretValue describes one resolved project secret value. It carries
 // only the value, a non-secret source label, and the opaque store reference
@@ -86,11 +100,12 @@ func (m *MicrosandboxRuntime) resolveProjectSecretValueSet(ctx context.Context, 
 	// A caller may set ProjectSecretsDeclared explicitly (the CLI will, once
 	// it has loaded the manifest). Also derive it here from the project's own
 	// manifest when a workspace root is available, so a declared remote source
-	// fails closed on every path that reaches this resolver.
+	// fails closed on every path that reaches this resolver while an explicit
+	// local source ("source": "local") continues using the local host store.
 	declared := m.ProjectSecretsDeclared
 	if !declared && m.cfg.WorkspaceDir != "" {
 		if manifest, err := ReadProjectManifest(DefaultFS, ProjectManifestPath(m.cfg.WorkspaceDir)); err == nil {
-			declared = manifest.Secrets != nil
+			declared = manifest.Secrets.UsesRemoteSource()
 		}
 	}
 	if declared && m.ProjectSecretValues == nil {

@@ -391,4 +391,43 @@ func TestResolveProviderOverlaysPreservesMultipleOpenAICompatibleInstanceIDs(t *
 	if got.Kind != "openrouter" || got.APIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" || len(got.Models) != 1 || got.Models[0].ID != "anthropic/claude-sonnet" {
 		t.Fatalf("unexpected openrouter overlay: %+v", got)
 	}
+
+	// Curated default openai-compatible model resolution must NOT include openrouter's model.
+	defaultModels := resolveEnabledOpenAICompatibleModelsForProject(root, "openrouter/anthropic/claude-sonnet")
+	if len(defaultModels) != 1 || defaultModels[0].ID != "gpt-4.1" {
+		t.Fatalf("default openai-compatible models leaked sibling instance model: %+v", defaultModels)
+	}
+
+	// Same isolation when the default openai-compatible instance uses a custom URL
+	// (so both default and openrouter emit ProviderOverlay entries).
+	customDefaultProviders, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+		{
+			ID:            "openai-compatible",
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          "Scaleway",
+			BaseURL:       "https://api.scaleway.ai/v1",
+			CredentialRef: "openai-compatible:api.scaleway.ai",
+		},
+		{
+			ID:            "openrouter",
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bothOverlays := resolveProviderOverlaysForProject(root, customDefaultProviders, "openrouter/anthropic/claude-sonnet")
+	if len(bothOverlays) != 2 {
+		t.Fatalf("got %d overlays, want 2: %+v", len(bothOverlays), bothOverlays)
+	}
+	for _, ov := range bothOverlays {
+		if ov.Kind == "openai-compatible" {
+			if len(ov.Models) != 1 || ov.Models[0].ID != "gpt-4.1" {
+				t.Fatalf("default openai-compatible overlay leaked sibling instance model: %+v", ov.Models)
+			}
+		}
+	}
 }

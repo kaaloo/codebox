@@ -49,7 +49,7 @@ func (d *Dispatcher) SetGatewayProjectSecrets(source ProjectSecretValueSource, m
 	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
 		m.ProjectSecretValues = source
 		m.ProjectSecretsManifest = manifest
-		m.ProjectSecretsDeclared = manifest != nil
+		m.ProjectSecretsDeclared = manifest.UsesRemoteSource()
 	}
 }
 

@@ -327,7 +327,7 @@ func NormalizeCredentialStoreScope(storeID string) string {
 		return ""
 	case "file":
 		return "file"
-	case "native", "keychain", "secret-service", "wincred":
+	case "native", "keychain", "secret-service", "credential-manager", "wincred":
 		return "native"
 	default:
 		return strings.TrimSpace(storeID)

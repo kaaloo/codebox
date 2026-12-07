@@ -174,7 +174,7 @@ func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 	if ref := strings.TrimSpace(us.CredentialRef); ref != "" {
 		attached := false
 		for i := range c.Providers {
-			if c.Providers[i].Kind == string(ProviderOpenAICompatible) {
+			if isDefaultOpenAICompatiblePluginRef(c.Providers[i].ID, c.Providers[i].Kind) {
 				if strings.TrimSpace(c.Providers[i].CredentialRef) == "" {
 					c.Providers[i].CredentialRef = ref
 				}
@@ -193,6 +193,14 @@ func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 		}
 	}
 	return c
+}
+
+func isDefaultOpenAICompatiblePluginRef(id, kind string) bool {
+	if kind != string(ProviderOpenAICompatible) {
+		return false
+	}
+	trimmed := strings.TrimSpace(id)
+	return trimmed == "" || trimmed == string(ProviderOpenAICompatible)
 }
 
 // FromCoreUserSettings builds a UserSettings view from a validated v3
@@ -232,7 +240,7 @@ func FromCoreUserSettings(c core.UserSettings) UserSettings {
 				CredentialRef: p.CredentialRef,
 				Config:        cloneRawJSON(p.Config),
 			})
-			if us.CredentialRef == "" && p.Kind == string(ProviderOpenAICompatible) && strings.TrimSpace(p.CredentialRef) != "" {
+			if us.CredentialRef == "" && isDefaultOpenAICompatiblePluginRef(p.ID, p.Kind) && strings.TrimSpace(p.CredentialRef) != "" {
 				us.CredentialRef = strings.TrimSpace(p.CredentialRef)
 			}
 		}
@@ -383,7 +391,7 @@ func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) 
 	if ref := strings.TrimSpace(pm.CredentialRef); ref != "" {
 		attached := false
 		for i := range c.Providers {
-			if c.Providers[i].Kind == string(ProviderOpenAICompatible) {
+			if isDefaultOpenAICompatiblePluginRef(c.Providers[i].ID, c.Providers[i].Kind) {
 				if strings.TrimSpace(c.Providers[i].CredentialRef) == "" {
 					c.Providers[i].CredentialRef = ref
 				}
@@ -488,7 +496,7 @@ func FromCoreProjectManifest(c core.ProjectManifest) (ProjectManifest, error) {
 				CredentialRef: p.CredentialRef,
 				Config:        cloneRawJSON(p.Config),
 			})
-			if pm.CredentialRef == "" && p.Kind == string(ProviderOpenAICompatible) && strings.TrimSpace(p.CredentialRef) != "" {
+			if pm.CredentialRef == "" && isDefaultOpenAICompatiblePluginRef(p.ID, p.Kind) && strings.TrimSpace(p.CredentialRef) != "" {
 				pm.CredentialRef = strings.TrimSpace(p.CredentialRef)
 			}
 		}

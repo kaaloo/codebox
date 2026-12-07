@@ -487,3 +487,74 @@ func TestExplainFlagIsHighestPrecedence(t *testing.T) {
 		t.Errorf("flag must win: %+v", got)
 	}
 }
+
+func TestCustomProviderCredentialRefDoesNotPolluteDefaultMirror(t *testing.T) {
+	fs := newMapFS()
+	userPath := "/home/u/.config/codebox/settings.json"
+	usIn := UserSettings{
+		SchemaVersion: 3,
+		Providers: []ProviderSettings{
+			{
+				ID:      "openai-compatible",
+				Kind:    ProviderOpenAICompatible,
+				Name:    DefaultOpenAICompatibleName,
+				BaseURL: DefaultOpenAICompatibleBaseURL,
+			},
+			{
+				ID:            "openrouter",
+				Kind:          ProviderOpenAICompatible,
+				Name:          "OpenRouter",
+				BaseURL:       "https://openrouter.ai/api/v1",
+				CredentialRef: "openai-compatible:openrouter.ai",
+			},
+		},
+	}
+	if err := WriteUserSettings(fs, userPath, usIn); err != nil {
+		t.Fatalf("WriteUserSettings: %v", err)
+	}
+	usOut, err := ReadUserSettings(fs, userPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if usOut.CredentialRef != "" {
+		t.Fatalf("custom instance credentialRef leaked into UserSettings.CredentialRef: %q", usOut.CredentialRef)
+	}
+	// Round-tripping again (e.g. WriteStatsConsent) must not copy openrouter's ref onto the default provider.
+	if err := WriteUserSettings(fs, userPath, usOut); err != nil {
+		t.Fatalf("second WriteUserSettings: %v", err)
+	}
+	usAgain, err := ReadUserSettings(fs, userPath)
+	if err != nil {
+		t.Fatalf("second ReadUserSettings: %v", err)
+	}
+	if len(usAgain.Providers) != 2 || usAgain.Providers[0].CredentialRef != "" || usAgain.Providers[1].CredentialRef != "openai-compatible:openrouter.ai" {
+		t.Fatalf("round-trip corrupted provider credentialRefs: %+v", usAgain.Providers)
+	}
+
+	// Same isolation for ProjectManifest.
+	projPath := "/proj/.codebox/project.json"
+	pmIn := ProjectManifest{
+		SchemaVersion: 9,
+		Providers:     usIn.Providers,
+	}
+	if err := WriteProjectManifest(fs, projPath, pmIn); err != nil {
+		t.Fatalf("WriteProjectManifest: %v", err)
+	}
+	pmOut, err := ReadProjectManifest(fs, projPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if pmOut.CredentialRef != "" {
+		t.Fatalf("custom instance credentialRef leaked into ProjectManifest.CredentialRef: %q", pmOut.CredentialRef)
+	}
+	if err := WriteProjectManifest(fs, projPath, pmOut); err != nil {
+		t.Fatalf("second WriteProjectManifest: %v", err)
+	}
+	pmAgain, err := ReadProjectManifest(fs, projPath)
+	if err != nil {
+		t.Fatalf("second ReadProjectManifest: %v", err)
+	}
+	if len(pmAgain.Providers) != 2 || pmAgain.Providers[0].CredentialRef != "" || pmAgain.Providers[1].CredentialRef != "openai-compatible:openrouter.ai" {
+		t.Fatalf("project manifest round-trip corrupted provider credentialRefs: %+v", pmAgain.Providers)
+	}
+}

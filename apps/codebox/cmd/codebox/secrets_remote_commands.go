@@ -310,7 +310,7 @@ func ensureDeclaredBindingApprovals(root string) error {
 
 func projectDeclaresSharedSecrets(root string) bool {
 	manifest, err := projectSecretsManifest(root)
-	return err == nil && manifest.Secrets != nil
+	return err == nil && manifest.Secrets.UsesRemoteSource()
 }
 
 func validateRemoteBindingAgainstManifest(root string, binding codebox.ProjectSecretBinding) error {
