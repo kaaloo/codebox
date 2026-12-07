@@ -414,34 +414,33 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 		us.Models = append([]string(nil), models...)
 	}
 	if len(providers) > 0 {
+		existingRef := strings.TrimSpace(us.CredentialRef)
 		us.Providers = make([]ProviderSettings, 0, len(providers))
 		for _, p := range providers {
-			us.Providers = append(us.Providers, ProviderSettings{Kind: p.Kind, Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
-		}
-	}
-	var openAICompatRef string
-	for _, provider := range providers {
-		if provider.Kind == ProviderOpenAICompatible {
-			ref := strings.TrimSpace(provider.CredentialRef)
-			if ref == "" {
-				if hostRef := ProviderCredentialRef(provider); ContainsCredentialKind(j.CredentialKinds, hostRef) {
+			ref := strings.TrimSpace(p.CredentialRef)
+			if p.Kind == ProviderOpenAICompatible && ref == "" {
+				if existingRef != "" {
+					ref = existingRef
+				} else if hostRef := ProviderCredentialRef(p); ValidateProviderCredentialRef(p, hostRef) == nil && ContainsCredentialKind(j.CredentialKinds, hostRef) {
 					ref = hostRef
 				}
 			}
-			// Never promote the legacy fixed "openai-compatible" store entry
-			// into an explicit CredentialRef: ValidateProviderCredentialRef
-			// requires host-bound "<kind>:<host>" references on launch.
-			if ref != "" && ValidateProviderCredentialRef(provider, ref) == nil && ContainsCredentialKind(j.CredentialKinds, ref) {
-				openAICompatRef = ref
-			}
-			break
+			us.Providers = append(us.Providers, ProviderSettings{
+				ID:            string(p.Kind),
+				Kind:          p.Kind,
+				Name:          p.Name,
+				BaseURL:       p.BaseURL,
+				CredentialRef: ref,
+			})
 		}
-	}
-	if strings.TrimSpace(us.CredentialRef) == "" && openAICompatRef != "" {
-		// Setup and runtime must agree on priority: a host-bound key the user
-		// stored or entered manually wins over OPENAI_COMPATIBLE_API_KEY.
-		// Preserve any explicit custom credentialRef already chosen by the user (#308).
-		us.CredentialRef = openAICompatRef
+		// Keep top-level mirror consistent with the OpenAI-compatible provider entry.
+		us.CredentialRef = ""
+		for _, p := range us.Providers {
+			if p.Kind == ProviderOpenAICompatible && strings.TrimSpace(p.CredentialRef) != "" {
+				us.CredentialRef = strings.TrimSpace(p.CredentialRef)
+				break
+			}
+		}
 	}
 	us.StatsEnabled = statsEnabled
 	us.StatsConsentAsked = statsConsentAsked

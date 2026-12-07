@@ -417,7 +417,7 @@ func (e *ErrRecreateNeeded) Error() string {
 	return fmt.Sprintf("%s ne peut pas appliquer ce changement sur place : %s. "+
 		"La recréation est destructive et fait perdre les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox. "+
 		"Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'. "+
-		"Lancez ensuite 'codebox recreate --microsandbox' si cela est acceptable",
+		"Lancez ensuite 'codebox recreate --runtime microsandbox' si cela est acceptable",
 		e.Instance, e.Reason)
 }
 

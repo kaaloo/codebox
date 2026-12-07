@@ -509,7 +509,7 @@ func TestPromptSetupModelsPreservesLegacyCustomDefault(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sawLegacy || !containsString(selected, "legacy-coder") || defaultModel != model {
+	if !sawLegacy || !containsString(selected, "openai-compatible/legacy-coder") || defaultModel != model {
 		t.Fatalf("legacy custom model was not preserved: selected=%v default=%q sawLegacy=%v", selected, defaultModel, sawLegacy)
 	}
 }
@@ -627,8 +627,8 @@ func TestPromptSetupModelsOffersLiveOpenAICatalogueChoices(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("live catalogue without curated overlap failed: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 		}
-		if !sameStrings(selected, []string{"gpt-6-preview"}) || defaultModel != "openai-compatible/gpt-6-preview" {
-			t.Fatalf("selected=%v default=%q, want [gpt-6-preview] / openai-compatible/gpt-6-preview", selected, defaultModel)
+		if !sameStrings(selected, []string{"openai-compatible/gpt-6-preview"}) || defaultModel != "openai-compatible/gpt-6-preview" {
+			t.Fatalf("selected=%v default=%q, want [openai-compatible/gpt-6-preview] / openai-compatible/gpt-6-preview", selected, defaultModel)
 		}
 	})
 }
@@ -646,7 +646,7 @@ func TestValidateModelAgainstCatalogueTargetsConfiguredCustomProvider(t *testing
 		CredentialRef: "openai-compatible:custom.example",
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		SchemaVersion: 2,
+		SchemaVersion: 3,
 		CredentialRef: customPS.CredentialRef,
 		Providers:     []codebox.ProviderSettings{customPS},
 	}); err != nil {
@@ -718,7 +718,7 @@ func TestPromptSetupModelsDropsUnavailableDefaults(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sameStrings(selected, []string{choices[0].ID}) || defaultModel != choices[0].Ref() {
+	if !sameStrings(selected, []string{choices[0].Ref()}) || defaultModel != choices[0].Ref() {
 		t.Fatalf("unavailable default remained selected: selected=%v default=%q", selected, defaultModel)
 	}
 }
@@ -1352,11 +1352,12 @@ func TestSetupWizardUsesHostGitIdentity(t *testing.T) {
 	if m == nil {
 		t.Fatal("settings file must exist after a completed setup")
 	}
-	if got, _ := m["gitName"].(string); got != "Test User" {
-		t.Fatalf("git name = %q, want host identity", got)
+	gitObj, _ := m["git"].(map[string]any)
+	if got, _ := gitObj["name"].(string); got != "Test User" {
+		t.Fatalf("git.name = %q, want host identity (settings=%v)", got, m)
 	}
-	if got, _ := m["gitEmail"].(string); got != "test@example.test" {
-		t.Fatalf("git email = %q, want host identity", got)
+	if got, _ := gitObj["email"].(string); got != "test@example.test" {
+		t.Fatalf("git.email = %q, want host identity (settings=%v)", got, m)
 	}
 }
 
@@ -1697,7 +1698,7 @@ func TestExplicitDefaultModelSurvivesAnAbortAndAnUnansweredResume(t *testing.T) 
 		t.Fatal(err)
 	}
 	defaultModel := "openai-compatible/old"
-	if !j.ModelChosen || j.DefaultModel != defaultModel || len(j.Models) != 2 || !containsString(j.Models, "old") {
+	if !j.ModelChosen || j.DefaultModel != defaultModel || len(j.Models) != 2 || !containsString(j.Models, defaultModel) {
 		t.Fatalf("run 1 must journal the default model set: chosen=%v model=%q models=%v", j.ModelChosen, j.DefaultModel, j.Models)
 	}
 
@@ -1793,7 +1794,7 @@ func TestEmptyModelAnswerPreservesLegacyCustomChoice(t *testing.T) {
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
-	if us.DefaultModel != defaultModel || len(us.Models) != 2 || !containsString(us.Models, "previous-choice") {
+	if us.DefaultModel != defaultModel || len(us.Models) != 2 || !containsString(us.Models, defaultModel) {
 		t.Fatalf("Enter must preserve the legacy model and enable it; got model=%q models=%v", us.DefaultModel, us.Models)
 	}
 }

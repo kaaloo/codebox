@@ -410,7 +410,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ProjectManifestPath(root)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	original := ProjectManifest{SchemaVersion: 1, Project: "kept", Model: "openai-compatible/original"}
+	original := ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Model: "openai-compatible/original"}
 	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), original); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept.Project != "kept" || kept.Model != "openai-compatible/original" {
+	if kept.Runtime != "agent-vm" || kept.Model != "openai-compatible/original" {
 		t.Fatalf("the existing manifest must be untouched: %+v", kept)
 	}
 

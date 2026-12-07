@@ -1083,7 +1083,7 @@ func TestMicrosandboxFullModeRejectsPersistedServerPortMapping(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
 	err := m.startInstance(context.Background(), nil)
-	if err == nil || !strings.Contains(err.Error(), "recreate --microsandbox") || !strings.Contains(err.Error(), "4096") {
+	if err == nil || !strings.Contains(err.Error(), "recreate --runtime microsandbox") || !strings.Contains(err.Error(), "4096") {
 		t.Fatalf("start error = %v, want an explicit recreation instruction for port 4096", err)
 	}
 	if hasCall(client, "start "+msbSandbox) || hasCall(client, "create") || hasCall(client, "modify "+msbSandbox) {
@@ -1157,7 +1157,7 @@ func TestMicrosandboxRestartRejectsServerPortBeforeStopping(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
 	err := m.Restart(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "recreate --microsandbox") {
+	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "recreate --runtime microsandbox") {
 		t.Fatalf("Restart error = %v, want an explicit recreation refusal for port 4096", err)
 	}
 	if hasCall(client, "stop "+msbSandbox) || hasCall(client, "start "+msbSandbox) {
@@ -1340,7 +1340,7 @@ func TestMicrosandboxRefusesLegacyBindMount(t *testing.T) {
 	if err == nil {
 		t.Fatal("Start must refuse an instance with a host bind mount at /workspace")
 	}
-	for _, want := range []string{"/somewhere/else", "clean --microsandbox", "jamais convertie sur place"} {
+	for _, want := range []string{"/somewhere/else", "clean --runtime microsandbox", "jamais convertie sur place"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal must mention %q: %v", want, err)
 		}
@@ -1906,7 +1906,7 @@ func TestMicrosandboxFullModeRejectsLegacyRawKey(t *testing.T) {
 	if err == nil {
 		t.Fatal("a sandbox persisting a plaintext key must not boot")
 	}
-	if !strings.Contains(err.Error(), "restart --microsandbox") {
+	if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 		t.Fatalf("error must point at the recreate command: %v", err)
 	}
 	if hasCall(client, "start "+msbSandbox) {
@@ -1954,7 +1954,7 @@ func TestMicrosandboxFullModeRejectsLegacyPreRenameRawKey(t *testing.T) {
 	if !errors.Is(err, errLegacyRawKeySandbox) {
 		t.Fatalf("error = %v, want errLegacyRawKeySandbox", err)
 	}
-	if !strings.Contains(err.Error(), legacyPreProxyAPIKeyEnv) || !strings.Contains(err.Error(), "restart --microsandbox") {
+	if !strings.Contains(err.Error(), legacyPreProxyAPIKeyEnv) || !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 		t.Fatalf("error must name %s and the recreate command: %v", legacyPreProxyAPIKeyEnv, err)
 	}
 	if hasCall(client, "start "+msbSandbox) {
@@ -2000,7 +2000,7 @@ func TestMicrosandboxStartFailsClosedOnUnreadableEnv(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unreadable guest environment must not boot")
 	}
-	if !strings.Contains(err.Error(), "restart --microsandbox") {
+	if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 		t.Fatalf("error must point at the recreate command: %v", err)
 	}
 	if !errors.Is(err, client.envErr) {
@@ -2074,7 +2074,7 @@ func TestMicrosandboxLegacyGuardReadsThePersistedConfig(t *testing.T) {
 				if err == nil {
 					t.Fatal("a sandbox persisting a plaintext key must not boot")
 				}
-				if !strings.Contains(err.Error(), "restart --microsandbox") {
+				if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 					t.Fatalf("error must point at the recreate command: %v", err)
 				}
 				return
@@ -2844,7 +2844,7 @@ func TestMSBRestartRefusesRecordedSizingChange(t *testing.T) {
 	if err == nil {
 		t.Fatal("a recorded sizing change must refuse the restart")
 	}
-	for _, want := range []string{"8 CPU", "16384", "recreate --microsandbox"} {
+	for _, want := range []string{"8 CPU", "16384", "recreate --runtime microsandbox"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal must mention %q: %v", want, err)
 		}

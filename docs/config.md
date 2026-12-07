@@ -19,25 +19,26 @@ identifiants sont référencés par nom (`credentialRef`) et stockés séparéme
 
 Du plus fort au plus faible :
 
-1. Flags explicites (`--runtime`, etc.)
+1. Flags explicites (`--runtime`, `--agent`, `--credential-store`, `--isolation`, `--network`, etc.)
 2. Environnement nommé (`CODEBOX_*`)
-3. Manifeste projet (`.codebox/project.json`)
-4. Réglages utilisateur globaux (`settings.json`)
+3. Manifeste projet (`.codebox/project.json`, schéma v9)
+4. Réglages utilisateur globaux (`settings.json`, schéma v3)
 5. Valeurs intégrées par défaut
 
 Une valeur explicitement vide gagne sur toute source inférieure : elle signifie
-« désactivé », comme le mot de passe serveur vide dans le chemin legacy. La
+« désactivé », comme le mot de passe serveur vide dans le chemin backend. La
 présence d'une valeur est distinguée de son absence (`Set`).
 
-Seules les variables nommées `CODEBOX_*` sont lues par le nouveau résolveur.
-Les variables legacy non préfixées (`RUNTIME`, `ISOLATION`, `WORKSPACE_DIR`,
-`OPENAI_COMPATIBLE_API_KEY`, …) conservent leur sens documenté, mais n'entrent
-pas dans la nouvelle résolution.
+Seules les variables préfixées `CODEBOX_*` sont lues par le résolveur (`core.ConfigResolver`) :
+`CODEBOX_RUNTIME`, `CODEBOX_AGENT`, `CODEBOX_CREDENTIAL_STORE`, `CODEBOX_SECRET_SOURCE`,
+`CODEBOX_ISOLATION`, `CODEBOX_NETWORK` et `CODEBOX_MODEL`. Les anciennes variables
+non préfixées (`RUNTIME`, `ISOLATION`, `PROJECT_DIR`) ainsi que `CODEBOX_HARNESS`
+et `CODEBOX_NETWORK_MODE` ne sont plus lues.
 
 La résolution des clés au démarrage est détaillée dans
 [Identifiants et secrets](credentials.md). Chaque provider peut porter une
 `credentialRef` explicite, prioritaire sur sa variable d'environnement et son
-entrée fixe legacy. Pour Mistral AI et une plateforme compatible OpenAI, la
+entrée fixe. Pour Mistral AI et une plateforme compatible OpenAI, la
 variable d'environnement lue sans référence explicite est respectivement
 `MISTRAL_API_KEY` et `OPENAI_COMPATIBLE_API_KEY`. Les références sont
 liées au provider et à l'hôte (`<kind>:<host>`) : une référence destinée à un
@@ -47,11 +48,15 @@ autre provider ou hôte est refusée avant toute lecture du trousseau.
 
 | Fichier | Rôle | Version de schéma |
 |---|---|---|
-| `~/.config/codebox/settings.json` | Réglages globaux utilisateur (sans secrets) | 2 |
-| `.codebox/project.json` | Manifeste projet (sans secrets, sans chemins absolus du poste) | 8 |
+| `~/.config/codebox/settings.json` | Réglages globaux utilisateur (sans secrets) : `credentialStore`, `defaults.{runtime,agent,isolation,model}`, `providers`, `models`, `providerModelIDs`, `git`, `stats` | 3 |
+| `.codebox/project.json` | Manifeste projet (sans secrets, sans chemins absolus du poste) : `runtime.{id,config}`, `agent.{id,config}`, `isolation`, `providers`, `model`, `models`, `mcp`, `skills`, `skillsLocalOnly`, `dependencySetId`, `secrets.{source,config,bindings}` | 9 |
 | `.codebox/lock.json` | Verrou : révisions et digests des éléments pinnés | 3 |
 
-`settings.json` conserve aussi `statsEnabled` et `statsConsentAsked` : l'état
+Les anciens schémas (`settings.json` v1–v2 et `.codebox/project.json` v1–v8) ne
+sont pas migrés silencieusement : ils sont rejetés explicitement avec l'instruction
+de régénérer la configuration via `codebox setup` ou `codebox init --replace`.
+
+`settings.json` conserve aussi `stats.enabled` et `stats.consentAsked` : l'état
 du consentement aux statistiques d'usage, jamais une donnée d'usage elle-même.
 La file d'événements vit dans l'état local du poste, pas dans les réglages.
 
@@ -61,14 +66,14 @@ La file d'événements vit dans l'état local du poste, pas dans les réglages.
 `codebox ports add 8080` et `codebox ports add 8080:80` ajoutent une
 redirection de `127.0.0.1:8080` vers le port de la sandbox 8080 ou 80 ;
 `codebox ports remove 8080` la supprime. Les ports sont inscrits dans
-`.codebox/project.json`, sans chemin du poste ni secret. Le port 4096 est réservé
-au backend OpenCode.
+`.codebox/project.json` (`runtime.config.ports`), sans chemin du poste ni secret.
+Le port 4096 est réservé au backend OpenCode.
 
 Aucun port de preview n'est publié par défaut pour les nouvelles sandboxes afin que plusieurs projets puissent tourner en parallèle sans collision. Ajoutez les ports voulus à la demande avec `codebox ports add <port>` (les sandboxes déjà créées par une version antérieure conservent leurs redirections jusqu'à recréation). Les redirections sont TCP et liées à `127.0.0.1`, jamais à toutes les interfaces.
 
 Microsandbox fixe ses ports publiés à la création du sandbox. Une modification
 du manifeste n'est donc pas appliquée par `restart`; `codebox ports add` et
-`remove` affichent la commande explicite `codebox recreate --microsandbox`.
+`remove` affichent la commande explicite `codebox recreate --runtime microsandbox`.
 Cette recréation détruit les sessions, outils installés et fichiers propres à
 la sandbox ; confirmer la perte avant de l'exécuter.
 
@@ -120,8 +125,9 @@ connues. Si l'une manque dans les métadonnées du modèle, il omet tout l'objet
 aucune limite n'est inventée, et les valeurs par défaut d'OpenCode s'appliquent.
 
 Les plateformes connectées sont enregistrées dans `settings.json`
-(`providers`) : leur type, leur nom, leur référence d'identifiant éventuelle et,
-pour une plateforme compatible OpenAI, son URL de base. Le manifeste du projet
+(`providers`) : leur identifiant d'instance (`id`), leur type (`kind`), leur nom,
+leur référence d'identifiant éventuelle (`credentialRef`) et, pour une plateforme
+compatible OpenAI, son URL de base (`baseURL`). Le manifeste du projet
 peut enregistrer cette même liste pour choisir le provider par projet ; à son
 absence, les réglages utilisateur restent la source de compatibilité. Les clés
 restent dans le trousseau, jamais dans ces fichiers. Mistral AI a une URL fixe :
@@ -135,7 +141,8 @@ doivent être disjoints.
 codebox setup            # assistant interactif
 codebox setup doctor     # rapport lecture seule, aucune écriture
 codebox setup doctor --json # même rapport, JSON pour automatisation
-codebox setup --fallback # utiliser le fichier local consenti
+codebox setup --credential-store file # choisir le magasin fichier consenti
+codebox setup --fallback # raccourci pour le fichier local consenti
 codebox setup --no-color # sortie terminal simple
 ```
 
@@ -145,7 +152,7 @@ questions sur stdin : il faut fournir les options et `--yes`. `--provider`
 enregistrée sur le poste pour ce projet. Par exemple :
 
 ```bash
-codebox init --root . --provider openai-compatible --harness opencode \
+codebox init --root . --provider openai-compatible --agent opencode \
   --runtime microsandbox --clear-skills --clear-mcps --yes
 ```
 
@@ -205,13 +212,15 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 | --- | --- | --- | --- |
 | `OPENAI_COMPATIBLE_API_KEY` | oui (sauf Mistral ou serveur local) | aucune | Clé utilisée par la plateforme compatible OpenAI. Ne la commite jamais. |
 | `MISTRAL_API_KEY` | non | aucune | Clé utilisée par Mistral AI lorsqu'elle est configurée sans référence explicite. |
-| `RUNTIME` | non | `microsandbox` | Runtime préféré : `microsandbox` ou `agent-vm`. Un flag explicite reste prioritaire. Microsandbox est le défaut sur toutes les plateformes, parce que c'est le runtime à workspace isolé. |
-| `ISOLATION` | non | `full` | Frontière d'exécution de l'agent : `full` (tout l'agent, TUI et identifiants compris, tourne dans la sandbox) ou `backend` (le serveur tourne dans la sandbox et le TUI s'y attache depuis le poste). Le défaut est `full` : le parcours à zéro option est celui où l'agent reste dans la sandbox. Un flag explicite reste prioritaire. |
+| `CODEBOX_RUNTIME` | non | `microsandbox` | Plugin runtime préféré : `microsandbox` ou `agent-vm` (voir `codebox plugins`). Un flag `--runtime <id>` explicite reste prioritaire. Microsandbox est le défaut sur toutes les plateformes, parce que c'est le runtime à workspace isolé. |
+| `CODEBOX_AGENT` | non | `opencode` | Plugin agent exécuté dans la sandbox : `opencode` ou `pi` (voir `codebox plugins`). Un flag `--agent <id>` explicite reste prioritaire ; prioritaire sur le manifeste du projet. Un agent inconnu ou exclu à la compilation est refusé au lancement. |
+| `CODEBOX_CREDENTIAL_STORE` | non | trousseau natif de l'OS | Plugin de magasin d'identifiants (`keychain`, `wincred`, `secret-service`, `file`). Un flag `--credential-store <id>` explicite reste prioritaire. |
+| `CODEBOX_SECRET_SOURCE` | non | `local` | Plugin source de secrets projet (`local`, `gateway`). |
+| `CODEBOX_ISOLATION` | non | `full` | Frontière d'exécution de l'agent : `full` (tout l'agent, TUI et identifiants compris, tourne dans la sandbox) ou `backend` (le serveur tourne dans la sandbox et le TUI s'y attache depuis le poste). Le défaut est `full` : le parcours à zéro option est celui où l'agent reste dans la sandbox. Un flag `--isolation` explicite reste prioritaire. |
+| `CODEBOX_NETWORK` | non | `strict` | Politique réseau sortante temporaire (`strict`, `registries` ou `open`), non enregistrée dans `.codebox/project.json`. Un flag `--network` explicite reste prioritaire. |
 | `WORKSPACE_DIR` | non | racine du projet | Répertoire de travail du projet. En Microsandbox c'est la **source** du contenu transféré, filtré, vers la sandbox (voir [Sécurité du workspace](workspace-security.md)) ; pour agent-vm c'est le répertoire **monté** sur `/workspace`. Un chemin relatif est résolu depuis le répertoire de lancement. Un `WORKSPACE_DIR` explicite est toujours honoré tel quel. |
-| `PROJECT_DIR` | non | — | Ancien nom de `WORKSPACE_DIR`, encore accepté avec un avertissement. Ne pas utiliser dans une nouvelle configuration. |
 | `OPENCODE_SERVER_USERNAME` | non | `opencode` | Identité fixe d'OpenCode v2 : seule la valeur `opencode` est acceptée au démarrage en mode backend. |
 | `OPENCODE_SERVER_PASSWORD` | non | `codebox-dev-pass` | Mot de passe HTTP du backend. OpenCode v2 exige une valeur non vide en mode backend ; la valeur est transmise aux processus par `OPENCODE_PASSWORD`, jamais par les arguments. Une variable `OPENCODE_PASSWORD` héritée ne remplace pas ce réglage codebox. |
-| `CODEBOX_HARNESS` | non | `opencode` | Agent exécuté dans la sandbox : `opencode` ou `pi`. Prioritaire sur le manifeste du projet. Un agent inconnu est refusé au lancement plutôt que remplacé silencieusement. |
 | `CODEBOX_START_TIMEOUT` | non | `300` | Délai maximal, en secondes entières positives, pour attendre que le backend soit prêt avant d'attacher le TUI. En mode full, ce délai mesure aussi l'inactivité de l'installation : chaque avancement du journal le réinitialise, avec un plafond total de 30 minutes. |
 | `CODEBOX_CPUS` | non | `2` (réduit à `1` sur un poste de deux CPU ou moins) | Nombre de processeurs alloués à la sandbox Microsandbox, jusqu'au nombre de processeurs logiques détectés sur le poste. L'utilisation de tous les CPU déclenche un avertissement ; une valeur supérieure est refusée. Si un seul CPU est disponible, il est sélectionné automatiquement. Prioritaire sur le manifeste du projet. |
 | `CODEBOX_MEMORY_MB` | non | `4096` Mio (abaissé pour laisser 25 % de mémoire au poste si nécessaire) | Mémoire allouée à la sandbox Microsandbox. Accepte un nombre entier en Mio ou un nombre en Gio, par exemple `4096`, `4G` ou `2.5G` (`G` = 1024 Mio). Le plafond est la mémoire du poste détectée ; une valeur supérieure est refusée. Un avertissement est affiché à partir de 80 % de la mémoire du poste. Prioritaire sur le manifeste du projet. |
@@ -228,12 +237,12 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 ## Priorité et prise d'effet
 
 - **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que le workspace isolé existe pour tenir hors de la sandbox — et deux invocations du même binaire pouvaient se comporter différemment. Seules les variables **exportées** sont lues ; pour les secrets applicatifs d'un projet, voir `codebox secrets import` dans [Identifiants et secrets](credentials.md).
-- `--microsandbox` ou `--agent-vm` prime sur `RUNTIME`.
-- `--isolation backend|full` prime sur `ISOLATION` ; un flag explicite reste utilisable même si `ISOLATION` contient une valeur invalide.
-- Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ce runtime (qui refuse un workspace contenant un `.env`, puisqu'il le monte) porte désormais sur le projet. En Microsandbox il n'y a pas de montage : changer la source prend effet au `workspace sync` suivant, sans recréation.
+- `--runtime <id>` prime sur `CODEBOX_RUNTIME`, `--agent <id>` prime sur `CODEBOX_AGENT`, et `--credential-store <id>` prime sur `CODEBOX_CREDENTIAL_STORE`.
+- `--isolation backend|full` prime sur `CODEBOX_ISOLATION` ; un flag explicite reste utilisable même si `CODEBOX_ISOLATION` contient une valeur invalide.
+- Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ce runtime (qui refuse un workspace contenant un `.env`, puisqu'il le monte) porte désormais sur le projet. En Microsandbox il n'est pas monté : changer la source prend effet au `workspace sync` suivant, sans recréation.
 - Le **dimensionnement de la sandbox** (`CODEBOX_CPUS`, `CODEBOX_MEMORY_MB`) est figé à la création de la sandbox : le runtime ne redimensionne pas une sandbox en cours. Une valeur enregistrée dans le manifeste du projet qui change est donc signalée comme nécessitant une recréation, jamais ignorée en silence.
 - Le dimensionnement CPU et mémoire est plafonné à **100 % de la capacité du poste détectée** pendant l'initialisation et avant chaque lancement, y compris pour les valeurs provenant d'un manifeste ou de variables d'environnement. La revue avertit si la sandbox utilise tous les processeurs logiques ou au moins 80 % de la mémoire du poste ; Apply confirme ces choix. Un parcours non interactif à risque exige `--yes`. Si un seul CPU entier est disponible, il est choisi automatiquement et le TUI l'indique.
-- Le niveau d'isolation est figé à la création de la sandbox Microsandbox : ses scripts de démarrage sont persistés et ne peuvent pas être réécrits. Basculer `ISOLATION` sur une sandbox existante est refusé avec un message ; `codebox recreate --microsandbox` la recrée dans le mode demandé.
+- Le niveau d'isolation est figé à la création de la sandbox Microsandbox : ses scripts de démarrage sont persistés et ne peuvent pas être réécrits. Basculer `CODEBOX_ISOLATION` sur une sandbox existante est refusé avec un message ; `codebox recreate --runtime microsandbox` la recrée dans le mode demandé.
 - Une modification des identifiants HTTP nécessite `codebox stop`, puis un nouveau lancement pour redémarrer le backend avec les nouvelles valeurs.
 
 Les montages de workspace et leur recréation sont expliqués dans [Utilisation](usage.md).
@@ -361,13 +370,12 @@ en dernier
 ([contrat D-001](decisions/2026-09-23-opencode-configuration-contract.md)) ;
 la config projet et la config utilisateur survivent champ par champ en
 dessous. Précédence de la sélection : `CODEBOX_MODEL` > `model` du
-manifeste projet > `defaultModel` des réglages utilisateur > valeur intégrée
+manifeste projet > `defaults.model` des réglages utilisateur > valeur intégrée
 (`openai-compatible/gpt-4.1`). `settings.json` conserve le modèle par
-défaut (`defaultModel`) et la liste des modèles autorisés (`models`). Une
-référence de modèle est `plateforme/modèle` (`openai-compatible/<modèle>`,
-`mistral/<modèle>` ou `local/<modèle>`) ; une valeur sans préfixe géré est
-résolue sur la plateforme compatible OpenAI par défaut (y compris lorsqu'elle
-contient un `/`, comme `openai/gpt-oss-120b`). Chaque plateforme connectée
+défaut (`defaults.model`) et la liste des modèles autorisés (`models`). Toute
+référence de modèle persistée dans les schémas v3/v9 suit la forme canonique
+`<fournisseur>/<modèle>` (`openai-compatible/<modèle>`, `mistral/<modèle>` ou
+`local/<modèle>`). Chaque plateforme connectée
 reçoit son propre bloc provider dans `OPENCODE_CONFIG_CONTENT`, avec la
 variable d'environnement qui porte sa clé (`OPENAI_COMPATIBLE_API_KEY`,
 `MISTRAL_API_KEY`) ou sans clé pour `local` ; le bloc par défaut embarqué est
@@ -404,8 +412,8 @@ disponible.
 ### Agent (OpenCode et Pi)
 
 L'agent est le logiciel exécuté dans la sandbox. `init`
-l'enregistre dans le champ `harness` du manifeste projet et le lancement le
-relit ; `CODEBOX_HARNESS` reste prioritaire pour un essai ponctuel.
+l'enregistre dans le bloc `agent` (`agent.id`) du manifeste projet et le lancement le
+relit ; `--agent <id>` et `CODEBOX_AGENT` restent prioritaires pour un essai ponctuel.
 
 - `opencode` (défaut) : l'agent historique, avec ses greffons, ses skills et ses MCP.
 - `pi` : [Pi](https://github.com/badlogic/pi-mono), un agent en terminal plus léger,
@@ -533,27 +541,32 @@ poste n'est fourni. La qualification réelle du profil doit être exécutée sur
 macOS arm64 et x86_64 ; le passage sur le runtime hôte Linux/KVM reste également
 à qualifier.
 
-## `codebox config`
+## `codebox config` et `codebox plugins`
 
 - `codebox config explain` : affiche chaque champ géré avec sa valeur
-  effective et sa source. Lecture seule ; n'affiche jamais de valeur secrète.
+  effective et sa source (`flag`, `env`, `project`, `user`, `default`). Lecture
+  seule ; n'affiche jamais de valeur secrète.
+- `codebox plugins [--json]` : liste tous les plugins compilés dans le binaire
+  (runtimes, agents, fournisseurs, magasins d'identifiants et sources de secrets),
+  leurs capacités et les valeurs par défaut actives.
 
-## Transition legacy
+## Rupture propre (schémas v3/v9 et variables `CODEBOX_*`)
 
-Le fichier `.env` n'est plus lu du tout : `LoadConfigEnvQuiet`
-résout la configuration depuis l'environnement du processus sans charger `.env`
-automatiquement. Les variables non préfixées restent lues depuis l'environnement
-pour l'instant ; leur retrait est prévu dans la première version mineure qui
-suit l'achèvement du réglage par défaut entièrement typé.
-
-## Compatibilité
-
-`LoadConfig` garde le comportement « déjà exporté gagne », mais **ses défauts
-ont changé** : `RUNTIME` vaut `microsandbox` (au lieu d'aucun défaut), et
-`ISOLATION` vaut `full` (au lieu de `backend`). `WORKSPACE_DIR` n'a plus de
-valeur par défaut dans le fichier : le lancement utilise la racine du projet
-découverte quand rien n'est configuré, et un `WORKSPACE_DIR` explicite est
-honoré tel quel (`Config.WorkspaceDirSet` enregistre cette provenance).
+- Le fichier `.env` n'est jamais lu au lancement : seules les variables
+  exportées dans le processus sont prises en compte.
+- Les variables non préfixées (`RUNTIME`, `ISOLATION`, `PROJECT_DIR`), les
+  variables remplacées (`CODEBOX_HARNESS`, `CODEBOX_NETWORK_MODE`) ainsi que les
+  drapeaux `--microsandbox`, `--agent-vm` et `--harness` ont été supprimés :
+  utiliser `--runtime <id>` / `CODEBOX_RUNTIME`, `--agent <id>` / `CODEBOX_AGENT`,
+  `--credential-store <id>` / `CODEBOX_CREDENTIAL_STORE`, `CODEBOX_ISOLATION`,
+  `CODEBOX_NETWORK` et `WORKSPACE_DIR`.
+- `settings.json` v1–v2 et `.codebox/project.json` v1–v8 ne sont plus lus :
+  relancer `codebox setup` et `codebox init --replace` pour régénérer les
+  fichiers en schéma v3 / v9.
+- `WORKSPACE_DIR` n'a pas de valeur par défaut dans le fichier : le lancement
+  utilise la racine du projet découverte quand rien n'est configuré, et un
+  `WORKSPACE_DIR` explicite est honoré tel quel (`Config.WorkspaceDirSet`
+  enregistre cette provenance).
 
 ## Serveur de modèles local (Microsandbox uniquement)
 
@@ -606,5 +619,5 @@ signale immédiatement le problème au lieu de laisser l'agent expirer sur
   `codebox restart` ;
 - ou fixer explicitement `CODEBOX_DNS_NAMESERVERS` (liste d'adresses IP ou
   `IP:port` séparées par des virgules, ex. `CODEBOX_DNS_NAMESERVERS=9.9.9.9,2620:fe::fe`)
-  lors de la création ou recréation (`codebox recreate --microsandbox`), ce
+  lors de la création ou recréation (`codebox recreate --runtime microsandbox`), ce
   réglage étant fixé à la création par le SDK Microsandbox.

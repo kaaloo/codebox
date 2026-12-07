@@ -255,7 +255,7 @@ func (sdkMSBClient) Doctor(ctx context.Context) (string, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("le runtime Microsandbox n'est pas installé ; lancez 'codebox start --microsandbox' pour l'installer")
+			return "", fmt.Errorf("le runtime Microsandbox n'est pas installé ; lancez 'codebox start --runtime microsandbox' pour l'installer")
 		}
 		return "", fmt.Errorf("inspection du runtime Microsandbox : %w", err)
 	}

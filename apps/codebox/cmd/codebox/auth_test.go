@@ -65,6 +65,16 @@ func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 	if _, _, _, err := parseAuthArgs([]string{"openai-compatible", "--stdin", "--fallback"}); err != nil {
 		t.Fatalf("valid flags: %v", err)
 	}
+	kind, stdin, fallback, storeID, err := parseAuthArgsWithStore([]string{"github", "--stdin", "--credential-store", "file"}, "")
+	if err != nil || kind != codebox.CredentialGithub || !stdin || !fallback || storeID != "file" {
+		t.Fatalf("--credential-store file = %q, %v, %v, %q, %v", kind, stdin, fallback, storeID, err)
+	}
+	if _, _, _, _, err := parseAuthArgsWithStore([]string{"github", "--credential-store=nonexistent"}, ""); err == nil {
+		t.Fatal("unknown --credential-store accepted")
+	}
+	if _, _, _, _, err := parseAuthArgsWithStore([]string{"github", "--fallback", "--credential-store", "secret-service"}, ""); err == nil {
+		t.Fatal("conflicting --fallback and non-file --credential-store accepted")
+	}
 }
 
 func TestResolveCredentialRefForAuthUsesOpenAICompatibleProviderReference(t *testing.T) {

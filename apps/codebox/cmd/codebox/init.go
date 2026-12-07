@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -329,10 +330,19 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, err
 			}
 			opts.Root, opts.Set["root"] = v, true
-		case a == "--runtime":
-			v, err := value()
-			if err != nil {
-				return opts, err
+		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
+			var v string
+			if a == "--runtime" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--runtime="))
+				if v == "" {
+					return opts, fmt.Errorf("--runtime exige une valeur")
+				}
 			}
 			opts.Runtime, opts.Set["runtime"] = v, true
 		case a == "--isolation":
@@ -341,9 +351,27 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, err
 			}
 			opts.Isolation, opts.Set["isolation"] = v, true
-		case a == "--harness":
-			v, err := value()
+		case a == "--harness" || strings.HasPrefix(a, "--harness="):
+			return opts, fmt.Errorf("l'option --harness a été supprimée ; utilisez '--agent <id>'")
+		case a == "--agent" || strings.HasPrefix(a, "--agent="):
+			var v string
+			if a == "--agent" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--agent="))
+				if v == "" {
+					return opts, fmt.Errorf("--agent exige une valeur")
+				}
+			}
+			reg, err := newPluginRegistry()
 			if err != nil {
+				return opts, err
+			}
+			if _, err := reg.ResolveAgent(v); err != nil {
 				return opts, err
 			}
 			if _, err := codebox.ResolveHarness(v); err != nil {
@@ -367,13 +395,14 @@ func parseInitArgs(args []string) (initOptions, error) {
 			if err != nil {
 				return opts, err
 			}
-			kind := codebox.ProviderKind(v)
-			switch kind {
-			case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
-			default:
-				return opts, fmt.Errorf("--provider accepte openai-compatible, mistral ou local, reçu %q", v)
+			reg, err := newPluginRegistry()
+			if err != nil {
+				return opts, err
 			}
-			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: kind})
+			if _, err := reg.Provider(v); err != nil {
+				return opts, fmt.Errorf("--provider : %w", err)
+			}
+			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: codebox.ProviderKind(v)})
 			opts.Set["providers"] = true
 		case a == "--credential-ref":
 			v, err := value()
@@ -986,8 +1015,8 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["isolation"] {
 		answers.Isolation = codebox.Isolation(manifest.Isolation)
 	}
-	// The harness is part of what reconfiguration preserves: rerunning init on
-	// a Pi project without --harness must not quietly write OpenCode back,
+	// The agent is part of what reconfiguration preserves: rerunning init on
+	// a Pi project without --agent must not quietly write OpenCode back,
 	// which is exactly what a non-interactive `init --replace --yes` would do.
 	if !opts.Set["harness"] {
 		answers.Harness = manifest.Harness
@@ -1232,7 +1261,7 @@ func approveLocalServerInUserSettings(localPS codebox.ProviderSettings) error {
 		if !os.IsNotExist(err) {
 			return err
 		}
-		us = codebox.UserSettings{SchemaVersion: 2}
+		us = codebox.UserSettings{SchemaVersion: core.UserSettingsSchemaVersion}
 	}
 	base := us.Providers
 	if len(base) == 0 {
@@ -2483,7 +2512,7 @@ Options :
                           dossier se trouve à l'intérieur d'un worktree)
   --runtime <name>        microsandbox (par défaut) ou agent-vm
   --isolation <level>     full (par défaut) ou backend
-  --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
+  --agent <id>            opencode (par défaut) ou pi ; pi exige l'isolation complète
   --model <id>            modèle de l'agent (ex. openai-compatible/gpt-4.1 ou local/<modèle>) ;
                           vide conserve le défaut intégré
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
@@ -2553,15 +2582,17 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 			codebox.ProjectManifestPath(projectRoot), err)
 		return true, 0, nil
 	}
-	// An explicit flag or variable means the caller already made the choices
-	// this offer would collect, so there is nothing to ask about.
-	// The environment counts: `RUNTIME=agent-vm codebox start` in CI is a caller
-	// who has answered, and prompting someone who cannot answer would turn a
-	// working launch into a failure. An empty exported value is not a choice
-	// (it selects nothing), which mirrors how the isolation resolution treats
+	// An explicit flag or CODEBOX_* variable means the caller already made the
+	// choices this offer would collect, so there is nothing to ask about.
+	// The environment counts: `CODEBOX_RUNTIME=agent-vm codebox start` in CI is
+	// a caller who has answered, and prompting someone who cannot answer would
+	// turn a working launch into a failure. An empty exported value is not a
+	// choice (it selects nothing), which mirrors how isolation resolution treats
 	// it.
-	if parsed.runtime != "" || parsed.isolation != "" ||
-		strings.TrimSpace(os.Getenv("RUNTIME")) != "" || strings.TrimSpace(os.Getenv("ISOLATION")) != "" {
+	if parsed.runtime != "" || parsed.agent != "" || parsed.isolation != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvRuntime)) != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvAgent)) != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvIsolation)) != "" {
 		return true, 0, nil
 	}
 	if !tty {

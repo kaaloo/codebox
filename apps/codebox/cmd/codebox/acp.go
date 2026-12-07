@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 type acpRuntime interface {
@@ -16,14 +17,25 @@ type acpRuntime interface {
 // acpCmd starts the prepared guest and exposes only the policy-mediated ACP
 // stream. Setup output is redirected to stderr by run before reaching here.
 func acpCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, input io.ReadCloser, output, diagnostics io.Writer) (int, error) {
-	if rt != codebox.RuntimeMicrosandbox {
-		return 2, fmt.Errorf("ACP nécessite le runtime microsandbox")
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return 1, err
 	}
-	if cfg.Isolation != codebox.IsolationFull {
-		return 2, fmt.Errorf("ACP nécessite l'isolation full")
+	rtPlugin, err := reg.ResolveRuntime(string(rt))
+	if err != nil {
+		return 2, err
 	}
-	if cfg.EffectiveHarness() != codebox.HarnessOpenCode {
-		return 2, fmt.Errorf("ACP nécessite l'agent OpenCode")
+	agPlugin, err := reg.ResolveAgent(string(cfg.EffectiveHarness()))
+	if err != nil {
+		return 2, err
+	}
+	if err := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+		Runtime:   rtPlugin,
+		Agent:     agPlugin,
+		Isolation: plugin.Isolation(cfg.Isolation),
+		UseACP:    true,
+	}); err != nil {
+		return 2, err
 	}
 	backend, err := d.Backend(rt)
 	if err != nil {

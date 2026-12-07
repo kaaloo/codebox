@@ -13,7 +13,7 @@ import (
 )
 
 var englishUserProse = regexp.MustCompile(`(?i)\b(the|and|to|from|for|of|by|this|that|these|those|it|its|as|with|without|cannot|could not|must|failed|failure|found|missing|invalid|unsupported|requires|required|when|while|after|before|using|is|are|was|were|should|would|could|available|unable|expected|unexpected|refusing|refused|exceeds|exceeded|not|no|already|still|only|unknown|duplicate|malformed|warning|returned|all|any|each|every|some|none|more|less|than|then|there|here|where|which|whose|what|how|why|got|empty|too|newer|older|larger|smaller|once|twice|again|next|previous|first|last|current|existing|directory|profile|environment|settings|review|ready|target|credential|credentials|download|downloaded|upload|checksum|request|response|body|value|following)\b`)
-var technicalLiteralTokens = regexp.MustCompile("--[A-Za-z0-9][A-Za-z0-9-]*|`[^`]*`|'[A-Za-z0-9][A-Za-z0-9_-]*'|<[A-Za-z][A-Za-z0-9_-]*>|(?i:pull requests?)|Windows Credential Manager|KEY=value|codebox secrets profile")
+var technicalLiteralTokens = regexp.MustCompile("--[A-Za-z0-9][A-Za-z0-9-]*|`[^`]*`|'[A-Za-z0-9][A-Za-z0-9_-]*'|<[A-Za-z][A-Za-z0-9_-]*>|(?i:pull requests?)|Windows Credential Manager|KEY=value|Value:\\[REDACTED\\]|codebox secrets profile")
 var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|case|esac)\b`)
 
 // TestUserFacingStringsAvoidEnglish guards the localization contract at the
@@ -23,7 +23,7 @@ var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|ca
 func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 	t.Parallel()
 
-	roots := []string{".", "../../cmd/codebox", "../gatewayclient", "../../../../packages/secrets", "../../../../apps/codebox-server"}
+	roots := []string{".", "../../cmd/codebox", "../plugin", "../core", "../plugins", "../gatewayclient", "../../../../packages/secrets", "../../../../apps/codebox-server"}
 	for _, root := range roots {
 		root := root
 		t.Run(root, func(t *testing.T) {

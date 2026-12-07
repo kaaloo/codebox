@@ -1162,7 +1162,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		// new project's manifest defaults.
 		var stepErr error
 		if opts.Set["harness"] {
-			// --harness answered the question: skip it so the counter and the
+			// --agent answered the question: skip it so the counter and the
 			// on-screen order match what the user still has to decide.
 			answers.Harness = opts.Harness
 		} else {

@@ -56,7 +56,7 @@ func TestPiRejectIsolationMismatchAllowsPiStartScript(t *testing.T) {
 	piWrongScript := newTestMicrosandbox(t, openCodeScriptClient)
 	piWrongScript.cfg.Harness = HarnessPi
 	piWrongScript.cfg.Isolation = IsolationFull
-	if err := piWrongScript.rejectIsolationMismatch(ctx, sandbox); err == nil || !strings.Contains(err.Error(), "codebox recreate --microsandbox") {
+	if err := piWrongScript.rejectIsolationMismatch(ctx, sandbox); err == nil || !strings.Contains(err.Error(), "codebox recreate --runtime microsandbox") {
 		t.Fatalf("OpenCode script under Pi harness = %v, want recreate error", err)
 	}
 
@@ -214,8 +214,8 @@ func TestProjectManifestHarnessRoundTrip(t *testing.T) {
 	if pm.Harness != string(HarnessPi) {
 		t.Fatalf("harness = %q after a round trip", pm.Harness)
 	}
-	if !strings.Contains(string(fs.files[path]), `"harness": "pi"`) {
-		t.Fatalf("harness is not written to the manifest: %s", fs.files[path])
+	if !strings.Contains(string(fs.files[path]), `"agent"`) || !strings.Contains(string(fs.files[path]), `"id": "pi"`) {
+		t.Fatalf("agent is not written to the v9 manifest: %s", fs.files[path])
 	}
 
 	legacy := filepath.Join("/legacy", ".codebox", "project.json")

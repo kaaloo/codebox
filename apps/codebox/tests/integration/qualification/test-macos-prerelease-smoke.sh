@@ -86,7 +86,7 @@ fake_bin="$TMP/fake-codebox"
 cat > "$fake_bin" <<EOF
 #!/bin/sh
 if [ "\${1:-}" = "version" ]; then
-  printf 'codebox 0.99.0 home=%s path=/Users/alice-dev/work key=synthetic-macos-smoke-albert-key-not-a-secret canary=host-canary-not-a-secret\n' "$fake_home"
+  printf 'codebox 0.99.0 home=%s path=/Users/alice-dev/work key=synthetic-macos-smoke-openai-compat-key-not-a-secret canary=host-canary-not-a-secret\n' "$fake_home"
   exit 0
 fi
 exit 0
@@ -113,7 +113,7 @@ grep -Fq "/<USER>/" "$report_file" || fail "segment utilisateur non rédigé"
 grep -Fq "<REDACTED_SYNTHETIC_KEY>" "$report_file" || fail "clé synthétique non rédigée"
 grep -Fq "<REDACTED_CANARY>" "$report_file" || fail "marqueur .env non rédigé"
 
-for leaked in "$fake_home" "alice-dev" "synthetic-macos-smoke-albert-key-not-a-secret" "host-canary-not-a-secret"; do
+for leaked in "$fake_home" "alice-dev" "synthetic-macos-smoke-openai-compat-key-not-a-secret" "host-canary-not-a-secret"; do
 	if grep -Fq "$leaked" "$report_file"; then
 		fail "le rapport a fuité une valeur sensible : $leaked"
 	fi
@@ -308,7 +308,7 @@ checks=$((checks + 1))
 
 # 9. Parcours complet simulé (S1 build isolé + S3 Go isolé + S4 + S5 PTY 30x90 +
 # restart + workspace export strict + S6 Pi) : vérifie le contrat réel des
-# arguments `workspace status`/`workspace export` (sans --microsandbox), le
+# arguments `workspace status`/`workspace export` (sans --runtime microsandbox), le
 # harnais Python PTY (TIOCSWINSZ 30x90), l'isolation même lorsque GOPATH/
 # GOMODCACHE/GOCACHE pointent dans le HOME réel, et le verdict GO.
 passing_bin="$TMP/passing-codebox"

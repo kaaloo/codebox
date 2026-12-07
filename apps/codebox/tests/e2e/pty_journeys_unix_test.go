@@ -286,29 +286,29 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	const secretCanary = "synthetic-dotenv-canary-must-never-load"
 	const runtimeDotenvCanary = "dotenv-invalid-runtime-canary"
 	const runtimeEnvCanary = "env-invalid-runtime-canary"
-	dotenvContent := "OPENAI_COMPATIBLE_API_KEY=" + secretCanary + "\nRUNTIME=" + runtimeDotenvCanary + "\n"
+	dotenvContent := "OPENAI_COMPATIBLE_API_KEY=" + secretCanary + "\nCODEBOX_RUNTIME=" + runtimeDotenvCanary + "\n"
 	if err := os.WriteFile(filepath.Join(projectA, ".env"), []byte(dotenvContent), 0o600); err != nil {
 		t.Fatalf("write .env canary: %v", err)
 	}
 
-	// Positive control: explicitly setting RUNTIME in the process environment
-	// must be consumed by `codebox doctor` and rejected by ResolveRuntime.
-	const runtimeRejectMsg = "RUNTIME doit valoir microsandbox ou agent-vm"
-	posEnv := env.withExtra("RUNTIME=" + runtimeEnvCanary)
+	// Positive control: explicitly setting CODEBOX_RUNTIME in the process
+	// environment must be consumed by `codebox doctor` and rejected by the
+	// runtime plugin registry.
+	posEnv := env.withExtra("CODEBOX_RUNTIME=" + runtimeEnvCanary)
 	posOut, posErr := runCodebox(posEnv, projectA, builtCodeboxBin, "doctor")
 	if posErr == nil {
-		t.Fatalf("positive control failed: codebox doctor accepted invalid RUNTIME=%s:\n%s", runtimeEnvCanary, posOut)
+		t.Fatalf("positive control failed: codebox doctor accepted invalid CODEBOX_RUNTIME=%s:\n%s", runtimeEnvCanary, posOut)
 	}
-	if !strings.Contains(posOut, runtimeRejectMsg) {
-		t.Fatalf("positive control output did not report ResolveRuntime rejection %q:\n%s", runtimeRejectMsg, posOut)
+	if !strings.Contains(posOut, runtimeEnvCanary) || !strings.Contains(posOut, "microsandbox") {
+		t.Fatalf("positive control output did not report registry rejection for %q:\n%s", runtimeEnvCanary, posOut)
 	}
 
-	// Negative assertion: with clean process env and RUNTIME set only inside
-	// `.env`, `codebox doctor` must NOT hit ResolveRuntime rejection and must
+	// Negative assertion: with clean process env and CODEBOX_RUNTIME set only
+	// inside `.env`, `codebox doctor` must NOT hit runtime rejection and must
 	// never echo the dotenv secret canary.
 	negOut, _ := runCodebox(env, projectA, builtCodeboxBin, "doctor")
-	if strings.Contains(negOut, runtimeRejectMsg) || strings.Contains(negOut, runtimeDotenvCanary) {
-		t.Fatalf("codebox doctor implicitly loaded RUNTIME from .env:\n%s", negOut)
+	if strings.Contains(negOut, runtimeDotenvCanary) {
+		t.Fatalf("codebox doctor implicitly loaded CODEBOX_RUNTIME from .env:\n%s", negOut)
 	}
 	if strings.Contains(negOut, secretCanary) {
 		t.Fatalf("dotenv secret canary leaked into doctor output:\n%s", negOut)
@@ -507,7 +507,7 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 
 	settingsPath := filepath.Join(userConfigBaseFor(env.home), "codebox", "settings.json")
 	settings := codebox.UserSettings{
-		SchemaVersion:     1,
+		SchemaVersion:     3,
 		DefaultModel:      "openai-compatible/deepseek-v4-flash",
 		Models:            []string{"openai-compatible/deepseek-v4-flash"},
 		Providers:         codebox.DefaultProviderSettings(),

@@ -287,7 +287,7 @@ func TestLoadConfigNetworkModeAndReconcileDrift(t *testing.T) {
 	t.Parallel()
 
 	cfg := LoadConfig(func(k string) (string, bool) {
-		if k == "CODEBOX_NETWORK_MODE" {
+		if k == "CODEBOX_NETWORK" {
 			return "registries", true
 		}
 		return "", false
@@ -297,13 +297,13 @@ func TestLoadConfigNetworkModeAndReconcileDrift(t *testing.T) {
 	}
 
 	badCfg := LoadConfig(func(k string) (string, bool) {
-		if k == "CODEBOX_NETWORK_MODE" {
+		if k == "CODEBOX_NETWORK" {
 			return "invalid", true
 		}
 		return "", false
 	})
 	if badCfg.NetworkModeErr == nil {
-		t.Fatal("expected NetworkModeErr for invalid CODEBOX_NETWORK_MODE")
+		t.Fatal("expected NetworkModeErr for invalid CODEBOX_NETWORK")
 	}
 	if err := NewMicrosandboxRuntime(badCfg).validateConfig(); err == nil {
 		t.Fatal("validateConfig must surface NetworkModeErr")

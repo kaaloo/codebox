@@ -80,12 +80,12 @@ func TestResolveCredentialRefReadsTheProjectRoot(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`{"schemaVersion":1,"credentialRef":"project-key"}` + "\n")
+	manifest := []byte(`{"schemaVersion":9,"providers":[{"id":"openai-compatible","kind":"openai-compatible","name":"OpenAI Compatible","baseURL":"https://api.openai.com/v1","credentialRef":"openai-compatible:api.openai.com"}]}` + "\n")
 	if err := os.WriteFile(codebox.ProjectManifestPath(root), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// From the project root the manifest is found.
-	if got := resolveCredentialRef(root); got != "project-key" {
+	if got := resolveCredentialRef(root); got != "openai-compatible:api.openai.com" {
 		t.Fatalf("root resolution = %q", got)
 	}
 	// The env override still wins.

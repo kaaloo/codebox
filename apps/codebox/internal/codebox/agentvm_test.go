@@ -144,7 +144,7 @@ func TestAgentVMCleanRemovesStagingWithoutVM(t *testing.T) {
 		return ExecResult{ExitCode: 0}
 	}}
 	a := newTestAgentVM(t, runner)
-	stage := AgentVMStageDir(a.StateDir)
+	stage := a.StageDir()
 	if err := os.MkdirAll(stage, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -419,8 +419,11 @@ func TestAgentVMEndpoint(t *testing.T) {
 }
 
 func TestAgentVMLogPath(t *testing.T) {
-	if got := AgentVMLogPath("/state"); got != filepath.Join("/state", "agent-vm.log") {
-		t.Errorf("AgentVMLogPath = %q", got)
+	a := NewAgentVMForInstance(Config{}, "cb-proj-12345")
+	a.StateDir = "/state"
+	want := filepath.Join("/state", "instances", "cb-proj-12345", "agent-vm.log")
+	if got := a.LogPath(); got != want {
+		t.Errorf("LogPath = %q, want %q", got, want)
 	}
 }
 

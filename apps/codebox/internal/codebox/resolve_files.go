@@ -1,16 +1,21 @@
 package codebox
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
-// Readers and writers for the three managed file formats (settings.json,
-// project.json, lock.json). All writes are atomic: the new content lands in
-// a temp file next to the target, then is renamed over it, so an interrupted
-// write can never leave a half-written managed file behind.
+// Readers and writers for the three managed file formats (settings.json v3,
+// project.json v9, lock.json v3). All writes are atomic: the new content lands
+// in a temp file next to the target, then is renamed over it, so an
+// interrupted write can never leave a half-written managed file behind.
 
 // FS is the filesystem surface the readers/writers use, so tests can inject
 // an in-memory FS without touching the real one.
@@ -79,10 +84,24 @@ func (realFS) CreateExclusive(path string, data []byte, perm os.FileMode) error 
 // DefaultFS is the real filesystem.
 var DefaultFS FS = realFS{}
 
-// ReadUserSettings reads and validates the global settings file. A missing
-// file is not an error: it yields the zero settings (all defaults). A file
-// with an unsupported schemaVersion or a secret-suggestive field is a hard
-// error.
+func decodeStrictJSONValue(data []byte, dst any, disallowUnknown bool) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if disallowUnknown {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("contenu JSON supplémentaire après l'objet principal")
+	}
+	return nil
+}
+
+// ReadUserSettings reads and validates a clean-break v3 global settings file.
+// A missing file is not an error: it yields empty v3 settings. Legacy v1-v2,
+// future versions, unknown keys, and secret-suggestive fields fail closed.
 func ReadUserSettings(fs FS, path string) (UserSettings, error) {
 	data, err := fs.ReadFile(path)
 	if err != nil {
@@ -91,49 +110,90 @@ func ReadUserSettings(fs FS, path string) (UserSettings, error) {
 		}
 		return UserSettings{}, fmt.Errorf("lecture des paramètres utilisateur : %w", err)
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw any
+	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
 		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : JSON invalide : %w", path, err)
 	}
-	if err := checkNoSecretFields("paramètres utilisateur", raw); err != nil {
+	if _, ok := raw.(map[string]any); !ok {
+		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : un objet JSON est attendu", path)
+	}
+	if err := core.CheckNoSecretFields("paramètres utilisateur", raw, false); err != nil {
 		return UserSettings{}, err
 	}
-	var us UserSettings
-	if err := json.Unmarshal(data, &us); err != nil {
+	var header struct {
+		SchemaVersion int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
 		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
 	}
-	if err := checkSchemaVersion("paramètres utilisateur", us.SchemaVersion, maxSupportedSettingsSchema); err != nil {
+	if err := checkExactSchemaVersion("paramètres utilisateur", header.SchemaVersion, userSettingsSchemaVersion, "codebox setup"); err != nil {
 		return UserSettings{}, err
 	}
-	return us, nil
+	var c core.UserSettings
+	if err := decodeStrictJSONValue(data, &c, true); err != nil {
+		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
+	}
+	if err := core.ValidateUserSettings(c); err != nil {
+		return UserSettings{}, err
+	}
+	return FromCoreUserSettings(c), nil
 }
 
-// ReadProjectManifest reads and validates a project manifest. A missing file
-// is an error for the caller to interpret (no project configured yet), so it
-// is returned as a distinguishable not-exist error.
-func ReadProjectManifest(fs FS, path string) (ProjectManifest, error) {
-	data, err := fs.ReadFile(path)
-	if err != nil {
-		return ProjectManifest{}, err
-	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+func parseProjectManifestBytes(path string, data []byte) (ProjectManifest, error) {
+	var raw any
+	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
 		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : JSON invalide : %w", path, err)
 	}
-	if err := checkNoSecretFields("manifeste de projet", raw); err != nil {
+	if _, ok := raw.(map[string]any); !ok {
+		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : un objet JSON est attendu", path)
+	}
+	if err := core.CheckNoSecretFields("manifeste de projet", raw, true); err != nil {
 		return ProjectManifest{}, err
 	}
-	var pm ProjectManifest
-	if err := json.Unmarshal(data, &pm); err != nil {
+	var header struct {
+		SchemaVersion int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
 		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
 	}
-	if err := checkSchemaVersion("manifeste de projet", pm.SchemaVersion, maxSupportedManifestSchema); err != nil {
+	if err := checkExactSchemaVersion("manifeste de projet", header.SchemaVersion, projectManifestSchemaVersion, "codebox init --replace"); err != nil {
 		return ProjectManifest{}, err
+	}
+	var c core.ProjectManifest
+	if err := decodeStrictJSONValue(data, &c, true); err != nil {
+		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+	}
+	if err := core.ValidateProjectManifest(c); err != nil {
+		return ProjectManifest{}, err
+	}
+	pm, err := FromCoreProjectManifest(c)
+	if err != nil {
+		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
 	}
 	if err := ValidateProjectSecretsManifest(pm.Secrets); err != nil {
 		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
 	}
 	return pm, nil
+}
+
+// ReadProjectManifest reads and validates a clean-break v9 project manifest.
+// A missing file returns os.ErrNotExist. Symlinks (on realFS), legacy v1-v8,
+// future versions, unknown keys, and secret-suggestive fields fail closed.
+func ReadProjectManifest(fs FS, path string) (ProjectManifest, error) {
+	if _, isReal := fs.(realFS); isReal {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return ProjectManifest{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return ProjectManifest{}, fmt.Errorf("%s est un lien symbolique ou un fichier non régulier ; refus de lecture", path)
+		}
+	}
+	data, err := fs.ReadFile(path)
+	if err != nil {
+		return ProjectManifest{}, err
+	}
+	return parseProjectManifestBytes(path, data)
 }
 
 // ReadLockfile reads and validates a project lockfile. A missing lockfile is
@@ -150,11 +210,11 @@ func ReadLockfile(fs FS, path string) (Lockfile, error) {
 	if err := json.Unmarshal(data, &lf); err != nil {
 		return Lockfile{}, fmt.Errorf("fichier de verrouillage %s : %w", path, err)
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw any
+	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
 		return Lockfile{}, fmt.Errorf("fichier de verrouillage %s : JSON invalide : %w", path, err)
 	}
-	if err := checkNoSecretFields("fichier de verrouillage du projet", raw); err != nil {
+	if err := core.CheckNoSecretFields("fichier de verrouillage du projet", raw, false); err != nil {
 		return Lockfile{}, err
 	}
 	if err := checkSchemaVersion("fichier de verrouillage", lf.SchemaVersion, maxSupportedLockfileSchema); err != nil {
@@ -195,58 +255,50 @@ func atomicWrite(fs FS, path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// WriteUserSettings atomically writes the global settings file.
+// WriteUserSettings validates and atomically writes the v3 global settings file.
 func WriteUserSettings(fs FS, path string, us UserSettings) error {
-	us.SchemaVersion = userSettingsSchemaVersion
-	data, err := json.MarshalIndent(us, "", "  ")
+	c := us.ToCoreUserSettings()
+	if err := core.ValidateUserSettings(c); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
 	return atomicWrite(fs, path, append(data, '\n'), 0o644)
 }
 
-// WriteProjectManifest atomically writes the project manifest.
+// WriteProjectManifest validates and atomically writes the v9 project manifest.
 func WriteProjectManifest(fs FS, path string, pm ProjectManifest) error {
-	pm.SchemaVersion = projectManifestSchemaVersion
-	data, err := json.MarshalIndent(pm, "", "  ")
+	if pm.Secrets != nil {
+		if err := ValidateProjectSecretsManifest(pm.Secrets); err != nil {
+			return err
+		}
+	}
+	c, err := pm.ToCoreProjectManifest()
+	if err != nil {
+		return err
+	}
+	if err := core.ValidateProjectManifest(c); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
 	return atomicWrite(fs, path, append(data, '\n'), 0o644)
 }
 
-// WriteProjectPorts updates only the port list, preserving manifest fields
-// this version does not yet understand.
+// WriteProjectPorts updates only the runtime port mappings inside a v9 project
+// manifest while preserving the runtime ID and all sibling config fields.
 func WriteProjectPorts(fs FS, path string, ports []PortMapping) error {
-	data, err := fs.ReadFile(path)
+	pm, err := ReadProjectManifest(fs, path)
 	if err != nil {
 		return err
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("manifeste de projet %s : JSON invalide : %w", path, err)
-	}
-	if err := checkNoSecretFields("manifeste de projet", raw); err != nil {
-		return err
-	}
-	var pm ProjectManifest
-	if err := json.Unmarshal(data, &pm); err != nil {
-		return fmt.Errorf("manifeste de projet %s : %w", path, err)
-	}
-	if err := checkSchemaVersion("manifeste de projet", pm.SchemaVersion, maxSupportedManifestSchema); err != nil {
-		return err
-	}
-	if ports == nil {
-		ports = []PortMapping{}
-	}
-	raw["schemaVersion"] = projectManifestSchemaVersion
-	raw["ports"] = ports
-	raw["portsConfigured"] = true
-	updated, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-	return atomicWrite(fs, path, append(updated, '\n'), 0o644)
+	pm.Ports = append([]PortMapping(nil), ports...)
+	pm.PortsConfigured = true
+	return WriteProjectManifest(fs, path, pm)
 }
 
 // WriteLockfile atomically writes the project lockfile.

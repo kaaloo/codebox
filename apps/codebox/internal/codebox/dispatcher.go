@@ -658,7 +658,7 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context) {
 			live = append(live, pm)
 			continue
 		}
-		fmt.Printf("port %d (sandbox %d) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --microsandbox' pour l'appliquer.\n", pm.Host, pm.Guest)
+		fmt.Printf("port %d (sandbox %d) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --runtime microsandbox' pour l'appliquer.\n", pm.Host, pm.Guest)
 	}
 	for _, pm := range applied {
 		// The OpenCode backend's own server forward is not a user

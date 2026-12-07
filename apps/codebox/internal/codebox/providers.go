@@ -95,6 +95,9 @@ func AllProviderAPIKeyEnvs() []string {
 // ProviderSettings is the persisted, non-secret description of one connected
 // platform. Credentials live in the credential store, never here.
 type ProviderSettings struct {
+	// ID is the unique provider instance identifier (e.g. "openai-compatible",
+	// "openrouter"). Empty defaults to string(Kind).
+	ID   string       `json:"id,omitempty"`
 	Kind ProviderKind `json:"kind"`
 	// Name is the display name. Required for an OpenAI-compatible platform
 	// (the user names it); the built-in names apply to the other kinds.
@@ -105,6 +108,8 @@ type ProviderSettings struct {
 	// CredentialRef names a machine-store entry, never a credential value.
 	// Provider references are bound to the resolved provider host.
 	CredentialRef string `json:"credentialRef,omitempty"`
+	// Config holds optional plugin-owned non-secret JSON configuration.
+	Config json.RawMessage `json:"config,omitempty"`
 }
 
 // InferenceProvider is a resolved platform: its endpoint, its credential

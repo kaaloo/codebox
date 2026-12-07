@@ -40,7 +40,7 @@ func TestResolveProviderSettingsAtProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = resolveProviderSettingsAt(root)
-	if err != nil || len(got) != 1 || got[0] != projectProvider {
+	if err != nil || len(got) != 1 || got[0].Kind != projectProvider.Kind || got[0].Name != projectProvider.Name || got[0].BaseURL != projectProvider.BaseURL || got[0].CredentialRef != projectProvider.CredentialRef {
 		t.Fatalf("project provider did not replace the machine default: %#v, %v", got, err)
 	}
 
@@ -334,7 +334,7 @@ func TestResolveProviderSettingsAtAllowsHostApprovedLegacyOpenAIEndpoint(t *test
 		t.Fatal(err)
 	}
 	got, err := resolveProviderSettingsAt(root)
-	if err != nil || len(got) != 1 || got[0] != hostProvider {
+	if err != nil || len(got) != 1 || got[0].Kind != hostProvider.Kind || got[0].Name != hostProvider.Name || got[0].BaseURL != hostProvider.BaseURL || got[0].CredentialRef != hostProvider.CredentialRef {
 		t.Fatalf("host-approved legacy OpenAI-compatible project endpoint was rejected: %#v, %v", got, err)
 	}
 }

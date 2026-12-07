@@ -647,7 +647,7 @@ func TestReconcileSurfacesRecreateAsError(t *testing.T) {
 	if err == nil || !errorsAs(err, &need) {
 		t.Fatalf("Reconcile must refuse with ErrRecreateNeeded, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "DESTROYS") && !strings.Contains(err.Error(), "recreate --microsandbox") {
+	if !strings.Contains(err.Error(), "DESTROYS") && !strings.Contains(err.Error(), "recreate --runtime microsandbox") {
 		t.Fatalf("error must name the loss and the explicit command: %v", err)
 	}
 	for _, call := range client.calls {

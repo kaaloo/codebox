@@ -22,13 +22,13 @@ Les trois régressions shell de l'ancien `justfile` sont corrigées et couvertes
 
 - **Délai de santé à horloge murale** : la boucle attend une échéance mesurée en temps réel (300 s par défaut, `CODEBOX_START_TIMEOUT` en secondes), avec un timeout de 5 s par requête (une connexion bloquée ne contourne plus la limite).
 - **Mot de passe vide préservé** : `OPENCODE_SERVER_PASSWORD=""` ne retombe pas silencieusement sur `codebox-dev-pass`. Depuis OpenCode v2, le démarrage backend refuse cette valeur explicitement : un serveur authentifié est obligatoire.
-- **Surface des flags** : `--microsandbox` et `--agent-vm` sont reconnus (flag explicite prioritaire sur `RUNTIME`), et les messages d'erreur reflètent exactement cette surface.
+- **Surface des flags** : `--runtime <id>` (prioritaire sur `CODEBOX_RUNTIME`), `--agent <id>` (prioritaire sur `CODEBOX_AGENT`) et `--credential-store <id>` (prioritaire sur `CODEBOX_CREDENTIAL_STORE`) sélectionnent les plugins enregistrés ; les anciens drapeaux `--microsandbox`, `--agent-vm` et `--harness` renvoient une erreur explicite.
 
 Défauts découverts ensuite et corrigés dans le même esprit :
 
 - **Auto-réparation du backend Microsandbox** : découverte et cycle de vie via le SDK, relance de l'entrée de conteneur quand la VM tourne sans backend, avec nouvelle tentative bornée pendant que l'agent invité démarre.
 - **Clé API confinée sur l'hôte** : la valeur est remise directement au SDK et n'entre jamais dans l'environnement invité ; le proxy réseau ne la substitue que pour l'hôte de la plateforme d'inférence configurée. Elle est rafraîchie lors du redémarrage d'un sandbox existant.
-- **Montages figés à la création** : `WORKSPACE_DIR` remplace `PROJECT_DIR` (déprécié, encore honoré), et Microsandbox avertit quand le montage détecté diffère de la configuration.
+- **Montages figés à la création** : `WORKSPACE_DIR` est la seule variable d'environnement du répertoire de travail (l'ancien alias `PROJECT_DIR` a été supprimé), et Microsandbox avertit quand le montage détecté diffère de la configuration.
 - **Pré-vol `opencode`** : le CLI de l'hôte est vérifié avant de démarrer un runtime, avec la commande d'installation.
 - **Validation différée de `CODEBOX_START_TIMEOUT`** : une valeur malformée bloque la commande d'attachement, pas `stop`, `clean`, `logs`, `doctor` ni `check`.
 - **Runtime Microsandbox vérifié** : un runtime déjà présent n'est accepté comme installation gérée que si son marqueur de provenance correspond à l'empreinte compilée. Les installations antérieures sans marqueur sont remplacées depuis la release amont avant toute exécution de `msb`. `MSB_PATH` et `MSB_LIBKRUNFW_PATH` restent une alternative explicite pour un provisionnement administré.

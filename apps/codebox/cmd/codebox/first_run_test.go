@@ -379,8 +379,8 @@ func TestPromptSetupModelsPreservesSavedCustomOpenAICompatibleDefault(t *testing
 			if !seenPicker.selected["openai-compatible/legacy-coder"] || seenPicker.defaultModel != "openai-compatible/legacy-coder" {
 				t.Fatalf("picker did not preserve custom OpenAI-compatible default: selected=%v default=%q", seenPicker.selected, seenPicker.defaultModel)
 			}
-			if !containsString(models, "legacy-coder") {
-				t.Fatalf("models = %v, want legacy-coder included", models)
+			if !containsString(models, "openai-compatible/legacy-coder") {
+				t.Fatalf("models = %v, want openai-compatible/legacy-coder included", models)
 			}
 		})
 	}

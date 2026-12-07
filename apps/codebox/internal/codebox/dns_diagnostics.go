@@ -245,7 +245,7 @@ func (d *GuestDNSDiagnostic) Error() string {
 					"que Microsandbox ne sait pas encore relayer.\n"+
 					"Contournement : définissez un DNS routable sur le poste "+
 					"(ex. 'networksetup -setdnsservers Wi-Fi 9.9.9.9 2620:fe::fe') puis lancez 'codebox restart', "+
-					"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox'.",
+					"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox'.",
 				d.Host, resolvers)
 		}
 		return fmt.Sprintf(
@@ -253,14 +253,14 @@ func (d *GuestDNSDiagnostic) Error() string {
 				"le poste n'expose qu'un serveur DNS IPv6 lien-local (%s, fréquent en partage de connexion), "+
 				"que Microsandbox ne sait pas encore relayer.\n"+
 				"Contournement : configurez un serveur DNS routable sur le poste puis lancez 'codebox restart', "+
-				"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox'.",
+				"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox'.",
 			d.Host, resolvers)
 	}
 	return fmt.Sprintf(
 		"la sandbox ne peut pas résoudre %s alors que le poste y accède "+
 			"(Microsandbox lit les serveurs DNS du poste uniquement au démarrage de la sandbox).\n"+
 			"Lancez 'codebox restart' pour relire la configuration DNS actuelle du poste, "+
-			"ou 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox' si le réseau actuel ne fournit pas de DNS exploitable.",
+			"ou 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox' si le réseau actuel ne fournit pas de DNS exploitable.",
 		d.Host)
 }
 

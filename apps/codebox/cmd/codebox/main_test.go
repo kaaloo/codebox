@@ -21,15 +21,15 @@ func TestParseArgs(t *testing.T) {
 		version bool
 	}{
 		{"bare attaches", nil, "attach", "", false},
-		{"leading runtime flag attaches", []string{"--microsandbox"}, "attach", "--microsandbox", false},
-		{"agent-vm leading runtime flag", []string{"--agent-vm"}, "attach", "--agent-vm", false},
-		{"runtime flag then command", []string{"--microsandbox", "start"}, "start", "--microsandbox", false},
-		{"agent-vm command then runtime flag", []string{"start", "--agent-vm"}, "start", "--agent-vm", false},
-		{"command then runtime flag", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
-		{"explicit start", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
+		{"leading runtime flag attaches", []string{"--runtime", "microsandbox"}, "attach", "microsandbox", false},
+		{"agent-vm leading runtime flag", []string{"--runtime=agent-vm"}, "attach", "agent-vm", false},
+		{"runtime flag then command", []string{"--runtime", "microsandbox", "start"}, "start", "microsandbox", false},
+		{"agent-vm command then runtime flag", []string{"start", "--runtime", "agent-vm"}, "start", "agent-vm", false},
+		{"command then runtime flag", []string{"start", "--runtime=microsandbox"}, "start", "microsandbox", false},
+		{"explicit start", []string{"start", "--runtime", "microsandbox"}, "start", "microsandbox", false},
 		{"stop", []string{"stop"}, "stop", "", false},
 		{"check", []string{"check"}, "check", "", false},
-		{"logs", []string{"logs", "--agent-vm"}, "logs", "--agent-vm", false},
+		{"logs", []string{"logs", "--runtime", "agent-vm"}, "logs", "agent-vm", false},
 		{"help", []string{"help"}, "help", "", false},
 		{"help flag", []string{"--help"}, "help", "", false},
 		{"version subcommand", []string{"version"}, "version", "", false},
@@ -54,10 +54,29 @@ func TestParseArgs(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		arg      string
+		wantHint string
+	}{
+		{"--microsandbox", "--runtime microsandbox"},
+		{"--agent-vm", "--runtime agent-vm"},
+	} {
+		_, err := parseArgs([]string{tc.arg})
+		if err == nil || !strings.Contains(err.Error(), tc.wantHint) {
+			t.Errorf("parseArgs([%q]) = %v, want rejection pointing to %q", tc.arg, err, tc.wantHint)
+		}
+	}
+	got, err := parseArgs([]string{"--runtime", "microsandbox", "--agent=pi", "--credential-store", "file", "start"})
+	if err != nil {
+		t.Fatalf("parseArgs generic plugin flags: %v", err)
+	}
+	if got.runtime != "microsandbox" || got.agent != "pi" || got.credentialStore != "file" || got.action != "start" {
+		t.Fatalf("parsed generic plugin flags = %+v", got)
+	}
 }
 
 func TestParseArgsLogsFollow(t *testing.T) {
-	for _, args := range [][]string{{"logs", "--follow", "--microsandbox"}, {"--follow", "logs"}} {
+	for _, args := range [][]string{{"logs", "--follow", "--runtime", "microsandbox"}, {"--follow", "logs"}} {
 		parsed, err := parseArgs(args)
 		if err != nil {
 			t.Errorf("parseArgs(%v): %v", args, err)
@@ -113,9 +132,9 @@ func TestResolveEnabledOpenAICompatibleModelsKeepsActiveModelAvailable(t *testin
 	}
 	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 1,
+		SchemaVersion: 3,
 		DefaultModel:  choices[1].Ref(),
-		Models:        []string{choices[1].ID},
+		Models:        []string{choices[1].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -152,16 +171,16 @@ func TestResolveEnabledOpenAICompatibleModelsPrefersProjectManifest(t *testing.T
 	}
 	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 2,
-		Models:        []string{choices[0].ID},
+		SchemaVersion: 3,
+		Models:        []string{choices[0].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		SchemaVersion: 8,
+		SchemaVersion: 9,
 		Model:         choices[2].Ref(),
-		Models:        []string{choices[2].ID, choices[3].ID},
+		Models:        []string{choices[2].Ref(), choices[3].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -179,8 +198,8 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	}
 	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 2,
-		Models:        []string{choices[0].ID, "mistral/mistral-large-latest"},
+		SchemaVersion: 3,
+		Models:        []string{choices[0].Ref(), "mistral/mistral-large-latest"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +213,7 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	// Case 1: project selects only Mistral models -> OpenAI-compatible must not fall back to user/curated models.
 	mistralOnlyRoot := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(mistralOnlyRoot), codebox.ProjectManifest{
-		SchemaVersion: 8,
+		SchemaVersion: 9,
 		Model:         "mistral/mistral-large-latest",
 		Models:        []string{"mistral/mistral-large-latest"},
 	}); err != nil {
@@ -206,9 +225,9 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	// Case 2: project selects only OpenAI-compatible models -> Mistral must not fall back to user settings.
 	openAIOnlyRoot := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(openAIOnlyRoot), codebox.ProjectManifest{
-		SchemaVersion: 8,
+		SchemaVersion: 9,
 		Model:         choices[2].Ref(),
-		Models:        []string{choices[2].ID},
+		Models:        []string{choices[2].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +244,9 @@ func TestResolveEnabledOpenAICompatibleModelsMapsCuratedID(t *testing.T) {
 	}
 	choice := codebox.DefaultOpenAICompatibleModels()[1]
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 1,
+		SchemaVersion: 3,
 		DefaultModel:  "openai-compatible/" + choice.ID,
-		Models:        []string{choice.ID},
+		Models:        []string{"openai-compatible/" + choice.ID},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -451,8 +470,8 @@ func TestParsePortsArgs(t *testing.T) {
 func TestParseMCPArgsAroundGlobalRuntimeFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"mcp", "status"},
-		{"--microsandbox", "mcp", "status"},
-		{"mcp", "status", "--microsandbox"},
+		{"--runtime", "microsandbox", "mcp", "status"},
+		{"mcp", "status", "--runtime", "microsandbox"},
 	} {
 		parsed, err := parseArgs(args)
 		if err != nil {
@@ -599,7 +618,10 @@ func TestParseArgsRejectsTart(t *testing.T) {
 }
 
 func TestParseArgsConflictingRuntimes(t *testing.T) {
-	for _, args := range [][]string{{"--microsandbox", "--agent-vm"}, {"--agent-vm", "--microsandbox"}} {
+	for _, args := range [][]string{
+		{"--runtime", "microsandbox", "--runtime", "agent-vm"},
+		{"--runtime=agent-vm", "--runtime=microsandbox"},
+	} {
 		_, err := parseArgs(args)
 		if err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
@@ -608,10 +630,9 @@ func TestParseArgsConflictingRuntimes(t *testing.T) {
 }
 
 // TestRunNeedsNoRuntimeForLocalActions guards a regression where the dispatch
-// resolved a runtime before handling actions that do not need one: `codebox
-// version` used to fail with "select --microsandbox or --agent-vm, ...".
+// resolved a runtime before handling actions that do not need one.
 func TestRunNeedsNoRuntimeForLocalActions(t *testing.T) {
-	t.Setenv("RUNTIME", "")
+	t.Setenv("CODEBOX_RUNTIME", "")
 	for _, args := range [][]string{{"version"}, {"help"}, {"-V"}} {
 		if _, err := run(args); err != nil {
 			t.Errorf("run(%v) = %v, want no error", args, err)
@@ -726,12 +747,6 @@ func TestWorkspaceDirOverrideWarning(t *testing.T) {
 		t.Fatalf("expected override warning naming WORKSPACE_DIR, effective source, and project root, got %q", warn)
 	}
 
-	// Legacy PROJECT_DIR names PROJECT_DIR in the warning.
-	legacy := codebox.Config{WorkspaceDir: other, WorkspaceDirSet: true, WorkspaceDirEnv: "PROJECT_DIR"}
-	if got := workspaceDirOverrideWarning(legacy, pc, nil); !strings.Contains(got, "PROJECT_DIR="+other) {
-		t.Fatalf("expected PROJECT_DIR in override warning, got %q", got)
-	}
-
 	// Matching override stays silent.
 	matching := codebox.Config{WorkspaceDir: root + string(os.PathSeparator), WorkspaceDirSet: true, WorkspaceDirEnv: "WORKSPACE_DIR"}
 	if got := workspaceDirOverrideWarning(matching, pc, nil); got != "" {
@@ -756,7 +771,7 @@ var errDiscovery = errors.New("not a project")
 // be displayed by 'config explain' and then ignored at launch.
 func TestProjectManifestSizesTheGuest(t *testing.T) {
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Project: "p", CPUs: 6, MemoryMB: 12288}
+	pm := codebox.ProjectManifest{SchemaVersion: 9, CPUs: 6, MemoryMB: 12288}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +850,7 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 	}
 	hostResources.MemoryMB = 6000
 	implicitRoot := t.TempDir()
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(implicitRoot), codebox.ProjectManifest{SchemaVersion: 1, Project: "implicit-defaults"}); err != nil {
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(implicitRoot), codebox.ProjectManifest{SchemaVersion: 9}); err != nil {
 		t.Fatal(err)
 	}
 	hostResources = codebox.HostResources{CPUs: 2, MemoryMB: 4096}
@@ -855,7 +870,7 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 	hostResources = codebox.HostResources{CPUs: 1, MemoryMB: 6000}
 
 	root := t.TempDir()
-	manifest := codebox.ProjectManifest{SchemaVersion: 1, Project: "p", CPUs: 2, MemoryMB: 4096}
+	manifest := codebox.ProjectManifest{SchemaVersion: 9, CPUs: 2, MemoryMB: 4096}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -877,14 +892,15 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 }
 
 func TestRuntimeUsesMicrosandbox(t *testing.T) {
-	t.Setenv("RUNTIME", "agent-vm")
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_RUNTIME", "agent-vm")
 	if runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("environment runtime should override the manifest")
 	}
 	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeAgentVM) {
 		t.Fatal("explicit runtime flag should override the environment")
 	}
-	t.Setenv("RUNTIME", "")
+	t.Setenv("CODEBOX_RUNTIME", "")
 	if !runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("manifest runtime should be used when the environment is unset")
 	}
@@ -892,15 +908,12 @@ func TestRuntimeUsesMicrosandbox(t *testing.T) {
 
 // TestProjectManifestSelectsRuntimeAndIsolation pins that the two choices the
 // project setup records are actually applied at launch, with the documented
-// precedence: flag > exported variable > project manifest > built-in default.
-// Before this, they were displayed by 'config explain' and ignored by the
-// runtime.
+// precedence: flag > exported CODEBOX_* variable > project manifest > user > default.
 func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
-	// applyIsolation reads the ambient variable before this test sets its own
-	// value; do not let a developer shell's ISOLATION alter the manifest case.
-	t.Setenv("ISOLATION", "")
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_ISOLATION", "")
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "agent-vm", Isolation: "backend"}
+	pm := codebox.ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Isolation: "backend"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +932,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	}
 
 	// An exported variable beats the project value.
-	t.Setenv("ISOLATION", string(codebox.IsolationFull))
+	t.Setenv("CODEBOX_ISOLATION", string(codebox.IsolationFull))
 	got, err = applyIsolation(codebox.Config{Isolation: codebox.IsolationFull}, "", isolationChoice)
 	if err != nil {
 		t.Fatal(err)
@@ -929,7 +942,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	}
 
 	// An explicit flag beats both.
-	t.Setenv("ISOLATION", string(codebox.IsolationFull))
+	t.Setenv("CODEBOX_ISOLATION", string(codebox.IsolationFull))
 	got, err = applyIsolation(codebox.Config{Isolation: codebox.IsolationFull}, "backend", codebox.IsolationFull)
 	if err != nil {
 		t.Fatal(err)
@@ -938,7 +951,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 		t.Fatalf("isolation = %q, want the flag to win", got.Isolation)
 	}
 
-	// A hand-edited or legacy manifest naming an unknown/removed runtime is reported, not ignored.
+	// A hand-edited manifest naming an unknown/removed runtime is reported, not ignored.
 	for _, unsupported := range []string{"podman", "tart"} {
 		pm.Runtime = unsupported
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
@@ -954,6 +967,45 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	runtimeChoice, isolationChoice = projectRuntimeIsolation(t.TempDir())
 	if runtimeChoice != "" || isolationChoice != "" {
 		t.Fatalf("a project without a manifest must yield no preference, got %q / %q", runtimeChoice, isolationChoice)
+	}
+}
+
+func TestConfigExplainUsesCoreResolverAndPluginFlags(t *testing.T) {
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_RUNTIME", "")
+	t.Setenv("CODEBOX_AGENT", "")
+	t.Setenv("CODEBOX_ISOLATION", "full")
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Runtime:       "microsandbox",
+		Harness:       "pi",
+		CPUs:          4,
+		MemoryMB:      8192,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var cmdErr error
+	out := captureStdout(t, func() {
+		code, cmdErr = run([]string{"--runtime", "microsandbox", "--agent", "opencode", "--credential-store", "file", "config", "explain"})
+	})
+	if code != 0 || cmdErr != nil {
+		t.Fatalf("config explain = (%d, %v)", code, cmdErr)
+	}
+	for _, want := range []string{
+		"runtime", "flag", "microsandbox",
+		"agent", "opencode",
+		"credential_store", "file",
+		"isolation", "env", "full",
+		"runtime.cpus", "project", "4",
+		"runtime.memoryMB", "8192",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("config explain output missing %q:\n%s", want, out)
+		}
 	}
 }
 

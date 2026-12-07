@@ -283,9 +283,20 @@ func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 	}
 }
 
+func TestReadUserSettingsLegacySchemaRejected(t *testing.T) {
+	for _, ver := range []string{"1", "2"} {
+		fs := newMapFS()
+		fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": `+ver+`, "defaultRuntime": "agent-vm"}`), 0o600)
+		_, err := ReadUserSettings(fs, "/x/settings.json")
+		if err == nil || !strings.Contains(err.Error(), "codebox setup") {
+			t.Fatalf("v%s err = %v, want clean-break legacy rejection pointing at codebox setup", ver, err)
+		}
+	}
+}
+
 func TestReadUserSettingsSecretFieldRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 1, "apiKey": "sk-literal"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 3, "apiKey": "sk-literal"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "credentialRef") {
 		t.Fatalf("err = %v, want secret-field rejection pointing at credentialRef", err)
@@ -294,7 +305,7 @@ func TestReadUserSettingsSecretFieldRejected(t *testing.T) {
 
 func TestReadProjectManifestSecretFieldRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.files["/root/.codebox/project.json"] = []byte(`{"schemaVersion": 1, "token": "ghp_literal"}`)
+	fs.files["/root/.codebox/project.json"] = []byte(`{"schemaVersion": 9, "token": "ghp_literal"}`)
 	_, err := ReadProjectManifest(fs, "/root/.codebox/project.json")
 	if err == nil || !strings.Contains(err.Error(), "token") {
 		t.Fatalf("err = %v, want secret-field rejection naming token", err)
@@ -310,27 +321,42 @@ func TestReadLockfileSecretFieldRejected(t *testing.T) {
 	}
 }
 
-func TestProjectManifestMCPSelectionBumpsSchemaAndReadsPreviousVersion(t *testing.T) {
+func TestProjectManifestV9CleanBreakAndRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/root/.codebox/project.json"
-	fs.files[path] = []byte(`{"schemaVersion":2,"mcpConnectors":["context7"]}`)
+	// Legacy versions v2, v7, v8 must fail closed under clean-break v9.
+	for _, raw := range []string{
+		`{"schemaVersion":2,"mcpConnectors":["context7"]}`,
+		`{"schemaVersion":7,"secrets":{"projectId":"22222222-2222-4222-8222-222222222222","bindings":[]}}`,
+		`{"schemaVersion":8,"runtime":"microsandbox"}`,
+	} {
+		fs.files[path] = []byte(raw)
+		if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "codebox init") {
+			t.Fatalf("legacy manifest %s err = %v, want rejection pointing at codebox init", raw, err)
+		}
+	}
+
+	// Valid v9 manifest with mcp and plugin-scoped secrets block round-trips cleanly.
+	fs.files[path] = []byte(`{"schemaVersion":9,"mcp":["context7"],"secrets":{"source":"gateway","config":{"projectId":"22222222-2222-4222-8222-222222222222"},"bindings":[]}}`)
 	manifest, err := ReadProjectManifest(fs, path)
-	if err != nil || manifest.SchemaVersion != 2 || len(manifest.MCPConnectors) != 1 || manifest.MCPConnectors[0] != "context7" {
-		t.Fatalf("previous schema selection = %+v, %v", manifest, err)
+	if err != nil || manifest.SchemaVersion != 9 || len(manifest.MCPConnectors) != 1 || manifest.MCPConnectors[0] != "context7" {
+		t.Fatalf("v9 manifest = %+v, %v", manifest, err)
+	}
+	if manifest.Secrets == nil || manifest.Secrets.Source != "gateway" || manifest.Secrets.ProjectID != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("v9 secrets = %+v", manifest.Secrets)
 	}
 	if err := WriteProjectManifest(fs, path, manifest); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(fs.files[path]), `"schemaVersion": 8`) {
-		t.Fatalf("updated manifest did not write schema version 8: %s", fs.files[path])
+	written := string(fs.files[path])
+	for _, want := range []string{`"schemaVersion": 9`, `"mcp"`, `"context7"`, `"source": "gateway"`, `"22222222-2222-4222-8222-222222222222"`} {
+		if !strings.Contains(written, want) {
+			t.Fatalf("written v9 manifest missing %q: %s", want, written)
+		}
 	}
-	// A schemaVersion 7 manifest with the optional secrets block is readable.
-	fs.files[path] = []byte(`{"schemaVersion":7,"secrets":{"projectId":"22222222-2222-4222-8222-222222222222","bindings":[]}}`)
-	manifest, err = ReadProjectManifest(fs, path)
-	if err != nil || manifest.Secrets == nil || manifest.Secrets.ProjectID != "22222222-2222-4222-8222-222222222222" {
-		t.Fatalf("schema 7 secrets manifest = %+v, %v", manifest, err)
-	}
-	fs.files[path] = []byte(`{"schemaVersion":9}`)
+
+	// Future schema v10 is rejected.
+	fs.files[path] = []byte(`{"schemaVersion":10}`)
 	if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
 		t.Fatalf("unsupported future manifest schema error = %v", err)
 	}

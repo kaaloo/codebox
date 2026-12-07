@@ -1105,13 +1105,13 @@ func (m *MicrosandboxRuntime) waitForToolchain(ctx context.Context) error {
 	inactivityError := func() error {
 		return fmt.Errorf("la chaîne d'outils de la sandbox est sans nouvelle activité depuis %s ; "+
 			"l'installation peut continuer en arrière-plan ; relancez 'codebox' pour reprendre l'attente sans recréer la sandbox ; "+
-			"lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox : %w",
+			"lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox : %w",
 			inactivity, logPath, context.DeadlineExceeded)
 	}
 	hardCapError := func(cause error) error {
 		return fmt.Errorf("la chaîne d'outils de la sandbox n'a pas été prête dans le délai maximal de %s ; "+
 			"l'installation peut continuer en arrière-plan ; relancez 'codebox' pour reprendre l'attente sans recréer la sandbox ; "+
-			"lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox : %w",
+			"lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox : %w",
 			hardCap, logPath, cause)
 	}
 	withRemainingTime := func() (context.Context, context.CancelFunc) {
@@ -1508,7 +1508,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'environnement de la sandbox %s pour vérifier s'il contient un %s en clair ; "+
 			"refus de démarrer une sandbox dont les identifiants ne peuvent pas être vérifiés. "+
-			"Lancez 'codebox restart --microsandbox' pour la recréer avec la clé derrière le proxy de secrets : %w",
+			"Lancez 'codebox restart --runtime microsandbox' pour la recréer avec la clé derrière le proxy de secrets : %w",
 			m.InstanceName(), msbAPISecretEnv, err)
 	}
 	// Check both the current variable name and the pre-rename legacy variable
@@ -1533,7 +1533,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 		}
 		return fmt.Errorf("%s a été créée avant l'injection des secrets par proxy et stocke un %s en clair dans l'environnement de la sandbox ; "+
 			"la valeur ne peut pas être remplacée sur place. "+
-			"Lancez 'codebox restart --microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
+			"Lancez 'codebox restart --runtime microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
 			m.InstanceName(), marker.name, errLegacyRawKeySandbox)
 	}
 	return nil
@@ -1546,7 +1546,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 func warnUnprotectedRuntime(runtimeName string) {
 	fmt.Fprintf(os.Stderr, "Avertissement : %s n'a pas d'injection de secrets ; les vrais identifiants d'inférence sont donc lisibles dans la sandbox "+
 		"(isolation backend comme complète). Tout processus dans la sandbox, y compris l'agent lui-même, peut les lire et les exfiltrer. "+
-		"Préférez --microsandbox pour du code non fiable et considérez la sandbox comme détenant un identifiant actif.\n", runtimeName)
+		"Préférez --runtime microsandbox pour du code non fiable et considérez la sandbox comme détenant un identifiant actif.\n", runtimeName)
 }
 
 // errLegacyRawKeySandbox marks the refusal to boot a sandbox that stores a
@@ -1628,24 +1628,24 @@ func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error 
 	mounted, err := m.Client.WorkspaceMount(ctx, m.InstanceName())
 	if err != nil {
 		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
-			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' : %w", m.InstanceName(), err)
 	}
 	if mounted != "" {
 		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox. "+
 			"Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--agent-vm) pour ce projet",
+			"lancez 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--runtime agent-vm) pour ce projet",
 			m.InstanceName(), mounted)
 	}
 	// No recognized bind source is not proof either: confirm owned storage.
 	owned, err := m.Client.WorkspaceOwned(ctx, m.InstanceName())
 	if err != nil {
 		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
-			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' : %w", m.InstanceName(), err)
 	}
 	if !owned {
 		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un workspace que ce runtime ne reconnaît pas comme isolé, "+
 			"la copie du poste peut donc être montée dans la sandbox. Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer", m.InstanceName())
+			"lancez 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' pour la recréer", m.InstanceName())
 	}
 	return nil
 }
@@ -1736,12 +1736,12 @@ func (m *MicrosandboxRuntime) rejectIsolationMismatch(ctx context.Context, sandb
 	if createdFull == (m.cfg.Isolation == IsolationFull) {
 		if m.cfg.EffectiveHarness() == HarnessPi {
 			if !strings.Contains(script, "pi-coding-agent") {
-				return fmt.Errorf("%s a un script de démarrage incompatible avec Pi fixé à la création ; Pi nécessite 'codebox recreate --microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name)
+				return fmt.Errorf("%s a un script de démarrage incompatible avec Pi fixé à la création ; Pi nécessite 'codebox recreate --runtime microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name)
 			}
 			return nil
 		}
 		if !strings.Contains(script, "@opencode/cli@") {
-			return fmt.Errorf("%s a un script de démarrage OpenCode historique fixé à la création ; OpenCode v%s nécessite 'codebox recreate --microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name, OpenCodeVersion)
+			return fmt.Errorf("%s a un script de démarrage OpenCode historique fixé à la création ; OpenCode v%s nécessite 'codebox recreate --runtime microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name, OpenCodeVersion)
 		}
 		return nil
 	}
@@ -1755,7 +1755,7 @@ func (m *MicrosandboxRuntime) rejectIsolationMismatch(ctx context.Context, sandb
 	}
 	return fmt.Errorf("%s a été créée en mode d'isolation %s et ne peut pas être basculée sur le mode %s sur place : "+
 		"le script de démarrage est fixé à la création de la sandbox. "+
-		"Lancez 'codebox recreate --microsandbox' pour la reconstruire en mode %s",
+		"Lancez 'codebox recreate --runtime microsandbox' pour la reconstruire en mode %s",
 		sandbox.Name, createdMode, requestedMode, requestedMode)
 }
 
@@ -1894,7 +1894,7 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 		return fmt.Errorf("impossible de rechercher %s pour la récupérer : %w", m.InstanceName(), err)
 	}
 	if !exists {
-		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --microsandbox' pour la créer", m.InstanceName())
+		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --runtime microsandbox' pour la créer", m.InstanceName())
 	}
 	// The sealed-workspace and legacy-plaintext-key guards stay fail-closed:
 	// recovery exists to reach guest changes, never to weaken the boundary
@@ -1931,7 +1931,7 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 	if err := m.waitForGuestShell(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --microsandbox' (qui supprime l'état propre à la sandbox).")
+	fmt.Fprintln(os.Stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --runtime microsandbox' (qui supprime l'état propre à la sandbox).")
 	return nil
 }
 
@@ -2370,7 +2370,7 @@ func (m *MicrosandboxRuntime) waitForGuestShell(ctx context.Context) error {
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
-			return fmt.Errorf("un shell dans la sandbox %s n'a pas été joignable dans %s (dernière sonde : %v) ; le script de démarrage a peut-être échoué. Lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox, puis recréez-la : %w",
+			return fmt.Errorf("un shell dans la sandbox %s n'a pas été joignable dans %s (dernière sonde : %v) ; le script de démarrage a peut-être échoué. Lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox, puis recréez-la : %w",
 				m.InstanceName(), timeout, err, msbGuestLogFor(m.cfg.EffectiveHarness()), ctx.Err())
 		}
 	}
@@ -2390,7 +2390,7 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 		// reconcile path does with the same file: booting on a guess would be
 		// the silent case this guard exists to prevent.
 		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la taille de la sandbox ; refus de redémarrer sur un enregistrement non vérifiable. "+
-			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox recreate --runtime microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
 	}
 	if applied == nil {
 		return nil
@@ -2401,7 +2401,7 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 		return nil
 	}
 	return fmt.Errorf("%s a été créée avec %d CPU et %d Mio, et une microVM ne peut pas être redimensionnée après création (actuellement %d CPU et %d Mio). "+
-		"Lancez 'codebox recreate --microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
+		"Lancez 'codebox recreate --runtime microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
 		m.InstanceName(), applied.CPUs, applied.MemoryMB, m.cfg.CPUs, m.cfg.MemoryMB)
 }
 
@@ -2410,7 +2410,7 @@ func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(ctx context.Context, san
 	applied, err := ReadInstanceState(DefaultFS, statePath)
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la politique réseau ; refus de redémarrer sur un enregistrement non vérifiable. "+
-			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox recreate --runtime microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
 	}
 	if applied == nil {
 		return nil

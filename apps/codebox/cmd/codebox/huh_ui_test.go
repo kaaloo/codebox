@@ -1013,12 +1013,15 @@ func TestSeedInitAnswersLoadsStorageMode(t *testing.T) {
 
 func writeManifest(t *testing.T, root string, manifest codebox.ProjectManifest) {
 	t.Helper()
-	manifest.SchemaVersion = 4
+	coreManifest, err := manifest.ToCoreProjectManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, ".codebox")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(manifest)
+	data, err := json.Marshal(coreManifest)
 	if err != nil {
 		t.Fatal(err)
 	}

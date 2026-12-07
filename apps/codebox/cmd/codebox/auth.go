@@ -10,30 +10,36 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // authCmd implements `codebox auth <subcommand>` (P08): global credentials
-// stored in the OS-native store (macOS Keychain, Windows Credential
-// Manager, Linux Secret Service), with an owner-only file fallback that
-// requires explicit consent. The secret is never accepted through argv,
-// never printed, and never written to a project file.
+// stored in a registered CredentialStorePlugin (macOS Keychain, Windows
+// Credential Manager, Linux Secret Service, or the consented owner-only file
+// store). The secret is never accepted through argv, never printed, and never
+// written to a project file.
 //
-//	auth add [openai-compatible|mistral|github|context7] [--stdin] [--fallback]
+//	auth add [kind] [--stdin] [--credential-store <id>] [--fallback]
 //	auth status
-//	auth remove [openai-compatible] [--fallback]
-//	auth use-fallback [openai-compatible]
+//	auth remove [kind] [--credential-store <id>] [--fallback]
+//	auth use-fallback [kind]
 func authCmd(args []string) (int, error) {
+	return authCmdWithStore(args, "")
+}
+
+func authCmdWithStore(args []string, globalStore string) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox auth add|status|remove [kind] [--stdin] [--fallback] | auth use-fallback [kind]")
+		fmt.Fprintln(os.Stderr, "Usage : codebox auth add|status|remove [kind] [--stdin] [--credential-store <id>] [--fallback] | auth use-fallback [kind]")
 		return 2, nil
 	}
 	switch args[0] {
 	case "add":
-		return authAddCmd(args[1:])
+		return authAddCmdWithStore(args[1:], globalStore)
 	case "status":
 		return authStatusCmd()
 	case "remove":
-		return authRemoveCmd(args[1:])
+		return authRemoveCmdWithStore(args[1:], globalStore)
 	case "use-fallback":
 		return authUseFallbackCmd(args[1:])
 	default:
@@ -42,31 +48,133 @@ func authCmd(args []string) (int, error) {
 }
 
 // parseAuthArgs returns the credential kind, the --stdin flag and the
-// --fallback flag. The kind defaults to openai-compatible; the known optional
-// kinds (github, context7) are accepted, and unknown kinds are rejected so a
-// typo does not store a credential nothing will ever read. Host-bound provider
-// references (<kind>:<host>) are accepted so setup-created keys can be rotated
-// and revoked through the same auth commands.
+// --fallback flag. It delegates to parseAuthArgsWithStore so all credential
+// kind validation goes through the compiled plugin registry.
 func parseAuthArgs(args []string) (codebox.CredentialKind, bool, bool, error) {
+	kind, stdin, fallback, _, err := parseAuthArgsWithStore(args, "")
+	return kind, stdin, fallback, err
+}
+
+func parseAuthArgsWithStore(args []string, globalStore string) (codebox.CredentialKind, bool, bool, string, error) {
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return codebox.CredentialOpenAICompatible, false, false, "", err
+	}
 	kind := codebox.CredentialOpenAICompatible
+	if defProv, derr := reg.DefaultProvider(); derr == nil && defProv.Capabilities().RequiresAPIKey {
+		kind = codebox.CredentialKind(defProv.Meta().ID)
+	}
 	stdin, fallback := false, false
-	for _, a := range args {
-		switch a {
-		case "--stdin":
+	storeID := strings.TrimSpace(globalStore)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--stdin":
 			stdin = true
-		case "--fallback":
+		case a == "--fallback":
 			fallback = true
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			val := ""
+			if a == "--credential-store" {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return kind, stdin, fallback, storeID, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				}
+				i++
+				val = args[i]
+			} else {
+				val = strings.TrimPrefix(a, "--credential-store=")
+			}
+			val = strings.TrimSpace(val)
+			if val == "" {
+				return kind, stdin, fallback, storeID, fmt.Errorf("--credential-store exige un identifiant de plugin")
+			}
+			if storeID != "" && storeID != val {
+				return kind, stdin, fallback, storeID, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			}
+			storeID = val
 		default:
 			if strings.HasPrefix(a, "-") {
-				return kind, stdin, fallback, fmt.Errorf("type d'identifiant ou option inconnu : %s (attendu : openai-compatible, mistral, github, context7, --stdin ou --fallback)", a)
+				return kind, stdin, fallback, storeID, fmt.Errorf("type d'identifiant ou option inconnu : %s (attendu : %s, --stdin, --credential-store ou --fallback)", a, formatKnownAuthKinds(reg))
 			}
-			if !codebox.IsKnownCredentialKind(a) && !codebox.IsProviderCredentialRef(a) {
-				return kind, stdin, fallback, fmt.Errorf("type d'identifiant inconnu : %s (attendu : openai-compatible, mistral, github, context7 ou une référence <kind>:<host>)", a)
+			if !isKnownAuthCredentialKind(reg, a) {
+				return kind, stdin, fallback, storeID, fmt.Errorf("type d'identifiant inconnu : %s (attendu : %s ou une référence <kind>:<host>)", a, formatKnownAuthKinds(reg))
 			}
 			kind = codebox.CredentialKind(a)
 		}
 	}
-	return kind, stdin, fallback, nil
+	if fallback && storeID != "" && storeID != "file" {
+		return kind, stdin, fallback, storeID, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", storeID)
+	}
+	if storeID != "" {
+		if _, err := reg.CredentialStore(storeID); err != nil {
+			return kind, stdin, fallback, storeID, err
+		}
+		if storeID == "file" {
+			fallback = true
+		}
+	}
+	return kind, stdin, fallback, storeID, nil
+}
+
+func isKnownAuthCredentialKind(reg *plugin.Registry, raw string) bool {
+	if raw == string(codebox.CredentialGithub) || raw == string(codebox.CredentialContext7) {
+		return true
+	}
+	if p, err := reg.Provider(raw); err == nil && p.Capabilities().RequiresAPIKey {
+		return true
+	}
+	return core.IsProviderCredentialRef(reg, raw)
+}
+
+func formatKnownAuthKinds(reg *plugin.Registry) string {
+	var names []string
+	for _, p := range reg.Providers() {
+		if p.Capabilities().RequiresAPIKey {
+			names = append(names, p.Meta().ID)
+		}
+	}
+	names = append(names, string(codebox.CredentialGithub), string(codebox.CredentialContext7))
+	return strings.Join(names, ", ")
+}
+
+type pluginCredentialStoreAdapter struct {
+	id    string
+	inner plugin.CredentialStore
+}
+
+func (a pluginCredentialStoreAdapter) Kind() string {
+	if a.inner != nil && strings.TrimSpace(a.inner.Kind()) != "" {
+		return a.inner.Kind()
+	}
+	return a.id
+}
+
+func (a pluginCredentialStoreAdapter) Put(ctx context.Context, kind codebox.CredentialKind, value string) error {
+	return a.inner.Put(ctx, plugin.CredentialKind(kind), value)
+}
+
+func (a pluginCredentialStoreAdapter) Get(ctx context.Context, kind codebox.CredentialKind) (string, error) {
+	v, err := a.inner.Get(ctx, plugin.CredentialKind(kind))
+	if errors.Is(err, plugin.ErrCredentialNotFound) {
+		return "", codebox.ErrCredentialNotFound
+	}
+	return v, err
+}
+
+func (a pluginCredentialStoreAdapter) Remove(ctx context.Context, kind codebox.CredentialKind) error {
+	err := a.inner.Remove(ctx, plugin.CredentialKind(kind))
+	if errors.Is(err, plugin.ErrCredentialNotFound) {
+		return codebox.ErrCredentialNotFound
+	}
+	return err
+}
+
+func (a pluginCredentialStoreAdapter) Verify(ctx context.Context) error {
+	return a.inner.Verify(ctx)
+}
+
+func (a pluginCredentialStoreAdapter) Generation(ctx context.Context, kind codebox.CredentialKind) (string, error) {
+	return a.inner.Generation(ctx, plugin.CredentialKind(kind))
 }
 
 // authStore resolves the store for an operation. Without --fallback it is
@@ -74,14 +182,56 @@ func parseAuthArgs(args []string) (codebox.CredentialKind, bool, bool, error) {
 // native store (unsupported platform) is an explicit error, not a silent
 // fallback.
 func authStore(fallback bool) (codebox.CredentialStore, error) {
+	store, _, err := authStoreFor("", fallback)
+	return store, err
+}
+
+func authStoreFor(storeID string, fallback bool) (codebox.CredentialStore, string, error) {
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return nil, "", err
+	}
+	explicit := strings.TrimSpace(storeID)
 	if fallback {
-		return codebox.ConsentFileStore()
+		if explicit != "" && explicit != "file" {
+			return nil, "", fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", explicit)
+		}
+		explicit = "file"
+	}
+	if explicit == "" {
+		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
+			explicit = envStore
+		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) != "" {
+			explicit = strings.TrimSpace(us.CredentialStore)
+		}
+	}
+	if explicit != "" {
+		p, err := reg.CredentialStore(explicit)
+		if err != nil {
+			return nil, "", err
+		}
+		if explicit == "file" {
+			fsStore, ferr := codebox.ConsentFileStore()
+			return fsStore, "file", ferr
+		}
+		if p.Capabilities().Native {
+			s := codebox.DefaultCredentialStore()
+			if s == nil {
+				return nil, "", fmt.Errorf("aucun trousseau natif sur cette plateforme ; indiquez --credential-store file ou --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement")
+			}
+			return s, "native", nil
+		}
+		opened, oerr := p.Open(nil)
+		if oerr != nil {
+			return nil, "", oerr
+		}
+		return pluginCredentialStoreAdapter{id: explicit, inner: opened}, explicit, nil
 	}
 	s := codebox.DefaultCredentialStore()
 	if s == nil {
-		return nil, fmt.Errorf("aucun trousseau natif sur cette plateforme ; indiquez --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement")
+		return nil, "", fmt.Errorf("aucun trousseau natif sur cette plateforme ; indiquez --credential-store file ou --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement")
 	}
-	return s, nil
+	return s, "native", nil
 }
 
 // readSecret obtains the secret without echoing it. Interactively it
@@ -116,23 +266,28 @@ func readSecret(stdin bool) (string, error) {
 }
 
 func authAddCmd(args []string) (int, error) {
-	kind, useStdin, fallback, err := parseAuthArgs(args)
+	return authAddCmdWithStore(args, "")
+}
+
+func authAddCmdWithStore(args []string, globalStore string) (int, error) {
+	kind, useStdin, fallback, storeID, err := parseAuthArgsWithStore(args, globalStore)
 	if err != nil {
 		return 2, err
 	}
 	if !useStdin && isTTY() && !stdoutIsTTY() {
 		return 1, fmt.Errorf("auth add interactif exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
 	}
-	store, err := authStore(fallback)
+	store, storeName, err := authStoreFor(storeID, fallback)
 	if err != nil {
 		return 1, err
 	}
 	// Probe the store first: an unavailable or locked store must fail
 	// BEFORE the user types the secret. An absent file store is the one
-	// expected first-run state when --fallback explicitly consents to create
-	// it on the first non-empty Put; Verify itself remains side-effect-free.
+	// expected first-run state when --fallback/--credential-store file
+	// explicitly consents to create it on the first non-empty Put; Verify
+	// itself remains side-effect-free.
 	if err := store.Verify(context.Background()); err != nil &&
-		!(fallback && errors.Is(err, codebox.ErrFileStoreAbsent)) {
+		!(storeName == "file" && errors.Is(err, codebox.ErrFileStoreAbsent)) {
 		return 1, err
 	}
 	value, err := readSecret(useStdin)
@@ -313,11 +468,15 @@ func resolveCredentialRefForAuth() string {
 }
 
 func authRemoveCmd(args []string) (int, error) {
-	kind, _, fallback, err := parseAuthArgs(args)
+	return authRemoveCmdWithStore(args, "")
+}
+
+func authRemoveCmdWithStore(args []string, globalStore string) (int, error) {
+	kind, _, fallback, storeID, err := parseAuthArgsWithStore(args, globalStore)
 	if err != nil {
 		return 2, err
 	}
-	store, err := authStore(fallback)
+	store, storeName, err := authStoreFor(storeID, fallback)
 	if err != nil {
 		return 1, err
 	}
@@ -329,10 +488,6 @@ func authRemoveCmd(args []string) (int, error) {
 	// Revocation is scoped to the store being edited: the native and
 	// fallback stores can both hold the kind, and removing one must not
 	// revoke sandboxes bound to the other.
-	storeName := "native"
-	if fallback {
-		storeName = "file"
-	}
 	// The project's credentialRef decides which store entry feeds the
 	// OpenAI-compatible binding here. auth runs before project/config resolution
 	// in main, so it is read explicitly: without it, removing a

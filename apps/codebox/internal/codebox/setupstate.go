@@ -223,9 +223,9 @@ func HasCompletedSetup(fs FS, stateDir, settingsPath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return len(us.Providers) > 0 || us.DefaultRuntime != "" || us.DefaultIsolation != "" ||
-		us.DefaultModel != "" || len(us.Models) > 0 || us.GitName != "" || us.GitEmail != "" ||
-		us.CredentialRef != "", nil
+	return len(us.Providers) > 0 || us.CredentialStore != "" || us.DefaultRuntime != "" || us.DefaultAgent != "" ||
+		us.DefaultIsolation != "" || us.DefaultModel != "" || len(us.Models) > 0 ||
+		us.GitName != "" || us.GitEmail != "" || us.CredentialRef != "", nil
 }
 
 // ContainsCredentialKind reports whether the journal has stored the kind.

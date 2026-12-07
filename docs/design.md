@@ -1,7 +1,8 @@
 # Choix de conception
 
+- **Architecture à plugins en quatre axes.** Les runtimes de sandbox (`microsandbox`, `agent-vm`), les agents de code (`opencode`, `pi`), les fournisseurs d'inférence (`openai-compatible`, `mistral`, `local`) et les magasins/sources de secrets sont découplés derrière des contrats Go compilés dans le binaire (`codebox plugins`). La compatibilité entre axes est vérifiée en amont (`ValidateCompatibility`) et chaque plugin peut être exclu à la compilation par build tag (`-tags no_<plugin>`).
 - **Microsandbox/full par défaut.** `codebox` sans commande lance le TUI dans la sandbox. Aucun serveur OpenCode ni port 4096 n'est publié en mode full ; le mode backend explicite utilise `opencode serve` sur 4096. Les ports de preview sont publiés à la demande sur `localhost` avec `codebox ports add` afin que plusieurs projets puissent tourner en parallèle sans conflit.
-- **Runtime alternatif explicite.** `agent-vm` reste disponible via `--agent-vm` ou `RUNTIME` et garde ses propres contraintes de workspace et de transport des identifiants.
+- **Runtimes et agents sélectionnables.** `agent-vm` reste disponible explicitement via `--runtime agent-vm` ou `CODEBOX_RUNTIME` et garde ses propres contraintes de workspace et de transport des identifiants ; l'agent de code se choisit via `--agent <id>` ou `CODEBOX_AGENT`.
 - **MicroVM nommée et persistante.** Avec Microsandbox, `codebox stop` conserve l'état inscriptible de la VM et les relances ultérieures évitent de repartir de zéro. `codebox restart` arrête puis relance la même VM ; `codebox recreate` la reconstruit explicitement.
 - **Pas de démon ni de runtime conteneur.** La microVM démarre à la demande depuis l'image OCI officielle `ghcr.io/anomalyco/opencode:latest`.
 - **Workspace Microsandbox isolé.** `/workspace` est un volume possédé par la sandbox ; le checkout du poste n'est jamais monté. Les fichiers traversent le filtre par défaut-deny et le retour des changements se fait par export revu. `agent-vm` continue de monter le workspace du poste.
@@ -19,3 +20,4 @@
 - [D-004 : espace de travail invité scellé (clone/instantané filtré, retour revu)](decisions/2026-09-24-sealed-workspace.md)
 - [Refonte de l'UI wizard avec huh](decisions/2026-10-06-huh-wizard-ui.md)
 - [ACP comme interface IDE de l'agent invité](decisions/2026-11-20-acp-ide.md)
+- [Architecture à plugins en quatre axes et rupture propre v3/v9](decisions/2026-12-07-plugin-architecture.md)

@@ -1,7 +1,6 @@
 package codebox
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -31,15 +30,13 @@ type Config struct {
 	// WorkspaceDir is the host directory the project content comes from. Under
 	// the sealed model (P22) it is the transfer SOURCE, not a mounted
 	// directory: only filtered files ever cross into the guest. A zero-flag
-	// launch uses the discovered project root; WORKSPACE_DIR (or the legacy
-	// PROJECT_DIR) overrides it. It replaces the legacy PROJECT_DIR, which is
-	// still honoured.
+	// launch uses the discovered project root; WORKSPACE_DIR overrides it.
 	WorkspaceDir string
-	// WorkspaceDirSet records that WORKSPACE_DIR or PROJECT_DIR was explicitly
-	// configured, so the launch path knows not to substitute the project root.
+	// WorkspaceDirSet records that WORKSPACE_DIR was explicitly configured, so
+	// the launch path knows not to substitute the project root.
 	WorkspaceDirSet bool
 	// WorkspaceDirEnv records which environment variable set WorkspaceDir
-	// ("WORKSPACE_DIR" or "PROJECT_DIR") so override warnings name the source.
+	// ("WORKSPACE_DIR") so override warnings name the source.
 	WorkspaceDirEnv string
 	// CPUs and MemoryMB size the Microsandbox guest. They were fixed
 	// constants until P12b, which made the project's resource choice a
@@ -121,13 +118,13 @@ type Config struct {
 	StartTimeout    time.Duration
 	StartTimeoutErr error
 	// Isolation is the resolved execution model (see isolation.go). It
-	// defaults to full. IsolationErr records an invalid ISOLATION value
+	// defaults to full. IsolationErr records an invalid CODEBOX_ISOLATION value
 	// with the same deferred-validation contract as StartTimeoutErr.
 	Isolation    Isolation
 	IsolationErr error
-	// Harness is the agent harness the project runs (#176), resolved from
-	// CODEBOX_HARNESS, the project manifest, then the default. The backends
-	// read it when they are constructed, like Isolation.
+	// Harness is the agent plugin the project runs, resolved from --agent,
+	// CODEBOX_AGENT, the project manifest, user defaults, then the registry
+	// default. The backends read it when they are constructed, like Isolation.
 	Harness Harness
 }
 
@@ -226,11 +223,6 @@ func WarnIgnoredDotenv(w io.Writer) {
 // without printing the ignored-.env notice. Like LoadConfigEnv, it never reads
 // a .env file implicitly.
 func LoadConfigEnvQuiet() Config {
-	if _, ok := os.LookupEnv("WORKSPACE_DIR"); !ok {
-		if _, legacy := os.LookupEnv("PROJECT_DIR"); legacy {
-			fmt.Fprintln(os.Stderr, "Attention : PROJECT_DIR est déprécié ; utilisez WORKSPACE_DIR à la place.")
-		}
-	}
 	return LoadConfig(os.LookupEnv)
 }
 
@@ -304,7 +296,7 @@ func LoadConfig(lookup EnvLookup) Config {
 	}
 	cfg := Config{
 		Username:     envDefault(lookup, "OPENCODE_SERVER_USERNAME", DefaultUsername),
-		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", envDefault(lookup, "PROJECT_DIR", "./workspace")),
+		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", "./workspace"),
 		StartTimeout: DefaultStartTimeout,
 	}
 	cfg.AgentVMTemplate = envDefault(lookup, "AGENT_VM_TEMPLATE", DefaultAgentVMTemplate)
@@ -403,14 +395,14 @@ func LoadConfig(lookup EnvLookup) Config {
 		*img.dst = trimmed
 	}
 	cfg.NetworkMode = NetworkModeStrict
-	if v, ok := lookup("CODEBOX_NETWORK_MODE"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := lookup("CODEBOX_NETWORK"); ok && strings.TrimSpace(v) != "" {
 		if mode, err := ParseNetworkMode(v); err != nil {
-			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK_MODE : %w", err)
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK : %w", err)
 		} else {
 			cfg.NetworkMode = mode
 		}
 	}
-	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {
+	if iso, err := ResolveIsolation("", envDefault(lookup, "CODEBOX_ISOLATION", string(IsolationFull))); err != nil {
 		// Keep a usable default so commands that never read Isolation
 		// still work; the error is surfaced where the value is consumed.
 		cfg.Isolation, cfg.IsolationErr = IsolationFull, err
@@ -435,9 +427,6 @@ func LoadConfig(lookup EnvLookup) Config {
 	if v, ok := lookup("WORKSPACE_DIR"); ok && strings.TrimSpace(v) != "" {
 		cfg.WorkspaceDirSet = true
 		cfg.WorkspaceDirEnv = "WORKSPACE_DIR"
-	} else if v, ok := lookup("PROJECT_DIR"); ok && strings.TrimSpace(v) != "" {
-		cfg.WorkspaceDirSet = true
-		cfg.WorkspaceDirEnv = "PROJECT_DIR"
 	}
 	return cfg
 }
@@ -450,50 +439,4 @@ func envDefault(lookup EnvLookup, key, def string) string {
 		return v
 	}
 	return def
-}
-
-// ApplyDotenv loads a .env file (when present) and exports its keys into the
-// process environment without overriding already-set variables. This mirrors
-// just's `set dotenv-load`.
-func ApplyDotenv(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	for k, v := range parseDotenv(string(data)) {
-		if _, ok := os.LookupEnv(k); !ok {
-			os.Setenv(k, v)
-		}
-	}
-	return nil
-}
-
-// parseDotenv parses simple KEY=VALUE lines, ignoring blanks, comments, and
-// optional `export ` prefixes. It does not expand variables.
-func parseDotenv(content string) map[string]string {
-	m := map[string]string{}
-	sc := bufio.NewScanner(strings.NewReader(content))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:eq])
-		val := strings.TrimSpace(line[eq+1:])
-		if len(val) >= 2 {
-			if (val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'') {
-				val = val[1 : len(val)-1]
-			}
-		}
-		m[key] = val
-	}
-	return m
 }

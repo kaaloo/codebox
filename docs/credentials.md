@@ -22,7 +22,7 @@ Sur agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `
 
 ## Stockage global des identifiants (`auth`)
 
-`codebox auth` stocke les identifiants globaux dans le trousseau natif de l'OS — Keychain macOS, Gestionnaire d'identifiants Windows, Secret Service Linux — jamais dans un fichier projet ni un profil shell. Les commandes :
+`codebox auth` stocke les identifiants globaux dans le plugin de magasin d'identifiants actif (par défaut le trousseau natif de l'OS — `keychain` sur macOS, `wincred` sur Windows, `secret-service` sur Linux — ou le magasin `file`), jamais dans un fichier projet ni un profil shell. Le magasin peut être sélectionné explicitement via `--credential-store <id>`, `CODEBOX_CREDENTIAL_STORE` ou `credentialStore.id` dans `settings.json` (voir `codebox plugins`). Les commandes :
 
 ```bash
 codebox auth add [openai-compatible|mistral|github|context7|<kind>:<host>]   # saisie masquée interactive (ou --stdin pour un pipe)
@@ -31,7 +31,7 @@ codebox auth remove [openai-compatible|mistral|github|context7|<kind>:<host>] # 
 codebox auth use-fallback [openai-compatible|mistral|github|context7|<kind>:<host>] # enregistre qu'une valeur déjà stockée vit dans le fichier
 ```
 
-Le secret ne passe jamais par la ligne de commande (argv) : la saisie interactive est masquée, `--stdin` lit une ligne sur l'entrée standard. Sur les postes sans trousseau natif (Linux headless sans Secret Service), le repli `--fallback` écrit un fichier JSON `0600` dans le répertoire de configuration — **jamais créé implicitement** : sans consentement explicite (`auth add --fallback`), toute écriture échoue.
+Le secret ne passe jamais par la ligne de commande (argv) : la saisie interactive est masquée, `--stdin` lit une ligne sur l'entrée standard. Sur les postes sans trousseau natif (Linux headless sans Secret Service), `--fallback` ou `--credential-store file` écrit un fichier JSON `0600` dans le répertoire de configuration — **jamais créé implicitement** : sans consentement explicite (`auth add --fallback`), toute écriture échoue.
 
 L'ordre de résolution de la clé au démarrage est détaillé plus bas. Les identifiants restent référencés par nom (`credentialRef`) dans la configuration gérée ; la valeur ne figure jamais dans `settings.json`, `project.json` ni les exports.
 
@@ -290,13 +290,14 @@ codebox secrets members add alice.martin@numerique.gouv.fr
 codebox secrets logout [--terminal]
 ```
 
-`secrets init` écrit dans `.codebox/project.json` un identifiant de projet et
-des indications de liaison. Ce fichier ne contient aucune valeur secrète et
-n'autorise aucun accès : l'approbation des destinations reste enregistrée sur
-le poste, dans `bindings.json`. Au démarrage, une déclaration nouvelle ou
-modifiée bloque le lancement jusqu'à une approbation explicite avec
-`codebox secrets bindings approve`. Un terminal affiche un seul écran de
-confirmation récapitulatif ; un script reçoit une erreur explicite.
+`secrets init` écrit dans `.codebox/project.json` le bloc `secrets` (`source: "gateway"`,
+configuration du projet distant et indications de liaison). Ce fichier ne contient aucune
+valeur secrète et n'autorise aucun accès : l'approbation des destinations reste enregistrée
+sur le poste, dans `bindings.json`. Si un manifeste déclare une source de secrets absente
+ou exclue à la compilation (par exemple `-tags no_gateway_secrets`), le lancement échoue
+fermé. Au démarrage, une déclaration nouvelle ou modifiée bloque le lancement jusqu'à une
+approbation explicite avec `codebox secrets bindings approve`. Un terminal affiche un seul
+écran de confirmation récapitulatif ; un script reçoit une erreur explicite.
 
 Le token de session ProConnect est conservé dans le trousseau natif de l'OS sous
 une entrée dédiée. `codebox auth` ne peut pas l'écrire. Les valeurs sont

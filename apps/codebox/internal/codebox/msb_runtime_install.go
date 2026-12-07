@@ -202,7 +202,7 @@ func validateInstalledMSBRuntime(ctx context.Context) error {
 		return err
 	}
 	if !managedMSBRuntimeTrusted(home, artifact) {
-		return fmt.Errorf("le runtime Microsandbox géré est absent ou a échoué aux contrôles d'intégrité ; lancez 'codebox start --microsandbox' pour l'installer ou le réparer")
+		return fmt.Errorf("le runtime Microsandbox géré est absent ou a échoué aux contrôles d'intégrité ; lancez 'codebox start --runtime microsandbox' pour l'installer ou le réparer")
 	}
 	return nil
 }

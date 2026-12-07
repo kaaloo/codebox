@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 // modelsCmd implements `codebox models` (P10): the validated model catalogue.
@@ -31,7 +32,7 @@ func modelsListCmd() (int, error) {
 	ctx := context.Background()
 	settings, ok := currentUserSettings()
 	if !ok {
-		settings = codebox.UserSettings{SchemaVersion: 1}
+		settings = codebox.UserSettings{SchemaVersion: core.UserSettingsSchemaVersion}
 	}
 	providerSettings, err := resolveProviderSettingsAt(resolveProjectRootForAux())
 	if err != nil {

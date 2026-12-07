@@ -224,7 +224,7 @@ func TestInitCmdRejectsInvalidOptionsBeforeOfferingSetup(t *testing.T) {
 	})
 
 	code, err := initCmd([]string{"--runtime", "unknown"})
-	if code != 2 || err == nil || !strings.Contains(err.Error(), "--microsandbox") {
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime microsandbox") {
 		t.Fatalf("initCmd invalid runtime = %d, %v; want validation error before interaction", code, err)
 	}
 	if setupCheckCalled {
@@ -302,7 +302,7 @@ func stubMCPBindingStateDir(t *testing.T) string {
 // TestParseInitArgs pins the flag surface, including the two numeric options.
 func TestParseInitArgs(t *testing.T) {
 	opts, err := parseInitArgs([]string{
-		"--root", "/tmp/p", "--runtime", "agent-vm", "--isolation", "backend", "--harness", "pi",
+		"--root", "/tmp/p", "--runtime", "agent-vm", "--isolation", "backend", "--agent", "pi",
 		"--model", "openai-compatible/x", "--cpus", "4", "--memory-mb", "2048",
 		"--credential-ref", "work", "--github", "--skill", "official/rgaa",
 		"--skill", "experimental/rag-parse", "--local-only-skills", "--replace", "--yes",
@@ -319,11 +319,14 @@ func TestParseInitArgs(t *testing.T) {
 	if _, err := parseInitArgs([]string{"--small-model", "openai-compatible/ministral-3-8b-instruct-2512"}); err == nil {
 		t.Fatalf("--small-model must be rejected once dropped")
 	}
+	if _, err := parseInitArgs([]string{"--harness", "pi"}); err == nil || !strings.Contains(err.Error(), "--agent") {
+		t.Fatalf("--harness must be rejected with guidance to --agent, got %v", err)
+	}
 	if !opts.Set["root"] || !opts.Set["cpus"] || !opts.Set["memory-mb"] || !opts.Set["github"] ||
 		!opts.Set["skills"] || !opts.Set["skills-storage"] || !opts.Set["harness"] {
 		t.Fatalf("every supplied field must be recorded as set: %v", opts.Set)
 	}
-	for _, args := range [][]string{{"--harness", "claude"}, {"--harness", "Pi"}} {
+	for _, args := range [][]string{{"--agent", "claude"}, {"--agent", "Pi"}} {
 		if _, err := parseInitArgs(args); err == nil {
 			t.Fatalf("%v must be rejected: the stored value is exact", args)
 		}
@@ -1742,7 +1745,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 	wizard := codebox.InitWizard{}
 	plan, err := wizard.Plan(codebox.InitAnswers{
 		Root: root, Runtime: codebox.RuntimeMicrosandbox, Isolation: codebox.IsolationBackend,
-		Model: "test-model", CPUs: 3, MemoryMB: 2048, CredentialRef: "work",
+		Model: "openai-compatible/test-model", CPUs: 3, MemoryMB: 2048, CredentialRef: "work",
 		MCPConnectors: []string{"data-gouv"}, MCPsSet: true,
 	})
 	if err != nil {
@@ -1752,7 +1755,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, codebox.InitAnswers{Root: root})
-	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "data-gouv" {
+	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "openai-compatible/test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "data-gouv" {
 		t.Fatalf("seeded answers = %+v", got)
 	}
 }
@@ -2242,11 +2245,12 @@ func TestOfferProjectInitSkipsWhenConfigured(t *testing.T) {
 
 func clearLaunchChoiceEnv(t *testing.T) {
 	t.Helper()
-	// The launch offer correctly treats exported runtime choices as supplied
+	// The launch offer correctly treats exported CODEBOX_* choices as supplied
 	// answers. These tests exercise the no-env path, so isolate them from a
-	// developer shell that may export RUNTIME or ISOLATION.
-	t.Setenv("RUNTIME", "")
-	t.Setenv("ISOLATION", "")
+	// developer shell that may export CODEBOX_RUNTIME, CODEBOX_AGENT, or CODEBOX_ISOLATION.
+	t.Setenv("CODEBOX_RUNTIME", "")
+	t.Setenv("CODEBOX_AGENT", "")
+	t.Setenv("CODEBOX_ISOLATION", "")
 }
 
 // TestOfferProjectInitWithNoTerminalNamesTheCommand pins the non-TTY contract
@@ -2281,12 +2285,16 @@ func TestOfferProjectInitWithNoTerminalNamesTheCommand(t *testing.T) {
 }
 
 // TestOfferProjectInitRespectsExplicitChoices pins that a launch already
-// carrying its own runtime or isolation flags is not asked to configure a
-// project: those flags are the answer the offer would collect.
+// carrying its own runtime, agent, or isolation flags is not asked to
+// configure a project: those flags are the answer the offer would collect.
 func TestOfferProjectInitRespectsExplicitChoices(t *testing.T) {
 	clearLaunchChoiceEnv(t)
 	root := initTestProject(t)
-	for _, parsed := range []parsedArgs{{action: "start", runtime: "--agent-vm"}, {action: "start", isolation: "backend"}} {
+	for _, parsed := range []parsedArgs{
+		{action: "start", runtime: "agent-vm"},
+		{action: "start", agent: "pi"},
+		{action: "start", isolation: "backend"},
+	} {
 		configured, _, err := offerProjectInit(root, parsed)
 		if !configured || err != nil {
 			t.Fatalf("an explicit choice must skip the offer: configured=%v err=%v", configured, err)
@@ -2330,17 +2338,22 @@ func TestOfferProjectInitAppliesWhatItWrote(t *testing.T) {
 }
 
 // TestOfferProjectInitSkipsWhenTheEnvironmentDecides pins that a choice made
-// through the documented environment variables counts as an answer: a CI run
-// exporting RUNTIME or ISOLATION has no terminal to be asked with, and asking
-// anyway would turn a working launch into a failure.
+// through the documented CODEBOX_* environment variables counts as an answer:
+// a CI run exporting CODEBOX_RUNTIME, CODEBOX_AGENT, or CODEBOX_ISOLATION has
+// no terminal to be asked with, and asking anyway would turn a working launch
+// into a failure.
 func TestOfferProjectInitSkipsWhenTheEnvironmentDecides(t *testing.T) {
-	for _, env := range []string{"RUNTIME", "ISOLATION"} {
-		t.Run(env, func(t *testing.T) {
+	for _, tc := range []struct {
+		env, val string
+	}{
+		{"CODEBOX_RUNTIME", "microsandbox"},
+		{"CODEBOX_AGENT", "pi"},
+		{"CODEBOX_ISOLATION", "backend"},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearLaunchChoiceEnv(t)
 			root := initTestProject(t)
-			t.Setenv(env, "microsandbox")
-			if env == "ISOLATION" {
-				t.Setenv(env, "backend")
-			}
+			t.Setenv(tc.env, tc.val)
 			devNull, err := os.Open(os.DevNull)
 			if err != nil {
 				t.Skipf("cannot open %s: %v", os.DevNull, err)
@@ -2358,8 +2371,7 @@ func TestOfferProjectInitSkipsWhenTheEnvironmentDecides(t *testing.T) {
 	}
 	// An empty exported value selects nothing, so it is not a choice.
 	root := initTestProject(t)
-	t.Setenv("RUNTIME", "")
-	t.Setenv("ISOLATION", "")
+	clearLaunchChoiceEnv(t)
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Skipf("cannot open %s: %v", os.DevNull, err)

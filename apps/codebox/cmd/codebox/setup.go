@@ -15,6 +15,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"golang.org/x/term"
 )
 
@@ -26,43 +27,89 @@ import (
 // apply (settings; the managed runtime downloads later at project launch).
 // An interrupted setup resumes at the unfinished stage via the host journal.
 //
-//	setup              # interactive wizard
-//	setup doctor       # read-only diagnosis, no prompts, no writes
-//	setup doctor --json # machine-readable read-only diagnosis
-//	setup --fallback   # use the consented file credential store
-//	setup --no-color   # plain terminal output
+//	setup                          # interactive wizard
+//	setup doctor                   # read-only diagnosis, no prompts, no writes
+//	setup doctor --json            # machine-readable read-only diagnosis
+//	setup --credential-store <id>  # select a registered credential store plugin
+//	setup --fallback               # use the consented file credential store
+//	setup --no-color               # plain terminal output
 //
 // The setup wizard retains its line-based rendering for pasted and non-TTY
 // input. The read-only doctor report uses the installed TUI table library
 // only when stdout is a styled terminal; both renderers consume engine data.
 func setupCmd(args []string) (int, error) {
+	return setupCmdWithStore(args, "")
+}
+
+func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	sub := ""
 	fallback, noColor, jsonOutput := false, false, false
 	checkComplete := false
-	for _, a := range args {
-		switch a {
-		case "doctor":
+	storeID := strings.TrimSpace(globalStore)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "doctor":
 			sub = "doctor"
-		case "--fallback":
+		case a == "--fallback":
 			fallback = true
-		case "--no-color":
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			val := ""
+			if a == "--credential-store" {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				}
+				i++
+				val = args[i]
+			} else {
+				val = strings.TrimPrefix(a, "--credential-store=")
+			}
+			val = strings.TrimSpace(val)
+			if val == "" {
+				return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+			}
+			if storeID != "" && storeID != val {
+				return 2, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			}
+			storeID = val
+		case a == "--no-color":
 			noColor = true
-		case "--json":
+		case a == "--json":
 			jsonOutput = true
-		case "--check-complete":
+		case a == "--check-complete":
 			checkComplete = true
 		default:
-			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --fallback, --no-color, --json ou --check-complete)", a)
+			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --credential-store, --fallback, --no-color, --json ou --check-complete)", a)
 		}
 	}
 	if checkComplete {
-		if len(args) != 1 {
+		if len(args) != 1 || storeID != "" {
 			return 2, fmt.Errorf("--check-complete ne prend pas d'autre argument")
 		}
 		return setupCheckComplete()
 	}
 	if jsonOutput && sub != "doctor" {
 		return 2, fmt.Errorf("--json n'est valable qu'avec 'codebox setup doctor'")
+	}
+	if fallback && storeID != "" && storeID != "file" {
+		return 2, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", storeID)
+	}
+	if storeID == "" && !fallback {
+		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
+			storeID = envStore
+		}
+	}
+	if storeID != "" {
+		reg, err := newPluginRegistry()
+		if err != nil {
+			return 1, err
+		}
+		if _, err := reg.CredentialStore(storeID); err != nil {
+			return 2, err
+		}
+		if storeID == "file" {
+			fallback = true
+		}
 	}
 	if noColor {
 		// --no-color promises plain terminal output; the line renderer
@@ -1738,7 +1785,7 @@ func defaultSetupModelIDs() []string {
 	var ids []string
 	for _, model := range codebox.DefaultOpenAICompatibleModels() {
 		if model.Default {
-			ids = append(ids, model.ID)
+			ids = append(ids, model.Ref())
 		}
 	}
 	return ids
@@ -1751,8 +1798,7 @@ func setupModelIDsWithLegacyDefault(model string) []string {
 	if model == "" || !strings.HasPrefix(model, prefix) || setupModelEnabled(model, ids) {
 		return ids
 	}
-	id := strings.TrimPrefix(model, prefix)
-	return append(ids, id)
+	return append(ids, model)
 }
 
 func defaultSetupModel() string {
@@ -1810,7 +1856,7 @@ func setupModelEnabled(model string, ids []string) bool {
 		return containsString(ids, model) || containsString(ids, id)
 	}
 	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
-		if choice.Ref() == model && containsString(ids, choice.ID) {
+		if choice.Ref() == model && (containsString(ids, choice.Ref()) || containsString(ids, choice.ID)) {
 			return true
 		}
 	}
@@ -1872,12 +1918,17 @@ func parseSetupModelIDs(input string) []string {
 	seen := map[string]bool{}
 	for _, raw := range strings.Split(input, ",") {
 		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
 		if kind, rest := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
 			if kind == codebox.ProviderOpenAICompatible {
-				id = canonicalSetupModelID(string(codebox.ProviderOpenAICompatible) + "/" + rest)
+				id = canonicalSetupModelRef(string(codebox.ProviderOpenAICompatible) + "/" + rest)
 			} else {
 				id = string(kind) + "/" + rest
 			}
+		} else {
+			id = canonicalSetupModelRef(id)
 		}
 		if id != "" && !seen[id] {
 			ids = append(ids, id)
@@ -2359,11 +2410,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	var modelIDs []string
 	for _, choice := range choices {
 		if picked.selected[choice.Ref()] && picked.isAvailable(choice.Ref()) {
-			if defaultOpenAICompatConfigured && choice.Provider == codebox.ProviderOpenAICompatible {
-				modelIDs = append(modelIDs, choice.ID)
-			} else {
-				modelIDs = append(modelIDs, choice.Ref())
-			}
+			modelIDs = append(modelIDs, choice.Ref())
 		}
 	}
 	return modelIDs, picked.defaultModel, true, nil

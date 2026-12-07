@@ -407,7 +407,7 @@ func TestSetupSaveSettingsPersistsProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: t.TempDir()}
-	models := []string{"Qwen/Qwen3-Coder-30B-A3B-Instruct", "mistral/mistral-large-latest"}
+	models := []string{"openai-compatible/Qwen/Qwen3-Coder-30B-A3B-Instruct", "mistral/mistral-large-latest"}
 	if err := w.SaveSettings("mistral/mistral-large-latest", models, true, providers, false, false); err != nil {
 		t.Fatal(err)
 	}

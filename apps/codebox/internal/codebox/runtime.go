@@ -113,12 +113,11 @@ func StartOrReconcile(ctx context.Context, b Backend) error {
 	return b.Start(ctx)
 }
 
-// ResolveRuntime picks a runtime from an explicit --<runtime> flag and the
-// RUNTIME environment preference. The explicit flag always wins, mirroring the
-// justfile contract. Without either, Microsandbox is the built-in default on
-// every platform (P12): it is the runtime with the sealed workspace, so the
-// zero-flag path is the safe one rather than the historically familiar one.
-// agent-vm remains explicitly selectable.
+// ResolveRuntime picks a runtime from an explicit --runtime value and the
+// CODEBOX_RUNTIME / manifest preference. The explicit flag always wins.
+// Without either, Microsandbox is the built-in default on every platform: it
+// is the runtime with the sealed workspace, so the zero-flag path is the safe
+// one. agent-vm remains explicitly selectable.
 func ResolveRuntime(flag, preference string) (Runtime, error) {
 	return resolveRuntimeOn(flag, preference, runtime.GOOS)
 }
@@ -132,38 +131,33 @@ func resolveRuntimeOn(flag, preference, goos string) (Runtime, error) {
 	if preference != "" {
 		return parseRuntimeNameOn(preference, goos)
 	}
-	// Microsandbox is the default everywhere. RUNTIME and the --<runtime>
-	// flags still override it, so an empty selection never fails.
 	return RuntimeMicrosandbox, nil
 }
 
-// parseRuntimeFlag accepts --microsandbox or --agent-vm.
-func parseRuntimeFlag(flag string) (Runtime, error) {
-	return parseRuntimeFlagOn(flag, runtime.GOOS)
-}
-
 func parseRuntimeFlagOn(flag, goos string) (Runtime, error) {
-	return parseRuntimeNameOn(strings.TrimPrefix(flag, "--"), goos)
+	if flag == "--microsandbox" || flag == "--agent-vm" {
+		target := strings.TrimPrefix(flag, "--")
+		return "", fmt.Errorf("l'option %s a été supprimée ; utilisez '--runtime %s'", flag, target)
+	}
+	return parseRuntimeNameOn(flag, goos)
 }
 
-// parseRuntimeName accepts microsandbox or agent-vm (the RUNTIME env spelling)
-// and rejects anything else with a message matching the accepted flag surface.
-// agent-vm is macOS/Linux-only; on Windows it is rejected with a pointer at
-// the runtime that does work there.
 func parseRuntimeName(name string) (Runtime, error) {
 	return parseRuntimeNameOn(name, runtime.GOOS)
 }
 
+// parseRuntimeNameOn accepts microsandbox or agent-vm and rejects anything
+// else with a message matching the --runtime / CODEBOX_RUNTIME surface.
 func parseRuntimeNameOn(name, goos string) (Runtime, error) {
-	switch name {
+	switch strings.TrimSpace(name) {
 	case string(RuntimeMicrosandbox):
 		return RuntimeMicrosandbox, nil
 	case string(RuntimeAgentVM):
 		if goos == "windows" {
-			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez --microsandbox")
+			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez '--runtime microsandbox'")
 		}
 		return RuntimeAgentVM, nil
 	default:
-		return "", fmt.Errorf("attendu --microsandbox ou --agent-vm (RUNTIME doit valoir microsandbox ou agent-vm)")
+		return "", fmt.Errorf("runtime inconnu : attendu '--runtime microsandbox' ou '--runtime agent-vm' (CODEBOX_RUNTIME doit valoir microsandbox ou agent-vm)")
 	}
 }

@@ -35,30 +35,6 @@ func SetupLockPath(stateDir, instance string) string {
 	return filepath.Join(InstanceStateDir(stateDir, instance), "setup.lock")
 }
 
-// LegacyInstanceLogPath returns the pre-P06 log path for a runtime, used
-// when a backend operates on the legacy singleton instance so existing logs
-// keep appending where they always did.
-func LegacyInstanceLogPath(stateDir, runtime string) string {
-	return filepath.Join(stateDir, runtime+".log")
-}
-
-// LegacyInstanceStageDir is the pre-P06 stage directory for a runtime, used
-// when a backend operates on the legacy singleton instance.
-func LegacyInstanceStageDir(stateDir, runtime string) string {
-	return filepath.Join(stateDir, runtime)
-}
-
-// AgentVMStageDir holds the agent-vm backend's staged files (the secrets env
-// pushed into the guest). It never contains the checkout or its .env.
-func AgentVMStageDir(stateDir string) string {
-	return filepath.Join(stateDir, "agent-vm")
-}
-
-// AgentVMLogPath is the host log for the agent-vm backend.
-func AgentVMLogPath(stateDir string) string {
-	return filepath.Join(stateDir, "agent-vm.log")
-}
-
 // AgentVMTemplateMarkerPath is the completion marker for a codebox-built
 // base template. It is written on the host only after provisioning and the
 // final stop succeed, so its presence distinguishes a finished template from
