@@ -435,9 +435,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 	}
 	platforms := make([]codebox.SetupPlatform, 0, len(providers))
 	for _, provider := range providers {
-		platforms = append(platforms, codebox.SetupPlatform{
-			Kind: string(provider.Kind), Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef,
-		})
+		platforms = append(platforms, setupPlatformOf(provider))
 		if provider.NoKey {
 			continue
 		}
@@ -572,10 +570,14 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 		merged = append(merged, p)
 	}
 	for _, provider := range selected {
-		settings := codebox.ProviderSettings{Kind: provider.Kind, Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef}
+		settings := providerSettingsOf([]codebox.InferenceProvider{provider})[0]
 		replaced := false
 		for i := range merged {
-			if merged[i].Kind == provider.Kind {
+			mergedID := strings.TrimSpace(merged[i].ID)
+			if mergedID == "" {
+				mergedID = string(merged[i].Kind)
+			}
+			if mergedID == settings.ID {
 				merged[i] = settings
 				replaced = true
 				break

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -603,5 +604,76 @@ func TestSetupWizardResumeDroppingOpenAICompatibleRepairsModels(t *testing.T) {
 	}
 	if len(settings.Providers) != 1 || settings.Providers[0].Kind != codebox.ProviderMistral {
 		t.Fatalf("providers = %+v", settings.Providers)
+	}
+}
+
+func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
+	stateDir, settingsPath := setupTestEnv(t)
+	forceLineWizard(t)
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		Providers: []codebox.ProviderSettings{
+			{
+				ID:            "openai-compatible",
+				Kind:          codebox.ProviderOpenAICompatible,
+				Name:          "HostA",
+				BaseURL:       "https://host-a.example/v1",
+				CredentialRef: "openai-compatible:host-a.example",
+				Config:        json.RawMessage(`{"protocol":"openai-chat"}`),
+			},
+			{
+				ID:            "openrouter",
+				Kind:          codebox.ProviderOpenAICompatible,
+				Name:          "OpenRouter",
+				BaseURL:       "https://openrouter.ai/api/v1",
+				CredentialRef: "openai-compatible:openrouter.ai",
+				Config:        json.RawMessage(`{"protocol":"openai-chat","timeoutSeconds":60}`),
+			},
+		},
+		Models:       []string{"openai-compatible/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
+		DefaultModel: "openrouter/anthropic/claude-sonnet",
+	}); err != nil {
+		t.Fatalf("WriteUserSettings: %v", err)
+	}
+
+	previousPresent := setupCredentialPresentFn
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		return kind == "openai-compatible:host-a.example" || kind == "openai-compatible:openrouter.ai"
+	}
+	t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
+
+	j := codebox.SetupJournal{SchemaVersion: 1, Stage: codebox.StageCredential}
+	w := codebox.SetupWizard{FS: codebox.DefaultFS, StateDir: stateDir}
+	var providers []codebox.InferenceProvider
+	var err error
+	captureStdout(t, func() {
+		providers, err = setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("\n")), false, &j, codebox.DefaultFS, stateDir)
+	})
+	if err != nil {
+		t.Fatalf("setupPlatformStage: %v", err)
+	}
+	if len(providers) != 2 {
+		t.Fatalf("setupPlatformStage returned %d providers, want 2: %+v", len(providers), providers)
+	}
+	if providers[0].InstanceID() != "openai-compatible" || providers[1].InstanceID() != "openrouter" {
+		t.Fatalf("setupPlatformStage lost provider instance IDs: [%q, %q]", providers[0].InstanceID(), providers[1].InstanceID())
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(providers[1].Config, &cfg); err != nil || cfg["timeoutSeconds"] != float64(60) {
+		t.Fatalf("setupPlatformStage dropped openrouter Config: %q (err=%v)", string(providers[1].Config), err)
+	}
+
+	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	saved, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if len(saved.Providers) != 2 || saved.Providers[0].ID != "openai-compatible" || saved.Providers[1].ID != "openrouter" {
+		t.Fatalf("saved providers lost multi-instance IDs: %+v", saved.Providers)
+	}
+	var savedCfg map[string]any
+	if err := json.Unmarshal(saved.Providers[1].Config, &savedCfg); err != nil || savedCfg["timeoutSeconds"] != float64(60) {
+		t.Fatalf("saved openrouter lost plugin Config: %q (err=%v)", string(saved.Providers[1].Config), err)
 	}
 }

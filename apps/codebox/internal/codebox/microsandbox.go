@@ -456,10 +456,12 @@ type msbSandboxSpec struct {
 	MemoryMB        int
 	Ports           []PortMapping
 	PortsConfigured bool
-	// LocalModelPort is the optional host loopback port of a local model
-	// server (ProviderLocal, #447); non-zero adds one narrow egress rule for
-	// host.microsandbox.internal:<port>.
-	LocalModelPort int
+	// LocalModelPort is the first configured host loopback port of a local model
+	// server (ProviderLocal, #447); LocalModelPorts carries every configured
+	// local-provider port so each gets a narrow host.microsandbox.internal:<port>
+	// egress rule.
+	LocalModelPort  int
+	LocalModelPorts []int
 	// DNSNameservers carries explicit opt-in DNS resolvers from
 	// CODEBOX_DNS_NAMESERVERS (#508).
 	DNSNameservers []string
@@ -537,6 +539,29 @@ func (m *MicrosandboxRuntime) appliedProjectBindings() []string {
 		return nil
 	}
 	return append([]string(nil), applied.Envs...)
+}
+
+// appliedCustomProviderBindings reads custom inference provider guest variables
+// (CODEBOX_PROVIDER_<ID>_API_KEY) recorded in the persisted instance state so
+// ModifyNextStart can explicitly drop obsolete custom-provider proxy
+// registrations when a custom provider is removed from the configuration.
+func (m *MicrosandboxRuntime) appliedCustomProviderBindings() []string {
+	stateDir := m.stateDirOrDefault()
+	st, err := ReadInstanceState(DefaultFS, instanceStatePath(stateDir, m.InstanceName()))
+	if (err != nil || st == nil) && m.StateDir != "" {
+		defaultDir := DefaultStateDir()
+		if defaultDir != stateDir {
+			st, _ = ReadInstanceState(DefaultFS, instanceStatePath(defaultDir, m.InstanceName()))
+		}
+	}
+	return appliedCustomProviderEnvsFromState(st)
+}
+
+// appliedRefreshBindings combines applied project-secret guest variables and
+// previously applied custom-provider guest variables for stale proxy-secret
+// cleanup during ModifyNextStart.
+func (m *MicrosandboxRuntime) appliedRefreshBindings() []string {
+	return unionSortedStrings(m.appliedProjectBindings(), m.appliedCustomProviderBindings())
 }
 
 // resolveBindings computes the binding set in effect for this instance right
@@ -1004,7 +1029,7 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 		// The composed OPENCODE_CONFIG_CONTENT (managed model selection over
 		// the base asset) rides the same modification, so a model change is
 		// effective on the next boot of a stopped sandbox.
-		if err := m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings()); err != nil {
+		if err := m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedRefreshBindings()); err != nil {
 			return err
 		}
 		if err := m.Client.Start(ctx, m.InstanceName()); err != nil {
@@ -1290,6 +1315,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 	harness := m.cfg.EffectiveHarness()
 	image := msbImageForConfig(m.cfg, mcpIDs)
 	bindingMeta := bindingsMetadata(bindings)
+	localPorts := localModelPortsFor(m.cfg.Providers)
 	return msbSandboxSpec{
 		Name:                m.InstanceName(),
 		Image:               image,
@@ -1301,6 +1327,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
 		PortsConfigured:     m.cfg.PortsConfigured,
 		LocalModelPort:      localModelPortFor(m.cfg.Providers),
+		LocalModelPorts:     localPorts,
 		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
 		NetworkMode:         m.cfg.NetworkMode.Effective(),
 		AllowedDestinations: msbStrictAllowedDestinations(image, m.cfg.Providers, bindingMeta, mcpIDs),
@@ -1316,6 +1343,34 @@ func localModelPortFor(providers []InferenceProvider) int {
 		}
 	}
 	return 0
+}
+
+func localModelPortsFor(providers []InferenceProvider) []int {
+	var raw []int
+	for _, p := range providers {
+		if p.Kind == ProviderLocal && p.LocalPort > 0 && p.LocalPort <= 65535 {
+			raw = append(raw, p.LocalPort)
+		}
+	}
+	return effectiveLocalModelPorts(0, raw)
+}
+
+func effectiveLocalModelPorts(single int, list []int) []int {
+	seen := make(map[int]bool, len(list)+1)
+	var out []int
+	add := func(port int) {
+		if port < 1 || port > 65535 || seen[port] {
+			return
+		}
+		seen[port] = true
+		out = append(out, port)
+	}
+	add(single)
+	for _, p := range list {
+		add(p)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // nextStartEnv builds the guest env persisted for the next boot of an

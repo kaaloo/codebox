@@ -858,11 +858,35 @@ func providerSettingsOf(providers []codebox.InferenceProvider) []codebox.Provide
 	return out
 }
 
+// setupPlatformOf converts a resolved provider into its journal representation,
+// preserving instance ID and plugin-owned configuration.
+func setupPlatformOf(provider codebox.InferenceProvider) codebox.SetupPlatform {
+	var cfg json.RawMessage
+	if len(provider.Config) > 0 {
+		cfg = append(json.RawMessage(nil), provider.Config...)
+	}
+	return codebox.SetupPlatform{
+		ID:            provider.InstanceID(),
+		Kind:          string(provider.Kind),
+		Name:          provider.Name,
+		BaseURL:       provider.BaseURL,
+		CredentialRef: provider.CredentialRef,
+		Config:        cfg,
+	}
+}
+
 // setupProviderStoreKind returns the actual store reference used for this
-// provider. Empty CredentialRef deliberately means the legacy fixed entry.
+// provider. Empty CredentialRef preserves the legacy fixed entry for default
+// singleton instances and uses the host-bound <kind>:<host> entry for named
+// custom instances.
 func setupProviderStoreKind(provider codebox.InferenceProvider) codebox.CredentialKind {
 	if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
 		return codebox.CredentialKind(ref)
+	}
+	if provider.InstanceID() != string(provider.Kind) {
+		if hostRef := codebox.ProviderCredentialRef(provider); codebox.ValidateProviderCredentialRef(provider, hostRef) == nil {
+			return codebox.CredentialKind(hostRef)
+		}
 	}
 	return provider.CredentialKind
 }
@@ -880,9 +904,7 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 				if err != nil {
 					continue
 				}
-				platforms = append(platforms, codebox.SetupPlatform{
-					Kind: string(provider.Kind), Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef,
-				})
+				platforms = append(platforms, setupPlatformOf(provider))
 				// Only mark a credential as already stored when it actually
 				// exists: a removed key (or an import that never stored one)
 				// must be asked again, not skipped as "already recorded".
@@ -955,11 +977,16 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 				continue
 			}
 			resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
-				Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
+				ID:      platforms[i].ID,
+				Kind:    codebox.ProviderOpenAICompatible,
+				Name:    platforms[i].Name,
+				BaseURL: platforms[i].BaseURL,
+				Config:  append(json.RawMessage(nil), platforms[i].Config...),
 			})
 			if err != nil {
 				return nil, false, err
 			}
+			platforms[i].ID = resolved.InstanceID()
 			platforms[i].Name = resolved.Name
 			platforms[i].BaseURL = resolved.BaseURL
 		case string(codebox.ProviderLocal):
@@ -1021,14 +1048,18 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			value := verified
 			j.OpenAICompatibleVerified = &value
 		}
-		if entry, ok := j.Platform(provider.Kind); ok {
+		if entry, ok := j.PlatformByID(provider.InstanceID()); ok {
 			value := verified
 			entry.Verified = &value
+			entry.ID = provider.InstanceID()
 			entry.Name = provider.Name
 			entry.BaseURL = provider.BaseURL
 			entry.CredentialRef = provider.CredentialRef
+			if len(provider.Config) > 0 {
+				entry.Config = append(json.RawMessage(nil), provider.Config...)
+			}
 			for i := range j.Platforms {
-				if j.Platforms[i].Kind == entry.Kind {
+				if j.Platforms[i].InstanceID() == entry.InstanceID() {
 					j.Platforms[i] = entry
 				}
 			}
@@ -1179,10 +1210,12 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 	if len(current) > 0 {
 		defaultKinds = defaultKinds[:0]
 		for _, p := range current {
-			defaultKinds = append(defaultKinds, p.Kind)
+			if !slices.Contains(defaultKinds, p.Kind) {
+				defaultKinds = append(defaultKinds, p.Kind)
+			}
 		}
 	}
-	selected := defaultKinds
+	selected := append([]string(nil), defaultKinds...)
 	if !wizardHuhFn() {
 		fmt.Println(title)
 		fmt.Println()
@@ -1252,20 +1285,30 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 				continue
 			}
 			seen[chosen] = true
-			entry := codebox.SetupPlatform{Kind: string(kind)}
+			matched := false
 			for _, old := range current {
-				if old.Kind == string(kind) {
-					entry.Name = old.Name
-					entry.BaseURL = old.BaseURL
-					entry.CredentialRef = old.CredentialRef
-					entry.Verified = old.Verified
+				if old.Kind != string(kind) {
+					continue
 				}
+				matched = true
+				entry := old
+				if len(old.Config) > 0 {
+					entry.Config = append(json.RawMessage(nil), old.Config...)
+				}
+				if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
+					entry.Name = detectedLocal[0].Name
+					entry.BaseURL = detectedLocal[0].BaseURL
+				}
+				out = append(out, entry)
 			}
-			if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
-				entry.Name = detectedLocal[0].Name
-				entry.BaseURL = detectedLocal[0].BaseURL
+			if !matched {
+				entry := codebox.SetupPlatform{Kind: string(kind)}
+				if kind == codebox.ProviderLocal && len(detectedLocal) == 1 {
+					entry.Name = detectedLocal[0].Name
+					entry.BaseURL = detectedLocal[0].BaseURL
+				}
+				out = append(out, entry)
 			}
-			out = append(out, entry)
 		}
 	}
 	if len(out) == 0 {
@@ -1380,8 +1423,12 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 				baseURL = strings.TrimSpace(answer)
 			}
 		}
+		var cfg json.RawMessage
+		if len(provider.Config) > 0 {
+			cfg = append(json.RawMessage(nil), provider.Config...)
+		}
 		resolved, err := codebox.ResolveProvider(codebox.ProviderSettings{
-			Kind: codebox.ProviderOpenAICompatible, Name: name, BaseURL: baseURL,
+			ID: provider.ID, Kind: codebox.ProviderOpenAICompatible, Name: name, BaseURL: baseURL, Config: cfg,
 		})
 		if err == nil {
 			return resolved, nil

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // This file implements the P11 setup journal: the persisted progress record
@@ -82,47 +83,85 @@ type SetupJournal struct {
 
 // SetupPlatform is the journal form of one chosen inference platform.
 type SetupPlatform struct {
+	ID      string `json:"id,omitempty"`
 	Kind    string `json:"kind"`
 	Name    string `json:"name,omitempty"`
 	BaseURL string `json:"baseURL,omitempty"`
 	// CredentialRef is the non-secret machine-store reference selected for this
 	// platform. Empty preserves the legacy fixed store entry.
 	CredentialRef string `json:"credentialRef,omitempty"`
+	// Config preserves plugin-owned non-secret provider configuration across
+	// setup journal round-trips and reconfigurations.
+	Config json.RawMessage `json:"config,omitempty"`
 	// Verified records whether the stored key passed the endpoint check. Nil
 	// means an older journal did not record the outcome.
 	Verified *bool `json:"verified,omitempty"`
+}
+
+// InstanceID returns the canonical instance identifier for p, falling back to
+// p.Kind when ID is empty.
+func (p SetupPlatform) InstanceID() string {
+	if id := strings.TrimSpace(p.ID); id != "" {
+		return id
+	}
+	return p.Kind
 }
 
 // PlatformSettings converts the journal platforms to the engine form.
 func (j SetupJournal) PlatformSettings() []ProviderSettings {
 	out := make([]ProviderSettings, 0, len(j.Platforms))
 	for _, p := range j.Platforms {
-		out = append(out, ProviderSettings{Kind: ProviderKind(p.Kind), Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
+		out = append(out, ProviderSettings{
+			ID:            p.InstanceID(),
+			Kind:          ProviderKind(p.Kind),
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cloneRawJSON(p.Config),
+		})
 	}
 	return out
 }
 
 // SetPlatforms stores the resolved platform set in the journal, keeping any
-// verification outcome already recorded for an unchanged platform.
+// verification outcome already recorded for an unchanged platform instance.
 func (j *SetupJournal) SetPlatforms(providers []InferenceProvider) {
 	previous := map[string]SetupPlatform{}
 	for _, p := range j.Platforms {
-		previous[p.Kind] = p
+		previous[p.InstanceID()] = p
 	}
 	j.Platforms = make([]SetupPlatform, 0, len(providers))
 	for _, p := range providers {
-		entry := SetupPlatform{Kind: string(p.Kind), Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef}
-		if old, ok := previous[string(p.Kind)]; ok && old.BaseURL == entry.BaseURL && old.CredentialRef == entry.CredentialRef {
+		entry := SetupPlatform{
+			ID:            p.InstanceID(),
+			Kind:          string(p.Kind),
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cloneRawJSON(p.Config),
+		}
+		if old, ok := previous[entry.ID]; ok && old.BaseURL == entry.BaseURL && old.CredentialRef == entry.CredentialRef {
 			entry.Verified = old.Verified
 		}
 		j.Platforms = append(j.Platforms, entry)
 	}
 }
 
-// Platform returns the journal entry for one kind.
+// Platform returns the first journal entry for one kind.
 func (j SetupJournal) Platform(kind ProviderKind) (SetupPlatform, bool) {
 	for _, p := range j.Platforms {
 		if p.Kind == string(kind) {
+			return p, true
+		}
+	}
+	return SetupPlatform{}, false
+}
+
+// PlatformByID returns the journal entry matching a specific provider instance ID.
+func (j SetupJournal) PlatformByID(id string) (SetupPlatform, bool) {
+	id = strings.TrimSpace(id)
+	for _, p := range j.Platforms {
+		if p.InstanceID() == id {
 			return p, true
 		}
 	}

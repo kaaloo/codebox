@@ -53,14 +53,15 @@ type fakeMSBClient struct {
 	calls []string
 	// startHostEnv captures the CODEBOX_HOST_* transport variables that were
 	// published (via withHostSecrets) while Start ran, keyed by variable name.
-	startHostEnv     map[string]string
-	created          *msbSandboxSpec
-	modifiedEnv      map[string]string
-	modifiedBindings []msbSecretBinding
-	rotatedBindings  []msbSecretBinding
-	removedSecrets   []string
-	removedLive      bool
-	execResults      []fakeMSBExecResult
+	startHostEnv              map[string]string
+	created                   *msbSandboxSpec
+	modifiedEnv               map[string]string
+	modifiedBindings          []msbSecretBinding
+	modifiedPreviouslyApplied []string
+	rotatedBindings           []msbSecretBinding
+	removedSecrets            []string
+	removedLive               bool
+	execResults               []fakeMSBExecResult
 	// execDefault is returned once execResults is drained; nil means success,
 	// which preserves the fake's historical default.
 	execDefault *fakeMSBExecResult
@@ -160,6 +161,7 @@ func (f *fakeMSBClient) ModifyNextStart(_ context.Context, name string, env map[
 	f.record("modify " + name)
 	f.modifiedEnv = cloneStringMap(env)
 	f.modifiedBindings = append([]msbSecretBinding(nil), bindings...)
+	f.modifiedPreviouslyApplied = append([]string(nil), previouslyApplied...)
 	return f.modifyErr
 }
 

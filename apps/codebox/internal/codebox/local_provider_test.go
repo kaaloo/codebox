@@ -479,3 +479,54 @@ func TestMicrosandboxLocalOnlyCreatesWithoutSecretRotationAndOpensOnlyLocalPort(
 		t.Fatalf("Pi local provider entry = %+v", localEntry)
 	}
 }
+
+func TestMicrosandboxForwardsAllConfiguredLocalProviderPorts(t *testing.T) {
+	multiLocal, err := ResolveProviders([]ProviderSettings{
+		{ID: "ollama", Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+		{ID: "lmstudio", Kind: ProviderLocal, Name: "LM Studio", BaseURL: "http://localhost:1234/v1"},
+	})
+	if err != nil {
+		t.Fatalf("ResolveProviders multi-local: %v", err)
+	}
+	rt := NewMicrosandboxRuntime(Config{
+		WorkspaceDir: t.TempDir(),
+		Harness:      HarnessOpenCode,
+		Isolation:    IsolationFull,
+		Providers:    multiLocal,
+		StartTimeout: time.Second,
+	})
+	spec := rt.sandboxSpec(nil)
+	if len(spec.LocalModelPorts) != 2 || spec.LocalModelPorts[0] != 1234 || spec.LocalModelPorts[1] != 11434 {
+		t.Fatalf("sandboxSpec LocalModelPorts = %v, want [1234 11434]", spec.LocalModelPorts)
+	}
+
+	netCfg := msbNetworkConfigForPorts(NetworkModeStrict, nil, effectiveLocalModelPorts(spec.LocalModelPort, spec.LocalModelPorts), nil)
+	hostPorts := map[string]bool{}
+	for _, r := range netCfg.Rules {
+		if r.Destination == string(msb.NetworkProfileHost) && r.Action == msb.PolicyActionAllow && r.Direction == msb.PolicyDirectionEgress && r.Port != "53" {
+			hostPorts[r.Port] = true
+		}
+	}
+	if !hostPorts["1234"] || !hostPorts["11434"] || len(hostPorts) != 2 {
+		t.Fatalf("msbNetworkConfigForPorts host allow ports = %v, want {1234, 11434}", hostPorts)
+	}
+
+	// Adding a second local provider port to an existing single-port sandbox must trigger recreation.
+	appliedSingle := &InstanceState{
+		Isolation:      string(IsolationFull),
+		Image:          spec.Image,
+		Harness:        string(HarnessOpenCode),
+		LocalModelPort: 11434,
+	}
+	desiredMulti := DesiredState{
+		Isolation:       IsolationFull,
+		Image:           spec.Image,
+		Harness:         HarnessOpenCode,
+		LocalModelPort:  11434,
+		LocalModelPorts: []int{1234, 11434},
+	}
+	reasons := creationFixedReasons(appliedSingle, desiredMulti)
+	if len(reasons) == 0 || !strings.Contains(strings.Join(reasons, " "), "1234") || !strings.Contains(strings.Join(reasons, " "), "11434") {
+		t.Fatalf("creationFixedReasons(single -> multi local ports) = %v, want port-change reason mentioning 1234 and 11434", reasons)
+	}
+}
