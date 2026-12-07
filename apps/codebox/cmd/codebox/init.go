@@ -229,6 +229,7 @@ type initOptions struct {
 	CPUs            int
 	MemoryMB        int
 	CredentialRef   string
+	CredentialStore string
 	Providers       []codebox.ProviderSettings
 	GitHub          bool
 	Skills          []string
@@ -366,6 +367,24 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
 			}
 			opts.Isolation, opts.Set["isolation"] = v, true
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			var v string
+			if a == "--credential-store" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--credential-store="))
+				if v == "" {
+					return opts, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				}
+			}
+			if opts.Set["credential-store"] && opts.CredentialStore != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un magasin d'identifiants.")
+			}
+			opts.CredentialStore, opts.Set["credential-store"] = v, true
 		case a == "--harness" || strings.HasPrefix(a, "--harness="):
 			return opts, fmt.Errorf("l'option --harness a été supprimée ; utilisez '--agent <id>'")
 		case a == "--agent" || strings.HasPrefix(a, "--agent="):
@@ -2631,7 +2650,16 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	if in == nil {
 		in = bufio.NewReader(os.Stdin)
 	}
-	code, err = combinedFirstRunFn(initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}, in)
+	opts := initOptions{
+		Root:            projectRoot,
+		FromLaunch:      true,
+		CredentialStore: parsed.credentialStore,
+		Set:             map[string]bool{"root": true},
+	}
+	if parsed.credentialStore != "" {
+		opts.Set["credential-store"] = true
+	}
+	code, err = combinedFirstRunFn(opts, in)
 	if err != nil || code != 0 {
 		return false, code, err
 	}

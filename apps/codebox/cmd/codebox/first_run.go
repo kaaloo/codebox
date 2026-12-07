@@ -20,6 +20,7 @@ var combinedFirstRunFn = combinedFirstRun
 
 var firstRunChoosePlatformsFn = chooseSetupPlatformsWithTitle
 var newSetupWizardFn = newSetupWizard
+var newSetupWizardWithStoreFn = newSetupWizardWithStore
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
@@ -36,6 +37,15 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !wizardHuhFn() {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
 	}
+	storeID := strings.TrimSpace(opts.CredentialStore)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return 1, err
+	}
+	storeScope, storeErr := resolveLaunchCredentialStore(reg, storeID)
+	if storeErr != nil {
+		return 2, storeErr
+	}
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
@@ -47,6 +57,16 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	j, err := codebox.ReadSetupJournal(fs, stateDir)
 	if err != nil {
 		return 1, err
+	}
+	fallback := j.StoreKind == "file"
+	if storeScope != "" {
+		fallback = storeScope == "file"
+		ctx = withCredentialStoreScope(ctx, storeScope)
+		if j.StoreKind != "" && j.StoreKind != storeScope {
+			j.StoreKind = ""
+		}
+	} else if fallback {
+		ctx = withCredentialStoreScope(ctx, "file")
 	}
 	completed, err := setupCompletedFn()
 	if err != nil {
@@ -67,7 +87,12 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 
-	w := newSetupWizardFn(fs, stateDir, j.StoreKind == "file", nil, nil)
+	var w codebox.SetupWizard
+	if storeID != "" {
+		w = newSetupWizardWithStoreFn(fs, stateDir, storeID, fallback, nil, nil)
+	} else {
+		w = newSetupWizardFn(fs, stateDir, fallback, nil, nil)
+	}
 	providersCollected := !opts.Set["providers"]
 	anyKeyAdded := false
 	dropLocal := false
@@ -83,7 +108,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
 		if err != nil {
 			return 1, err
 		}

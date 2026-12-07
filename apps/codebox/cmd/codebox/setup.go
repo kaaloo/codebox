@@ -357,6 +357,13 @@ func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, va
 	if storeID == "" && !fallback && j.StoreKind == "file" {
 		fallback = true
 	}
+	if storeID != "" || fallback {
+		if scope := codebox.NormalizeCredentialStoreScope(storeID); fallback {
+			ctx = withCredentialStoreScope(ctx, "file")
+		} else if scope != "" {
+			ctx = withCredentialStoreScope(ctx, scope)
+		}
+	}
 	if j.Stage == codebox.StagePreflight && len(j.CredentialKinds) == 0 && j.GitName == "" {
 		// Fresh start: preflight first, so a fatal blocker surfaces before
 		// any prompt.
@@ -829,6 +836,10 @@ func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback b
 // setupCredentialPresentFn reports whether a platform's credential actually
 // exists in the store. It is a seam so tests do not read the host keychain.
 var setupCredentialPresentFn = func(ctx context.Context, kind codebox.CredentialKind) bool {
+	if scope, ok := credentialStoreScopeFromContext(ctx); ok && scope != "" {
+		_, err := codebox.ReadStoredCredentialFrom(ctx, kind, scope)
+		return err == nil
+	}
 	_, err := codebox.ReadStoredCredential(ctx, kind)
 	return err == nil
 }

@@ -732,6 +732,13 @@ func ReadStoredCredential(ctx context.Context, kind CredentialKind) (string, err
 	return v, err
 }
 
+// ReadStoredCredentialFrom reads kind from a specific store scope ("native",
+// "file", or empty for the default lookup order).
+func ReadStoredCredentialFrom(ctx context.Context, kind CredentialKind, from string) (string, error) {
+	v, _, err := readStoredWith(ctx, kind, from)
+	return v, err
+}
+
 // resolveOpenAICompatible applies the default OpenAI-compatible credential
 // precedence chain: an explicit credentialRef (CODEBOX_CREDENTIAL_REF > project
 // manifest > user settings), then OPENAI_COMPATIBLE_API_KEY environment, then

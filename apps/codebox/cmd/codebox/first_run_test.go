@@ -1722,3 +1722,145 @@ func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
 		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
 	}
 }
+
+func TestOfferProjectInitAndFirstRunForwardCredentialStore(t *testing.T) {
+	setupTestEnv(t)
+
+	// 1. offerProjectInitWithReader must forward parsed.credentialStore to combinedFirstRunFn.
+	t.Run("offerProjectInit forwards parsed credentialStore", func(t *testing.T) {
+		root := initTestProject(t)
+		origCombined := combinedFirstRunFn
+		var seen initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			seen = opts
+			return 0, nil
+		}
+		t.Cleanup(func() { combinedFirstRunFn = origCombined })
+
+		configured, code, err := offerProjectInitWithReader(root, parsedArgs{
+			action:          "attach",
+			credentialStore: "file",
+		}, bufio.NewReader(strings.NewReader("")), true)
+		if !configured || code != 0 || err != nil {
+			t.Fatalf("offerProjectInitWithReader = (%v, %d, %v), want (true, 0, nil)", configured, code, err)
+		}
+		if seen.CredentialStore != "file" {
+			t.Fatalf("combinedFirstRunFn received CredentialStore = %q, want file", seen.CredentialStore)
+		}
+	})
+
+	// 2. forwardGlobalInitArgs + parseInitArgs preserve --credential-store and reject conflicts.
+	t.Run("forwardGlobalInitArgs preserves credential-store", func(t *testing.T) {
+		forwarded := forwardGlobalInitArgs(parsedArgs{credentialStore: "file", initArgs: []string{"--yes"}})
+		opts, err := parseInitArgs(forwarded)
+		if err != nil {
+			t.Fatalf("parseInitArgs(%v): %v", forwarded, err)
+		}
+		if opts.CredentialStore != "file" {
+			t.Fatalf("parsed CredentialStore = %q, want file", opts.CredentialStore)
+		}
+		if _, err := parseInitArgs([]string{"--credential-store", "file", "--credential-store", "keychain"}); err == nil {
+			t.Fatal("parseInitArgs must reject conflicting --credential-store values")
+		}
+	})
+
+	// 3. combinedFirstRun with CredentialStore="file" constructs the file store,
+	// scopes credential presence checks to "file", and writes the key to the file store.
+	t.Run("combinedFirstRun stores key in requested file store", func(t *testing.T) {
+		setupTestEnv(t)
+		root := initTestProject(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+
+		origHuh := wizardHuhFn
+		origRun := huhRun
+		origPreflight := setupPreflightFn
+		origCompleted := setupCompletedFn
+		origChoose := firstRunChoosePlatformsFn
+		origChooseModels := firstRunChooseModelsFn
+		origInit := combinedFirstRunInitFn
+		origWithStore := newSetupWizardWithStoreFn
+		origPresent := setupCredentialPresentFn
+		origGit := hostGitIdentityFn
+		t.Cleanup(func() {
+			wizardHuhFn = origHuh
+			huhRun = origRun
+			setupPreflightFn = origPreflight
+			setupCompletedFn = origCompleted
+			firstRunChoosePlatformsFn = origChoose
+			firstRunChooseModelsFn = origChooseModels
+			combinedFirstRunInitFn = origInit
+			newSetupWizardWithStoreFn = origWithStore
+			setupCredentialPresentFn = origPresent
+			hostGitIdentityFn = origGit
+		})
+
+		wizardHuhFn = func() bool { return true }
+		huhRun = func(form *huh.Form) error {
+			form.Init()
+			_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+			view := ansi.Strip(form.View())
+			if strings.Contains(view, "[2/6] Clé OpenAI Compatible") {
+				field := form.GetFocusedField()
+				field.Focus()
+				for _, r := range "sk-first-run-file-key" {
+					field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+				}
+			}
+			return nil
+		}
+		setupPreflightFn = func(context.Context) codebox.SetupPreflight {
+			return codebox.SetupPreflight{VirtualizationOK: true, DiskOK: true}
+		}
+		setupCompletedFn = func() (bool, error) { return false, nil }
+		hostGitIdentityFn = func() (string, string) { return "Test User", "test@example.com" }
+		firstRunChoosePlatformsFn = func(_ []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+			return []codebox.SetupPlatform{{
+				ID:      "openai-compatible",
+				Kind:    string(codebox.ProviderOpenAICompatible),
+				Name:    codebox.DefaultOpenAICompatibleName,
+				BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+			}}, nil
+		}
+		firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+			return []string{"openai-compatible/gpt-4.1"}, "openai-compatible/gpt-4.1", nil
+		}
+		combinedFirstRunInitFn = func(initOptions, *bufio.Reader, bool) (int, error) { return 0, nil }
+
+		var seenScope string
+		setupCredentialPresentFn = func(ctx context.Context, _ codebox.CredentialKind) bool {
+			seenScope, _ = credentialStoreScopeFromContext(ctx)
+			return false
+		}
+		var seenStoreID string
+		var seenFallback bool
+		newSetupWizardWithStoreFn = func(fs codebox.FS, stateDir, storeID string, fallback bool, _ func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
+			seenStoreID = storeID
+			seenFallback = fallback
+			return newSetupWizardWithStore(fs, stateDir, storeID, fallback, func(context.Context, string) error { return nil }, ensure)
+		}
+
+		var code int
+		var err error
+		captureStdout(t, func() {
+			code, err = combinedFirstRun(initOptions{
+				Root:            root,
+				FromLaunch:      true,
+				CredentialStore: "file",
+				Set:             map[string]bool{"root": true, "credential-store": true},
+			}, bufio.NewReader(strings.NewReader("")))
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("combinedFirstRun(CredentialStore=file) = (%d, %v)", code, err)
+		}
+		if seenStoreID != "file" || !seenFallback {
+			t.Fatalf("newSetupWizardWithStoreFn got (storeID=%q, fallback=%v), want (file, true)", seenStoreID, seenFallback)
+		}
+		if seenScope != "file" {
+			t.Fatalf("setupCredentialPresentFn saw scope %q, want file", seenScope)
+		}
+		got, err := codebox.ReadStoredCredentialFrom(context.Background(), codebox.CredentialKind("openai-compatible:api.openai.com"), "file")
+		if err != nil || got != "sk-first-run-file-key" {
+			t.Fatalf("file store key = (%q, %v), want (sk-first-run-file-key, nil)", got, err)
+		}
+	})
+}

@@ -513,6 +513,9 @@ func forwardGlobalInitArgs(parsed parsedArgs) []string {
 	if parsed.isolation != "" {
 		out = append(out, "--isolation", parsed.isolation)
 	}
+	if parsed.credentialStore != "" {
+		out = append(out, "--credential-store", parsed.credentialStore)
+	}
 	return append(out, parsed.initArgs...)
 }
 
