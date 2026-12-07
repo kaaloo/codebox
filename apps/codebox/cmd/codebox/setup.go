@@ -1907,12 +1907,55 @@ func defaultSetupModel() string {
 // default remains valid outside the managed selection. An empty result requires
 // an explicit model answer; it must never be persisted as a stale provider
 // configuration alongside other providers (#305).
+func providerInstanceModelRef(provider codebox.InferenceProvider, modelID string) string {
+	id := provider.InstanceID()
+	return id + "/" + strings.TrimPrefix(modelID, id+"/")
+}
+
+// providerInstanceModelID extracts the model ID from raw when raw belongs to
+// provider. Custom instances match strictly on "<instanceID>/"; the default
+// "openai-compatible" instance matches "<instanceID>/" plus bare legacy IDs
+// that do not start with any other configured instance's prefix.
+func providerInstanceModelID(raw string, provider codebox.InferenceProvider, allProviders []codebox.InferenceProvider) (string, bool) {
+	instID := provider.InstanceID()
+	prefix := instID + "/"
+	if strings.HasPrefix(raw, prefix) {
+		modelID := strings.TrimPrefix(raw, prefix)
+		return modelID, modelID != ""
+	}
+	if provider.Kind == codebox.ProviderOpenAICompatible && instID == string(codebox.ProviderOpenAICompatible) {
+		for _, other := range allProviders {
+			if otherID := other.InstanceID(); otherID != "" && otherID != instID && strings.HasPrefix(raw, otherID+"/") {
+				return "", false
+			}
+		}
+		if kind, id := codebox.ProviderModelID(raw); kind == codebox.ProviderOpenAICompatible && id != "" {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+func setupModelRefManagedForProviders(model string, providers []codebox.InferenceProvider) bool {
+	if setupModelRefManaged(model) {
+		return true
+	}
+	for _, p := range providers {
+		if id := p.InstanceID(); id != "" && strings.HasPrefix(model, id+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string) {
 	models := make([]string, 0, len(current))
 	for _, ref := range current {
-		kind, _ := codebox.ProviderModelID(ref)
-		if providersContain(providers, kind) {
-			models = append(models, ref)
+		for _, provider := range providers {
+			if _, ok := providerInstanceModelID(ref, provider, providers); ok {
+				models = append(models, ref)
+				break
+			}
 		}
 	}
 	if len(models) == 0 {
@@ -1921,12 +1964,19 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 	useDefaultOpenAI := hasDefaultOpenAICompatibleProvider(providers)
 	model := currentDefault
 	if useDefaultOpenAI {
-		model = canonicalSetupModelRef(currentDefault)
+		for _, p := range providers {
+			if isDefaultOpenAICompatibleProvider(p) {
+				if _, ok := providerInstanceModelID(currentDefault, p, providers); ok {
+					model = canonicalSetupModelRef(currentDefault)
+				}
+				break
+			}
+		}
 	}
-	if model == "" || (setupModelRefManaged(model) && !setupModelEnabled(model, models)) {
+	if model == "" || (setupModelRefManagedForProviders(model, providers) && !setupModelEnabled(model, models)) {
 		if useDefaultOpenAI {
 			model = setupModelRefForSelected(models[0])
-		} else if kind, _ := codebox.SplitModelRef(models[0]); isSetupProviderKind(kind) {
+		} else if kind, _ := codebox.SplitModelRef(models[0]); isSetupProviderKind(kind) || setupModelRefManagedForProviders(models[0], providers) {
 			model = models[0]
 		} else {
 			model = string(codebox.ProviderOpenAICompatible) + "/" + models[0]
@@ -1942,6 +1992,9 @@ func setupModelRefManaged(model string) bool {
 }
 
 func setupModelEnabled(model string, ids []string) bool {
+	if containsString(ids, model) {
+		return true
+	}
 	model = canonicalSetupModelRef(model)
 	kind, id := codebox.ProviderModelID(model)
 	if kind != codebox.ProviderOpenAICompatible {
@@ -2097,6 +2150,7 @@ var setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 // setupModelChoice is one selectable model, from any configured platform.
 type setupModelChoice struct {
 	Provider    codebox.ProviderKind
+	InstanceID  string
 	ID          string
 	RefID       string
 	Name        string
@@ -2106,9 +2160,16 @@ type setupModelChoice struct {
 	Group       string
 }
 
-// Ref is the OpenCode model reference and the picker's identity.
+func (c setupModelChoice) providerPrefix() string {
+	if id := strings.TrimSpace(c.InstanceID); id != "" {
+		return id
+	}
+	return string(c.Provider)
+}
+
+// Ref is the OpenCode/v3 model reference and the picker's identity.
 func (c setupModelChoice) Ref() string {
-	return string(c.Provider) + "/" + c.RefID
+	return c.providerPrefix() + "/" + c.RefID
 }
 
 // openAICompatibleSetupChoices converts the default curated OpenAI-compatible set.
@@ -2117,7 +2178,8 @@ func openAICompatibleSetupChoices() []setupModelChoice {
 	out := make([]setupModelChoice, 0, len(curated))
 	for _, choice := range curated {
 		out = append(out, setupModelChoice{
-			Provider: codebox.ProviderOpenAICompatible, ID: choice.ID, RefID: choice.OpenCodeID,
+			Provider: codebox.ProviderOpenAICompatible, InstanceID: string(codebox.ProviderOpenAICompatible),
+			ID: choice.ID, RefID: choice.OpenCodeID,
 			Name: choice.Name, Description: choice.Description, Default: choice.Default, Curated: true,
 		})
 	}
@@ -2315,9 +2377,11 @@ func promptSetupModels(providers []codebox.InferenceProvider, current []string, 
 func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current []string, currentDefault, stepPrefix string, selectAllDefaultByDefault bool) ([]string, string, bool, error) {
 	var choices []setupModelChoice
 	unavailable := map[string]bool{}
+	var defaultOpenAIProvider codebox.InferenceProvider
 	defaultOpenAICompatConfigured := false
 	for _, provider := range providers {
 		if isDefaultOpenAICompatibleProvider(provider) {
+			defaultOpenAIProvider = provider
 			defaultOpenAICompatConfigured = true
 		}
 	}
@@ -2328,6 +2392,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		seenOpenAI := map[string]bool{}
 		for _, choice := range curated {
 			choice.Group = codebox.DefaultOpenAICompatibleName
+			choice.InstanceID = defaultOpenAIProvider.InstanceID()
 			seenOpenAI[choice.ID] = true
 			seenOpenAI[choice.RefID] = true
 			if catalogueUsable {
@@ -2347,27 +2412,28 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 				}
 				seenOpenAI[model.ID] = true
 				choices = append(choices, setupModelChoice{
-					Provider: codebox.ProviderOpenAICompatible,
-					ID:       model.ID,
-					RefID:    model.ID,
-					Name:     model.ID,
-					Group:    codebox.DefaultOpenAICompatibleName,
+					Provider:   codebox.ProviderOpenAICompatible,
+					InstanceID: defaultOpenAIProvider.InstanceID(),
+					ID:         model.ID,
+					RefID:      model.ID,
+					Name:       model.ID,
+					Group:      codebox.DefaultOpenAICompatibleName,
 				})
 			}
 		}
 		saved := append([]string(nil), current...)
-		prefix := string(codebox.ProviderOpenAICompatible) + "/"
-		if canonicalDefault := canonicalSetupModelRef(currentDefault); strings.HasPrefix(canonicalDefault, prefix) {
-			saved = append(saved, canonicalDefault)
+		if _, ok := providerInstanceModelID(currentDefault, defaultOpenAIProvider, providers); ok {
+			saved = append(saved, canonicalSetupModelRef(currentDefault))
 		}
 		for _, raw := range saved {
-			kind, id := codebox.ProviderModelID(raw)
-			if kind != codebox.ProviderOpenAICompatible || id == "" || seenOpenAI[id] {
+			id, ok := providerInstanceModelID(raw, defaultOpenAIProvider, providers)
+			if !ok || id == "" || seenOpenAI[id] {
 				continue
 			}
 			seenOpenAI[id] = true
 			choices = append(choices, setupModelChoice{
-				Provider: codebox.ProviderOpenAICompatible, ID: id, RefID: id, Name: "Modèle actuel",
+				Provider: codebox.ProviderOpenAICompatible, InstanceID: defaultOpenAIProvider.InstanceID(),
+				ID: id, RefID: id, Name: "Modèle actuel",
 				Description: id + " (conservé depuis les réglages existants)", Group: codebox.DefaultOpenAICompatibleName,
 			})
 		}
@@ -2379,16 +2445,26 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
+		instID := provider.InstanceID()
+		savedIDsForProvider := func() []string {
+			var ids []string
+			for _, raw := range current {
+				if id, ok := providerInstanceModelID(raw, provider, providers); ok && !containsString(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			return ids
+		}
 		models, err := setupProviderCatalogueFn(provider)
 		if err != nil {
 			fmt.Printf("Catalogue %s indisponible : sélection actuelle conservée.\n", provider.Name)
-			ids := codebox.ProviderModelIDs(current, provider.Kind)
-			if defKind, defID := codebox.ProviderModelID(currentDefault); defKind == provider.Kind && defID != "" && !containsString(ids, defID) {
+			ids := savedIDsForProvider()
+			if defID, ok := providerInstanceModelID(currentDefault, provider, providers); ok && !containsString(ids, defID) {
 				ids = append(ids, defID)
 			}
 			for _, id := range ids {
 				choices = append(choices, setupModelChoice{
-					Provider: provider.Kind, ID: id, RefID: id, Name: id,
+					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: id,
 					Description: "conservé depuis les réglages existants", Group: provider.Name,
 				})
 			}
@@ -2401,17 +2477,18 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 			known[model.ID] = true
 			choices = append(choices, setupModelChoice{
-				Provider: provider.Kind, ID: model.ID, RefID: model.ID,
+				Provider: provider.Kind, InstanceID: instID, ID: model.ID, RefID: model.ID,
 				Name: model.ID, Group: provider.Name,
 			})
 		}
-		for _, id := range codebox.ProviderModelIDs(current, provider.Kind) {
+		for _, id := range savedIDsForProvider() {
 			if !known[id] {
-				choices = append(choices, setupModelChoice{
-					Provider: provider.Kind, ID: id, RefID: id, Name: "Modèle actuel",
+				choice := setupModelChoice{
+					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: "Modèle actuel",
 					Description: id + " (conservé depuis les réglages existants)", Group: provider.Name,
-				})
-				unavailable[string(provider.Kind)+"/"+id] = true
+				}
+				choices = append(choices, choice)
+				unavailable[choice.Ref()] = true
 			}
 		}
 	}
@@ -2422,13 +2499,13 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	selected := map[string]bool{}
 	for _, choice := range choices {
 		matches := false
-		if choice.Provider == codebox.ProviderOpenAICompatible {
-			for _, id := range current {
-				kind, raw := codebox.ProviderModelID(id)
-				if kind != codebox.ProviderOpenAICompatible {
+		if defaultOpenAICompatConfigured && choice.providerPrefix() == defaultOpenAIProvider.InstanceID() {
+			for _, raw := range current {
+				id, ok := providerInstanceModelID(raw, defaultOpenAIProvider, providers)
+				if !ok {
 					continue
 				}
-				if raw == choice.ID || codebox.ProviderModelRef(kind, raw) == choice.Ref() {
+				if id == choice.ID || providerInstanceModelRef(defaultOpenAIProvider, id) == choice.Ref() {
 					matches = true
 				}
 			}
@@ -2443,24 +2520,40 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		// Fresh selection: the curated default OpenAI-compatible models when
 		// connected, otherwise the preferred default or first available model.
 		for _, choice := range choices {
-			if defaultOpenAICompatConfigured && choice.Provider == codebox.ProviderOpenAICompatible && ((selectAllDefaultByDefault && choice.Curated) || choice.Default) && !unavailable[choice.Ref()] {
+			if defaultOpenAICompatConfigured && choice.providerPrefix() == defaultOpenAIProvider.InstanceID() && ((selectAllDefaultByDefault && choice.Curated) || choice.Default) && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
 	}
-	if len(codebox.ProviderModelIDs(current, codebox.ProviderLocal)) == 0 {
+	for _, provider := range providers {
+		if provider.Kind != codebox.ProviderLocal {
+			continue
+		}
+		hasSavedLocal := false
+		for _, raw := range current {
+			if _, ok := providerInstanceModelID(raw, provider, providers); ok {
+				hasSavedLocal = true
+				break
+			}
+		}
+		if hasSavedLocal {
+			continue
+		}
 		// Local server models were explicitly installed on this machine; pre-select
-		// them when no prior local selection exists so confirming exposes them in
-		// OpenCode /models and Pi /model alongside any remote providers.
+		// them when no prior local selection exists for that instance so confirming
+		// exposes them in OpenCode /models and Pi /model alongside any remote providers.
+		instID := provider.InstanceID()
 		for _, choice := range choices {
-			if choice.Provider == codebox.ProviderLocal && !unavailable[choice.Ref()] {
+			if choice.providerPrefix() == instID && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
 	}
 	defaultModel := currentDefault
 	if defaultOpenAICompatConfigured {
-		defaultModel = canonicalSetupModelRef(currentDefault)
+		if _, ok := providerInstanceModelID(currentDefault, defaultOpenAIProvider, providers); ok {
+			defaultModel = canonicalSetupModelRef(currentDefault)
+		}
 	}
 	if defaultModel != "" && setupModelRefKnown(defaultModel, choices) && !unavailable[defaultModel] {
 		selected[defaultModel] = true
@@ -2479,7 +2572,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	// A default belonging to a managed platform that is no longer connected
 	// must be replaced: keeping it would save an unusable model. Only a
 	// genuinely unmanaged reference (e.g. a custom provider) is preserved.
-	managedDefault := setupModelRefManaged(defaultModel)
+	managedDefault := setupModelRefManagedForProviders(defaultModel, providers)
 	externalDefault := defaultModel != "" && !setupModelRefKnown(defaultModel, choices) && !managedDefault
 	if !selected[defaultModel] && !externalDefault {
 		defaultModel = preferredSelectedChoiceRef(choices, selected)

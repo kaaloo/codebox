@@ -677,3 +677,94 @@ func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
 		t.Fatalf("saved openrouter lost plugin Config: %q (err=%v)", string(saved.Providers[1].Config), err)
 	}
 }
+
+func TestSetupModelPickerAndFirstRunPreserveProviderInstanceIDs(t *testing.T) {
+	setupTestEnv(t)
+
+	openRouter, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:            "openrouter",
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "OpenRouter",
+		BaseURL:       "https://openrouter.ai/api/v1",
+		CredentialRef: "openai-compatible:openrouter.ai",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultProv, err := codebox.ResolveProvider(codebox.DefaultProviderSettings()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origCat := setupProviderCatalogueFn
+	origOpenAICat := setupModelCatalogueFn
+	origPicker := setupModelPickerRun
+	t.Cleanup(func() {
+		setupProviderCatalogueFn = origCat
+		setupModelCatalogueFn = origOpenAICat
+		setupModelPickerRun = origPicker
+	})
+	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+		return codebox.Catalogue{
+			Models: []codebox.CatalogueModel{{ID: "gpt-4.1", Type: "text-generation"}},
+		}, true, nil
+	}
+	setupProviderCatalogueFn = func(p codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		if p.InstanceID() == "openrouter" {
+			return []codebox.CatalogueModel{
+				{ID: "anthropic/claude-sonnet", Type: "text-generation"},
+				{ID: "openai/gpt-4.1", Type: "text-generation"},
+			}, nil
+		}
+		return nil, errors.New("unexpected provider catalogue call")
+	}
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		initial.done = true
+		return initial, nil
+	}
+
+	// 1. Custom-only instance: fresh pick persists openrouter/<model> for both list and default.
+	models, defModel, answered, err := promptSetupModels([]codebox.InferenceProvider{openRouter}, nil, "")
+	if err != nil || !answered {
+		t.Fatalf("promptSetupModels(openrouter only): answered=%v err=%v", answered, err)
+	}
+	if len(models) != 1 || models[0] != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("promptSetupModels(openrouter only) models = %v, want [openrouter/anthropic/claude-sonnet]", models)
+	}
+	if defModel != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("promptSetupModels(openrouter only) default = %q, want openrouter/anthropic/claude-sonnet", defModel)
+	}
+
+	// 2. Both default + custom instance: saved selections match strictly by instance ID
+	// and never leak openrouter models into openai-compatible or overwrite the openrouter prefix.
+	savedModels := []string{"openai-compatible/gpt-4.1", "openrouter/openai/gpt-4.1"}
+	models, defModel, answered, err = promptSetupModels(
+		[]codebox.InferenceProvider{defaultProv, openRouter},
+		savedModels,
+		"openrouter/openai/gpt-4.1",
+	)
+	if err != nil || !answered {
+		t.Fatalf("promptSetupModels(mixed): answered=%v err=%v", answered, err)
+	}
+	wantModels := []string{"openai-compatible/gpt-4.1", "openrouter/openai/gpt-4.1"}
+	if len(models) != len(wantModels) || models[0] != wantModels[0] || models[1] != wantModels[1] {
+		t.Fatalf("promptSetupModels(mixed) models = %v, want %v", models, wantModels)
+	}
+	if defModel != "openrouter/openai/gpt-4.1" {
+		t.Fatalf("promptSetupModels(mixed) default = %q, want openrouter/openai/gpt-4.1", defModel)
+	}
+
+	// 3. firstRunDefaultModel for custom-only provider resolves openrouter/<model>.
+	gotDefault, err := firstRunDefaultModel(t.TempDir(), []codebox.InferenceProvider{openRouter})
+	if err != nil || gotDefault != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("firstRunDefaultModel(openrouter) = (%q, %v), want (openrouter/anthropic/claude-sonnet, nil)", gotDefault, err)
+	}
+
+	// 4. providersHaveSavedModels requires each configured instance to have its own saved model.
+	if providersHaveSavedModels([]codebox.InferenceProvider{defaultProv, openRouter}, []string{"openai-compatible/gpt-4.1"}) {
+		t.Fatal("providersHaveSavedModels falsely accepted default openai-compatible model as satisfying custom openrouter instance")
+	}
+	if !providersHaveSavedModels([]codebox.InferenceProvider{defaultProv, openRouter}, savedModels) {
+		t.Fatal("providersHaveSavedModels rejected valid multi-instance saved models")
+	}
+}

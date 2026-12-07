@@ -261,8 +261,7 @@ func providersHaveSavedModels(providers []codebox.InferenceProvider, saved []str
 	for _, provider := range providers {
 		found := false
 		for _, raw := range saved {
-			kind, id := codebox.ProviderModelID(raw)
-			if kind == provider.Kind && id != "" {
+			if _, ok := providerInstanceModelID(raw, provider, providers); ok {
 				found = true
 				break
 			}
@@ -478,12 +477,8 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 	filter := func(models []string) []string {
 		var out []string
 		for _, raw := range models {
-			kind, id := codebox.ProviderModelID(raw)
-			if id == "" {
-				continue
-			}
 			for _, provider := range providers {
-				if provider.Kind == kind {
+				if _, ok := providerInstanceModelID(raw, provider, providers); ok {
 					out = append(out, raw)
 					break
 				}
@@ -513,18 +508,16 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
-			kind, _ := codebox.ProviderModelID(manifest.Model)
 			for _, provider := range providers {
-				if provider.Kind == kind {
+				if _, ok := providerInstanceModelID(manifest.Model, provider, providers); ok {
 					return manifest.Model, nil
 				}
 			}
 		}
 	}
 	if us, ok := currentUserSettings(); ok && us.DefaultModel != "" {
-		kind, _ := codebox.ProviderModelID(us.DefaultModel)
 		for _, provider := range providers {
-			if provider.Kind == kind {
+			if _, ok := providerInstanceModelID(us.DefaultModel, provider, providers); ok {
 				return us.DefaultModel, nil
 			}
 		}
@@ -541,8 +534,10 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 			continue
 		}
 		if us, ok := currentUserSettings(); ok {
-			if ids := codebox.ProviderModelIDs(us.Models, provider.Kind); len(ids) > 0 {
-				return codebox.ProviderModelRef(provider.Kind, ids[0]), nil
+			for _, raw := range us.Models {
+				if id, ok := providerInstanceModelID(raw, provider, providers); ok {
+					return providerInstanceModelRef(provider, id), nil
+				}
 			}
 		}
 		models, err := setupProviderCatalogueFn(provider)
@@ -554,14 +549,14 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 		}
 		for _, model := range models {
 			if provider.Kind == codebox.ProviderMistral && model.ID == "mistral-large-latest" {
-				return codebox.ProviderModelRef(provider.Kind, model.ID), nil
+				return providerInstanceModelRef(provider, model.ID), nil
 			}
 		}
 		for _, model := range models {
 			if model.Type != "text-generation" && !(provider.Kind == codebox.ProviderLocal && model.Type == "") {
 				continue
 			}
-			return codebox.ProviderModelRef(provider.Kind, model.ID), nil
+			return providerInstanceModelRef(provider, model.ID), nil
 		}
 		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model ou 'codebox init --advanced'", provider.Name)
 	}
