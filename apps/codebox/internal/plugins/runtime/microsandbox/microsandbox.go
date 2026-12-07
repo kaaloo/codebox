@@ -386,13 +386,20 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 			// Unreadable state fails conservatively as pending.
 			st = nil
 		}
-		verdict, guestEnvs, _ := rtutil.EvaluateBoundEntry(st, entry, req.Store, req.GuestEnvs)
+		fallbackEnvs := req.GuestEnvs
+		if len(fallbackEnvs) == 0 {
+			fallbackEnvs = rtutil.FallbackGuestEnvsForEntry(entry)
+		}
+		verdict, guestEnvs, _ := rtutil.EvaluateBoundEntry(st, entry, req.Store, fallbackEnvs)
 		switch verdict {
 		case rtutil.VerdictOther:
 			res.SkippedEnv = append(res.SkippedEnv, sb.Name)
 			continue
 		case rtutil.VerdictPending:
 			res.Pending = append(res.Pending, sb.Name)
+			if len(guestEnvs) == 0 {
+				return res, fmt.Errorf("révocation de %s refusée : l'état de la sandbox %s est absent ou illisible et les variables d'environnement invitées affectées ne peuvent pas être déterminées", entry, sb.Name)
+			}
 		}
 		if len(guestEnvs) == 0 {
 			continue

@@ -305,6 +305,7 @@ func buildTestRegistry(t *testing.T, proxyRT *fakeProxyRuntime, limaRunner *fake
 	if err := reg.RegisterRuntime(agentvm.New(
 		agentvm.WithRunner(limaRunner),
 		agentvm.WithStarter(noopStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithOutput(io.Discard, io.Discard),
 		agentvm.WithTimings(0, 2, 0, 1),
 	)); err != nil {
@@ -459,7 +460,22 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 		t.Fatal("expected refusal for local loopback provider on agent-vm")
 	}
 
-	// 4. Mounted workspace runtime triggers core WorkspaceGate BEFORE Start!
+	// 4. Mounted workspace runtime WITHOUT a configured WorkspaceGate MUST fail closed!
+	dNoGate, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:                    "agent-vm",
+		AgentID:                      "opencode",
+		InstanceName:                 "proj-nogate",
+		ProjectRoot:                  t.TempDir(),
+		StateDir:                     t.TempDir(),
+		Isolation:                    plugin.IsolationFull,
+		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		GuestCredentialsAcknowledged: true,
+	})
+	if _, err := dNoGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !strings.Contains(err.Error(), "barrière") {
+		t.Fatalf("expected fail-closed refusal when mounted runtime has no workspaceGate, got %v", err)
+	}
+
+	// 5. Mounted workspace runtime triggers core WorkspaceGate BEFORE Start!
 	gateTriggered := false
 	dGate, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID:                    "agent-vm",
@@ -813,6 +829,7 @@ func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) 
 			avm := agentvm.New(
 				agentvm.WithRunner(runner),
 				agentvm.WithStarter(noopStarter{}),
+				agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 				agentvm.WithOutput(io.Discard, io.Discard),
 				agentvm.WithTimings(0, 2, 0, 2),
 			)
@@ -950,5 +967,45 @@ esac
 				}
 			}
 		})
+	}
+}
+
+func TestRevokerPopulatesFallbackGuestEnvsForUntrackedProxyRuntime(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	lima := &fakeLimaRunner{vms: map[string]string{}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	revoker := core.Revoker{Registry: reg, StateDir: stateDir}
+
+	// Removing "github" with empty GuestEnvs must populate GITHUB_TOKEN plus
+	// registered keyed provider envs so untracked proxy sandboxes revoke safely.
+	if _, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+		Entry: "github",
+		Store: "keychain",
+	}); err != nil {
+		t.Fatalf("Revoke(github): %v", err)
+	}
+	if len(proxyRT.revokeLiveCalls) != 1 {
+		t.Fatalf("expected 1 live revoke call, got %d", len(proxyRT.revokeLiveCalls))
+	}
+	wantGH := []string{"GITHUB_TOKEN", "MISTRAL_API_KEY", "OPENAI_COMPATIBLE_API_KEY"}
+	if !reflect.DeepEqual(proxyRT.revokeLiveCalls[0].GuestEnvs, wantGH) {
+		t.Fatalf("github fallback GuestEnvs = %v, want %v", proxyRT.revokeLiveCalls[0].GuestEnvs, wantGH)
+	}
+
+	// Removing a canonical provider ref ("mistral:api.mistral.ai") populates MISTRAL_API_KEY.
+	proxyRT.revokeLiveCalls = nil
+	if _, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+		Entry: "mistral:api.mistral.ai",
+		Store: "keychain",
+	}); err != nil {
+		t.Fatalf("Revoke(mistral:api.mistral.ai): %v", err)
+	}
+	if len(proxyRT.revokeLiveCalls) != 1 || !reflect.DeepEqual(proxyRT.revokeLiveCalls[0].GuestEnvs, []string{"MISTRAL_API_KEY"}) {
+		t.Fatalf("mistral ref fallback GuestEnvs = %+v, want [MISTRAL_API_KEY]", proxyRT.revokeLiveCalls)
 	}
 }

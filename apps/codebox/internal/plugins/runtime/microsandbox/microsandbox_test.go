@@ -1371,3 +1371,45 @@ func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
 		t.Fatalf("expected ModifyNextStart on stopped create replay, calls before=%d after=%d", modBefore, len(client.modifiedCalls))
 	}
 }
+
+func TestRevokeCredentialResolvesBuiltInFallbackAndFailsClosedOnUnknownUntracked(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	client := newFakeMSBClient()
+	client.sandboxes["sb-untracked"] = microsandbox.SandboxInfo{Name: "sb-untracked", Status: "running"}
+
+	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+
+	// 1. Built-in entry ("github") with NO req.GuestEnvs on an untracked sandbox
+	// MUST resolve fallback guest envs and revoke them instead of silently no-oping.
+	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:    "github",
+		Store:    "keychain",
+		StateDir: stateDir,
+	})
+	if err != nil {
+		t.Fatalf("RevokeCredential(github untracked): %v", err)
+	}
+	if !reflect.DeepEqual(res.LiveRevoked, []string{"sb-untracked"}) || !reflect.DeepEqual(res.Pending, []string{"sb-untracked"}) {
+		t.Fatalf("unexpected revoke result: %+v", res)
+	}
+	if len(client.removedSecrets) != 1 || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}) {
+		t.Fatalf("expected fallback removal of GITHUB_TOKEN + OPENAI_COMPATIBLE_API_KEY, got %+v", client.removedSecrets)
+	}
+
+	// 2. Unrecognized custom entry with NO req.GuestEnvs on an untracked sandbox
+	// MUST fail closed instead of returning success with zero proxy removals.
+	client.removedSecrets = nil
+	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Entry:    "unknown-custom-secret",
+		Store:    "keychain",
+		StateDir: stateDir,
+	}); err == nil || !strings.Contains(err.Error(), "sb-untracked") {
+		t.Fatalf("expected fail-closed refusal for unknown entry on untracked sandbox, got %v", err)
+	}
+	if len(client.removedSecrets) != 0 {
+		t.Fatalf("expected zero removals on fail-closed refusal, got %+v", client.removedSecrets)
+	}
+}

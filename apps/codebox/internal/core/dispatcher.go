@@ -335,7 +335,10 @@ func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (pl
 	if err != nil {
 		return nil, err
 	}
-	if rt.Capabilities().WorkspaceMode == plugin.WorkspaceMounted && d.workspaceGate != nil {
+	if rt.Capabilities().WorkspaceMode == plugin.WorkspaceMounted {
+		if d.workspaceGate == nil {
+			return nil, fmt.Errorf("démarrage refusé pour le runtime %s : aucune barrière d'analyse de secrets du workspace n'est configurée pour un montage direct du dossier projet", rt.Meta().ID)
+		}
 		if err := d.workspaceGate(ctx, d.launch.ProjectRoot); err != nil {
 			return nil, err
 		}

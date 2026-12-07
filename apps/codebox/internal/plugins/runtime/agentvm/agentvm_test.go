@@ -270,6 +270,7 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 	p := agentvm.New(
 		agentvm.WithRunner(runner),
 		agentvm.WithStarter(starter),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithInteractive(func(_ context.Context, _ []string, name string, args ...string) error {
 			interactiveCalls = append(interactiveCalls, recordedCall{name: name, args: append([]string(nil), args...)})
 			return nil
@@ -379,7 +380,12 @@ func TestCloneEditFailureRollsBackIncompleteVM(t *testing.T) {
 		},
 	}
 
-	p := agentvm.New(agentvm.WithRunner(runner), agentvm.WithStarter(&fakeStarter{}), agentvm.WithOutput(io.Discard, io.Discard))
+	p := agentvm.New(
+		agentvm.WithRunner(runner),
+		agentvm.WithStarter(&fakeStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+		agentvm.WithOutput(io.Discard, io.Discard),
+	)
 	inst, err := p.Open(plugin.RuntimeOpenSpec{
 		InstanceName: "proj-b",
 		ProjectRoot:  projectDir,
@@ -397,7 +403,8 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	t.Parallel()
 
 	stateDir := t.TempDir()
-	// Persist bound record for opencode-proj-a proving it holds "github" from keychain.
+	// Persist bound records for both running VMs so non-matching store checks
+	// have positive provenance.
 	st := rtutil.InstanceState{
 		Instance:  "proj-a",
 		RuntimeID: agentvm.PluginID,
@@ -405,7 +412,17 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 			{Entry: "github", Store: "keychain", Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
 		},
 	}
-	if err := rtutil.WriteInstanceState(rtutil.InstanceStatePath(stateDir, "proj-a"), st); err != nil {
+	if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-a"), st); err != nil {
+		t.Fatal(err)
+	}
+	stB := rtutil.InstanceState{
+		Instance:  "proj-b",
+		RuntimeID: agentvm.PluginID,
+		BoundRecords: []rtutil.BoundCredentialRecord{
+			{Entry: "openai-compatible", Store: "keychain", Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		},
+	}
+	if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-b"), stB); err != nil {
 		t.Fatal(err)
 	}
 
@@ -566,6 +583,7 @@ func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
 	p := agentvm.New(
 		agentvm.WithRunner(runner),
 		agentvm.WithStarter(starter),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithOutput(io.Discard, io.Discard),
 		agentvm.WithTimings(0, 2, 0, 2),
 	)
@@ -684,7 +702,12 @@ func TestBasePrepAndLimaGuestPrepScriptAvoidApkOnDebian(t *testing.T) {
 		},
 	}
 
-	p := agentvm.New(agentvm.WithRunner(runner), agentvm.WithStarter(&fakeStarter{}), agentvm.WithOutput(io.Discard, io.Discard))
+	p := agentvm.New(
+		agentvm.WithRunner(runner),
+		agentvm.WithStarter(&fakeStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+		agentvm.WithOutput(io.Discard, io.Discard),
+	)
 	inst, err := p.Open(plugin.RuntimeOpenSpec{
 		InstanceName: "proj-prep",
 		ProjectRoot:  projectDir,
@@ -757,6 +780,7 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 	p := agentvm.New(
 		agentvm.WithRunner(runner),
 		agentvm.WithStarter(&fakeStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithOutput(io.Discard, io.Discard),
 		agentvm.WithTimings(0, 2, 0, 2),
 	)
@@ -801,5 +825,114 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 	}
 	if !reflect.DeepEqual(blocked.BoundInstances, []string{"opencode-custom"}) {
 		t.Fatalf("BoundInstances = %v, want [opencode-custom]", blocked.BoundInstances)
+	}
+}
+
+func TestStartRefusesWithoutConfiguredWorkspaceGate(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{}
+	p := agentvm.New(
+		agentvm.WithRunner(runner),
+		agentvm.WithStarter(&fakeStarter{}),
+		agentvm.WithOutput(io.Discard, io.Discard),
+	)
+	inst, err := p.Open(plugin.RuntimeOpenSpec{
+		InstanceName:                 "proj-nogate",
+		ProjectRoot:                  t.TempDir(),
+		StateDir:                     t.TempDir(),
+		Isolation:                    plugin.IsolationFull,
+		GuestCredentialsAcknowledged: true,
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "barrière") {
+		t.Fatalf("expected fail-closed refusal without WorkspaceGate, got %v", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("expected zero limactl calls when WorkspaceGate is missing, got %+v", runner.calls)
+	}
+}
+
+func TestRevokeCredentialBlocksOnMissingCorruptUnsupportedOrPendingState(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, stateDir string)
+	}{
+		{
+			name:  "missing-state",
+			setup: func(t *testing.T, _ string) {},
+		},
+		{
+			name: "corrupt-json",
+			setup: func(t *testing.T, stateDir string) {
+				p := rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-unknown")
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{not-json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "unsupported-schema",
+			setup: func(t *testing.T, stateDir string) {
+				p := rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-unknown")
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(`{"schemaVersion":99,"instance":"proj-unknown","runtimeID":"agent-vm"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "pending-marker",
+			setup: func(t *testing.T, stateDir string) {
+				st := rtutil.InstanceState{
+					Instance:         "proj-unknown",
+					RuntimeID:        agentvm.PluginID,
+					BoundCredentials: []string{rtutil.PendingBoundEntry},
+				}
+				if err := rtutil.WriteInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, agentvm.PluginID, "proj-unknown"), st); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stateDir := t.TempDir()
+			tc.setup(t, stateDir)
+			runner := &fakeRunner{
+				handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+					if args[0] == "list" {
+						return plugin.ExecResult{Stdout: "opencode-proj-unknown|Running\n"}, nil
+					}
+					return plugin.ExecResult{}, nil
+				},
+			}
+			p := agentvm.New(agentvm.WithRunner(runner), agentvm.WithOutput(io.Discard, io.Discard))
+			res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+				Entry:            "github",
+				Store:            "keychain",
+				StateDir:         stateDir,
+				AffectsInference: false,
+			})
+			var blocked *plugin.ErrRevocationBlocked
+			if !errors.As(err, &blocked) {
+				t.Fatalf("%s: expected *plugin.ErrRevocationBlocked, got (%+v, %v)", tc.name, res, err)
+			}
+			if !reflect.DeepEqual(res.Pending, []string{"opencode-proj-unknown"}) {
+				t.Fatalf("%s: Pending = %v, want [opencode-proj-unknown]", tc.name, res.Pending)
+			}
+		})
 	}
 }

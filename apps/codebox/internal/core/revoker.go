@@ -65,6 +65,7 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 	}
 
 	providerEnvs := r.knownProviderGuestEnvs()
+	req.GuestEnvs = mergeUniqueSorted(req.GuestEnvs, r.fallbackGuestEnvsForEntry(entry, providerEnvs))
 	affectsInference := req.AffectsInference ||
 		r.entryInherentlyAffectsInference(entry)
 
@@ -170,29 +171,87 @@ func (r Revoker) knownProviderGuestEnvs() map[string]bool {
 		}
 	}
 	for _, p := range r.Registry.Providers() {
-		caps := p.Capabilities()
-		if !caps.RequiresAPIKey {
-			continue
-		}
-		for _, field := range p.ConfigFields() {
-			if field.Kind == plugin.FieldSecret && strings.TrimSpace(field.EnvVar) != "" {
-				envs[strings.TrimSpace(field.EnvVar)] = true
-			}
-		}
-		meta := p.Meta()
-		cfg := plugin.ProviderInstanceConfig{
-			ID:   meta.ID,
-			Kind: meta.ID,
-			Name: meta.DisplayName,
-		}
-		if !caps.FixedEndpoint {
-			cfg.BaseURL = "https://probe.example.com/v1"
-		}
-		if ep, err := p.Resolve(cfg); err == nil && strings.TrimSpace(ep.GuestAPIKeyEnv) != "" {
-			envs[ep.GuestAPIKeyEnv] = true
+		for _, env := range providerPluginGuestEnvs(p) {
+			envs[env] = true
 		}
 	}
 	return envs
+}
+
+func providerPluginGuestEnvs(p plugin.ProviderPlugin) []string {
+	if p == nil {
+		return nil
+	}
+	caps := p.Capabilities()
+	if !caps.RequiresAPIKey {
+		return nil
+	}
+	var out []string
+	for _, field := range p.ConfigFields() {
+		if field.Kind == plugin.FieldSecret && strings.TrimSpace(field.EnvVar) != "" {
+			out = append(out, strings.TrimSpace(field.EnvVar))
+		}
+	}
+	meta := p.Meta()
+	cfg := plugin.ProviderInstanceConfig{
+		ID:   meta.ID,
+		Kind: meta.ID,
+		Name: meta.DisplayName,
+	}
+	if !caps.FixedEndpoint {
+		cfg.BaseURL = "https://probe.example.com/v1"
+	}
+	if ep, err := p.Resolve(cfg); err == nil && strings.TrimSpace(ep.GuestAPIKeyEnv) != "" {
+		out = append(out, strings.TrimSpace(ep.GuestAPIKeyEnv))
+	}
+	return mergeUniqueSorted(nil, out)
+}
+
+// fallbackGuestEnvsForEntry resolves conservative guest environment variable
+// names an entry could feed when a sandbox's persisted state is absent or
+// unreadable:
+//   - Keyed provider entries ("<kind>" or canonical "<kind>:<host>") map to
+//     that provider plugin's declared guest API key variable(s).
+//   - Built-in optional entries ("github", "context7") map to their optional
+//     guest variable plus all known provider guest variables (because a custom
+//     credentialRef could have fed an inference provider from that entry).
+//   - An entry matching r.ActiveCredentialRef maps to all known provider guest
+//     variables.
+//   - Unrecognized custom entries return nil so proxy runtimes fail closed on
+//     untracked/unreadable sandboxes instead of silently skipping revocation.
+func (r Revoker) fallbackGuestEnvsForEntry(entry string, providerEnvs map[string]bool) []string {
+	var out []string
+	allProviderEnvs := func() []string {
+		res := make([]string, 0, len(providerEnvs))
+		for env := range providerEnvs {
+			res = append(res, env)
+		}
+		sort.Strings(res)
+		return res
+	}
+
+	if ref := strings.TrimSpace(r.ActiveCredentialRef); ref != "" && ref == entry {
+		out = mergeUniqueSorted(out, allProviderEnvs())
+	}
+
+	if p, err := r.Registry.Provider(entry); err == nil {
+		out = mergeUniqueSorted(out, providerPluginGuestEnvs(p))
+	} else if IsProviderCredentialRef(r.Registry, entry) {
+		kind, _, _ := strings.Cut(entry, ":")
+		if p, perr := r.Registry.Provider(kind); perr == nil {
+			out = mergeUniqueSorted(out, providerPluginGuestEnvs(p))
+		}
+	}
+
+	switch entry {
+	case "github":
+		out = mergeUniqueSorted(out, []string{"GITHUB_TOKEN"})
+		out = mergeUniqueSorted(out, allProviderEnvs())
+	case "context7":
+		out = mergeUniqueSorted(out, []string{"CONTEXT7_API_KEY"})
+		out = mergeUniqueSorted(out, allProviderEnvs())
+	}
+	return out
 }
 
 func isInferenceGuestEnv(env string, known map[string]bool) bool {

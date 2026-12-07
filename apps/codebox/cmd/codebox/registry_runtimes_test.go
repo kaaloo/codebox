@@ -3,8 +3,12 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
@@ -96,5 +100,41 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 		if err := d.ValidateCompatibility("agent-vm"); err == nil {
 			t.Fatal("expected agent-vm + ACP + local loopback to fail compatibility check")
 		}
+	}
+}
+
+func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("agent-vm is unavailable on windows")
+	}
+
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatalf("newPluginRegistry(): %v", err)
+	}
+	rt, err := reg.Runtime("agent-vm")
+	if err != nil {
+		t.Fatalf("Runtime(agent-vm): %v", err)
+	}
+
+	projectDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projectDir, ".env"), []byte("SECRET_KEY=top-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	inst, err := rt.Open(plugin.RuntimeOpenSpec{
+		InstanceName:                 "proj-dotenv",
+		ProjectRoot:                  projectDir,
+		StateDir:                     t.TempDir(),
+		Isolation:                    plugin.IsolationFull,
+		GuestCredentialsAcknowledged: true,
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+	err = inst.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "fichier dotenv") {
+		t.Fatalf("expected production agent-vm workspace gate to block .env file, got %v", err)
 	}
 }

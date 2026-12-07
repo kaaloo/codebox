@@ -371,7 +371,7 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		if !matchedThisStore {
 			return VerdictOther, nil, false
 		}
-		envs := append([]string(nil), fallbackEnvs...)
+		var envs []string
 		for _, b := range matchedBindings {
 			if env := legacyGuestEnvForKind(b); env != "" {
 				envs = append(envs, env)
@@ -380,12 +380,48 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 				}
 			}
 		}
+		if len(envs) == 0 {
+			envs = fallbackEnvs
+		}
 		return VerdictThisStore, dedupeStrings(envs), affectsInference
 	}
 	if hasPending {
 		return VerdictPending, dedupeStrings(fallbackEnvs), false
 	}
 	return VerdictOther, nil, false
+}
+
+// FallbackGuestEnvsForEntry returns conservative built-in guest environment
+// variable names that a host-store entry could feed when persisted instance
+// provenance is absent or unreadable. Unknown custom entries return nil so
+// callers can fail closed rather than guessing.
+func FallbackGuestEnvsForEntry(entry string) []string {
+	trimmed := strings.TrimSpace(entry)
+	if trimmed == "" {
+		return nil
+	}
+	kind := trimmed
+	if prefix, _, hasColon := strings.Cut(trimmed, ":"); hasColon {
+		kind = prefix
+	}
+	switch kind {
+	case "openai-compatible":
+		return []string{"OPENAI_COMPATIBLE_API_KEY"}
+	case "mistral":
+		return []string{"MISTRAL_API_KEY"}
+	case "github":
+		if kind != trimmed {
+			return nil
+		}
+		return []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}
+	case "context7":
+		if kind != trimmed {
+			return nil
+		}
+		return []string{"CONTEXT7_API_KEY", "OPENAI_COMPATIBLE_API_KEY"}
+	default:
+		return nil
+	}
 }
 
 func parseLegacyBoundMarker(record string) (entry, store, binding string, legacyBare bool) {

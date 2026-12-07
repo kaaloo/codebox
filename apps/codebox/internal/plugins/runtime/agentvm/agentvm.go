@@ -469,22 +469,31 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	}
 
 	var boundVMs []string
+	var unknownVMs []string
 	for _, vm := range running {
 		instance := strings.TrimPrefix(vm, ManagedVMPrefix)
 		st, readErr := rtutil.ReadRuntimeInstanceState(stateDir, PluginID, instance)
 		if readErr != nil || st == nil {
+			unknownVMs = append(unknownVMs, vm)
 			continue
 		}
 		verdict, _, _ := rtutil.EvaluateBoundEntry(st, entry, req.Store, req.GuestEnvs)
-		if verdict == rtutil.VerdictThisStore {
+		switch verdict {
+		case rtutil.VerdictThisStore:
 			boundVMs = append(boundVMs, vm)
+		case rtutil.VerdictPending:
+			unknownVMs = append(unknownVMs, vm)
 		}
 	}
 
-	if len(boundVMs) > 0 || req.AffectsInference {
+	if len(boundVMs) > 0 || len(unknownVMs) > 0 || req.AffectsInference {
 		sort.Strings(running)
 		sort.Strings(boundVMs)
-		res := plugin.RevokeResult{BlockedInstances: append([]string(nil), running...)}
+		sort.Strings(unknownVMs)
+		res := plugin.RevokeResult{
+			BlockedInstances: append([]string(nil), running...),
+			Pending:          append([]string(nil), unknownVMs...),
+		}
 		return res, &plugin.ErrRevocationBlocked{
 			RuntimeID:      PluginID,
 			Kind:           plugin.CredentialKind(entry),
@@ -614,10 +623,11 @@ func (i *Instance) runPreflights(ctx context.Context) error {
 	if err := os.MkdirAll(i.spec.ProjectRoot, 0o755); err != nil {
 		return err
 	}
-	if i.plugin.workspaceGate != nil {
-		if err := i.plugin.workspaceGate(ctx, i.spec.ProjectRoot); err != nil {
-			return err
-		}
+	if i.plugin.workspaceGate == nil {
+		return errors.New("agent-vm : aucune barrière d'analyse de secrets du workspace n'est configurée ; démarrage refusé pour un workspace monté")
+	}
+	if err := i.plugin.workspaceGate(ctx, i.spec.ProjectRoot); err != nil {
+		return err
 	}
 	return nil
 }
