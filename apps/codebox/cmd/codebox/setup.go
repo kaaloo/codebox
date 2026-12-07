@@ -487,30 +487,20 @@ func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, va
 	// unreachable catalogue (first run offline, or the endpoint down) is a
 	// warning, not a blocker — the key itself was already validated above.
 	if model != "" {
-		validateModel := catalogue
-		var openAIProvider codebox.InferenceProvider
-		var hasOpenAIProvider bool
-		for _, provider := range providers {
-			if provider.Kind == codebox.ProviderOpenAICompatible {
-				openAIProvider = provider
-				hasOpenAIProvider = true
-				break
+		for _, id := range models {
+			target, lookupID, ok := resolveCatalogueProviderForModel(providers, id)
+			if !ok {
+				continue
 			}
-		}
-		if validateModel == nil && hasOpenAIProvider {
-			validateModel = func(ref string) string {
-				return validateModelAgainstProviderCatalogue(openAIProvider, ref)
+			var warn string
+			if catalogue != nil {
+				ref := providerInstanceModelRef(target, lookupID)
+				warn = catalogue(ref)
+			} else {
+				warn = validateModelAgainstProviderCatalogueWithContext(ctx, target, id)
 			}
-		}
-		if validateModel != nil {
-			for _, id := range models {
-				if kind, _ := codebox.ProviderModelID(id); kind != codebox.ProviderOpenAICompatible {
-					continue
-				}
-				ref := codebox.ProviderModelRef(codebox.ProviderOpenAICompatible, id)
-				if warn := validateModel(ref); warn != "" {
-					fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
-				}
+			if warn != "" {
+				fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
 			}
 		}
 	}
@@ -2643,22 +2633,25 @@ func containsString(values []string, want string) bool {
 // is NOT a warning (the model is still written, and 'codebox models' re-checks
 // later).
 func validateModelAgainstCatalogue(model string) string {
-	provider := defaultOpenAICompatibleProvider()
+	var resolved []codebox.InferenceProvider
 	if settings, err := resolveProviderSettingsAt(resolveProjectRootForAux()); err == nil {
-		if resolved, rerr := codebox.ResolveProviders(settings); rerr == nil {
-			for _, candidate := range resolved {
-				if candidate.Kind == codebox.ProviderOpenAICompatible {
-					provider = candidate
-					break
-				}
-			}
+		if providers, rerr := codebox.ResolveProviders(settings); rerr == nil {
+			resolved = providers
 		}
+	}
+	provider, _, ok := resolveCatalogueProviderForModel(resolved, model)
+	if !ok {
+		return ""
 	}
 	return validateModelAgainstProviderCatalogue(provider, model)
 }
 
 func validateModelAgainstProviderCatalogue(provider codebox.InferenceProvider, model string) string {
-	apiKey, err := resolveModelsProviderKey(context.Background(), provider)
+	return validateModelAgainstProviderCatalogueWithContext(context.Background(), provider, model)
+}
+
+func validateModelAgainstProviderCatalogueWithContext(ctx context.Context, provider codebox.InferenceProvider, model string) string {
+	apiKey, err := resolveModelsProviderKey(ctx, provider)
 	if err != nil {
 		return "" // no key resolvable yet: nothing to validate against
 	}
@@ -2671,14 +2664,18 @@ func validateModelAgainstProviderCatalogue(provider codebox.InferenceProvider, m
 				return catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
 			},
 		}
-		catalogue, _, err = cache.Load(context.Background())
+		catalogue, _, err = cache.Load(ctx)
 	} else {
-		catalogue, err = catalogueModelFetchFn(context.Background(), nil, apiKey, provider.CatalogueURL)
+		catalogue, err = catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
 	}
 	if err != nil {
 		return "" // catalogue unreachable and no cache: not a validation failure
 	}
-	if _, ok := catalogue.Find(model); !ok {
+	lookupID := strings.TrimPrefix(model, provider.InstanceID()+"/")
+	if isDefaultOpenAICompatibleProvider(provider) {
+		lookupID = canonicalOpenAICompatibleModelID(lookupID)
+	}
+	if _, ok := catalogue.Find(lookupID); !ok {
 		return fmt.Sprintf("le modèle %q n'est pas dans le catalogue ; il a peut-être été retiré. 'codebox models' liste les identifiants valides.", model)
 	}
 	return ""

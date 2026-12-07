@@ -558,6 +558,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// configured, not of whatever directory the caller happens to run from,
 	// and it resolves the root the same way the engine will (a path inside a
 	// worktree refers to the worktree's manifest).
+	initCatalogueCtx := initCatalogueContext(opts)
 	conciseCombined := opts.Combined && !opts.Advanced && tty && !opts.Yes
 	wizardHostResources := codebox.HostResources{}
 	wizard := codebox.InitWizard{
@@ -578,7 +579,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			if pc, err := codebox.DiscoverProject(root); err == nil {
 				root = pc.Root
 			}
-			return catalogueModelWarningFn(root, model)
+			return validateCatalogueModelForInit(initCatalogueCtx, root, answers.Providers, model)
 		},
 	}
 	if conciseCombined {
@@ -963,7 +964,7 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		return "memory-mb", fmt.Errorf("mémoire demandée : %s. Maximum sur ce poste : %s", codebox.FormatMemorySize(answers.MemoryMB), codebox.FormatMemorySize(opts.maxMemoryMB))
 	}
 	if !opts.Set["model"] && strings.TrimSpace(answers.Model) != "" {
-		if _, err := validateInitModelInput(answers.Root, answers.Model, initHarnessValue(answers)); err != nil {
+		if _, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answers.Model, initHarnessValue(answers)); err != nil {
 			return "model", err
 		}
 	}
@@ -984,6 +985,34 @@ func reconcileInitDefaultModelWithHarness(opts initOptions, answers codebox.Init
 func initProviderKindSelected(providers []codebox.ProviderSettings, kind codebox.ProviderKind) bool {
 	for _, provider := range providers {
 		if provider.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func initModelCompatibleWithProviders(model string, providerSettings []codebox.ProviderSettings) bool {
+	if len(providerSettings) == 0 {
+		return false
+	}
+	allKindOnly := true
+	for _, p := range providerSettings {
+		if strings.TrimSpace(p.ID) != "" || strings.TrimSpace(p.Name) != "" || strings.TrimSpace(p.BaseURL) != "" {
+			allKindOnly = false
+			break
+		}
+	}
+	if allKindOnly {
+		kind, _ := codebox.ProviderModelID(model)
+		return initProviderKindSelected(providerSettings, kind)
+	}
+	resolved, err := codebox.ResolveProviders(providerSettings)
+	if err != nil {
+		kind, _ := codebox.ProviderModelID(model)
+		return initProviderKindSelected(providerSettings, kind)
+	}
+	for _, provider := range resolved {
+		if _, ok := providerInstanceModelID(model, provider, resolved); ok {
 			return true
 		}
 	}
@@ -1063,8 +1092,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 		if opts.Set["models"] && opts.DefaultModel != "" {
 			answers.Model = opts.DefaultModel
 		} else if opts.DefaultModel != "" {
-			inheritedKind, _ := codebox.ProviderModelID(manifest.Model)
-			compatible := initProviderKindSelected(opts.Providers, inheritedKind)
+			compatible := initModelCompatibleWithProviders(manifest.Model, opts.Providers)
 			if manifest.Model != "" && compatible {
 				answers.Model = manifest.Model
 			} else {
@@ -1077,8 +1105,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["models"] && len(manifest.Models) > 0 {
 		if opts.Set["providers"] {
 			for _, raw := range manifest.Models {
-				kind, _ := codebox.ProviderModelID(raw)
-				if initProviderKindSelected(opts.Providers, kind) {
+				if initModelCompatibleWithProviders(raw, opts.Providers) {
 					answers.Models = append(answers.Models, raw)
 				}
 			}
@@ -2004,7 +2031,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			if strings.TrimSpace(answer) == "" {
 				break
 			}
-			warning, err := validateInitModelInput(answers.Root, answer, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answer, initHarnessValue(answers))
 			if err != nil {
 				fmt.Printf("  %s\n", err)
 				continue
@@ -2465,44 +2492,136 @@ func resolvedOrDefault(value, fallback int) int {
 // catalogueModelWarning validates a model against the P10 catalogue through the
 // same cache the other commands use. An unreachable catalogue is a warning, not
 // a refusal: the model is still recorded and 'codebox models' re-checks it.
-// catalogueModelWarningFn is the catalogue validator the flow uses. It is a
-// package variable so a test can exercise the flow without an OpenAI-compatible
-// credential and without a network: the real validator needs both, and a test
-// that silently depends on them fails on the machine that has them.
-var catalogueModelWarningFn = catalogueModelWarningForRoot
+// catalogueModelWarningFn overrides the catalogue validator in tests so a flow
+// test never needs an OpenAI-compatible credential or network access. Nil in
+// production so validateCatalogueModelForInit can honor answers.Providers and
+// credential-store scope.
+var catalogueModelWarningFn func(projectRoot, model string) (string, error)
 
 // catalogueModelFetchFn is the network seam for the real validator. Tests
 // replace it with an httptest endpoint, leaving alias translation and
 // chat-type validation under test rather than stubbing the whole validator.
 var catalogueModelFetchFn = codebox.FetchCatalogue
 
-// catalogueModelAPIKeyFn seals the credential dependency when testing the
-// real validator without consulting a host keychain.
-var catalogueModelAPIKeyFn = resolveOpenAICompatibleProviderKeyForCatalogueAt
+// catalogueModelAPIKeyFn seals the legacy single-argument credential seam used
+// by tests without consulting a host keychain. Nil in production so
+// catalogueModelProviderKeyFn resolves the exact target provider instance.
+var catalogueModelAPIKeyFn func(projectRoot string) (string, error)
+
+// catalogueModelProviderKeyFn resolves the credential for the specific
+// OpenAI-compatible provider instance whose catalogue is being checked.
+var catalogueModelProviderKeyFn = resolveCatalogueProviderKeyAt
+
+func initCatalogueContext(opts initOptions) context.Context {
+	ctx := context.Background()
+	if strings.TrimSpace(opts.CredentialStore) != "" {
+		if storeScope, err := resolveLaunchCredentialStore(nil, opts.CredentialStore); err == nil && storeScope != "" {
+			ctx = withCredentialStoreScope(ctx, storeScope)
+		}
+	}
+	return ctx
+}
+
+func resolveCatalogueProviderKeyAt(ctx context.Context, projectRoot string, provider codebox.InferenceProvider) (string, error) {
+	if storeScope, ok := credentialStoreScopeFromContext(ctx); ok && storeScope != "" {
+		return resolveProviderKeyForCatalogueAtWithStore(projectRoot, provider, storeScope)
+	}
+	return resolveProviderKeyForCatalogueAt(projectRoot, provider)
+}
+
+func resolveCatalogueModelAPIKey(ctx context.Context, projectRoot string, provider codebox.InferenceProvider) (string, error) {
+	if catalogueModelAPIKeyFn != nil {
+		return catalogueModelAPIKeyFn(projectRoot)
+	}
+	return catalogueModelProviderKeyFn(ctx, projectRoot, provider)
+}
+
+// resolveCatalogueProviderForModel maps a model reference to the configured
+// OpenAI-compatible provider instance and the catalogue-local model ID (with
+// the instance prefix removed). It returns ok=false when the model belongs to
+// a non-OpenAI-compatible provider (built-in or custom instance).
+func resolveCatalogueProviderForModel(providers []codebox.InferenceProvider, model string) (provider codebox.InferenceProvider, lookupID string, ok bool) {
+	for _, p := range providers {
+		instID := p.InstanceID()
+		if instID == "" || !strings.HasPrefix(model, instID+"/") {
+			continue
+		}
+		if p.Kind != codebox.ProviderOpenAICompatible {
+			return codebox.InferenceProvider{}, "", false
+		}
+		id := strings.TrimPrefix(model, instID+"/")
+		if isDefaultOpenAICompatibleProvider(p) {
+			id = canonicalOpenAICompatibleModelID(id)
+		}
+		return p, id, true
+	}
+	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderOpenAICompatible {
+		return codebox.InferenceProvider{}, "", false
+	}
+	for _, p := range providers {
+		if p.Kind == codebox.ProviderOpenAICompatible && p.InstanceID() == string(codebox.ProviderOpenAICompatible) {
+			id := strings.TrimPrefix(model, string(codebox.ProviderOpenAICompatible)+"/")
+			if isDefaultOpenAICompatibleProvider(p) {
+				id = canonicalOpenAICompatibleModelID(id)
+			}
+			return p, id, true
+		}
+	}
+	if !strings.HasPrefix(model, string(codebox.ProviderOpenAICompatible)+"/") {
+		for _, p := range providers {
+			if p.Kind == codebox.ProviderOpenAICompatible {
+				return p, model, true
+			}
+		}
+	}
+	return defaultOpenAICompatibleProvider(), canonicalOpenAICompatibleModelID(model), true
+}
+
+func validateCatalogueModelForInit(ctx context.Context, projectRoot string, providerSettings []codebox.ProviderSettings, model string) (string, error) {
+	if catalogueModelWarningFn != nil {
+		return catalogueModelWarningFn(projectRoot, model)
+	}
+	if len(providerSettings) > 0 {
+		return catalogueModelWarningForProviders(ctx, projectRoot, providerSettings, model)
+	}
+	return catalogueModelWarningForRootWithContext(ctx, projectRoot, model)
+}
 
 func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
-	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderOpenAICompatible {
+	return catalogueModelWarningForRootWithContext(context.Background(), projectRoot, model)
+}
+
+func catalogueModelWarningForRootWithContext(ctx context.Context, projectRoot, model string) (string, error) {
+	var settings []codebox.ProviderSettings
+	if resolvedSettings, err := resolveProviderSettingsAt(projectRoot); err == nil {
+		settings = resolvedSettings
+	}
+	return catalogueModelWarningForProviders(ctx, projectRoot, settings, model)
+}
+
+func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, providerSettings []codebox.ProviderSettings, model string) (string, error) {
+	var providers []codebox.InferenceProvider
+	if len(providerSettings) > 0 {
+		if resolved, err := codebox.ResolveProviders(providerSettings); err == nil {
+			providers = resolved
+		}
+	}
+	target, lookupID, ok := resolveCatalogueProviderForModel(providers, model)
+	if !ok {
 		// This validator checks the OpenAI-compatible catalogue. Other
 		// platforms validate models against their own catalogues.
 		return "", nil
 	}
-	apiKey, err := catalogueModelAPIKeyFn(projectRoot)
+	apiKey, err := resolveCatalogueModelAPIKey(ctx, projectRoot, target)
 	if err != nil {
 		return "le modèle a été enregistré sans vérification : aucun identifiant compatible OpenAI ne permet de consulter le catalogue", nil
 	}
-	catalogueURL := codebox.DefaultOpenAICompatibleCatalogueURL()
-	if settings, err := resolveProviderSettingsAt(projectRoot); err == nil {
-		if providers, err := codebox.ResolveProviders(settings); err == nil {
-			for _, provider := range providers {
-				if provider.Kind == codebox.ProviderOpenAICompatible && provider.CatalogueURL != "" {
-					catalogueURL = provider.CatalogueURL
-					break
-				}
-			}
-		}
+	catalogueURL := target.CatalogueURL
+	if catalogueURL == "" {
+		catalogueURL = codebox.DefaultOpenAICompatibleCatalogueURL()
 	}
 	var catalogue codebox.Catalogue
-	if catalogueURL == codebox.DefaultOpenAICompatibleCatalogueURL() {
+	if isDefaultOpenAICompatibleProvider(target) {
 		cache := codebox.CatalogueCache{
 			FS:  codebox.DefaultFS,
 			Dir: codebox.DefaultStateDir(),
@@ -2510,14 +2629,14 @@ func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
 				return catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
 			},
 		}
-		catalogue, _, err = cache.Load(context.Background())
+		catalogue, _, err = cache.Load(ctx)
 	} else {
-		catalogue, err = catalogueModelFetchFn(context.Background(), nil, apiKey, catalogueURL)
+		catalogue, err = catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
 	}
 	if err != nil {
 		return "le modèle a été enregistré sans vérification : le catalogue de modèles est injoignable", nil
 	}
-	found, ok := catalogue.Find(canonicalOpenAICompatibleModelID(model))
+	found, ok := catalogue.Find(lookupID)
 	if !ok {
 		// A listed miss is the user's answer being wrong, not a validation
 		// outage: stop so the answer can change.

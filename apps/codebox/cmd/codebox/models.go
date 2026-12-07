@@ -12,6 +12,8 @@ import (
 
 type credentialStoreScopeCtxKey struct{}
 
+type modelsProvidersCtxKey struct{}
+
 func withCredentialStoreScope(ctx context.Context, storeScope string) context.Context {
 	return context.WithValue(ctx, credentialStoreScopeCtxKey{}, storeScope)
 }
@@ -22,6 +24,18 @@ func credentialStoreScopeFromContext(ctx context.Context) (string, bool) {
 	}
 	v, ok := ctx.Value(credentialStoreScopeCtxKey{}).(string)
 	return v, ok
+}
+
+func withModelsProviders(ctx context.Context, providers []codebox.InferenceProvider) context.Context {
+	return context.WithValue(ctx, modelsProvidersCtxKey{}, providers)
+}
+
+func modelsProvidersFromContext(ctx context.Context) []codebox.InferenceProvider {
+	if ctx == nil {
+		return nil
+	}
+	v, _ := ctx.Value(modelsProvidersCtxKey{}).([]codebox.InferenceProvider)
+	return v
 }
 
 // modelsCmd implements `codebox models` (P10): the validated model catalogue.
@@ -92,6 +106,7 @@ func modelsListCmdWithStore(storeScope string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	ctx = withModelsProviders(ctx, providers)
 	selection := resolveModelSelection(".")
 	for _, provider := range providers {
 		if err := modelsListProviderFn(ctx, provider, settings, selection); err != nil {
@@ -151,8 +166,11 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 			fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la dernière liste connue.\n", provider.Name)
 		}
 		if selection != "" {
-			kind, _ := codebox.ProviderModelID(selection)
-			if kind == codebox.ProviderOpenAICompatible {
+			allProviders := modelsProvidersFromContext(ctx)
+			if len(allProviders) == 0 {
+				allProviders = []codebox.InferenceProvider{provider}
+			}
+			if _, belongs := providerInstanceModelID(selection, provider, allProviders); belongs {
 				if _, ok := catalogue.Find(selection); !ok && len(models) > 0 {
 					fmt.Fprintf(os.Stderr, "Attention : le modèle sélectionné %q ne figure pas dans le catalogue %s ; il a peut-être été retiré.\n", selection, provider.Name)
 				}

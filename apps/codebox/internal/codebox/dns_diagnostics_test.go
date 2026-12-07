@@ -414,3 +414,46 @@ func TestDiagnosticsReportsLinkLocalIPv6HostDNS(t *testing.T) {
 		t.Fatal("missing DNS du poste item in diagnostics report")
 	}
 }
+
+func TestMicrosandboxDNSProbeHostResolvesCustomInstance(t *testing.T) {
+	providers, err := ResolveProviders([]ProviderSettings{
+		{
+			ID:      "openai-compatible",
+			Kind:    ProviderOpenAICompatible,
+			Name:    DefaultOpenAICompatibleName,
+			BaseURL: DefaultOpenAICompatibleBaseURL,
+		},
+		{
+			ID:      "openrouter",
+			Kind:    ProviderOpenAICompatible,
+			Name:    "OpenRouter",
+			BaseURL: "https://openrouter.ai/api/v1",
+		},
+		{
+			ID:      "ollama",
+			Kind:    ProviderLocal,
+			Name:    "Ollama",
+			BaseURL: "http://127.0.0.1:11434/v1",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		model string
+		want  string
+	}{
+		{model: "openrouter/gpt-4.1", want: "openrouter.ai"},
+		{model: "openai-compatible/gpt-4.1", want: DefaultOpenAICompatibleHost},
+		{model: "ollama/qwen2.5:3b", want: ""},
+	} {
+		rt := &MicrosandboxRuntime{
+			cfg:             Config{Providers: providers},
+			OpenCodeOverlay: ManagedOverlay{Model: tc.model},
+		}
+		if got := rt.dnsProbeHost(); got != tc.want {
+			t.Errorf("dnsProbeHost(%q) = %q, want %q", tc.model, got, tc.want)
+		}
+	}
+}

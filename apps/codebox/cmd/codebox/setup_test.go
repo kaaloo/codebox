@@ -2303,3 +2303,99 @@ func TestSetupExplicitCredentialStoreOverridesEnvInWizard(t *testing.T) {
 		t.Fatalf("setupCmdWithStore(--fallback --credential-store %s) = (%d, %v), want exit 2", nativeID, code, err)
 	}
 }
+
+func TestValidateModelAgainstCatalogueCustomInstancePrefix(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultPS := codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	ollamaPS := codebox.ProviderSettings{
+		ID:      "ollama",
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://127.0.0.1:11434/v1",
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 3,
+		Providers:     []codebox.ProviderSettings{defaultPS, openRouterPS, ollamaPS},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{defaultPS, openRouterPS, ollamaPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRouter := providers[1]
+
+	prevKey, prevFetch := modelsProviderKeyFn, catalogueModelFetchFn
+	t.Cleanup(func() {
+		modelsProviderKeyFn, catalogueModelFetchFn = prevKey, prevFetch
+	})
+
+	var keyInstanceIDs []string
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		keyInstanceIDs = append(keyInstanceIDs, p.InstanceID())
+		return p.InstanceID() + "-token", nil
+	}
+	var fetchedURLs []string
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		fetchedURLs = append(fetchedURLs, url)
+		if url == "https://openrouter.ai/api/v1/models" {
+			if apiKey != "openrouter-token" {
+				t.Errorf("openrouter fetch received wrong token %q", apiKey)
+			}
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1"},
+					{ID: "anthropic/claude-sonnet"},
+				},
+			}, nil
+		}
+		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: "gpt-4o"}}}, nil
+	}
+
+	if warn := validateModelAgainstProviderCatalogue(openRouter, "openrouter/gpt-4.1"); warn != "" {
+		t.Fatalf("validateModelAgainstProviderCatalogue(openrouter/gpt-4.1) warned: %s", warn)
+	}
+	if warn := validateModelAgainstProviderCatalogue(openRouter, "openrouter/anthropic/claude-sonnet"); warn != "" {
+		t.Fatalf("validateModelAgainstProviderCatalogue(openrouter/anthropic/claude-sonnet) warned: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openrouter/gpt-4.1"); warn != "" {
+		t.Fatalf("validateModelAgainstCatalogue(openrouter/gpt-4.1) warned: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openrouter/missing"); warn == "" {
+		t.Fatal("validateModelAgainstCatalogue(openrouter/missing) should warn")
+	}
+	for i, u := range fetchedURLs {
+		if u != "https://openrouter.ai/api/v1/models" {
+			t.Fatalf("fetch[%d] URL = %q, want openrouter models URL", i, u)
+		}
+	}
+	for i, id := range keyInstanceIDs {
+		if id != "openrouter" {
+			t.Fatalf("key[%d] instance = %q, want openrouter", i, id)
+		}
+	}
+
+	// Custom local instance must not trigger OpenAI-compatible catalogue fetch.
+	fetchedURLs = nil
+	if warn := validateModelAgainstCatalogue("ollama/qwen2.5:3b"); warn != "" {
+		t.Fatalf("validateModelAgainstCatalogue(ollama/qwen2.5:3b) warned: %s", warn)
+	}
+	if len(fetchedURLs) != 0 {
+		t.Fatalf("custom local model triggered OpenAI-compatible fetch: %v", fetchedURLs)
+	}
+}

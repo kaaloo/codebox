@@ -3073,3 +3073,196 @@ func TestRunForwardsGlobalPluginFlagsToInit(t *testing.T) {
 		t.Fatalf("conflicting --agent flags = (%d, %v), want (2, error)", code, err)
 	}
 }
+
+func TestCatalogueValidationResolvesCustomOpenAICompatibleInstance(t *testing.T) {
+	setupTestEnv(t)
+	origFetch := catalogueModelFetchFn
+	t.Cleanup(func() { catalogueModelFetchFn = origFetch })
+
+	t.Setenv(codebox.OpenAICompatibleAPIKeyEnv, "default-openai-key")
+	t.Setenv("CODEBOX_PROVIDER_OPENROUTER_API_KEY", "openrouter-key")
+
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	defaultOpenAIPS := codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+	customLocalPS := codebox.ProviderSettings{
+		ID:      "ollama",
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://127.0.0.1:11434/v1",
+	}
+
+	type fetchCall struct {
+		url    string
+		apiKey string
+	}
+	var calls []fetchCall
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		calls = append(calls, fetchCall{url: url, apiKey: apiKey})
+		switch url {
+		case "https://openrouter.ai/api/v1/models":
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1", Type: "text-generation"},
+					{ID: "anthropic/claude-sonnet", Type: "text-generation"},
+					{ID: "text-embedding-3-small", Type: "embedding"},
+				},
+			}, nil
+		case codebox.DefaultOpenAICompatibleCatalogueURL():
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1-mini", Type: "text-generation"},
+				},
+			}, nil
+		default:
+			t.Errorf("unexpected catalogue fetch URL %q", url)
+			return codebox.Catalogue{}, nil
+		}
+	}
+
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("custom-only openrouter instance validates stripped model ID against openrouter catalogue", func(t *testing.T) {
+		calls = nil
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			SchemaVersion: 3,
+			Providers:     []codebox.ProviderSettings{openRouterPS},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		root := initTestProject(t)
+
+		for _, validModel := range []string{"openrouter/gpt-4.1", "openrouter/anthropic/claude-sonnet"} {
+			warn, err := catalogueModelWarningForRoot(root, validModel)
+			if err != nil || warn != "" {
+				t.Fatalf("catalogueModelWarningForRoot(%q) = (%q, %v), want (\"\", nil)", validModel, warn, err)
+			}
+		}
+		if _, err := catalogueModelWarningForRoot(root, "openrouter/missing-model"); err == nil {
+			t.Fatal("expected absent custom-instance model to be rejected")
+		}
+		if _, err := catalogueModelWarningForRoot(root, "openrouter/text-embedding-3-small"); err == nil {
+			t.Fatal("expected non-chat custom-instance model to be rejected")
+		}
+		for i, c := range calls {
+			if c.url != "https://openrouter.ai/api/v1/models" || c.apiKey != "openrouter-key" {
+				t.Fatalf("fetch[%d] = %+v, want openrouter URL and openrouter-key", i, c)
+			}
+		}
+
+		// End-to-end initRun must accept the custom-instance default returned by firstRunDefaultModel.
+		origHost := detectHostResourcesFn
+		detectHostResourcesFn = func() (codebox.HostResources, error) {
+			return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		}
+		t.Cleanup(func() { detectHostResourcesFn = origHost })
+		opts := initOptions{
+			Root:         root,
+			DefaultModel: "openrouter/gpt-4.1",
+			Providers:    []codebox.ProviderSettings{openRouterPS},
+			Yes:          true,
+			Set:          map[string]bool{"root": true, "providers": true, "github": true, "skills": true, "skills-storage": true, "mcps": true},
+		}
+		code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
+		if code != 0 || err != nil {
+			t.Fatalf("initRun(openrouter/gpt-4.1) = (%d, %v), want (0, nil)", code, err)
+		}
+	})
+
+	t.Run("multi-instance routes each model to its own endpoint and credential", func(t *testing.T) {
+		for _, order := range [][]codebox.ProviderSettings{
+			{defaultOpenAIPS, openRouterPS, customLocalPS},
+			{openRouterPS, defaultOpenAIPS, customLocalPS},
+		} {
+			calls = nil
+			if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+				SchemaVersion: 3,
+				Providers:     order,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+
+			warn, err := catalogueModelWarningForRoot(root, "openrouter/gpt-4.1")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: openrouter/gpt-4.1 = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) != 1 || calls[0].url != "https://openrouter.ai/api/v1/models" || calls[0].apiKey != "openrouter-key" {
+				t.Fatalf("order %+v: openrouter calls = %+v, want single openrouter fetch with openrouter-key", order, calls)
+			}
+
+			calls = nil
+			warn, err = catalogueModelWarningForRoot(root, "openai-compatible/gpt-4.1-mini")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: openai-compatible/gpt-4.1-mini = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) > 0 && (calls[0].url != codebox.DefaultOpenAICompatibleCatalogueURL() || calls[0].apiKey != "default-openai-key") {
+				t.Fatalf("order %+v: default openai calls = %+v, want default URL and default-openai-key", order, calls)
+			}
+
+			// Custom non-OpenAI instance (ollama) must NOT trigger OpenAI-compatible validation.
+			calls = nil
+			warn, err = catalogueModelWarningForRoot(root, "ollama/qwen2.5:3b")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: ollama/qwen2.5:3b = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) != 0 {
+				t.Fatalf("order %+v: custom local model triggered OpenAI-compatible fetch: %+v", order, calls)
+			}
+		}
+	})
+
+	t.Run("re-init replacing project providers validates against new providers instead of stale manifest", func(t *testing.T) {
+		calls = nil
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			SchemaVersion: 3,
+			Providers:     []codebox.ProviderSettings{defaultOpenAIPS, openRouterPS},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		root := initTestProject(t)
+		writeManifest(t, root, codebox.ProjectManifest{
+			Runtime:   "microsandbox",
+			Isolation: "full",
+			Model:     "openai-compatible/gpt-4.1-mini",
+			Providers: []codebox.ProviderSettings{defaultOpenAIPS},
+		})
+		origHost := detectHostResourcesFn
+		detectHostResourcesFn = func() (codebox.HostResources, error) {
+			return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		}
+		t.Cleanup(func() { detectHostResourcesFn = origHost })
+
+		opts := initOptions{
+			Root:         root,
+			Replace:      true,
+			Yes:          true,
+			DefaultModel: "openrouter/gpt-4.1",
+			Providers:    []codebox.ProviderSettings{openRouterPS},
+			Set:          map[string]bool{"root": true, "providers": true, "github": true, "skills": true, "skills-storage": true, "mcps": true},
+		}
+		code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
+		if code != 0 || err != nil {
+			t.Fatalf("initRun(replace->openrouter) = (%d, %v), want (0, nil)", code, err)
+		}
+		pm, readErr := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if pm.Model != "openrouter/gpt-4.1" {
+			t.Fatalf("manifest.Model = %q, want openrouter/gpt-4.1", pm.Model)
+		}
+	})
+}

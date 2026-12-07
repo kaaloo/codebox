@@ -274,6 +274,16 @@ func (m *MicrosandboxRuntime) dnsProbeHost() string {
 		return msbAllowHost
 	}
 	if model != "" {
+		if prefix, _, ok := strings.Cut(model, "/"); ok && prefix != "" {
+			for _, p := range providers {
+				if p.InstanceID() == prefix {
+					if p.NoKey {
+						return ""
+					}
+					return p.Host
+				}
+			}
+		}
 		targetKind := ModelRefProvider(model)
 		if targetKind == ProviderLocal {
 			return ""

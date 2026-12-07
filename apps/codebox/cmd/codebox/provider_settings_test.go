@@ -547,3 +547,59 @@ func TestResolveInitProvidersPreservesMultiInstanceIDsAndConfig(t *testing.T) {
 		t.Fatalf("second provider lost plugin Config: %q (err=%v)", string(answers.Providers[1].Config), err)
 	}
 }
+
+func TestModelsListDoesNotWarnDefaultOpenAIForCustomInstanceSelection(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultPS := codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 3,
+		DefaultModel:  "openrouter/gpt-4.1",
+		Models:        []string{"openrouter/gpt-4.1"},
+		Providers:     []codebox.ProviderSettings{defaultPS, openRouterPS},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	origKey, origFetch := modelsProviderKeyFn, catalogueModelFetchFn
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		if p.InstanceID() == "openrouter" {
+			// Keep test hermetic: non-default provider falls back to saved selection
+			// without making a real network call.
+			return "", os.ErrNotExist
+		}
+		return "default-openai-key", nil
+	}
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, _ string, _ string) (codebox.Catalogue, error) {
+		return codebox.Catalogue{
+			Models: []codebox.CatalogueModel{{ID: "gpt-4o", Type: "text-generation"}},
+		}, nil
+	}
+	t.Cleanup(func() {
+		modelsProviderKeyFn, catalogueModelFetchFn = origKey, origFetch
+	})
+
+	stderr := captureStderr(t, func() {
+		code, err := modelsListCmdWithStore("")
+		if code != 0 || err != nil {
+			t.Errorf("modelsListCmdWithStore() = (%d, %v), want (0, nil)", code, err)
+		}
+	})
+	if strings.Contains(stderr, "ne figure pas dans le catalogue") {
+		t.Fatalf("default OpenAI-compatible catalogue falsely warned about custom openrouter selection: %q", stderr)
+	}
+}

@@ -1153,3 +1153,26 @@ func TestInitHuhAbandonStages(t *testing.T) {
 		}
 	})
 }
+
+func TestNewInitModelSelectPreservesCustomInstancePrefix(t *testing.T) {
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	var value string
+	sel := newInitModelSelect(codebox.InitAnswers{
+		Root:      t.TempDir(),
+		Providers: []codebox.ProviderSettings{openRouterPS},
+		Models:    []string{"openrouter/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
+		Model:     "openrouter/gpt-4.1",
+	}, &value)
+	rendered := sel.View()
+	if strings.Contains(rendered, "openai-compatible/openrouter/") {
+		t.Fatalf("newInitModelSelect corrupted custom instance prefix into openai-compatible/openrouter/: %s", rendered)
+	}
+	if !strings.Contains(rendered, "openrouter/gpt-4.1") {
+		t.Fatalf("newInitModelSelect missing openrouter/gpt-4.1 option: %s", rendered)
+	}
+}

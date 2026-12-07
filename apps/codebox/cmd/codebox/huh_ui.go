@@ -677,7 +677,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
 				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
 				Validate(func(s string) error {
-					_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
+					_, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, s, initHarnessValue(answers))
 					return err
 				}).Value(&customInput)
 			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
@@ -729,7 +729,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				answers.MemoryMB = n
 			}
 		case "model":
-			warning, err := validateInitModelInput(answers.Root, input, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, input, initHarnessValue(answers))
 			if err != nil {
 				return answers, err
 			}
@@ -838,7 +838,18 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 		seen[ref] = true
 		options = append(options, huh.NewOption(label, ref))
 	}
-	openAICompatSelected := len(answers.Providers) == 0 || initProviderKindSelected(answers.Providers, codebox.ProviderOpenAICompatible)
+	var resolvedProviders []codebox.InferenceProvider
+	if len(answers.Providers) > 0 {
+		if resolved, err := codebox.ResolveProviders(answers.Providers); err == nil {
+			resolvedProviders = resolved
+		}
+	}
+	openAICompatSelected := len(answers.Providers) == 0
+	if len(resolvedProviders) > 0 {
+		openAICompatSelected = hasDefaultOpenAICompatibleProvider(resolvedProviders)
+	} else if len(answers.Providers) > 0 {
+		openAICompatSelected = initProviderKindSelected(answers.Providers, codebox.ProviderOpenAICompatible)
+	}
 	if openAICompatSelected {
 		for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 			addOption(choice.Name+" — "+choice.Description, choice.Ref())
@@ -853,15 +864,29 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 			if name == "" {
 				name = "Serveur local"
 			}
+			localPrefix := strings.TrimSpace(localPS.ID)
+			if localPrefix == "" {
+				localPrefix = string(codebox.ProviderLocal)
+			}
 			for _, id := range models {
-				addOption(fmt.Sprintf("%s (%s)", id, name), "local/"+id)
+				addOption(fmt.Sprintf("%s (%s)", id, name), localPrefix+"/"+id)
 			}
 		}
 	}
 	for _, raw := range answers.Models {
 		ref := canonicalOpenAICompatibleModelRef(raw)
-		if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
-			ref = codebox.ProviderModelRef(kind, id)
+		matchedInstance := false
+		for _, p := range resolvedProviders {
+			if id, ok := providerInstanceModelID(ref, p, resolvedProviders); ok {
+				ref = providerInstanceModelRef(p, id)
+				matchedInstance = true
+				break
+			}
+		}
+		if !matchedInstance {
+			if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
+				ref = codebox.ProviderModelRef(kind, id)
+			}
 		}
 		addOption(initModelDisplayName(ref), ref)
 	}
@@ -877,7 +902,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 			if s == initCustomModelSentinel {
 				return nil
 			}
-			_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
+			_, err := validateInitModelInputForProviders(context.Background(), answers.Root, answers.Providers, s, initHarnessValue(answers))
 			return err
 		}).
 		Value(value)
@@ -892,6 +917,10 @@ func normalizeInitModelInput(value string) string {
 }
 
 func validateInitModelInput(root, value string, harness codebox.Harness) (string, error) {
+	return validateInitModelInputForProviders(context.Background(), root, nil, value, harness)
+}
+
+func validateInitModelInputForProviders(ctx context.Context, root string, providers []codebox.ProviderSettings, value string, harness codebox.Harness) (string, error) {
 	model := normalizeInitModelInput(value)
 	if model == "" {
 		return "", nil
@@ -904,7 +933,7 @@ func validateInitModelInput(root, value string, harness codebox.Harness) (string
 			return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
 		}
 	}
-	return catalogueModelWarningFn(root, model)
+	return validateCatalogueModelForInit(ctx, root, providers, model)
 }
 
 // The filter distinguishes Escape (back) from Ctrl+C (cancel init).
