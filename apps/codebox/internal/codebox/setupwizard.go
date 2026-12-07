@@ -360,6 +360,22 @@ func (e RejectedCredentialError) Error() string {
 	return "la clé API a été refusée : " + e.Detail
 }
 
+// readUserSettingsForRegeneration reads existing v3 user settings for an
+// explicit `codebox setup` write. An obsolete pre-cutover schema (v1-v2) is
+// discarded so setup can regenerate a fresh v3 file as instructed by the
+// clean-break error; malformed JSON, secret fields, and future schemas still
+// fail closed.
+func readUserSettingsForRegeneration(fs FS, path string) (UserSettings, error) {
+	us, err := ReadUserSettings(fs, path)
+	if err != nil {
+		if errors.Is(err, ErrLegacySchema) {
+			return UserSettings{SchemaVersion: userSettingsSchemaVersion}, nil
+		}
+		return UserSettings{}, err
+	}
+	return us, nil
+}
+
 // SaveIdentity journals the git identity (no store involvement).
 func (w SetupWizard) SaveIdentity(name, email string) error {
 	// The identity is persisted in the durable user settings, not just the
@@ -370,7 +386,7 @@ func (w SetupWizard) SaveIdentity(name, email string) error {
 	if err != nil {
 		return err
 	}
-	us, err := ReadUserSettings(w.FS, path)
+	us, err := readUserSettingsForRegeneration(w.FS, path)
 	if err != nil {
 		return err
 	}
@@ -401,7 +417,7 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 	if err != nil {
 		return err
 	}
-	us, err := ReadUserSettings(w.FS, path)
+	us, err := readUserSettingsForRegeneration(w.FS, path)
 	if err != nil {
 		return err
 	}
@@ -426,7 +442,7 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 				}
 			}
 			us.Providers = append(us.Providers, ProviderSettings{
-				ID:            string(p.Kind),
+				ID:            p.InstanceID(),
 				Kind:          p.Kind,
 				Name:          p.Name,
 				BaseURL:       p.BaseURL,

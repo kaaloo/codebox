@@ -236,7 +236,7 @@ func piProviders(o ManagedOverlay) map[string]piProvider {
 		if provider.Kind == "" || provider.BaseURL == "" {
 			continue
 		}
-		if provider.APIKeyEnv == "" && provider.Kind != string(ProviderLocal) {
+		if provider.APIKeyEnv == "" && !provider.NoKey && provider.Kind != string(ProviderLocal) {
 			continue
 		}
 		models := make([]piModel, 0, len(provider.Models))

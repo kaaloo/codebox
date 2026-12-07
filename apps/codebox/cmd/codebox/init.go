@@ -694,6 +694,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			answers.GitHubRemote = status.Remote
 		}
+		answers.Replace = opts.Replace
 		plan, err = wizard.Plan(answers)
 		if err != nil {
 			return 1, err
@@ -1377,13 +1378,13 @@ var verifyInitProjectSkillsFn = func(ids []string, locks map[string]codebox.Skil
 }
 var detectHostResourcesFn = codebox.DetectHostResources
 
-func currentProjectSkillSelection(root string) ([]string, error) {
+func currentProjectSkillSelection(root string, allowLegacy bool) ([]string, error) {
 	project, err := codebox.DiscoverProject(root)
 	if err != nil {
 		return nil, err
 	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(project.Root))
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || (allowLegacy && errors.Is(err, codebox.ErrLegacySchema)) {
 		return nil, nil
 	}
 	if err != nil {
@@ -1570,7 +1571,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			}
 		}
 		if !answers.SkillsSet {
-			current, err := currentProjectSkillSelection(answers.Root)
+			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
 				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
 			}

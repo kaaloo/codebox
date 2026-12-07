@@ -3,6 +3,7 @@ package codebox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +85,10 @@ type InitAnswers struct {
 	Harness string
 	// Advanced records that the user opened the advanced settings.
 	Advanced bool
+	// Replace records explicit caller consent (`codebox init --replace`) to
+	// overwrite an existing manifest, including regenerating an obsolete
+	// pre-v9 manifest into v9.
+	Replace bool
 	// LocalServerApproved / LocalServerCleared record explicit interactive
 	// changes to the host-local model server so initRun can update host
 	// approval in settings.json accordingly (never persisted in project.json).
@@ -172,6 +177,9 @@ type InitPlan struct {
 	// to replace it unless it is told to, so a re-run cannot silently discard
 	// decisions someone else committed.
 	ExistingManifest *ProjectManifest
+	// ReplacingLegacyManifest is true when an obsolete pre-v9 manifest was
+	// detected during `codebox init --replace` and will be replaced with v9.
+	ReplacingLegacyManifest bool
 	// Warnings are non-fatal notes shown in the review.
 	Warnings            []string
 	SkillEntries        []ProjectSkill
@@ -480,6 +488,9 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 
 	if existing, err := ReadProjectManifest(fs, plan.ManifestPath); err == nil {
 		plan.ExistingManifest = &existing
+	} else if errors.Is(err, ErrLegacySchema) && answers.Replace {
+		plan.ReplacingLegacyManifest = true
+		plan.Warnings = append(plan.Warnings, "un manifeste de projet obsolète (schéma antérieur à v9) sera remplacé par un nouveau manifeste v9")
 	} else if !os.IsNotExist(err) {
 		// A present-but-unreadable manifest is a real problem: the setup must
 		// not present a review that quietly ignores it.
@@ -1176,6 +1187,8 @@ func FormatInitReview(plan InitPlan) string {
 	if plan.ExistingManifest != nil {
 		b.WriteString("\nUn manifeste de projet existe déjà et sera REMPLACÉ :\n")
 		b.WriteString(formatManifestSummary(*plan.ExistingManifest))
+	} else if plan.ReplacingLegacyManifest {
+		b.WriteString("\nUn manifeste de projet obsolète (schéma antérieur à v9) existe déjà et sera REMPLACÉ par un nouveau manifeste v9.\n")
 	}
 	if plan.InstructionsChanged {
 		before, _ := managedSkillZone(plan.InstructionsBefore)
@@ -1280,8 +1293,10 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		return fmt.Errorf("%s existe déjà ; relancez avec l'option de remplacement, ou modifiez-le directement", plan.ManifestPath)
 	}
 	if readErr != nil && !os.IsNotExist(readErr) {
-		// An unreadable manifest must not be silently replaced either.
-		return readErr
+		if !(errors.Is(readErr, ErrLegacySchema) && replace) {
+			// An unreadable manifest must not be silently replaced either.
+			return readErr
+		}
 	}
 	// A lock or local selection created or edited after the review is not
 	// covered by its file-change summary. Refuse it before any write, including

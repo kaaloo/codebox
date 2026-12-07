@@ -352,3 +352,43 @@ func TestResolveInitProvidersRejectsUnapprovedProjectOpenAIEndpoint(t *testing.T
 		t.Fatalf("resolveInitProviders accepted an unapproved project OpenAI-compatible endpoint: %v", err)
 	}
 }
+
+func TestResolveProviderOverlaysPreservesMultipleOpenAICompatibleInstanceIDs(t *testing.T) {
+	setupTestEnv(t)
+	root := t.TempDir()
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+		{
+			ID:            "openai-compatible",
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          codebox.DefaultOpenAICompatibleName,
+			BaseURL:       codebox.DefaultOpenAICompatibleBaseURL,
+			CredentialRef: "openai-compatible:api.openai.com",
+		},
+		{
+			ID:            "openrouter",
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Model:         "openrouter/anthropic/claude-sonnet",
+		Models:        []string{"openai-compatible/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	overlays := resolveProviderOverlaysForProject(root, providers, "openrouter/anthropic/claude-sonnet")
+	if len(overlays) != 1 {
+		t.Fatalf("got %d overlays, want 1 (openrouter explicit overlay; default openai-compatible stays in base): %+v", len(overlays), overlays)
+	}
+	got := overlays[0]
+	if got.Kind != "openrouter" || got.APIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" || len(got.Models) != 1 || got.Models[0].ID != "anthropic/claude-sonnet" {
+		t.Fatalf("unexpected openrouter overlay: %+v", got)
+	}
+}

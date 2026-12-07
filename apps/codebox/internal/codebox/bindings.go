@@ -57,6 +57,10 @@ type msbSecretBinding struct {
 	// value resolves from the platform's own credential entry, and it is
 	// required whenever its platform is configured.
 	Provider bool
+	// ProviderID is the unique provider instance ID (e.g. "openai-compatible",
+	// "openrouter") for provider bindings so multiple instances of the same
+	// kind resolve independently.
+	ProviderID string
 	// Project is set for a Phase 2 project-secret binding: it names the
 	// imported entry the value comes from. Nil for the built-in bindings.
 	Project *ProjectBindingRef
@@ -117,6 +121,7 @@ func msbSecretBindingsFor(providers []InferenceProvider) []msbSecretBinding {
 			HostEnv:    "CODEBOX_HOST_" + p.APIKeyEnv,
 			AllowHosts: []string{p.Host},
 			Provider:   true,
+			ProviderID: p.InstanceID(),
 		})
 		if p.Host != "" && !githubHostSet[p.Host] && !placeholderSeen[p.Host] {
 			placeholderSeen[p.Host] = true
@@ -155,19 +160,19 @@ func bindingForKind(kind CredentialKind) (msbSecretBinding, bool) {
 	// their names on a host whose settings no longer list them.
 	switch kind {
 	case CredentialMistral:
-		return msbSecretBinding{Kind: kind, GuestEnv: MistralAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + MistralAPIKeyEnv, Provider: true}, true
+		return msbSecretBinding{Kind: kind, GuestEnv: MistralAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + MistralAPIKeyEnv, Provider: true, ProviderID: string(ProviderMistral)}, true
 	case CredentialOpenAICompatible:
-		return msbSecretBinding{Kind: kind, GuestEnv: OpenAICompatibleAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + OpenAICompatibleAPIKeyEnv, Provider: true}, true
+		return msbSecretBinding{Kind: kind, GuestEnv: OpenAICompatibleAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + OpenAICompatibleAPIKeyEnv, Provider: true, ProviderID: string(ProviderOpenAICompatible)}, true
 	}
 	return msbSecretBinding{}, false
 }
 
 // bindingForHostEnv returns the registered binding whose host transport
-// variable matches hostEnv, covering every known kind. It is the recovery
-// path's inverse of CODEBOX_HOST_ naming: a persisted sandbox records the
-// host variables it was created with, and recovery must resolve whichever
-// platform created them whether or not that platform is configured any
-// longer.
+// variable matches hostEnv, covering every known kind and multi-instance
+// provider transport variable. It is the recovery path's inverse of
+// CODEBOX_HOST_ naming: a persisted sandbox records the host variables it was
+// created with, and recovery must resolve whichever platform created them
+// whether or not that platform is configured any longer.
 func bindingForHostEnv(hostEnv string) (msbSecretBinding, bool) {
 	for _, b := range msbSecretBindings() {
 		if b.HostEnv == hostEnv {
@@ -179,6 +184,22 @@ func bindingForHostEnv(hostEnv string) (msbSecretBinding, bool) {
 	}
 	if b, ok := bindingForKind(CredentialOpenAICompatible); ok && b.HostEnv == hostEnv {
 		return b, true
+	}
+	if strings.HasPrefix(hostEnv, "CODEBOX_HOST_") {
+		guestEnv := strings.TrimPrefix(hostEnv, "CODEBOX_HOST_")
+		if IsProviderAPIKeyEnv(guestEnv) {
+			var providerID string
+			if strings.HasPrefix(guestEnv, "CODEBOX_PROVIDER_") && strings.HasSuffix(guestEnv, "_API_KEY") {
+				providerID = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(guestEnv, "CODEBOX_PROVIDER_"), "_API_KEY"))
+			}
+			return msbSecretBinding{
+				Kind:       CredentialOpenAICompatible,
+				GuestEnv:   guestEnv,
+				HostEnv:    hostEnv,
+				Provider:   true,
+				ProviderID: providerID,
+			}, true
+		}
 	}
 	return msbSecretBinding{}, false
 }
@@ -745,6 +766,34 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 		return "", "", "", "", nil
 	}
 	if provider.Kind == ProviderOpenAICompatible {
+		if provider.InstanceID() != string(ProviderOpenAICompatible) || (provider.APIKeyEnv != "" && provider.APIKeyEnv != OpenAICompatibleAPIKeyEnv) {
+			if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
+				if err := ValidateProviderCredentialRef(provider, ref); err != nil {
+					return "", "", "", "", err
+				}
+				v, s, rerr := read(ctx, CredentialKind(ref), from)
+				if rerr != nil {
+					return "", "", "", "", fmt.Errorf("credentialRef %q pour %s : %w ; reconfigurez cette plateforme avec 'codebox init'", ref, provider.InstanceID(), rerr)
+				}
+				return v, bindingSourceStore, s, ref, nil
+			}
+			if provider.APIKeyEnv != "" {
+				if v := strings.TrimSpace(os.Getenv(provider.APIKeyEnv)); v != "" {
+					return v, bindingSourceEnv, "", "", nil
+				}
+			}
+			hostRef := ProviderCredentialRef(provider)
+			if ValidateProviderCredentialRef(provider, hostRef) == nil {
+				v, s, rerr := read(ctx, CredentialKind(hostRef), from)
+				if rerr == nil {
+					return v, bindingSourceStore, s, hostRef, nil
+				}
+				if !isNotFound(rerr) {
+					return "", "", "", "", rerr
+				}
+			}
+			return "", "", "", "", fmt.Errorf("%w: aucun identifiant trouvé pour %s : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add %s'", ErrCredentialNotFound, provider.InstanceID(), provider.APIKeyEnv, hostRef)
+		}
 		if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" && strings.TrimSpace(cfg.CredentialRef) != "" {
 			if err := ValidateProviderCredentialRef(provider, cfg.CredentialRef); err != nil {
 				return "", "", "", "", err
@@ -862,12 +911,13 @@ func checkLaunchProviderKeyWith(
 	read credentialReader,
 	probe func(context.Context, InferenceProvider, string) CredentialProbe,
 ) error {
+	targetInstance := ""
 	targetKind := ProviderOpenAICompatible
 	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
+		if prefix, _, ok := strings.Cut(trimmed, "/"); ok && prefix != "" {
+			targetInstance = prefix
+		}
 		targetKind = ModelRefProvider(trimmed)
-	}
-	if targetKind == ProviderLocal {
-		return nil
 	}
 	providers := cfg.Providers
 	if len(providers) == 0 {
@@ -879,11 +929,25 @@ func checkLaunchProviderKeyWith(
 	}
 	var target InferenceProvider
 	found := false
-	for _, p := range providers {
-		if p.Kind == targetKind {
-			target = p
-			found = true
-			break
+	if targetInstance != "" {
+		for _, p := range providers {
+			if p.InstanceID() == targetInstance {
+				target = p
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		if targetKind == ProviderLocal {
+			return nil
+		}
+		for _, p := range providers {
+			if p.Kind == targetKind {
+				target = p
+				found = true
+				break
+			}
 		}
 	}
 	if !found || target.NoKey {

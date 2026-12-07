@@ -1195,7 +1195,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		skillsLocalOnly := answers.SkillsLocalOnly
 
 		if !answers.SkillsSet {
-			current, err := currentProjectSkillSelection(answers.Root)
+			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
 				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
 			}

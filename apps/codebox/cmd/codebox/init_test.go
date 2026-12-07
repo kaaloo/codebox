@@ -173,16 +173,12 @@ func TestInitSetupOfferCanBeDeclinedWithoutError(t *testing.T) {
 }
 
 func TestInitSetupCheckUsesDefaultOpenAICompatibleCredentialNotNamedReferences(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(codebox.ProjectStateDir(root), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{CredentialRef: "missing-project-ref"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
 		t.Fatal(err)
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{CredentialRef: "missing-user-ref"}); err != nil {
@@ -2984,5 +2980,57 @@ func TestGitHubTokenLoopAcceptsTokenAndLegacyWording(t *testing.T) {
 	addNow, err := gitHubTokenLoop(bufio.NewReader(strings.NewReader("plus tard\n")))
 	if err != nil || addNow {
 		t.Fatalf("gitHubTokenLoop(\"plus tard\") = (%v, %v), want (false, nil)", addNow, err)
+	}
+}
+
+func TestInitRunReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
+	setupTestEnv(t)
+	origHostResources := detectHostResourcesFn
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+	}
+	t.Cleanup(func() { detectHostResourcesFn = origHostResources })
+
+	root := t.TempDir()
+	if err := os.MkdirAll(codebox.ProjectStateDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := codebox.ProjectManifestPath(root)
+	legacyV8 := []byte(`{"schemaVersion":8,"runtime":"microsandbox","harness":"opencode","isolation":"full"}`)
+	if err := os.WriteFile(manifestPath, legacyV8, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without --replace, initRun must fail closed on legacy v8.
+	optsNoReplace, err := parseInitArgs([]string{
+		"--root", root, "--runtime", "microsandbox", "--agent", "opencode",
+		"--isolation", "full", "--clear-skills", "--clear-mcps", "--yes",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := initRun(optsNoReplace, bufio.NewReader(strings.NewReader("")), false)
+	if code == 0 || !errors.Is(err, codebox.ErrLegacySchema) {
+		t.Fatalf("initRun without --replace = (%d, %v), want ErrLegacySchema", code, err)
+	}
+
+	// With --replace --yes, initRun must regenerate a valid v9 manifest.
+	optsReplace, err := parseInitArgs([]string{
+		"--root", root, "--runtime", "microsandbox", "--agent", "opencode",
+		"--isolation", "full", "--clear-skills", "--clear-mcps", "--replace", "--yes",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = initRun(optsReplace, bufio.NewReader(strings.NewReader("")), false)
+	if code != 0 || err != nil {
+		t.Fatalf("initRun with --replace --yes = (%d, %v), want (0, nil)", code, err)
+	}
+	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, manifestPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest after --replace failed: %v", err)
+	}
+	if pm.SchemaVersion != 9 || pm.Runtime != "microsandbox" || pm.Harness != "opencode" {
+		t.Fatalf("unexpected regenerated manifest: %+v", pm)
 	}
 }

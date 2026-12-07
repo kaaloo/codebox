@@ -640,12 +640,25 @@ func checkSchemaVersion(kind string, got, max int) error {
 	return nil
 }
 
+// ErrLegacySchema marks a configuration file written with an obsolete
+// pre-cutover schema version (settings v1-v2 or project manifest v1-v8).
+var ErrLegacySchema = core.ErrLegacySchema
+
+type legacySchemaError struct {
+	msg string
+}
+
+func (e legacySchemaError) Error() string { return e.msg }
+func (e legacySchemaError) Unwrap() error { return ErrLegacySchema }
+
 func checkExactSchemaVersion(kind string, got, want int, regenerateHint string) error {
 	if got < 1 {
 		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", kind, got)
 	}
 	if got < want {
-		return fmt.Errorf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", kind, got, want, regenerateHint)
+		return legacySchemaError{
+			msg: fmt.Sprintf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", kind, got, want, regenerateHint),
+		}
 	}
 	if got > want {
 		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", kind, got, want)

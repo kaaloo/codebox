@@ -94,6 +94,10 @@ func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	if fallback && storeID != "" && storeID != "file" {
 		return 2, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", storeID)
 	}
+	explicitStoreID := storeID
+	if fallback && explicitStoreID == "" {
+		explicitStoreID = "file"
+	}
 	if storeID == "" && !fallback {
 		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
 			storeID = envStore
@@ -124,7 +128,7 @@ func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	if isTTY() && !stdoutIsTTY() {
 		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
 	}
-	return setupRunCmd(fallback)
+	return setupRunCmdWithStore(explicitStoreID, fallback)
 }
 
 // setupDoctorCmd prints the read-only diagnosis. Its probes are injectable so
@@ -238,7 +242,11 @@ func setupCheckComplete() (int, error) {
 // empty + Ctrl-D (EOF) cancels the current stage, and "cancel" at the first
 // prompt of the flow exits with the journal preserved for a later resume.
 func setupRunCmd(fallback bool) (int, error) {
-	return setupWizardRun(fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
+	return setupRunCmdWithStore("", fallback)
+}
+
+func setupRunCmdWithStore(storeID string, fallback bool) (int, error) {
+	return setupWizardRunWithStore(storeID, fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
 }
 
 // setupIntroScreen is the first thing a fresh `codebox setup` shows. It is
@@ -331,6 +339,10 @@ func printSetupIntro() bool {
 // ensure argument remains available to the engine's runtime-install primitive,
 // but setup completion itself never downloads a runtime (#461).
 func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
+	return setupWizardRunWithStore("", fallback, in, validate, ensure, catalogue)
+}
+
+func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
 	ctx := context.Background()
 	stateDir := codebox.DefaultStateDir()
 	fs := codebox.DefaultFS
@@ -340,9 +352,9 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		return 1, err
 	}
 	// A resumed run reuses the store the interrupted run used (journal
-	// StoreKind), so credentials never split across two stores. An
-	// explicit --fallback flag still wins.
-	if !fallback && j.StoreKind == "file" {
+	// StoreKind), so credentials never split across two stores. An explicit
+	// --credential-store or --fallback flag still wins.
+	if storeID == "" && !fallback && j.StoreKind == "file" {
 		fallback = true
 	}
 	if j.Stage == codebox.StagePreflight && len(j.CredentialKinds) == 0 && j.GitName == "" {
@@ -355,6 +367,11 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			printPreflight(res)
 			_ = codebox.WriteSetupJournal(fs, stateDir, j)
 			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox setup'")
+		}
+		if path, perr := codebox.UserSettingsPath(); perr == nil {
+			if _, rerr := codebox.ReadUserSettings(fs, path); errors.Is(rerr, codebox.ErrLegacySchema) {
+				fmt.Println("Ancienne configuration utilisateur détectée ; 'codebox setup' va la régénérer au format v3.")
+			}
 		}
 		// A completed installation being reconfigured is not a fresh start and
 		// must not announce a one-time setup. It still runs the same preflight,
@@ -381,7 +398,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		fmt.Println("Reprise de la configuration là où elle s'était arrêtée (les clés déjà enregistrées sont conservées).")
 	}
 
-	w := newSetupWizard(fs, stateDir, fallback, validate, ensure)
+	w := newSetupWizardWithStore(fs, stateDir, storeID, fallback, validate, ensure)
 
 	// Stage: inference platforms and their keys.
 	providers, err := setupPlatformStage(ctx, w, in, fallback, &j, fs, stateDir)
@@ -763,6 +780,10 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 // newSetupWizard builds the shared credential-stage engine used by both the
 // standalone machine setup and the combined machine-and-project first run.
 func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
+	return newSetupWizardWithStore(fs, stateDir, "", fallback, validate, ensure)
+}
+
+func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback bool, validate func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
 	validateOpenAICompatibleKey := func(ctx context.Context, key string) error {
 		if validate != nil {
 			return validate(ctx, key)
@@ -780,7 +801,8 @@ func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func
 		FS:       fs,
 		StateDir: stateDir,
 		Store: func(ctx context.Context) (codebox.SetupStore, error) {
-			return authStore(fallback)
+			store, _, err := authStoreFor(storeID, fallback)
+			return store, err
 		},
 		ValidateOpenAICompatible: validateOpenAICompatibleKey,
 		ValidateProvider: func(ctx context.Context, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {

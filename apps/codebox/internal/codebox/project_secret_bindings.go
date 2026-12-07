@@ -244,7 +244,7 @@ func validateProjectSecretBindingSet(set projectSecretBindingSet, namespace stri
 		if b.GuestEnv == "" || !isGuestEnvName(b.GuestEnv) {
 			return fmt.Errorf("la liaison de secret de projet %s a un nom de variable de sandbox invalide", b.Name)
 		}
-		if reserved[b.GuestEnv] {
+		if reserved[b.GuestEnv] || IsProviderAPIKeyEnv(b.GuestEnv) {
 			return fmt.Errorf("la liaison de secret de projet %s masquerait la variable de sandbox réservée %s", b.Name, b.GuestEnv)
 		}
 		if prev, dup := byGuestEnv[b.GuestEnv]; dup {

@@ -1849,3 +1849,72 @@ func TestInitPlanReplacesCreationFixed(t *testing.T) {
 		})
 	}
 }
+
+func TestInitWizardReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
+	root := initTestRoot(t)
+	if err := os.MkdirAll(ProjectStateDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := ProjectManifestPath(root)
+	legacyV8 := []byte(`{"schemaVersion":8,"runtime":"microsandbox","harness":"opencode","isolation":"full"}`)
+	if err := os.WriteFile(manifestPath, legacyV8, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+	// Without Replace, planning must fail closed with ErrLegacySchema.
+	if _, err := w.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, Isolation: IsolationFull}); !errors.Is(err, ErrLegacySchema) {
+		t.Fatalf("Plan without Replace = %v, want ErrLegacySchema", err)
+	}
+
+	// With Replace=true, planning succeeds, flags ReplacingLegacyManifest, and
+	// Apply(plan, false) still refuses while Apply(plan, true) writes v9.
+	plan, err := w.Plan(InitAnswers{
+		Root:      root,
+		Runtime:   RuntimeMicrosandbox,
+		Isolation: IsolationFull,
+		Harness:   string(HarnessOpenCode),
+		Replace:   true,
+	})
+	if err != nil {
+		t.Fatalf("Plan with Replace=true on legacy v8 failed: %v", err)
+	}
+	if !plan.ReplacingLegacyManifest {
+		t.Fatal("expected plan.ReplacingLegacyManifest = true")
+	}
+	if review := FormatInitReview(plan); !strings.Contains(review, "v9") {
+		t.Fatalf("FormatInitReview missing legacy v9 replacement notice:\n%s", review)
+	}
+	if err := w.Apply(plan, false); !errors.Is(err, ErrLegacySchema) {
+		t.Fatalf("Apply(plan, false) on legacy v8 = %v, want ErrLegacySchema", err)
+	}
+	if err := w.Apply(plan, true); err != nil {
+		t.Fatalf("Apply(plan, true) on legacy v8 failed: %v", err)
+	}
+	pm, err := ReadProjectManifest(DefaultFS, manifestPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest after regeneration failed: %v", err)
+	}
+	if pm.SchemaVersion != projectManifestSchemaVersion || pm.Runtime != string(RuntimeMicrosandbox) {
+		t.Fatalf("unexpected regenerated manifest: %+v", pm)
+	}
+
+	// Future schemas, malformed JSON, and secret fields must still fail closed even with Replace=true.
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{name: "future v10", body: `{"schemaVersion":10}`},
+		{name: "malformed json", body: `{`},
+		{name: "legacy with secret field", body: `{"schemaVersion":8,"apiKey":"never"}`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if err := os.WriteFile(manifestPath, []byte(bad.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Replace: true}); err == nil {
+				t.Fatalf("Plan(Replace=true) must still reject %s", bad.name)
+			}
+		})
+	}
+}

@@ -553,7 +553,7 @@ func (m *MicrosandboxRuntime) resolveBindings(ctx context.Context) ([]resolvedBi
 	var out []resolvedBinding
 	for _, b := range registered {
 		if b.Provider {
-			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
+			provider, ok := providerForBinding(b, m.cfg.Providers)
 			if !ok {
 				return nil, fmt.Errorf("association de plateforme introuvable pour %s", b.GuestEnv)
 			}
@@ -2089,12 +2089,12 @@ func (m *MicrosandboxRuntime) resolvePersistedBindings(ctx context.Context, refs
 			if err := validatePersistedProviderCompatibility(ref, b, m.cfg.Providers); err != nil {
 				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer l'endpoint de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
 			}
-			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
+			provider, ok := providerForBinding(b, m.cfg.Providers)
 			if !ok {
 				// Recovery still owns the persisted binding when that provider is
 				// no longer configured. Restore its recorded store entry when one
 				// exists; otherwise retain the legacy fixed-entry contract.
-				provider = InferenceProvider{Kind: ProviderKind(b.Kind), CredentialKind: b.Kind, APIKeyEnv: b.GuestEnv}
+				provider = InferenceProvider{ID: b.ProviderID, Kind: ProviderKind(b.Kind), CredentialKind: b.Kind, APIKeyEnv: b.GuestEnv}
 				if len(ref.AllowedHosts) == 1 {
 					provider.Host = ref.AllowedHosts[0]
 				}
@@ -2308,7 +2308,7 @@ func validatePersistedProviderCompatibility(ref persistedSecretRef, b msbSecretB
 	if len(ref.AllowedHosts) == 0 {
 		return nil
 	}
-	provider, ok := providerForKind(b.Kind, configured)
+	provider, ok := providerForBinding(b, configured)
 	if !ok {
 		// No platform of this kind is configured now. The credential still
 		// resolves from the same kind's store entry, which is the platform the
@@ -2319,6 +2319,39 @@ func validatePersistedProviderCompatibility(ref persistedSecretRef, b msbSecretB
 		return fmt.Errorf("les destinations persistées %v n'incluent plus l'hôte %s de la plateforme configurée", ref.AllowedHosts, provider.Host)
 	}
 	return nil
+}
+
+// providerForBinding returns the configured platform that owns a provider
+// binding, matching by instance ID or guest env variable first so multiple
+// instances of the same kind (e.g. two openai-compatible endpoints) resolve
+// independently without colliding.
+func providerForBinding(b msbSecretBinding, configured []InferenceProvider) (InferenceProvider, bool) {
+	providers := configured
+	if len(providers) == 0 {
+		resolved, err := ResolveProviders(nil)
+		if err != nil {
+			return InferenceProvider{}, false
+		}
+		providers = resolved
+	}
+	if b.ProviderID != "" {
+		for _, p := range providers {
+			if p.InstanceID() == b.ProviderID {
+				return p, true
+			}
+		}
+	}
+	if b.GuestEnv != "" {
+		for _, p := range providers {
+			if p.APIKeyEnv == b.GuestEnv {
+				return p, true
+			}
+		}
+	}
+	if b.ProviderID == "" && (b.GuestEnv == "" || b.GuestEnv == OpenAICompatibleAPIKeyEnv || b.GuestEnv == MistralAPIKeyEnv) {
+		return providerForKind(b.Kind, providers)
+	}
+	return InferenceProvider{}, false
 }
 
 // providerForKind returns the configured platform that owns a credential kind.

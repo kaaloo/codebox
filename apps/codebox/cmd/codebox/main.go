@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -219,17 +220,22 @@ func run(args []string) (int, error) {
 			fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
 		}
 	}
-	// Guest sizing from the project manifest (P12b). A malformed value is
-	// fatal only where the guest would actually be created; read-only
-	// commands keep working, which is when the user needs them.
-	cfg, resErr := applyProjectSandboxResources(cfg, projectRoot)
+	// Guest sizing and plugin runtime config (user defaults.runtime.config ->
+	// project manifest -> CODEBOX_* env -> flags). A malformed value is fatal
+	// only where the guest would actually be created; read-only commands keep
+	// working, which is when the user needs them.
+	effectiveRuntime := codebox.RuntimeMicrosandbox
+	if rt, rerr := codebox.ResolveRuntime(parsed.runtime, runtimePreferenceFromSources(manifestRuntime)); rerr == nil && rt != "" {
+		effectiveRuntime = rt
+	}
+	cfg, resErr := applySandboxResourcesForRuntime(cfg, effectiveRuntime, projectRoot)
 	if resErr != nil {
 		if isLaunchAction(parsed.action) {
 			return 1, resErr
 		}
 		fmt.Fprintf(os.Stderr, "Attention : %v ; utilisation du dimensionnement de sandbox par défaut\n", resErr)
 	}
-	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
+	if isLaunchAction(parsed.action) && effectiveRuntime == codebox.RuntimeMicrosandbox {
 		cfg, resErr = enforceHostResourceLimits(cfg, projectRoot, launch)
 		if resErr != nil {
 			return 1, resErr
@@ -1058,7 +1064,8 @@ func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, 
 		candidate := append([]codebox.ProviderSettings(nil), manifest.Providers...)
 		if ref := strings.TrimSpace(manifest.CredentialRef); ref != "" {
 			for i := range candidate {
-				if candidate[i].Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(candidate[i].CredentialRef) == "" {
+				id := strings.TrimSpace(candidate[i].ID)
+				if candidate[i].Kind == codebox.ProviderOpenAICompatible && (id == "" || id == string(codebox.ProviderOpenAICompatible)) && strings.TrimSpace(candidate[i].CredentialRef) == "" {
 					candidate[i].CredentialRef = ref
 				}
 			}
@@ -1073,7 +1080,8 @@ func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, 
 			settings = codebox.DefaultProviderSettings()
 		}
 		for i := range settings {
-			if settings[i].Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(settings[i].CredentialRef) == "" {
+			id := strings.TrimSpace(settings[i].ID)
+			if settings[i].Kind == codebox.ProviderOpenAICompatible && (id == "" || id == string(codebox.ProviderOpenAICompatible)) && strings.TrimSpace(settings[i].CredentialRef) == "" {
 				settings[i].CredentialRef = ref
 			}
 		}
@@ -1082,7 +1090,8 @@ func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, 
 }
 
 func isDefaultOpenAICompatibleProvider(p codebox.InferenceProvider) bool {
-	return p.Kind == codebox.ProviderOpenAICompatible &&
+	return p.InstanceID() == string(codebox.ProviderOpenAICompatible) &&
+		p.Kind == codebox.ProviderOpenAICompatible &&
 		p.BaseURL == codebox.DefaultOpenAICompatibleBaseURL &&
 		p.Name == codebox.DefaultOpenAICompatibleName
 }
@@ -1161,8 +1170,8 @@ func projectManifestModels(projectRoot string) []string {
 // resolveProviderOverlays turns the configured platforms into explicit
 // provider blocks of the managed OpenCode config. The default OpenAI-compatible
 // endpoint keeps its curated model definitions in ManagedOverlay.Models, while
-// custom OpenAI-compatible endpoints, Mistral AI, and local servers are
-// rendered as explicit ProviderOverlay entries.
+// custom OpenAI-compatible endpoints (including multi-instance IDs), Mistral
+// AI, and local servers are rendered as explicit ProviderOverlay entries.
 func resolveProviderOverlays(providers []codebox.InferenceProvider, activeModels ...string) []codebox.ProviderOverlay {
 	return resolveProviderOverlaysForProject("", providers, activeModels...)
 }
@@ -1181,15 +1190,26 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
+		instID := provider.InstanceID()
 		var ids []string
 		if hasProjectModels {
-			ids = codebox.ProviderModelIDs(projectModels, provider.Kind)
+			ids = codebox.ProviderInstanceModelIDs(projectModels, instID, provider.Kind)
 		} else {
-			ids = codebox.ProviderModelIDs(us.Models, provider.Kind)
+			ids = codebox.ProviderInstanceModelIDs(us.Models, instID, provider.Kind)
 		}
 		for _, activeModel := range activeModels {
-			activeKind, activeID := codebox.ProviderModelID(activeModel)
-			if activeModel != "" && activeKind == provider.Kind && activeID != "" && !containsString(ids, activeID) {
+			if activeModel == "" {
+				continue
+			}
+			var activeID string
+			if prefix, rest, ok := strings.Cut(activeModel, "/"); ok && prefix == instID && rest != "" {
+				activeID = rest
+			} else if instID == string(provider.Kind) {
+				if activeKind, rest := codebox.ProviderModelID(activeModel); activeKind == provider.Kind && rest != "" {
+					activeID = rest
+				}
+			}
+			if activeID != "" && !containsString(ids, activeID) {
 				ids = append(ids, activeID)
 			}
 		}
@@ -1206,10 +1226,14 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 		}
 		models := make([]codebox.ProviderModelConfig, 0, len(ids))
 		for _, id := range ids {
-			ref := string(provider.Kind) + "/" + id
+			ref := instID + "/" + id
 			config := codebox.ProviderModelConfig{ID: id, Name: id}
 			if apiID := us.ProviderModelIDs[ref]; apiID != "" {
 				config.ModelID = apiID
+			} else if instID == string(provider.Kind) {
+				if apiID := us.ProviderModelIDs[string(provider.Kind)+"/"+id]; apiID != "" {
+					config.ModelID = apiID
+				}
 			}
 			models = append(models, config)
 		}
@@ -1218,10 +1242,11 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 			baseURL = codebox.LocalGuestBaseURL(provider.LocalPort)
 		}
 		out = append(out, codebox.ProviderOverlay{
-			Kind:      string(provider.Kind),
+			Kind:      instID,
 			Name:      provider.Name,
 			BaseURL:   baseURL,
 			APIKeyEnv: provider.APIKeyEnv,
+			NoKey:     provider.NoKey,
 			Models:    models,
 		})
 	}
@@ -1930,22 +1955,169 @@ Isolation :
   runtime gère l'identifiant dans chaque mode est décrite ci-dessus.`)
 }
 
-// applyProjectSandboxResources applies the project manifest's guest sizing.
+type runtimePluginResourceConfig struct {
+	CPUs         int                   `json:"cpus"`
+	MemoryMB     int                   `json:"memoryMB"`
+	Ports        []codebox.PortMapping `json:"ports"`
+	GuestImage   string                `json:"guestImage"`
+	BrowserImage string                `json:"browserImage"`
+	// agent-vm fields
+	Template string `json:"template"`
+	VM       string `json:"vm"`
+	Image    string `json:"image"`
+	MemoryGB int    `json:"memoryGB"`
+	DiskGB   int    `json:"diskGB"`
+}
+
+func envIsSetNonEmpty(name string) bool {
+	v, ok := os.LookupEnv(name)
+	return ok && strings.TrimSpace(v) != ""
+}
+
+func userDefaultRuntimeConfig(effectiveRuntime codebox.Runtime) (runtimePluginResourceConfig, bool, error) {
+	us, ok := currentUserSettings()
+	if !ok {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	if strings.TrimSpace(us.DefaultRuntime) != "" && strings.TrimSpace(us.DefaultRuntime) != string(effectiveRuntime) {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	raw := strings.TrimSpace(string(us.DefaultRuntimeConfig))
+	if raw == "" || raw == "null" {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	var rc runtimePluginResourceConfig
+	if err := json.Unmarshal([]byte(raw), &rc); err != nil {
+		return runtimePluginResourceConfig{}, false, fmt.Errorf("configuration defaults.runtime.config invalide : %w", err)
+	}
+	return rc, true, nil
+}
+
+// applyRuntimePluginConfigLayer merges a user-level or project-level
+// runtime.config block into cfg without overriding explicit environment
+// variables. Security-sensitive host fields (guestImage, browserImage,
+// agent-vm template/image/vm) are accepted only from host-owned user settings
+// (allowHostOwned=true), never from a repository-controlled project manifest.
+// Network egress mode remains strictly transient (--network / CODEBOX_NETWORK).
+func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.Runtime, rc runtimePluginResourceConfig, sourceLabel string, allowHostOwned bool) (codebox.Config, error) {
+	switch effectiveRuntime {
+	case codebox.RuntimeAgentVM:
+		if allowHostOwned {
+			if !envIsSetNonEmpty("AGENT_VM_TEMPLATE") && strings.TrimSpace(rc.Template) != "" {
+				cfg.AgentVMTemplate = strings.TrimSpace(rc.Template)
+			}
+			if !envIsSetNonEmpty("AGENT_VM_VM") && strings.TrimSpace(rc.VM) != "" {
+				cfg.AgentVMVM = strings.TrimSpace(rc.VM)
+			}
+			if !envIsSetNonEmpty("AGENT_VM_IMAGE") && strings.TrimSpace(rc.Image) != "" {
+				cfg.AgentVMImage = strings.TrimSpace(rc.Image)
+			}
+		}
+		if !envIsSetNonEmpty("AGENT_VM_CPUS") && rc.CPUs != 0 {
+			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
+				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime agent-vm accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+			}
+			cfg.AgentVMCPUs = rc.CPUs
+		}
+		if !envIsSetNonEmpty("AGENT_VM_MEMORY_GB") && rc.MemoryGB != 0 {
+			if rc.MemoryGB < 0 {
+				return cfg, fmt.Errorf("%s demandent une mémoire négative (%d Go)", sourceLabel, rc.MemoryGB)
+			}
+			cfg.AgentVMMemoryGB = rc.MemoryGB
+		}
+		if !envIsSetNonEmpty("AGENT_VM_DISK_GB") && rc.DiskGB != 0 {
+			if rc.DiskGB < 0 {
+				return cfg, fmt.Errorf("%s demandent un disque négatif (%d Go)", sourceLabel, rc.DiskGB)
+			}
+			cfg.AgentVMDiskGB = rc.DiskGB
+		}
+		return cfg, nil
+	default:
+		if len(rc.Ports) > 0 {
+			if err := codebox.ValidatePortMappings(rc.Ports); err != nil {
+				return cfg, fmt.Errorf("correspondance de ports (%s) invalide : %w", sourceLabel, err)
+			}
+			cfg.Ports = append([]codebox.PortMapping(nil), rc.Ports...)
+			cfg.PortsConfigured = true
+		}
+		if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
+			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
+				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+			}
+			cfg.CPUs = rc.CPUs
+		}
+		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") && rc.MemoryMB != 0 {
+			if rc.MemoryMB < 0 || rc.MemoryMB > codebox.MaxSandboxMemoryMB {
+				return cfg, fmt.Errorf("%s demandent %d MiB ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.MemoryMB, codebox.MaxSandboxMemoryMB)
+			}
+			cfg.MemoryMB = rc.MemoryMB
+		}
+		if allowHostOwned {
+			if !envIsSetNonEmpty("CODEBOX_GUEST_IMAGE") && strings.TrimSpace(rc.GuestImage) != "" {
+				img := strings.TrimSpace(rc.GuestImage)
+				if !strings.Contains(img, "@sha256:") {
+					return cfg, fmt.Errorf("image invitée utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+				}
+				cfg.GuestImage = img
+			}
+			if !envIsSetNonEmpty("CODEBOX_BROWSER_IMAGE") && strings.TrimSpace(rc.BrowserImage) != "" {
+				img := strings.TrimSpace(rc.BrowserImage)
+				if !strings.Contains(img, "@sha256:") {
+					return cfg, fmt.Errorf("image navigateur utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+				}
+				cfg.BrowserImage = img
+			}
+		}
+		return cfg, nil
+	}
+}
+
+// applyProjectSandboxResources applies the user defaults.runtime.config and
+// project manifest's guest sizing and ports.
 //
-// Precedence follows the configuration contract (#29): an exported variable
-// beats the project manifest, which beats the built-in default. The manifest
-// is where the project setup records the answer to "how much machine does this
-// project get", so a value written there must actually size the guest — a
-// recorded setting nothing reads is worse than not asking.
+// Precedence follows the configuration contract: flag > exported CODEBOX_*
+// variable > project manifest > user defaults.runtime.config > built-in default.
 func applyProjectSandboxResources(cfg codebox.Config, projectRoot string) (codebox.Config, error) {
+	return applySandboxResourcesForRuntime(cfg, codebox.RuntimeMicrosandbox, projectRoot)
+}
+
+func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebox.Runtime, projectRoot string) (codebox.Config, error) {
+	if userRC, hasUserRC, err := userDefaultRuntimeConfig(effectiveRuntime); err != nil {
+		return cfg, err
+	} else if hasUserRC {
+		cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, userRC, "les réglages utilisateur", true)
+		if err != nil {
+			return cfg, err
+		}
+	}
+
 	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
 		// A missing manifest is the normal zero-flag state. A present but
 		// unreadable one is reported by the paths that own that decision.
 		return cfg, nil
 	}
-	cfg.Ports = append([]codebox.PortMapping(nil), pm.Ports...)
-	cfg.PortsConfigured = pm.PortsConfigured || pm.Ports != nil
+	// Apply project runtime.config plugin fields when the manifest targets this
+	// runtime (or omits runtime ID, defaulting to microsandbox).
+	if pm.Runtime == "" || pm.Runtime == string(effectiveRuntime) {
+		raw := strings.TrimSpace(string(pm.RuntimeConfig))
+		if raw != "" && raw != "null" {
+			var projRC runtimePluginResourceConfig
+			if uerr := json.Unmarshal([]byte(raw), &projRC); uerr != nil {
+				return cfg, fmt.Errorf("configuration runtime.config du projet invalide : %w", uerr)
+			}
+			cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, projRC, "le manifeste du projet", false)
+			if err != nil {
+				return cfg, err
+			}
+		}
+	}
+	if pm.Ports != nil || pm.PortsConfigured {
+		if len(pm.Ports) > 0 || !cfg.PortsConfigured {
+			cfg.Ports = append([]codebox.PortMapping(nil), pm.Ports...)
+			cfg.PortsConfigured = pm.PortsConfigured || pm.Ports != nil
+		}
+	}
 	if cfg.PortsConfigured {
 		if err := codebox.ValidatePortMappings(cfg.Ports); err != nil {
 			return cfg, fmt.Errorf("correspondance de ports du projet invalide : %w", err)
@@ -1955,31 +2127,34 @@ func applyProjectSandboxResources(cfg codebox.Config, projectRoot string) (codeb
 	// other out-of-range value — negative, or above what the runtime can
 	// carry — is reported rather than ignored: a hand-edited manifest should
 	// fail loudly on both sides of the range, not just above it.
-	if value, set := os.LookupEnv("CODEBOX_CPUS"); !set || value == "" {
-		switch {
-		case pm.CPUs == 0:
-		case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
-			return cfg, fmt.Errorf("le manifeste du projet demande %d processeurs ; le runtime de la sandbox accepte 1 à %d", pm.CPUs, codebox.MaxSandboxCPUs)
-		default:
-			cfg.CPUs = pm.CPUs
+	if effectiveRuntime != codebox.RuntimeAgentVM {
+		if !envIsSetNonEmpty("CODEBOX_CPUS") {
+			switch {
+			case pm.CPUs == 0:
+			case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
+				return cfg, fmt.Errorf("le manifeste du projet demande %d processeurs ; le runtime de la sandbox accepte 1 à %d", pm.CPUs, codebox.MaxSandboxCPUs)
+			default:
+				cfg.CPUs = pm.CPUs
+			}
 		}
-	}
-	if value, set := os.LookupEnv("CODEBOX_MEMORY_MB"); !set || value == "" {
-		switch {
-		case pm.MemoryMB == 0:
-		case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
-			return cfg, fmt.Errorf("le manifeste du projet demande %d MiB ; le runtime de la sandbox accepte 1 à %d", pm.MemoryMB, codebox.MaxSandboxMemoryMB)
-		default:
-			cfg.MemoryMB = pm.MemoryMB
+		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") {
+			switch {
+			case pm.MemoryMB == 0:
+			case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
+				return cfg, fmt.Errorf("le manifeste du projet demande %d MiB ; le runtime de la sandbox accepte 1 à %d", pm.MemoryMB, codebox.MaxSandboxMemoryMB)
+			default:
+				cfg.MemoryMB = pm.MemoryMB
+			}
 		}
 	}
 	return cfg, nil
 }
 
-// enforceHostResourceLimits ensures the effective guest request, after env
-// and manifest precedence have been applied, stays within detected host
-// capacity. Only implicit built-in defaults are reduced automatically;
-// explicit project or environment choices fail above the hard ceiling.
+// enforceHostResourceLimits ensures the effective guest request, after env,
+// manifest, and user defaults.runtime.config precedence have been applied,
+// stays within detected host capacity. Only implicit built-in defaults are
+// reduced automatically; explicit user, project, or environment choices fail
+// above the hard ceiling.
 func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports ...*codebox.LaunchUX) (codebox.Config, error) {
 	host, err := detectHostResourcesFn()
 	if err != nil {
@@ -1993,16 +2168,21 @@ func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports .
 	if manifestErr != nil && !os.IsNotExist(manifestErr) {
 		return cfg, fmt.Errorf("impossible d'inspecter les réglages de ressources du projet : %w", manifestErr)
 	}
+	userRC, hasUserRC, _ := userDefaultRuntimeConfig(codebox.RuntimeMicrosandbox)
 	cpuExplicit := false
 	if value, ok := os.LookupEnv("CODEBOX_CPUS"); ok && value != "" {
 		cpuExplicit = true
 	} else if manifestPresent && pm.CPUs != 0 {
+		cpuExplicit = true
+	} else if hasUserRC && userRC.CPUs != 0 {
 		cpuExplicit = true
 	}
 	memoryExplicit := false
 	if value, ok := os.LookupEnv("CODEBOX_MEMORY_MB"); ok && value != "" {
 		memoryExplicit = true
 	} else if manifestPresent && pm.MemoryMB != 0 {
+		memoryExplicit = true
+	} else if hasUserRC && userRC.MemoryMB != 0 {
 		memoryExplicit = true
 	}
 	maxCPUs := codebox.MaxGuestCPUs(host.CPUs)

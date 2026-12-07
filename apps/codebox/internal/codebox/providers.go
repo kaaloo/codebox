@@ -85,11 +85,58 @@ const (
 	OpenAICompatibleAPIKeyEnv = "OPENAI_COMPATIBLE_API_KEY"
 )
 
-// AllProviderAPIKeyEnvs lists every managed platform credential variable, for
-// stale-registration cleanup: a platform removed from the settings must have
-// its proxy registration dropped even though it is no longer configured.
+// AllProviderAPIKeyEnvs lists every default managed platform credential
+// variable, for stale-registration cleanup and reserved-name protection.
 func AllProviderAPIKeyEnvs() []string {
 	return []string{OpenAICompatibleAPIKeyEnv, MistralAPIKeyEnv}
+}
+
+// ProviderGuestAPIKeyEnv returns the deterministic guest environment variable
+// holding the API key for a provider instance. Default singletons keep their
+// standard names; custom instances derive CODEBOX_PROVIDER_<ID>_API_KEY
+// matching internal/plugins/provider/internal/openaihttp.GuestEnvForInstance.
+func ProviderGuestAPIKeyEnv(kind ProviderKind, instanceID string) string {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		id = string(kind)
+	}
+	switch {
+	case kind == ProviderMistral && id == string(ProviderMistral):
+		return MistralAPIKeyEnv
+	case kind == ProviderOpenAICompatible && id == string(ProviderOpenAICompatible):
+		return OpenAICompatibleAPIKeyEnv
+	case kind == ProviderLocal:
+		return ""
+	default:
+		var b strings.Builder
+		b.WriteString("CODEBOX_PROVIDER_")
+		for i := 0; i < len(id); i++ {
+			c := id[i]
+			switch {
+			case c >= 'a' && c <= 'z':
+				b.WriteByte(c - ('a' - 'A'))
+			case c >= 'A' && c <= 'Z':
+				b.WriteByte(c)
+			case c >= '0' && c <= '9':
+				b.WriteByte(c)
+			default:
+				b.WriteByte('_')
+			}
+		}
+		b.WriteString("_API_KEY")
+		return b.String()
+	}
+}
+
+// IsProviderAPIKeyEnv reports whether env is a reserved managed inference
+// provider credential variable (default or multi-instance).
+func IsProviderAPIKeyEnv(env string) bool {
+	for _, fixed := range AllProviderAPIKeyEnvs() {
+		if env == fixed {
+			return true
+		}
+	}
+	return strings.HasPrefix(env, "CODEBOX_PROVIDER_") && strings.HasSuffix(env, "_API_KEY") && len(env) > len("CODEBOX_PROVIDER__API_KEY")
 }
 
 // ProviderSettings is the persisted, non-secret description of one connected
@@ -112,9 +159,13 @@ type ProviderSettings struct {
 	Config json.RawMessage `json:"config,omitempty"`
 }
 
-// InferenceProvider is a resolved platform: its endpoint, its credential
-// binding and the only host that may receive that credential.
+// InferenceProvider is a resolved platform: its instance identity, its
+// endpoint, its credential binding and the only host that may receive that
+// credential.
 type InferenceProvider struct {
+	// ID is the unique instance identifier (e.g. "openai-compatible",
+	// "openrouter"). Empty defaults to string(Kind) via InstanceID().
+	ID      string
 	Kind    ProviderKind
 	Name    string
 	BaseURL string
@@ -137,10 +188,20 @@ type InferenceProvider struct {
 	NoKey bool
 }
 
+// InstanceID returns the canonical instance identifier for p, falling back to
+// string(p.Kind) when ID is empty.
+func (p InferenceProvider) InstanceID() string {
+	if id := strings.TrimSpace(p.ID); id != "" {
+		return id
+	}
+	return string(p.Kind)
+}
+
 // DefaultProviderSettings is the default single-platform configuration used
 // when settings.Providers is empty.
 func DefaultProviderSettings() []ProviderSettings {
 	return []ProviderSettings{{
+		ID:      string(ProviderOpenAICompatible),
 		Kind:    ProviderOpenAICompatible,
 		Name:    DefaultOpenAICompatibleName,
 		BaseURL: DefaultOpenAICompatibleBaseURL,
@@ -148,31 +209,39 @@ func DefaultProviderSettings() []ProviderSettings {
 }
 
 // ResolveProviders validates the configured platforms and applies their
-// built-in defaults. At least one platform (remote or local) is required.
+// built-in defaults. Multiple instances of the same provider kind (for example
+// two openai-compatible endpoints) are supported when they carry distinct
+// instance IDs, distinct guest env variables, and disjoint endpoint hosts.
 func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) {
 	if len(settings) == 0 {
 		settings = DefaultProviderSettings()
 	}
-	seen := map[ProviderKind]bool{}
-	hosts := map[string]ProviderKind{}
+	seenIDs := map[string]bool{}
+	hosts := map[string]string{}
+	guestEnvs := map[string]string{}
 	out := make([]InferenceProvider, 0, len(settings))
 	for _, s := range settings {
-		if seen[s.Kind] {
-			return nil, fmt.Errorf("la plateforme %s est configurée plusieurs fois", s.Kind)
-		}
-		seen[s.Kind] = true
 		p, err := ResolveProvider(s)
 		if err != nil {
 			return nil, err
 		}
+		id := p.InstanceID()
+		if seenIDs[id] {
+			return nil, fmt.Errorf("la plateforme %s est configurée plusieurs fois", id)
+		}
+		seenIDs[id] = true
 		if err := ValidateProviderCredentialRef(p, p.CredentialRef); err != nil {
 			return nil, err
 		}
 		if !p.NoKey {
 			if prev, dup := hosts[p.Host]; dup {
-				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, p.Kind, p.Host)
+				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, id, p.Host)
 			}
-			hosts[p.Host] = p.Kind
+			hosts[p.Host] = id
+			if prev, dup := guestEnvs[p.APIKeyEnv]; dup {
+				return nil, fmt.Errorf("les plateformes %s et %s partagent la variable d'environnement %s", prev, id, p.APIKeyEnv)
+			}
+			guestEnvs[p.APIKeyEnv] = id
 		}
 		out = append(out, p)
 	}
@@ -184,6 +253,10 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 
 // ResolveProvider validates one platform definition.
 func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
+	id := strings.TrimSpace(s.ID)
+	if id == "" {
+		id = string(s.Kind)
+	}
 	switch s.Kind {
 	case ProviderMistral:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != mistralBaseURL {
@@ -193,10 +266,14 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		if err != nil {
 			return InferenceProvider{}, err
 		}
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			name = "Mistral AI"
+		}
 		return InferenceProvider{
-			Kind: ProviderMistral, Name: "Mistral AI", BaseURL: mistralBaseURL,
+			ID: id, Kind: ProviderMistral, Name: name, BaseURL: mistralBaseURL,
 			CatalogueURL: mistralBaseURL + "/models", CredentialKind: CredentialMistral, CredentialRef: s.CredentialRef,
-			APIKeyEnv: MistralAPIKeyEnv, Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderMistral, id), Host: host,
 		}, nil
 	case ProviderOpenAICompatible:
 		name := strings.TrimSpace(s.Name)
@@ -212,9 +289,9 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 			return InferenceProvider{}, err
 		}
 		return InferenceProvider{
-			Kind: ProviderOpenAICompatible, Name: name, BaseURL: base,
+			ID: id, Kind: ProviderOpenAICompatible, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialKind: CredentialOpenAICompatible, CredentialRef: s.CredentialRef,
-			APIKeyEnv: OpenAICompatibleAPIKeyEnv, Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderOpenAICompatible, id), Host: host,
 		}, nil
 	case ProviderLocal:
 		name := strings.TrimSpace(s.Name)
@@ -226,7 +303,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 			return InferenceProvider{}, err
 		}
 		return InferenceProvider{
-			Kind: ProviderLocal, Name: name, BaseURL: base,
+			ID: id, Kind: ProviderLocal, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialRef: s.CredentialRef,
 			Host: LocalModelHost, LocalPort: port, NoKey: true,
 		}, nil
@@ -504,6 +581,28 @@ func ProviderModelIDs(refs []string, kind ProviderKind) []string {
 		}
 		if id != "" {
 			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ProviderInstanceModelIDs returns the checked model IDs belonging to one
+// specific provider instance from a mixed settings list. When instanceID equals
+// string(kind), it matches the same references as ProviderModelIDs(refs, kind).
+// For custom instance IDs (e.g. "openrouter"), it matches only explicit
+// "<instanceID>/<model>" references so models never leak across instances.
+func ProviderInstanceModelIDs(refs []string, instanceID string, kind ProviderKind) []string {
+	id := strings.TrimSpace(instanceID)
+	if id == "" || id == string(kind) {
+		return ProviderModelIDs(refs, kind)
+	}
+	prefix := id + "/"
+	var out []string
+	for _, ref := range refs {
+		if strings.HasPrefix(ref, prefix) {
+			if modelID := strings.TrimPrefix(ref, prefix); modelID != "" {
+				out = append(out, modelID)
+			}
 		}
 	}
 	return out

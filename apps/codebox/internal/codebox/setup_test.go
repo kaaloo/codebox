@@ -591,3 +591,78 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 		t.Fatalf("whitespace credentialRef = %q, want %q so runtime cannot fall back to the environment", us.CredentialRef, hostRef)
 	}
 }
+
+func TestSetupWizardRegeneratesLegacyV2UserSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+
+	path, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy v2 settings.json must fail closed on normal ReadUserSettings, but
+	// report incomplete in HasCompletedSetup and regenerate cleanly via setup.
+	legacy := []byte(`{"schemaVersion":2,"defaultModel":"openai-compatible/gpt-4.1","gitName":"Legacy"}`)
+	if err := os.WriteFile(path, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUserSettings(DefaultFS, path); err == nil || !strings.Contains(err.Error(), "codebox setup") {
+		t.Fatalf("ReadUserSettings on legacy v2 = %v, want ErrLegacySchema guidance", err)
+	}
+	stateDir := t.TempDir()
+	done, err := HasCompletedSetup(DefaultFS, stateDir, path)
+	if err != nil || done {
+		t.Fatalf("HasCompletedSetup on legacy v2 = (%v, %v), want (false, nil)", done, err)
+	}
+	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
+	if err := w.SaveIdentity("Ada Lovelace", "ada@example.test"); err != nil {
+		t.Fatalf("SaveIdentity on legacy v2 failed: %v", err)
+	}
+	providers, err := ResolveProviders(DefaultProviderSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SaveSettings("openai-compatible/gpt-4.1", []string{"openai-compatible/gpt-4.1"}, true, providers, false, true); err != nil {
+		t.Fatalf("SaveSettings on legacy v2 failed: %v", err)
+	}
+	if err := w.CompleteSetup(); err != nil {
+		t.Fatalf("CompleteSetup failed: %v", err)
+	}
+	if done, err := HasCompletedSetup(DefaultFS, stateDir, path); err != nil || !done {
+		t.Fatalf("HasCompletedSetup after regeneration = (%v, %v), want (true, nil)", done, err)
+	}
+	us, err := ReadUserSettings(DefaultFS, path)
+	if err != nil {
+		t.Fatalf("regenerated v3 ReadUserSettings failed: %v", err)
+	}
+	if us.SchemaVersion != userSettingsSchemaVersion || us.GitName != "Ada Lovelace" || us.DefaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("unexpected regenerated settings: %+v", us)
+	}
+
+	// Future schema versions and secret-bearing files must still fail closed.
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{name: "future v4", body: `{"schemaVersion":4}`},
+		{name: "legacy with secret field", body: `{"schemaVersion":2,"apiKey":"never"}`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(bad.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := HasCompletedSetup(DefaultFS, stateDir, path); err == nil {
+				t.Fatalf("HasCompletedSetup must still fail closed on %s", bad.name)
+			}
+			if err := w.SaveSettings("openai-compatible/gpt-4.1", []string{"openai-compatible/gpt-4.1"}, true, providers, false, true); err == nil {
+				t.Fatalf("SaveSettings must still fail closed on %s", bad.name)
+			}
+		})
+	}
+}

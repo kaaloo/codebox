@@ -315,12 +315,7 @@ func (r Revoker) entryFeedsInference(entry string, removals []pendingRemoval) bo
 // isProviderGuestEnv reports whether a guest variable carries an inference
 // platform key.
 func isProviderGuestEnv(env string) bool {
-	for _, providerEnv := range AllProviderAPIKeyEnvs() {
-		if env == providerEnv {
-			return true
-		}
-	}
-	return false
+	return IsProviderAPIKeyEnv(env)
 }
 
 // plaintextVMsFedBy inspects every running agent-vm VM's persisted

@@ -515,3 +515,153 @@ func TestCheckLaunchProviderKey(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveProvidersSupportsMultipleOpenAICompatibleInstances(t *testing.T) {
+	settings := []ProviderSettings{
+		{
+			ID:            "openai-compatible",
+			Kind:          ProviderOpenAICompatible,
+			Name:          DefaultOpenAICompatibleName,
+			BaseURL:       DefaultOpenAICompatibleBaseURL,
+			CredentialRef: "openai-compatible:api.openai.com",
+		},
+		{
+			ID:            "openrouter",
+			Kind:          ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		},
+	}
+	providers, err := ResolveProviders(settings)
+	if err != nil {
+		t.Fatalf("ResolveProviders rejected two distinct openai-compatible instances: %v", err)
+	}
+	if len(providers) != 2 {
+		t.Fatalf("got %d providers, want 2", len(providers))
+	}
+	if providers[0].InstanceID() != "openai-compatible" || providers[0].APIKeyEnv != OpenAICompatibleAPIKeyEnv {
+		t.Fatalf("unexpected first instance: %+v", providers[0])
+	}
+	if providers[1].InstanceID() != "openrouter" || providers[1].APIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+		t.Fatalf("unexpected second instance: %+v", providers[1])
+	}
+	if !IsProviderAPIKeyEnv(providers[1].APIKeyEnv) || !isProviderGuestEnv(providers[1].APIKeyEnv) {
+		t.Fatalf("custom instance env %q must be recognized as a reserved provider env", providers[1].APIKeyEnv)
+	}
+
+	// Duplicate instance IDs must still be rejected.
+	dupIDs := []ProviderSettings{
+		settings[0],
+		{ID: "openai-compatible", Kind: ProviderOpenAICompatible, Name: "Other", BaseURL: "https://other.example/v1"},
+	}
+	if _, err := ResolveProviders(dupIDs); err == nil {
+		t.Fatal("ResolveProviders must reject duplicate instance IDs")
+	}
+	// Distinct IDs sharing the same host must still be rejected.
+	dupHosts := []ProviderSettings{
+		settings[0],
+		{ID: "openai-alt", Kind: ProviderOpenAICompatible, Name: "Alt", BaseURL: DefaultOpenAICompatibleBaseURL},
+	}
+	if _, err := ResolveProviders(dupHosts); err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
+		t.Fatalf("ResolveProviders must reject shared host across instances, got %v", err)
+	}
+
+	// Proxy secret bindings must stay distinct and map back to the exact instance.
+	bindings := msbSecretBindingsFor(providers)
+	if err := validateSecretBindings(bindings); err != nil {
+		t.Fatalf("validateSecretBindings failed for multi-instance providers: %v", err)
+	}
+	seenBindings := map[string]msbSecretBinding{}
+	for _, b := range bindings {
+		if b.Provider {
+			seenBindings[b.ProviderID] = b
+			matched, ok := providerForBinding(b, providers)
+			if !ok || matched.InstanceID() != b.ProviderID {
+				t.Fatalf("providerForBinding(%q) = (%+v, %v)", b.ProviderID, matched, ok)
+			}
+		}
+	}
+	if seenBindings["openrouter"].GuestEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" ||
+		seenBindings["openrouter"].HostEnv != "CODEBOX_HOST_CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+		t.Fatalf("unexpected openrouter binding: %+v", seenBindings["openrouter"])
+	}
+	if recovered, ok := bindingForHostEnv(seenBindings["openrouter"].HostEnv); !ok || recovered.GuestEnv != seenBindings["openrouter"].GuestEnv {
+		t.Fatalf("bindingForHostEnv failed for custom instance: (%+v, %v)", recovered, ok)
+	}
+
+	// OpenCode and Pi overlays must keep both instances distinct.
+	overlay := ManagedOverlay{
+		Model:                   "openrouter/anthropic/claude-sonnet",
+		OpenAICompatibleEnabled: true,
+		Providers: []ProviderOverlay{
+			{
+				Kind:      "openrouter",
+				Name:      "OpenRouter",
+				BaseURL:   "https://openrouter.ai/api/v1",
+				APIKeyEnv: "CODEBOX_PROVIDER_OPENROUTER_API_KEY",
+				Models:    []ProviderModelConfig{{ID: "anthropic/claude-sonnet", Name: "Claude Sonnet"}},
+			},
+		},
+	}
+	ocJSON, err := ComposeConfigContent(overlay)
+	if err != nil {
+		t.Fatalf("ComposeConfigContent: %v", err)
+	}
+	if !strings.Contains(ocJSON, `"openrouter"`) || !strings.Contains(ocJSON, `{env:CODEBOX_PROVIDER_OPENROUTER_API_KEY}`) || !strings.Contains(ocJSON, `"openai-compatible"`) {
+		t.Fatalf("OpenCode config missing expected multi-instance blocks:\n%s", ocJSON)
+	}
+	piJSON, err := ComposePiModelsConfig(overlay)
+	if err != nil {
+		t.Fatalf("ComposePiModelsConfig: %v", err)
+	}
+	if !strings.Contains(piJSON, `"openrouter"`) || !strings.Contains(piJSON, `$CODEBOX_PROVIDER_OPENROUTER_API_KEY`) || !strings.Contains(piJSON, `"openai-compatible"`) {
+		t.Fatalf("Pi models.json missing expected multi-instance blocks:\n%s", piJSON)
+	}
+	names := statusBarProviderNames(providers)
+	if names["openrouter"] != "OpenRouter" || names["openai-compatible"] != DefaultOpenAICompatibleName {
+		t.Fatalf("statusBarProviderNames = %+v", names)
+	}
+
+	// Security boundary: default cfg.APIKey (OPENAI_COMPATIBLE_API_KEY),
+	// cfg.CredentialRef, and the fixed "openai-compatible" store entry must
+	// NEVER leak to a second openai-compatible instance ("openrouter").
+	openRouterNoRef := providers[1]
+	openRouterNoRef.CredentialRef = ""
+	t.Setenv("CODEBOX_PROVIDER_OPENROUTER_API_KEY", "")
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:api.openai.com")
+	read := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		switch kind {
+		case CredentialOpenAICompatible, CredentialKind("openai-compatible:api.openai.com"):
+			return "default-openai-secret", "keychain", nil
+		case CredentialKind("openai-compatible:openrouter.ai"):
+			return "openrouter-own-secret", "keychain", nil
+		default:
+			return "", "", ErrCredentialNotFound
+		}
+	}
+	val, _, _, entry, err := resolveProviderWith(read, context.Background(), Config{
+		APIKey:        "default-openai-env-secret",
+		CredentialRef: "openai-compatible:api.openai.com",
+	}, openRouterNoRef, "")
+	if err != nil {
+		t.Fatalf("resolveProviderWith(openrouter) failed: %v", err)
+	}
+	if val != "openrouter-own-secret" || entry != "openai-compatible:openrouter.ai" {
+		t.Fatalf("custom instance leaked wrong credential: val=%q entry=%q", val, entry)
+	}
+	// When openrouter's own host-bound store entry is missing, it must fail
+	// closed instead of borrowing the default openai-compatible key.
+	readMissing := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		if kind == CredentialOpenAICompatible || kind == CredentialKind("openai-compatible:api.openai.com") {
+			return "default-openai-secret", "keychain", nil
+		}
+		return "", "", ErrCredentialNotFound
+	}
+	if leaked, _, _, _, err := resolveProviderWith(readMissing, context.Background(), Config{
+		APIKey:        "default-openai-env-secret",
+		CredentialRef: "openai-compatible:api.openai.com",
+	}, openRouterNoRef, ""); err == nil {
+		t.Fatalf("custom instance borrowed default credential %q instead of failing closed", leaked)
+	}
+}

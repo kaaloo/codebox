@@ -51,11 +51,12 @@ func statusBarProviderNames(providers []InferenceProvider) map[string]string {
 		string(ProviderLocal):            "Serveur local",
 	}
 	for _, p := range providers {
-		if p.Kind == "" {
+		id := p.InstanceID()
+		if id == "" {
 			continue
 		}
 		if name := strings.TrimSpace(p.Name); name != "" {
-			names[string(p.Kind)] = name
+			names[id] = name
 		}
 	}
 	return names

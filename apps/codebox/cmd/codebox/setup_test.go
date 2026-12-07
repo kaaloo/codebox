@@ -779,7 +779,11 @@ func setupTestEnv(t *testing.T) (stateDir, settingsPath string) {
 	})
 	// msbRuntimeHome reads HOME; an empty dir means "not installed", which
 	// keeps the primitive probe path deterministic.
-	return codebox.DefaultStateDir(), ""
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codebox.DefaultStateDir(), settingsPath
 }
 
 // forceNonTTY pins the wizard's TTY probe to false for the test (the piped
@@ -2262,5 +2266,40 @@ func TestSetupPlatformStageRejectsACorrectedEndpointSharingAHost(t *testing.T) {
 	_, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader(input)), true, &j, fs, stateDir)
 	if err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
 		t.Fatalf("a corrected endpoint sharing a host must be refused: %v", err)
+	}
+}
+
+func TestSetupExplicitCredentialStoreOverridesEnvInWizard(t *testing.T) {
+	stateDir, _ := setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := ""
+	for _, store := range reg.CredentialStores() {
+		if store.Capabilities().Native {
+			nativeID = store.Meta().ID
+			break
+		}
+	}
+	if nativeID == "" {
+		t.Skip("no native credential store registered on this platform")
+	}
+
+	// Ambient CODEBOX_CREDENTIAL_STORE=file must NOT override an explicit native
+	// store ID passed into newSetupWizardWithStore.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "file")
+	w := newSetupWizardWithStore(codebox.DefaultFS, stateDir, nativeID, false, nil, nil)
+	store, err := w.Store(context.Background())
+	if err != nil {
+		t.Fatalf("newSetupWizardWithStore(%q).Store failed: %v", nativeID, err)
+	}
+	if store.Kind() == "file" {
+		t.Fatalf("explicit --credential-store %s fell back to file store despite explicit override", nativeID)
+	}
+
+	// Incompatible --fallback + native --credential-store must be rejected.
+	if code, err := setupCmdWithStore([]string{"--fallback", "--credential-store", nativeID}, ""); code != 2 || err == nil {
+		t.Fatalf("setupCmdWithStore(--fallback --credential-store %s) = (%d, %v), want exit 2", nativeID, code, err)
 	}
 }

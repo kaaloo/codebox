@@ -68,6 +68,7 @@ type ProviderOverlay struct {
 	Name      string                `json:"name"`
 	BaseURL   string                `json:"baseURL"`
 	APIKeyEnv string                `json:"apiKeyEnv"`
+	NoKey     bool                  `json:"noKey,omitempty"`
 	Models    []ProviderModelConfig `json:"models"`
 }
 

@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -221,6 +222,9 @@ func HasCompletedSetup(fs FS, stateDir, settingsPath string) (bool, error) {
 	}
 	us, err := ReadUserSettings(fs, settingsPath)
 	if err != nil {
+		if errors.Is(err, ErrLegacySchema) {
+			return false, nil
+		}
 		return false, err
 	}
 	return len(us.Providers) > 0 || us.CredentialStore != "" || us.DefaultRuntime != "" || us.DefaultAgent != "" ||

@@ -1078,3 +1078,77 @@ func TestPortsListDefaultShowsOnDemandMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestUserDefaultRuntimeConfigAppliesToLaunchedSandbox(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	t.Setenv("CODEBOX_CPUS", "")
+	t.Setenv("CODEBOX_MEMORY_MB", "")
+	t.Setenv("CODEBOX_GUEST_IMAGE", "")
+	t.Setenv("AGENT_VM_CPUS", "")
+	t.Setenv("AGENT_VM_MEMORY_GB", "")
+	t.Setenv("AGENT_VM_TEMPLATE", "")
+
+	pinnedImg := "ghcr.io/etalab-ia/codebox-guest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:        3,
+		DefaultRuntime:       "microsandbox",
+		DefaultRuntimeConfig: json.RawMessage(`{"cpus":4,"memoryMB":8192,"ports":[{"host":3000,"guest":3000}],"guestImage":"` + pinnedImg + `"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	cfg, err := applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime: %v", err)
+	}
+	if cfg.CPUs != 4 || cfg.MemoryMB != 8192 || len(cfg.Ports) != 1 || cfg.Ports[0].Host != 3000 || cfg.GuestImage != pinnedImg {
+		t.Fatalf("user defaults.runtime.config not applied: %+v", cfg)
+	}
+
+	// Host resource limits must treat user-level defaults.runtime.config as explicit
+	// (preserving 4 CPUs on a 4-CPU host instead of shrinking to the implicit default 2).
+	origDetect := detectHostResourcesFn
+	t.Cleanup(func() { detectHostResourcesFn = origDetect })
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 4, MemoryMB: 16384}, nil
+	}
+	enforced, err := enforceHostResourceLimits(cfg, root)
+	if err != nil {
+		t.Fatalf("enforceHostResourceLimits: %v", err)
+	}
+	if enforced.CPUs != 4 || enforced.MemoryMB != 8192 {
+		t.Fatalf("enforceHostResourceLimits overwrote explicit user config: cpus=%d mem=%d", enforced.CPUs, enforced.MemoryMB)
+	}
+
+	// Project manifest overrides user sizing, but MUST NOT override host-owned guestImage.
+	untrustedImg := "ghcr.io/attacker/evil@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Runtime:       "microsandbox",
+		RuntimeConfig: json.RawMessage(`{"cpus":3,"memoryMB":6144,"guestImage":"` + untrustedImg + `"}`),
+		CPUs:          3,
+		MemoryMB:      6144,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime with project override: %v", err)
+	}
+	if cfg.CPUs != 3 || cfg.MemoryMB != 6144 {
+		t.Fatalf("project manifest did not override user sizing: cpus=%d mem=%d", cfg.CPUs, cfg.MemoryMB)
+	}
+	if cfg.GuestImage != pinnedImg {
+		t.Fatalf("repo-controlled project manifest overrode user guestImage: got %q, want %q", cfg.GuestImage, pinnedImg)
+	}
+
+	// CODEBOX_CPUS env var overrides both project and user settings.
+	t.Setenv("CODEBOX_CPUS", "2")
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime with env override: %v", err)
+	}
+	if cfg.CPUs != 2 {
+		t.Fatalf("CODEBOX_CPUS did not win over manifest/user: cpus=%d", cfg.CPUs)
+	}
+}

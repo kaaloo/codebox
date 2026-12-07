@@ -302,12 +302,28 @@ func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
 	return data, nil
 }
 
+// ErrLegacySchema marks a configuration file written with an obsolete
+// pre-cutover schema version (settings v1-v2 or project manifest v1-v8).
+// Normal launches fail closed on it; only explicit regeneration commands
+// (`codebox setup` and `codebox init --replace`) may overwrite it with a fresh
+// v3/v9 document.
+var ErrLegacySchema = errors.New("version de schéma obsolète")
+
+type legacySchemaError struct {
+	msg string
+}
+
+func (e legacySchemaError) Error() string { return e.msg }
+func (e legacySchemaError) Unwrap() error { return ErrLegacySchema }
+
 func checkExactSchemaVersion(label string, got, want int, regenerateHint string) error {
 	if got < 1 {
 		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", label, got)
 	}
 	if got < want {
-		return fmt.Errorf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", label, got, want, regenerateHint)
+		return legacySchemaError{
+			msg: fmt.Sprintf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", label, got, want, regenerateHint),
+		}
 	}
 	if got > want {
 		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", label, got, want)
