@@ -50,9 +50,14 @@ type FieldPromptOptions struct {
 	Existing        map[string]any
 	UseHuh          *bool
 	In              io.Reader
-	Out             io.Writer
-	Err             io.Writer
-	ReadSecretLine  func(label string) (string, error)
+	// Reader optionally supplies a shared *bufio.Reader across multiple
+	// line-mode prompts. When nil, line-mode reads directly from In (or
+	// os.Stdin) without read-ahead buffering so consecutive prompts sharing an
+	// unbuffered reader never lose unread lines.
+	Reader         *bufio.Reader
+	Out            io.Writer
+	Err            io.Writer
+	ReadSecretLine func(label string) (string, error)
 }
 
 func (o FieldPromptOptions) useHuh() bool {
@@ -67,6 +72,13 @@ func (o FieldPromptOptions) in() io.Reader {
 		return o.In
 	}
 	return os.Stdin
+}
+
+func (o FieldPromptOptions) lineInput() io.Reader {
+	if o.Reader != nil {
+		return o.Reader
+	}
+	return o.in()
 }
 
 func (o FieldPromptOptions) out() io.Writer {
@@ -131,9 +143,9 @@ func showPluginTrustNotice(displayName, notice string, opts FieldPromptOptions) 
 	return nil
 }
 
-func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, errOut io.Writer) ([]plugin.FieldOption, bool) {
-	seen := make(map[string]bool, len(f.Options))
-	merged := make([]plugin.FieldOption, 0, len(f.Options))
+func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, currentVal string, errOut io.Writer) ([]plugin.FieldOption, bool) {
+	seen := make(map[string]bool, len(f.Options)+1)
+	merged := make([]plugin.FieldOption, 0, len(f.Options)+1)
 	for _, opt := range f.Options {
 		if opt.Value == "" || seen[opt.Value] {
 			continue
@@ -156,6 +168,14 @@ func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, errOut io.Wri
 				merged = append(merged, opt)
 			}
 		}
+	}
+	current := strings.TrimSpace(currentVal)
+	if allowManual && current != "" && !seen[current] && (f.Validate == nil || f.Validate(current) == nil) {
+		merged = append([]plugin.FieldOption{{
+			Value:       current,
+			Label:       current,
+			Description: "valeur actuelle",
+		}}, merged...)
 	}
 	return merged, allowManual
 }
@@ -308,9 +328,10 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 			}
 
 		case plugin.FieldSelect:
-			options, allowManual := resolveSelectOptions(ctx, f, opts.errOut())
+			initial := strings.TrimSpace(formatFieldDefaultString(initVal))
+			options, allowManual := resolveSelectOptions(ctx, f, initial, opts.errOut())
 			if len(options) == 0 {
-				val, err := promptTextFieldHuh(f, formatFieldDefaultString(initVal))
+				val, err := promptTextFieldHuh(f, initial)
 				if err != nil {
 					return FieldPromptResult{}, err
 				}
@@ -319,7 +340,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 				}
 				continue
 			}
-			chosen := formatFieldDefaultString(initVal)
+			chosen := initial
 			huhOpts := make([]huh.Option[string], 0, len(options)+1)
 			matchedDefault := false
 			for _, opt := range options {
@@ -350,7 +371,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 				return FieldPromptResult{}, err
 			}
 			if chosen == manualSelectSentinel {
-				val, err := promptTextFieldHuh(f, formatFieldDefaultString(initVal))
+				val, err := promptTextFieldHuh(f, initial)
 				if err != nil {
 					return FieldPromptResult{}, err
 				}
@@ -407,7 +428,8 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 		_, _ = fmt.Fprintf(opts.errOut(), "Attention (%s) : %s\n", meta.DisplayName, notice)
 	}
 
-	reader := bufio.NewReader(opts.in())
+	reader := opts.lineInput()
+	useProcessStdin := opts.Reader == nil && opts.In == nil
 	for _, f := range fields {
 		initVal := initialFieldValue(f, opts.Existing)
 		switch f.Kind {
@@ -428,7 +450,7 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 			}
 
 		case plugin.FieldSecret:
-			val, err := promptSecretLine(reader, opts.out(), opts.errOut(), f, opts.In == nil, opts.ReadSecretLine)
+			val, err := promptSecretLine(reader, opts.out(), opts.errOut(), f, useProcessStdin, opts.ReadSecretLine)
 			if err != nil {
 				return FieldPromptResult{}, err
 			}
@@ -437,9 +459,10 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 			}
 
 		case plugin.FieldSelect:
-			options, allowManual := resolveSelectOptions(ctx, f, opts.errOut())
+			initial := strings.TrimSpace(formatFieldDefaultString(initVal))
+			options, allowManual := resolveSelectOptions(ctx, f, initial, opts.errOut())
 			if len(options) == 0 {
-				val, err := promptStringLine(reader, opts.out(), opts.errOut(), f, formatFieldDefaultString(initVal))
+				val, err := promptStringLine(reader, opts.out(), opts.errOut(), f, initial)
 				if err != nil {
 					return FieldPromptResult{}, err
 				}
@@ -448,7 +471,7 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 				}
 				continue
 			}
-			val, err := promptSelectLine(reader, opts.out(), opts.errOut(), f, options, allowManual, formatFieldDefaultString(initVal))
+			val, err := promptSelectLine(reader, opts.out(), opts.errOut(), f, options, allowManual, initial)
 			if err != nil {
 				return FieldPromptResult{}, err
 			}
@@ -469,21 +492,52 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 	return res, nil
 }
 
-func readTrimmedLine(reader *bufio.Reader) (string, bool, error) {
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			if line != "" {
-				return strings.TrimSpace(line), true, nil
+const maxPromptLineBytes = 1 << 20
+
+// readTrimmedLine reads a single newline-terminated line from r. When r is
+// already a *bufio.Reader it reuses it directly; otherwise it reads byte-by-byte
+// without read-ahead buffering so sequential prompts sharing an io.Reader never
+// consume and discard subsequent lines.
+func readTrimmedLine(r io.Reader) (string, bool, error) {
+	if br, ok := r.(*bufio.Reader); ok {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if line != "" {
+					return strings.TrimSpace(line), true, nil
+				}
+				return "", true, io.EOF
 			}
-			return "", true, io.EOF
+			return "", false, err
 		}
-		return "", false, err
+		return strings.TrimSpace(line), false, nil
 	}
-	return strings.TrimSpace(line), false, nil
+	var b strings.Builder
+	var buf [1]byte
+	for {
+		n, err := r.Read(buf[:])
+		if n > 0 {
+			if buf[0] == '\n' {
+				return strings.TrimSpace(b.String()), false, nil
+			}
+			if b.Len() >= maxPromptLineBytes {
+				return "", false, errors.New("ligne de saisie trop longue")
+			}
+			b.WriteByte(buf[0])
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if b.Len() > 0 {
+					return strings.TrimSpace(b.String()), true, nil
+				}
+				return "", true, io.EOF
+			}
+			return "", false, err
+		}
+	}
 }
 
-func promptStringLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (string, error) {
+func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -514,7 +568,7 @@ func promptStringLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.Fiel
 	}
 }
 
-func promptIntLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (int, bool, error) {
+func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (int, bool, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -545,7 +599,7 @@ func promptIntLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSp
 	}
 }
 
-func promptBoolLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSpec, def bool) (bool, error) {
+func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def bool) (bool, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -595,7 +649,7 @@ func promptBoolLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldS
 	}
 }
 
-func promptSecretLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSpec, useProcessStdin bool, customRead func(string) (string, error)) (string, error) {
+func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, useProcessStdin bool, customRead func(string) (string, error)) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -634,7 +688,7 @@ func promptSecretLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.Fiel
 	}
 }
 
-func promptSelectLine(reader *bufio.Reader, out, errOut io.Writer, f plugin.FieldSpec, options []plugin.FieldOption, allowManual bool, def string) (string, error) {
+func promptSelectLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, options []plugin.FieldOption, allowManual bool, def string) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -854,7 +908,9 @@ func SelectPluginOption(title, description string, options []PluginPickerOption,
 		Default:     currentID,
 		Options:     fieldOpts,
 	}
-	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "selector", DisplayName: title}, []plugin.FieldSpec{field}, opts)
+	selOpts := opts
+	selOpts.Existing = nil
+	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "selector", DisplayName: title}, []plugin.FieldSpec{field}, selOpts)
 	if err != nil {
 		return "", err
 	}
@@ -949,7 +1005,7 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 			_, _ = fmt.Fprintf(out, "  [%s] %d. %s\n", mark, i+1, opt.Meta.DisplayName)
 		}
 	}
-	reader := bufio.NewReader(opts.in())
+	reader := opts.lineInput()
 	for {
 		if len(defNums) > 0 {
 			_, _ = fmt.Fprintf(out, "%s (numéros séparés par des virgules) [%s] : ", title, strings.Join(defNums, ","))

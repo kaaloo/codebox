@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -348,5 +349,197 @@ func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *tes
 		if !reflect.DeepEqual(picked, want) {
 			t.Fatalf("MultiSelectPluginOptions = %v, want %v", picked, want)
 		}
+	}
+}
+
+func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
+	t.Parallel()
+
+	fields := []plugin.FieldSpec{
+		{Key: "val", Label: "Valeur", Kind: plugin.FieldString, Required: true},
+	}
+	pickerOpts := []PluginPickerOption{
+		{Meta: plugin.PluginMeta{ID: "a", DisplayName: "Plugin A"}, Compatible: true},
+		{Meta: plugin.PluginMeta{ID: "b", DisplayName: "Plugin B"}, Compatible: true},
+	}
+
+	// Case 1: unbuffered shared io.Reader across two PromptPluginFields calls
+	// followed by MultiSelectPluginOptions must not lose lines to read-ahead.
+	sharedIn := strings.NewReader("first\nsecond\n1,2\n")
+	var outBuf, errBuf bytes.Buffer
+	opts := FieldPromptOptions{
+		UseHuh: boolPtr(false),
+		In:     sharedIn,
+		Out:    &outBuf,
+		Err:    &errBuf,
+	}
+
+	res1, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p1", DisplayName: "P1"}, fields, opts)
+	if err != nil {
+		t.Fatalf("first PromptPluginFields: %v", err)
+	}
+	if res1.Config["val"] != "first" {
+		t.Fatalf("first PromptPluginFields val = %v, want first", res1.Config["val"])
+	}
+
+	res2, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p2", DisplayName: "P2"}, fields, opts)
+	if err != nil {
+		t.Fatalf("second PromptPluginFields: %v", err)
+	}
+	if res2.Config["val"] != "second" {
+		t.Fatalf("second PromptPluginFields val = %v, want second", res2.Config["val"])
+	}
+
+	picked, err := MultiSelectPluginOptions("Choix", "", pickerOpts, nil, opts)
+	if err != nil {
+		t.Fatalf("MultiSelectPluginOptions: %v", err)
+	}
+	if !reflect.DeepEqual(picked, []string{"a", "b"}) {
+		t.Fatalf("MultiSelectPluginOptions = %v, want [a b]", picked)
+	}
+
+	// Case 2: explicit shared *bufio.Reader via FieldPromptOptions.Reader across
+	// consecutive PromptPluginFields and SelectPluginOption calls.
+	sharedBuf := bufio.NewReader(strings.NewReader("alpha\nbeta\n2\n"))
+	bufOpts := FieldPromptOptions{
+		UseHuh:   boolPtr(false),
+		Reader:   sharedBuf,
+		Out:      &outBuf,
+		Err:      &errBuf,
+		Existing: map[string]any{"plugin": "a"},
+	}
+
+	res3, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p3", DisplayName: "P3"}, fields, bufOpts)
+	if err != nil {
+		t.Fatalf("first buffered PromptPluginFields: %v", err)
+	}
+	if res3.Config["val"] != "alpha" {
+		t.Fatalf("first buffered val = %v, want alpha", res3.Config["val"])
+	}
+
+	res4, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p4", DisplayName: "P4"}, fields, bufOpts)
+	if err != nil {
+		t.Fatalf("second buffered PromptPluginFields: %v", err)
+	}
+	if res4.Config["val"] != "beta" {
+		t.Fatalf("second buffered val = %v, want beta", res4.Config["val"])
+	}
+
+	selected, err := SelectPluginOption("Sélection", "", pickerOpts, "a", bufOpts)
+	if err != nil {
+		t.Fatalf("SelectPluginOption: %v", err)
+	}
+	if selected != "b" {
+		t.Fatalf("SelectPluginOption = %q, want b", selected)
+	}
+}
+
+func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing.T) {
+	t.Parallel()
+
+	fields := []plugin.FieldSpec{
+		{
+			Key:      "baseURL",
+			Label:    "Serveur local",
+			Kind:     plugin.FieldSelect,
+			Required: true,
+			Validate: func(v any) error {
+				s, _ := v.(string)
+				if !strings.HasPrefix(s, "http://") {
+					return errors.New("HTTP requis")
+				}
+				return nil
+			},
+			Discover: func(context.Context) ([]plugin.FieldOption, error) {
+				return []plugin.FieldOption{
+					{Value: "http://localhost:11434/v1", Label: "Ollama", Description: "port 11434"},
+				}, nil
+			},
+		},
+	}
+
+	// Blank Enter must preserve existing custom port 9999 rather than replacing it with discovered Ollama.
+	var outBuf, errBuf bytes.Buffer
+	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+		UseHuh:   boolPtr(false),
+		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
+		In:       strings.NewReader("\n"),
+		Out:      &outBuf,
+		Err:      &errBuf,
+	})
+	if err != nil {
+		t.Fatalf("PromptPluginFields(blank): %v", err)
+	}
+	if res.Config["baseURL"] != "http://localhost:9999/v1" {
+		t.Fatalf("baseURL = %v, want http://localhost:9999/v1", res.Config["baseURL"])
+	}
+	if !strings.Contains(outBuf.String(), "valeur actuelle") {
+		t.Fatalf("expected current-value label in output, got:\n%s", outBuf.String())
+	}
+
+	// Selecting option 2 must still allow switching to the discovered Ollama endpoint.
+	outBuf.Reset()
+	errBuf.Reset()
+	resSwitch, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+		UseHuh:   boolPtr(false),
+		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
+		In:       strings.NewReader("2\n"),
+		Out:      &outBuf,
+		Err:      &errBuf,
+	})
+	if err != nil {
+		t.Fatalf("PromptPluginFields(switch): %v", err)
+	}
+	if resSwitch.Config["baseURL"] != "http://localhost:11434/v1" {
+		t.Fatalf("baseURL after selecting 2 = %v, want http://localhost:11434/v1", resSwitch.Config["baseURL"])
+	}
+
+	// An invalid existing value must not be prepended; accepting default falls back to discovered option.
+	outBuf.Reset()
+	errBuf.Reset()
+	resInvalid, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+		UseHuh:   boolPtr(false),
+		Existing: map[string]any{"baseURL": "not-a-valid-url"},
+		In:       strings.NewReader("\n"),
+		Out:      &outBuf,
+		Err:      &errBuf,
+	})
+	if err != nil {
+		t.Fatalf("PromptPluginFields(invalid existing): %v", err)
+	}
+	if resInvalid.Config["baseURL"] != "http://localhost:11434/v1" {
+		t.Fatalf("baseURL with invalid existing = %v, want http://localhost:11434/v1", resInvalid.Config["baseURL"])
+	}
+}
+
+func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryHuhMode(t *testing.T) {
+	// Not parallel: stubs package-level huhRun seam.
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+	huhRun = func(*huh.Form) error { return nil }
+
+	fields := []plugin.FieldSpec{
+		{
+			Key:      "baseURL",
+			Label:    "Serveur local",
+			Kind:     plugin.FieldSelect,
+			Required: true,
+			Discover: func(context.Context) ([]plugin.FieldOption, error) {
+				return []plugin.FieldOption{
+					{Value: "http://localhost:11434/v1", Label: "Ollama", Description: "port 11434"},
+				}, nil
+			},
+		},
+	}
+
+	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+		UseHuh:   boolPtr(true),
+		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
+	})
+	if err != nil {
+		t.Fatalf("PromptPluginFields(huh): %v", err)
+	}
+	if res.Config["baseURL"] != "http://localhost:9999/v1" {
+		t.Fatalf("baseURL = %v, want http://localhost:9999/v1", res.Config["baseURL"])
 	}
 }
