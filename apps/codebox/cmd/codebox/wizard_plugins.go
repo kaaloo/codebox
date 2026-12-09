@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -231,26 +232,62 @@ func wizardPlatformNeedsConfig(p plugin.ProviderPlugin, cur codebox.SetupPlatfor
 	return err != nil
 }
 
+// mergePluginConfig merges newly prompted values onto existingConfig while
+// dropping any FieldSecret keys declared by fields, so unprompted advanced or
+// extra settings survive reconfiguration without ever persisting secrets.
+func mergePluginConfig(existingConfig, prompted map[string]any, fields []plugin.FieldSpec) (json.RawMessage, error) {
+	secretKeys := make(map[string]bool)
+	for _, f := range fields {
+		if f.Kind == plugin.FieldSecret {
+			secretKeys[f.Key] = true
+		}
+	}
+	merged := make(map[string]any, len(existingConfig)+len(prompted))
+	for k, v := range existingConfig {
+		if !secretKeys[k] {
+			merged[k] = v
+		}
+	}
+	for k, v := range prompted {
+		if !secretKeys[k] {
+			merged[k] = v
+		}
+	}
+	if len(merged) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
+}
+
 // promptSetupPluginConfig collects non-secret FieldSpecs declared by a
-// ProviderPlugin via PromptPluginFields and validates the resulting instance
-// through ProviderPlugin.Resolve. Secrets are never collected here.
+// ProviderPlugin via PromptPluginFields, merges them onto existing unprompted
+// non-secret settings, and validates the resulting instance through
+// ProviderPlugin.Resolve. Secrets are never collected here.
 func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *bufio.Reader, current codebox.SetupPlatform) (codebox.SetupPlatform, error) {
 	fields := wizardProviderNonSecretFields(p)
 	if len(fields) == 0 {
 		return current, nil
 	}
-	existing := map[string]any{}
+	existingConfig := map[string]any{}
 	if len(current.Config) > 0 {
-		_ = json.Unmarshal(current.Config, &existing)
+		_ = json.Unmarshal(current.Config, &existingConfig)
+	}
+	promptExisting := make(map[string]any, len(existingConfig)+2)
+	for k, v := range existingConfig {
+		promptExisting[k] = v
 	}
 	if strings.TrimSpace(current.Name) != "" {
-		existing["name"] = strings.TrimSpace(current.Name)
+		promptExisting["name"] = strings.TrimSpace(current.Name)
 	}
 	if strings.TrimSpace(current.BaseURL) != "" {
-		existing["baseURL"] = strings.TrimSpace(current.BaseURL)
+		promptExisting["baseURL"] = strings.TrimSpace(current.BaseURL)
 	}
 	res, err := PromptPluginFields(ctx, p.Meta(), fields, FieldPromptOptions{
-		Existing: existing,
+		Existing: promptExisting,
 		Reader:   in,
 	})
 	if err != nil {
@@ -263,6 +300,7 @@ func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *b
 	if v, ok := res.Config["name"].(string); ok && strings.TrimSpace(v) != "" {
 		updated.Name = strings.TrimSpace(v)
 		delete(res.Config, "name")
+		delete(existingConfig, "name")
 	}
 	if v, ok := res.Config["baseURL"].(string); ok && strings.TrimSpace(v) != "" {
 		nextBase := strings.TrimSpace(v)
@@ -271,14 +309,13 @@ func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *b
 		}
 		updated.BaseURL = nextBase
 		delete(res.Config, "baseURL")
+		delete(existingConfig, "baseURL")
 	}
-	if len(res.Config) > 0 {
-		cfgJSON, cerr := res.ConfigJSON()
-		if cerr != nil {
-			return current, cerr
-		}
-		updated.Config = cfgJSON
+	mergedCfg, cerr := mergePluginConfig(existingConfig, res.Config, p.ConfigFields())
+	if cerr != nil {
+		return current, cerr
 	}
+	updated.Config = mergedCfg
 	ep, err := p.Resolve(plugin.ProviderInstanceConfig{
 		ID:            updated.ID,
 		Kind:          updated.Kind,
@@ -303,6 +340,15 @@ func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *b
 		updated.CredentialRef = ep.CredentialRef
 	}
 	return updated, nil
+}
+
+func isBuiltinProviderKind(kind string) bool {
+	switch codebox.ProviderKind(strings.TrimSpace(kind)) {
+	case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
+		return true
+	default:
+		return false
+	}
 }
 
 func providerInstanceConfigsFromSettings(settings []codebox.ProviderSettings) []plugin.ProviderInstanceConfig {
@@ -361,7 +407,7 @@ func resolveWizardProviders(reg *plugin.Registry, settings []codebox.ProviderSet
 			host = strings.ToLower(u.Hostname())
 		}
 		catalogueURL := ""
-		if ep.HostBaseURL != "" {
+		if ep.HostBaseURL != "" && isBuiltinProviderKind(ep.Kind) {
 			catalogueURL = strings.TrimRight(ep.HostBaseURL, "/") + "/models"
 		}
 		var credKind codebox.CredentialKind
@@ -384,6 +430,92 @@ func resolveWizardProviders(reg *plugin.Registry, settings []codebox.ProviderSet
 		})
 	}
 	return out, nil
+}
+
+// fetchWizardProviderCatalogue loads the selectable models for provider. Test
+// overrides of setupProviderCatalogueFn take precedence; otherwise it delegates
+// to fetchWizardProviderCatalogueCore.
+func fetchWizardProviderCatalogue(ctx context.Context, reg *plugin.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+	if !isDefaultFunc(setupProviderCatalogueFn, defaultSetupProviderCatalogue) {
+		return setupProviderCatalogueFn(provider)
+	}
+	return fetchWizardProviderCatalogueCore(ctx, reg, provider)
+}
+
+// fetchWizardProviderCatalogueCore resolves models for built-in providers via
+// their established HTTP/localhost loaders, and routes any custom
+// ProviderPlugin (keyed or keyless) through ProviderPlugin.ListModels.
+func fetchWizardProviderCatalogueCore(ctx context.Context, reg *plugin.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if provider.Kind == codebox.ProviderLocal {
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		ids, err := probeLocalModelServerFn(probeCtx, provider.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		models := make([]codebox.CatalogueModel, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, codebox.CatalogueModel{ID: id, Type: "text-generation"})
+		}
+		return models, nil
+	}
+	if !isBuiltinProviderKind(string(provider.Kind)) {
+		if reg == nil {
+			reg = wizardRegistryFromContext(ctx)
+		}
+		if reg != nil {
+			if p, err := reg.Provider(string(provider.Kind)); err == nil {
+				ep, rerr := p.Resolve(plugin.ProviderInstanceConfig{
+					ID:            provider.InstanceID(),
+					Kind:          string(provider.Kind),
+					Name:          provider.Name,
+					BaseURL:       provider.BaseURL,
+					CredentialRef: provider.CredentialRef,
+					Config:        append(json.RawMessage(nil), provider.Config...),
+				})
+				if rerr != nil {
+					return nil, rerr
+				}
+				var apiKey string
+				if ep.RequiresKey && !provider.NoKey {
+					key, kerr := resolveModelsProviderKey(ctx, provider)
+					if kerr != nil {
+						return nil, kerr
+					}
+					apiKey = key
+				}
+				specs, lerr := p.ListModels(ctx, ep, apiKey, nil, nil)
+				if lerr != nil {
+					return nil, lerr
+				}
+				sort.SliceStable(specs, func(i, j int) bool {
+					return specs[i].Default && !specs[j].Default
+				})
+				models := make([]codebox.CatalogueModel, 0, len(specs))
+				seen := make(map[string]bool, len(specs))
+				for _, spec := range specs {
+					id := spec.EffectiveID()
+					if id == "" || seen[id] {
+						continue
+					}
+					seen[id] = true
+					models = append(models, codebox.CatalogueModel{
+						ID:   id,
+						Type: "text-generation",
+					})
+				}
+				return models, nil
+			}
+		}
+	}
+	apiKey, err := resolveModelsProviderKey(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	return codebox.FetchProviderModels(ctx, nil, provider, apiKey)
 }
 
 // validateWizardProjectProviders validates project provider settings against
@@ -800,6 +932,9 @@ func wizardValidateRuntimeID(reg *plugin.Registry, raw string) (codebox.Runtime,
 				return "", fmt.Errorf("%s n'est pas pris en charge sur %s (plateformes : %s)", rt.Meta().DisplayName, reg.GOOS(), strings.Join(rt.Meta().Platforms, "/"))
 			}
 		}
+		if trimmed == string(codebox.RuntimeAgentVM) && reg.GOOS() == "windows" {
+			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez --runtime %s", wizardDefaultRuntime(reg))
+		}
 		available := wizardRuntimeOrderForOS(reg, reg.GOOS())
 		ids := make([]string, 0, len(available))
 		for _, rt := range available {
@@ -889,9 +1024,9 @@ func effectiveInitHarnessWithRegistry(reg *plugin.Registry, answers codebox.Init
 }
 
 // promptInitPluginConfigFields collects non-secret, non-advanced ConfigFields
-// for a custom (non-builtin) RuntimePlugin or AgentPlugin during `codebox init`.
-// Built-in Microsandbox/agent-vm resources remain handled by the dedicated
-// init resource screens so existing wizard prompts stay unchanged.
+// for a custom (non-builtin) RuntimePlugin or AgentPlugin during `codebox init`,
+// preserving any unprompted non-secret settings (such as advanced keys) already
+// present in existingRaw.
 func promptInitPluginConfigFields(ctx context.Context, meta plugin.PluginMeta, fields []plugin.FieldSpec, existingRaw json.RawMessage, in *bufio.Reader) (json.RawMessage, error) {
 	var promptable []plugin.FieldSpec
 	for _, f := range fields {
@@ -914,7 +1049,7 @@ func promptInitPluginConfigFields(ctx context.Context, meta plugin.PluginMeta, f
 	if err != nil {
 		return existingRaw, err
 	}
-	return res.ConfigJSON()
+	return mergePluginConfig(existing, res.Config, fields)
 }
 
 func isBuiltinRuntimeID(id string) bool {

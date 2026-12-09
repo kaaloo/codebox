@@ -35,6 +35,8 @@ type syntheticWizardProvider struct {
 	fixedEndpoint    bool
 	validKey         string
 	verifyCalls      *[]string
+	listCalls        *[]string
+	models           []plugin.ModelSpec
 }
 
 func (p syntheticWizardProvider) Meta() plugin.PluginMeta {
@@ -163,7 +165,13 @@ func (p syntheticWizardProvider) VerifyCredential(_ context.Context, _ plugin.In
 	return nil
 }
 
-func (p syntheticWizardProvider) ListModels(_ context.Context, _ plugin.InferenceEndpoint, _ string, _ plugin.CatalogCache, _ *http.Client) ([]plugin.ModelSpec, error) {
+func (p syntheticWizardProvider) ListModels(_ context.Context, _ plugin.InferenceEndpoint, apiKey string, _ plugin.CatalogCache, _ *http.Client) ([]plugin.ModelSpec, error) {
+	if p.listCalls != nil {
+		*p.listCalls = append(*p.listCalls, apiKey)
+	}
+	if len(p.models) > 0 {
+		return append([]plugin.ModelSpec(nil), p.models...), nil
+	}
 	return []plugin.ModelSpec{
 		{Alias: "acme-code-1", APIModelID: "acme-code-1", Name: "Acme Code 1", Default: true},
 	}, nil
@@ -784,6 +792,326 @@ func TestSyntheticPluginsNonInteractiveInitCmdEndToEnd(t *testing.T) {
 	}
 	if manifest.Runtime != "acme-sandbox" || manifest.Harness != "acme-coder" || len(manifest.Providers) != 1 || manifest.Providers[0].Kind != "acme-inference" {
 		t.Fatalf("non-interactive init manifest = %+v", manifest)
+	}
+}
+
+func TestReconfigurationPreservesUnpromptedPluginConfigFields(t *testing.T) {
+	setupTestEnv(t)
+	forcePipedWizard(t)
+	reg := newSyntheticWizardRegistry(t, nil)
+	inv := InvocationContext{Registry: reg}
+	opts := initOptions{Invocation: &inv, Set: map[string]bool{}}
+
+	// 1. Custom runtime reconfiguration keeps unprompted/extra keys and drops secrets.
+	rt, err := reg.Runtime("acme-sandbox")
+	if err != nil {
+		t.Fatalf("reg.Runtime(acme-sandbox): %v", err)
+	}
+	existingRT := json.RawMessage(`{"pool":"old-pool","customFlag":true,"extra":"keep-me","secretToken":"must-drop"}`)
+	var mergedRT json.RawMessage
+	captureStdout(t, func() {
+		mergedRT, err = promptInitPluginConfigFields(context.Background(), rt.Meta(), rt.ConfigFields(), existingRT, bufio.NewReader(strings.NewReader("new-pool\n")))
+	})
+	if err != nil {
+		t.Fatalf("promptInitPluginConfigFields(runtime): %v", err)
+	}
+	var rtMap map[string]any
+	if err := json.Unmarshal(mergedRT, &rtMap); err != nil {
+		t.Fatalf("unmarshal mergedRT %q: %v", string(mergedRT), err)
+	}
+	if rtMap["pool"] != "new-pool" || rtMap["customFlag"] != true || rtMap["extra"] != "keep-me" {
+		t.Fatalf("runtime reconfiguration lost unprompted fields: %+v", rtMap)
+	}
+	if _, leaked := rtMap["secretToken"]; leaked {
+		t.Fatalf("secretToken leaked into merged runtime config: %+v", rtMap)
+	}
+
+	// 2. Custom agent reconfiguration via askHarnessStepLine preserves Advanced debug=true.
+	var reconfAnswers codebox.InitAnswers
+	captureStdout(t, func() {
+		reconfAnswers, err = askHarnessStepLine(bufio.NewReader(strings.NewReader("\n2\n")), opts, codebox.InitAnswers{
+			Harness:     "acme-coder",
+			AgentConfig: json.RawMessage(`{"profile":"strict","debug":true,"note":"keep"}`),
+		})
+	})
+	if err != nil {
+		t.Fatalf("askHarnessStepLine(reconfigure): %v", err)
+	}
+	var agMap map[string]any
+	if err := json.Unmarshal(reconfAnswers.AgentConfig, &agMap); err != nil {
+		t.Fatalf("unmarshal AgentConfig %q: %v", string(reconfAnswers.AgentConfig), err)
+	}
+	if agMap["profile"] != "rapide" || agMap["debug"] != true || agMap["note"] != "keep" {
+		t.Fatalf("agent reconfiguration lost advanced/unprompted fields: %+v", agMap)
+	}
+
+	// 3. Custom provider reconfiguration via promptSetupPluginConfig preserves Advanced debugHeader
+	// and drops FieldSecret apiKey.
+	prov, err := reg.Provider("acme-inference")
+	if err != nil {
+		t.Fatalf("reg.Provider(acme-inference): %v", err)
+	}
+	var updatedPlatform codebox.SetupPlatform
+	captureStdout(t, func() {
+		// Accept defaults for name/baseURL, select region choice "2" (eu-central).
+		updatedPlatform, err = promptSetupPluginConfig(context.Background(), prov, bufio.NewReader(strings.NewReader("\n\n2\n")), codebox.SetupPlatform{
+			ID:      "acme-inference",
+			Kind:    "acme-inference",
+			Name:    "Acme Prod",
+			BaseURL: "https://prod.acme.example/v1",
+			Config:  json.RawMessage(`{"region":"eu-west","debugHeader":"x-trace-1","apiKey":"must-drop"}`),
+		})
+	})
+	if err != nil {
+		t.Fatalf("promptSetupPluginConfig(reconfigure): %v", err)
+	}
+	var provMap map[string]any
+	if err := json.Unmarshal(updatedPlatform.Config, &provMap); err != nil {
+		t.Fatalf("unmarshal provider Config %q: %v", string(updatedPlatform.Config), err)
+	}
+	if provMap["region"] != "eu-central" || provMap["debugHeader"] != "x-trace-1" {
+		t.Fatalf("provider reconfiguration lost advanced debugHeader: %+v", provMap)
+	}
+	if _, leaked := provMap["apiKey"]; leaked {
+		t.Fatalf("apiKey leaked into provider Config: %+v", provMap)
+	}
+}
+
+func TestSwitchingPluginClearsPreviousPluginConfig(t *testing.T) {
+	setupTestEnv(t)
+	reg := newSyntheticWizardRegistry(t, nil)
+	inv := InvocationContext{Registry: reg}
+	opts := initOptions{Invocation: &inv, Set: map[string]bool{}}
+
+	// 1. Line mode: switch custom acme-sandbox -> microsandbox and acme-coder -> opencode.
+	forcePipedWizard(t)
+	answers := codebox.InitAnswers{
+		Root:          t.TempDir(),
+		Runtime:       "acme-sandbox",
+		RuntimeConfig: json.RawMessage(`{"pool":"gpu-eu"}`),
+		Harness:       "acme-coder",
+		AgentConfig:   json.RawMessage(`{"profile":"rapide"}`),
+	}
+	var err error
+	captureStdout(t, func() {
+		answers, err = askHarnessStepLine(bufio.NewReader(strings.NewReader("opencode\n")), opts, answers)
+	})
+	if err != nil {
+		t.Fatalf("askHarnessStepLine(switch to opencode): %v", err)
+	}
+	if answers.Harness != string(codebox.HarnessOpenCode) || len(answers.AgentConfig) != 0 {
+		t.Fatalf("switching agent left stale AgentConfig: harness=%q cfg=%q", answers.Harness, string(answers.AgentConfig))
+	}
+	captureStdout(t, func() {
+		answers, err = askVMStepLine(bufio.NewReader(strings.NewReader("microsandbox\n")), opts, answers)
+	})
+	if err != nil {
+		t.Fatalf("askVMStepLine(switch to microsandbox): %v", err)
+	}
+	if answers.Runtime != codebox.RuntimeMicrosandbox || len(answers.RuntimeConfig) != 0 {
+		t.Fatalf("switching runtime left stale RuntimeConfig: runtime=%q cfg=%q", answers.Runtime, string(answers.RuntimeConfig))
+	}
+
+	// Apply over an existing custom-plugin manifest and confirm no foreign keys survive.
+	wizard := codebox.InitWizard{Registry: reg}
+	initialPlan, err := wizard.Plan(codebox.InitAnswers{
+		Root:          answers.Root,
+		Runtime:       "acme-sandbox",
+		RuntimeConfig: json.RawMessage(`{"pool":"gpu-eu"}`),
+		Harness:       "acme-coder",
+		AgentConfig:   json.RawMessage(`{"profile":"rapide"}`),
+	})
+	if err != nil {
+		t.Fatalf("initial Plan: %v", err)
+	}
+	if err := wizard.Apply(initialPlan, false); err != nil {
+		t.Fatalf("initial Apply: %v", err)
+	}
+	answers.Replace = true
+	switchedPlan, err := wizard.Plan(answers)
+	if err != nil {
+		t.Fatalf("switched Plan: %v", err)
+	}
+	if err := wizard.Apply(switchedPlan, true); err != nil {
+		t.Fatalf("switched Apply: %v", err)
+	}
+	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(answers.Root))
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if strings.Contains(string(manifest.RuntimeConfig), "pool") || strings.Contains(string(manifest.AgentConfig), "profile") {
+		t.Fatalf("foreign plugin config leaked into switched manifest: runtime=%s agent=%s", string(manifest.RuntimeConfig), string(manifest.AgentConfig))
+	}
+
+	// 2. Huh mode: changing selection away from acme-sandbox / acme-coder clears stale config.
+	origHuhFn, origHuhRun := wizardHuhFn, huhRun
+	wizardHuhFn = func() bool { return true }
+	t.Cleanup(func() { wizardHuhFn, huhRun = origHuhFn, origHuhRun })
+
+	// Move selection up from acme-coder (3rd item) to opencode (1st item) and submit.
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		return nil
+	}
+	huhAnswers, err := askHarnessStepHuh(opts, codebox.InitAnswers{
+		Harness:     "acme-coder",
+		AgentConfig: json.RawMessage(`{"profile":"rapide"}`),
+	})
+	if err != nil {
+		t.Fatalf("askHarnessStepHuh(switch): %v", err)
+	}
+	if huhAnswers.Harness == "acme-coder" || len(huhAnswers.AgentConfig) != 0 {
+		t.Fatalf("askHarnessStepHuh did not clear AgentConfig on switch: harness=%q cfg=%q", huhAnswers.Harness, string(huhAnswers.AgentConfig))
+	}
+
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		_, _ = form.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		return nil
+	}
+	huhAnswers, err = askVMStepHuh(opts, codebox.InitAnswers{
+		Runtime:       "acme-sandbox",
+		RuntimeConfig: json.RawMessage(`{"pool":"gpu-eu"}`),
+	})
+	if err != nil {
+		t.Fatalf("askVMStepHuh(switch): %v", err)
+	}
+	if huhAnswers.Runtime == "acme-sandbox" || len(huhAnswers.RuntimeConfig) != 0 {
+		t.Fatalf("askVMStepHuh did not clear RuntimeConfig on switch: runtime=%q cfg=%q", huhAnswers.Runtime, string(huhAnswers.RuntimeConfig))
+	}
+}
+
+func TestCustomProviderCatalogueUsesPluginListModelsForKeyedAndKeylessRemote(t *testing.T) {
+	setupTestEnv(t)
+
+	// Guard: keyless remote custom providers must NEVER be misrouted to the localhost probe.
+	origProbe := probeLocalModelServerFn
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		t.Fatal("probeLocalModelServerFn must not be called for custom keyless remote provider")
+		return nil, nil
+	}
+	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+
+	origKeyFn := modelsProviderKeyFn
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		if p.Kind == "acme-keyed-cat" {
+			return "plugin-api-key", nil
+		}
+		return "", fmt.Errorf("unexpected key lookup for %s", p.Kind)
+	}
+	t.Cleanup(func() { modelsProviderKeyFn = origKeyFn })
+
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		t.Fatalf("newDefaultInvocation: %v", err)
+	}
+	reg := inv.Registry
+	var keyedListCalls, keylessListCalls []string
+	if err := reg.RegisterProvider(syntheticWizardProvider{
+		id:          "acme-keyed-cat",
+		displayName: "Acme Keyed",
+		requiresKey: true,
+		listCalls:   &keyedListCalls,
+		models: []plugin.ModelSpec{
+			{Alias: "acme-beta", APIModelID: "acme-beta", Name: "Acme Beta"},
+			{Alias: "acme-primary", APIModelID: "acme-primary", Name: "Acme Primary", Default: true},
+		},
+	}); err != nil {
+		t.Fatalf("RegisterProvider(acme-keyed-cat): %v", err)
+	}
+	if err := reg.RegisterProvider(syntheticWizardProvider{
+		id:          "acme-public",
+		displayName: "Acme Public",
+		requiresKey: false,
+		listCalls:   &keylessListCalls,
+		models: []plugin.ModelSpec{
+			{Alias: "public-chat", APIModelID: "public-chat", Name: "Public Chat", Default: true},
+		},
+	}); err != nil {
+		t.Fatalf("RegisterProvider(acme-public): %v", err)
+	}
+
+	resolved, err := resolveWizardProviders(reg, []codebox.ProviderSettings{
+		{
+			ID:            "acme-keyed-cat",
+			Kind:          "acme-keyed-cat",
+			Name:          "Acme Keyed",
+			BaseURL:       "https://keyed.acme.invalid/api",
+			CredentialRef: "acme-keyed-cat:keyed.acme.invalid",
+		},
+		{
+			ID:      "acme-public",
+			Kind:    "acme-public",
+			Name:    "Acme Public",
+			BaseURL: "https://public.acme.invalid/api",
+		},
+	})
+	if err != nil {
+		t.Fatalf("resolveWizardProviders: %v", err)
+	}
+	for _, p := range resolved {
+		if p.CatalogueURL != "" {
+			t.Fatalf("custom provider %s should not fabricate an OpenAI /models CatalogueURL, got %q", p.Kind, p.CatalogueURL)
+		}
+	}
+
+	ctx := (InvocationContext{Registry: reg}).Context(context.Background())
+
+	// 1. firstRunDefaultModelWithContext resolves defaults via ProviderPlugin.ListModels.
+	keyedDefault, err := firstRunDefaultModelWithContext(ctx, t.TempDir(), []codebox.InferenceProvider{resolved[0]})
+	if err != nil || keyedDefault != "acme-keyed-cat/acme-primary" {
+		t.Fatalf("firstRunDefaultModelWithContext(keyed) = (%q, %v), want (acme-keyed-cat/acme-primary, nil)", keyedDefault, err)
+	}
+	keylessDefault, err := firstRunDefaultModelWithContext(ctx, t.TempDir(), []codebox.InferenceProvider{resolved[1]})
+	if err != nil || keylessDefault != "acme-public/public-chat" {
+		t.Fatalf("firstRunDefaultModelWithContext(keyless) = (%q, %v), want (acme-public/public-chat, nil)", keylessDefault, err)
+	}
+
+	// 2. Fresh Huh model selection populates choices from ListModels without touching HTTP /models.
+	origPicker := setupModelPickerRun
+	var capturedChoices []setupModelChoice
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		capturedChoices = append([]setupModelChoice(nil), initial.choices...)
+		initial.done = true
+		return initial, nil
+	}
+	t.Cleanup(func() { setupModelPickerRun = origPicker })
+
+	models, defModel, ok, err := promptSetupModelsWithPrefixContext(ctx, resolved, nil, "", "[2/6]", true)
+	if err != nil || !ok {
+		t.Fatalf("promptSetupModelsWithPrefixContext(custom plugins) = (%v, %q, %v, %v)", models, defModel, ok, err)
+	}
+	if len(capturedChoices) != 3 {
+		t.Fatalf("expected 3 models from ListModels across both custom providers, got %+v", capturedChoices)
+	}
+	if len(keyedListCalls) < 2 || keyedListCalls[0] != "plugin-api-key" {
+		t.Fatalf("expected keyed ProviderPlugin.ListModels to receive resolved API key, calls=%v", keyedListCalls)
+	}
+	if len(keylessListCalls) < 2 || keylessListCalls[0] != "" {
+		t.Fatalf("expected keyless remote ProviderPlugin.ListModels to receive empty API key, calls=%v", keylessListCalls)
+	}
+}
+
+func TestWizardValidateRuntimeIDWindowsAgentVMMessage(t *testing.T) {
+	winReg := plugin.NewRegistry(plugin.WithGOOS("windows"))
+	if err := winReg.RegisterRuntime(syntheticWizardRuntime{
+		id:                   string(codebox.RuntimeMicrosandbox),
+		displayName:          "Microsandbox",
+		platforms:            []string{"darwin", "linux", "windows"},
+		workspaceMode:        plugin.WorkspaceSealed,
+		secretTransport:      plugin.SecretTransportProxy,
+		supportsHostLoopback: true,
+		installed:            true,
+	}); err != nil {
+		t.Fatalf("RegisterRuntime(microsandbox): %v", err)
+	}
+	if _, err := wizardValidateRuntimeID(winReg, "agent-vm"); err == nil || !strings.Contains(err.Error(), "agent-vm est réservé à macOS/Linux") {
+		t.Fatalf("wizardValidateRuntimeID(windows, agent-vm) = %v, want macOS/Linux-only message", err)
 	}
 }
 

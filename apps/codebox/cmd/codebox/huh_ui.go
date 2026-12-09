@@ -991,6 +991,9 @@ func askHarnessStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.I
 	if err := huhRun(huh.NewForm(huh.NewGroup(field))); err != nil {
 		return answers, err
 	}
+	if strings.TrimSpace(answers.Harness) != harness {
+		answers.AgentConfig = nil
+	}
 	answers.Harness = harness
 	if reg != nil && !isBuiltinAgentID(harness) {
 		if ag, err := reg.Agent(harness); err == nil {
@@ -1060,6 +1063,9 @@ func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAn
 		Value(&selectedRuntime)
 	if err := huhRun(huh.NewForm(huh.NewGroup(field))); err != nil {
 		return answers, err
+	}
+	if string(answers.Runtime) != selectedRuntime {
+		answers.RuntimeConfig = nil
 	}
 	answers.Runtime = codebox.Runtime(selectedRuntime)
 	if reg != nil && !isBuiltinRuntimeID(selectedRuntime) {

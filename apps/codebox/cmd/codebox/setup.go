@@ -476,7 +476,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 	models, model = reconcileSetupModelsForProviders(providers, models, model)
 	fmt.Println()
 	if wizardHuhFn() {
-		selected, defaultModel, ok, err := promptSetupModels(providers, models, model)
+		selected, defaultModel, ok, err := promptSetupModelsWithContext(ctx, providers, models, model)
 		if errors.Is(err, huh.ErrUserAborted) {
 			fmt.Println("Configuration annulée.")
 			recordSetupAbandon(stateDir, "models")
@@ -2260,25 +2260,10 @@ func openAICompatibleSetupChoices() []setupModelChoice {
 
 // setupProviderCatalogueFn loads the catalogue of one explicit platform.
 // Tests inject their own loader.
-var setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-	if provider.NoKey {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		ids, err := probeLocalModelServerFn(ctx, provider.BaseURL)
-		if err != nil {
-			return nil, err
-		}
-		models := make([]codebox.CatalogueModel, 0, len(ids))
-		for _, id := range ids {
-			models = append(models, codebox.CatalogueModel{ID: id, Type: "text-generation"})
-		}
-		return models, nil
-	}
-	apiKey, err := resolveProviderKeyForCatalogue(provider)
-	if err != nil {
-		return nil, err
-	}
-	return codebox.FetchProviderModels(context.Background(), nil, provider, apiKey)
+var setupProviderCatalogueFn = defaultSetupProviderCatalogue
+
+func defaultSetupProviderCatalogue(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+	return fetchWizardProviderCatalogueCore(context.Background(), nil, provider)
 }
 
 // setupModelPicker carries the model screen's state across the two huh
@@ -2443,10 +2428,19 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 }
 
 func promptSetupModels(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, bool, error) {
-	return promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/3]", false)
+	return promptSetupModelsWithPrefixContext(context.Background(), providers, current, currentDefault, "[2/3]", false)
+}
+
+func promptSetupModelsWithContext(ctx context.Context, providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, bool, error) {
+	return promptSetupModelsWithPrefixContext(ctx, providers, current, currentDefault, "[2/3]", false)
 }
 
 func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current []string, currentDefault, stepPrefix string, selectAllDefaultByDefault bool) ([]string, string, bool, error) {
+	return promptSetupModelsWithPrefixContext(context.Background(), providers, current, currentDefault, stepPrefix, selectAllDefaultByDefault)
+}
+
+func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox.InferenceProvider, current []string, currentDefault, stepPrefix string, selectAllDefaultByDefault bool) ([]string, string, bool, error) {
+	reg := wizardRegistryFromContext(ctx)
 	var choices []setupModelChoice
 	unavailable := map[string]bool{}
 	var defaultOpenAIProvider codebox.InferenceProvider
@@ -2527,7 +2521,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 			return ids
 		}
-		models, err := setupProviderCatalogueFn(provider)
+		models, err := fetchWizardProviderCatalogue(ctx, reg, provider)
 		if err != nil {
 			fmt.Printf("Catalogue %s indisponible : sélection actuelle conservée.\n", provider.Name)
 			ids := savedIDsForProvider()

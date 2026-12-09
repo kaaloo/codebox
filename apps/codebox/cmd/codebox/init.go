@@ -569,7 +569,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			if defaultModel == "" {
 				var err error
-				defaultModel, err = firstRunDefaultModel(answers.Root, providers)
+				defaultModel, err = firstRunDefaultModelWithContext(initCatalogueContext(opts), answers.Root, providers)
 				if err != nil {
 					if !opts.Advanced || !tty || opts.Yes {
 						return 1, err
@@ -1651,6 +1651,9 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 			}
 			chosen = resolved
 		}
+		if strings.TrimSpace(answers.Harness) != chosen {
+			answers.AgentConfig = nil
+		}
 		answers.Harness = chosen
 		if reg != nil && !isBuiltinAgentID(chosen) {
 			if ag, err := reg.Agent(chosen); err == nil {
@@ -1720,6 +1723,9 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 				continue
 			}
 			chosen = resolved
+		}
+		if answers.Runtime != chosen {
+			answers.RuntimeConfig = nil
 		}
 		answers.Runtime = chosen
 		if reg != nil && !isBuiltinRuntimeID(string(chosen)) {

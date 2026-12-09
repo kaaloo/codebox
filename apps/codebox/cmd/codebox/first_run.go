@@ -25,7 +25,9 @@ var newSetupWizardWithStoreFn = newSetupWizardWithStore
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
-var firstRunChooseModelsFn = func(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, error) {
+var firstRunChooseModelsFn = defaultFirstRunChooseModels
+
+func defaultFirstRunChooseModels(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, error) {
 	models, defaultModel, _, err := promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/6]", true)
 	return models, defaultModel, err
 }
@@ -171,7 +173,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	}
 	modelsPicked := false
 	if !opts.Set["model"] {
-		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
+		defaultModel, defaultErr := firstRunDefaultModelWithContext(ctx, opts.Root, defaultProviders)
 		if defaultErr != nil {
 			if !opts.Advanced {
 				return 1, defaultErr
@@ -185,7 +187,14 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 				opts.Set["models"] = true
 				opts.DefaultModel = defaultModel
 			} else {
-				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				var chosenModels []string
+				var chosenDefault string
+				var pickErr error
+				if isDefaultFunc(firstRunChooseModelsFn, defaultFirstRunChooseModels) {
+					chosenModels, chosenDefault, _, pickErr = promptSetupModelsWithPrefixContext(ctx, defaultProviders, currentModels, defaultModel, "[2/6]", true)
+				} else {
+					chosenModels, chosenDefault, pickErr = firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				}
 				if pickErr != nil {
 					if errors.Is(pickErr, huh.ErrUserAborted) {
 						return 1, pickErr
@@ -529,6 +538,11 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 // keeps its built-in default, and custom/Mistral/local providers use their own
 // catalogue.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
+	return firstRunDefaultModelWithContext(context.Background(), root, providers)
+}
+
+func firstRunDefaultModelWithContext(ctx context.Context, root string, providers []codebox.InferenceProvider) (string, error) {
+	reg := wizardRegistryFromContext(ctx)
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
 			for _, provider := range providers {
@@ -563,7 +577,7 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 				}
 			}
 		}
-		models, err := setupProviderCatalogueFn(provider)
+		models, err := fetchWizardProviderCatalogue(ctx, reg, provider)
 		if err != nil {
 			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec 'codebox init --advanced'", provider.Name, err)
 		}
