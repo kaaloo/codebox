@@ -260,9 +260,9 @@ func TestRunPropagatesGlobalCredentialStoreFlags(t *testing.T) {
 
 	origRevoke := authRevokeCredentialFn
 	var revokedStore string
-	authRevokeCredentialFn = func(_ context.Context, _ string, storeName string, _ string) (codebox.RevokeReport, error) {
+	authRevokeCredentialFn = func(_ context.Context, _ InvocationContext, _ string, storeName string, _ string) (core.RevokeReport, error) {
 		revokedStore = storeName
-		return codebox.RevokeReport{}, nil
+		return core.RevokeReport{}, nil
 	}
 	t.Cleanup(func() { authRevokeCredentialFn = origRevoke })
 

@@ -53,7 +53,8 @@ const (
 )
 
 var (
-	_ plugin.AgentPlugin = (*Plugin)(nil)
+	_ plugin.AgentPlugin     = (*Plugin)(nil)
+	_ plugin.LogPathProvider = (*Plugin)(nil)
 
 	baseConfigJSON       = mustAsset("assets/opencode-config.json")
 	guestPrepScript      = mustAsset("assets/guest-prep.sh")
@@ -81,6 +82,9 @@ type Plugin struct{}
 
 // New returns a new OpenCode AgentPlugin.
 func New() *Plugin { return &Plugin{} }
+
+// GuestLogPath returns OpenCode's guest log path for read-only `codebox logs`.
+func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 
 func (p *Plugin) Meta() plugin.PluginMeta {
 	return plugin.PluginMeta{

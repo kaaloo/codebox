@@ -34,6 +34,10 @@ func main() {
 }
 
 func run(args []string) (int, error) {
+	return runWithInvocation(InvocationContext{}, args)
+}
+
+func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// Hidden flag for CI (msb-runtime-watch workflow): prints the Microsandbox
 	// SDK version the binary embeds, without touching config or runtimes.
 	if len(args) == 1 && args[0] == "-print-msb-sdk-version" {
@@ -62,9 +66,18 @@ func run(args []string) (int, error) {
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = acpOutput }()
 	}
-	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	inv, err := newInvocation(baseInv.Registry, parsed.credentialStore, false)
 	if err != nil {
 		return 2, err
+	}
+	if baseInv.ExplicitStore != "" || baseInv.Fallback {
+		inv, err = inv.WithCredentialStore(baseInv.ExplicitStore, baseInv.Fallback)
+		if err != nil {
+			return 2, err
+		}
+	}
+	if baseInv.SecretSource != "" {
+		inv.SecretSource = baseInv.SecretSource
 	}
 	if parsed.action == "mcp" {
 		return mcpCommand(parsed.mcpArgs)
@@ -390,10 +403,95 @@ func run(args []string) (int, error) {
 		return workspaceCmd(parsed.workspaceArgs, cfg, instance)
 	}
 
-	// The dispatcher and its backends are built from the resolved config,
-	// bound to the project instance when discovery succeeded. Discovery
-	// failure falls back to the singleton rather than blocking lifecycle
-	// commands on a non-Git directory.
+	// These actions resolve their own target (or need none), so they must not be
+	// gated on a configured runtime. check consumes the isolation level, so it
+	// is the one action here that must surface a deferred isolation error.
+	projectName := ""
+	if projErr == nil {
+		projectName = pc.Name
+	}
+	switch parsed.action {
+	case "help":
+		usage()
+		return 0, nil
+	case "version":
+		printBuildInfo()
+		return 0, nil
+	case "stop":
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, "", instance, projectName, projectRoot, overlay, isTTY())
+		if derr != nil {
+			return 1, derr
+		}
+		if parsed.stopAll {
+			_, err := coreDisp.StopAll(context.Background())
+			return 0, err
+		}
+		_, err := coreDisp.Stop(context.Background())
+		return 0, err
+	case "check":
+		if isoErr != nil {
+			return 2, isoErr
+		}
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, "", instance, projectName, projectRoot, overlay, false)
+		if derr != nil {
+			return 1, derr
+		}
+		return 0, coreDisp.Check(context.Background())
+	}
+
+	// Precedence: --runtime flag > CODEBOX_RUNTIME > project manifest > user
+	// defaults > registry default.
+	runtimePreference := runtimePreferenceFromSources(manifestRuntime)
+	requestedRuntime := parsed.runtime
+	if requestedRuntime == "" {
+		requestedRuntime = runtimePreference
+	}
+	rtPlugin, err := reg.ResolveRuntime(requestedRuntime)
+	if err != nil {
+		return 2, err
+	}
+	// A typo in CODEBOX_ISOLATION must not block commands that never read it,
+	// so it is validated only here, where the level is actually consumed.
+	if isoErr != nil {
+		return 2, isoErr
+	}
+
+	switch parsed.action {
+	case "doctor":
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, rtPlugin.Meta().ID, instance, projectName, projectRoot, overlay, false)
+		if derr != nil {
+			return 1, derr
+		}
+		code, err := coreLifecycleCmd(coreDisp, rtPlugin.Meta().ID, parsed.action, parsed.follow)
+		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
+		return code, err
+	case "logs", "shell", "clean":
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, rtPlugin.Meta().ID, instance, projectName, projectRoot, overlay, isTTY())
+		if derr != nil {
+			return 1, derr
+		}
+		return coreLifecycleCmd(coreDisp, rtPlugin.Meta().ID, parsed.action, parsed.follow)
+	}
+
+	rt, err := codebox.ResolveRuntime(rtPlugin.Meta().ID, "")
+	if err != nil {
+		return 2, err
+	}
+	if isLaunchAction(parsed.action) {
+		agPlugin, agErr := reg.ResolveAgent(string(cfg.EffectiveHarness()))
+		if agErr != nil {
+			return 2, agErr
+		}
+		if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, cfg, parsed.action, mcpSelection); err != nil {
+			return 2, err
+		}
+	}
+	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugin.WorkspaceSealed {
+		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
+	}
+
+	// Launch actions (start, restart, recreate, attach, acp) construct the
+	// runtime dispatcher bound to the project instance when discovery succeeded.
 	var d *codebox.Dispatcher
 	if projErr == nil {
 		d = codebox.NewDispatcherForInstance(cfg, instance)
@@ -428,71 +526,12 @@ func run(args []string) (int, error) {
 		}
 	}
 
-	// These actions resolve their own target (or need none), so they must not be
-	// gated on a configured runtime. check consumes the isolation level, so it
-	// is the one action here that must surface a deferred isolation error.
-	switch parsed.action {
-	case "help":
-		usage()
-		return 0, nil
-	case "version":
-		printBuildInfo()
-		return 0, nil
-	case "stop":
-		if parsed.stopAll {
-			return 0, d.StopAll(context.Background())
-		}
-		return 0, d.Stop(context.Background())
-	case "check":
-		if isoErr != nil {
-			return 2, isoErr
-		}
-		return 0, d.Check(context.Background(), nil)
-	}
-
-	// Precedence: --runtime flag > CODEBOX_RUNTIME > project manifest > user
-	// defaults > registry default.
-	runtimePreference := runtimePreferenceFromSources(manifestRuntime)
-	requestedRuntime := parsed.runtime
-	if requestedRuntime == "" {
-		requestedRuntime = runtimePreference
-	}
-	rtPlugin, err := reg.ResolveRuntime(requestedRuntime)
-	if err != nil {
-		return 2, err
-	}
-	rt, err := codebox.ResolveRuntime(rtPlugin.Meta().ID, "")
-	if err != nil {
-		return 2, err
-	}
-	// A typo in CODEBOX_ISOLATION must not block commands that never read it,
-	// so it is validated only here, where the level is actually consumed.
-	if isoErr != nil {
-		return 2, isoErr
-	}
-	if isLaunchAction(parsed.action) {
-		agPlugin, agErr := reg.ResolveAgent(string(cfg.EffectiveHarness()))
-		if agErr != nil {
-			return 2, agErr
-		}
-		if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, cfg, parsed.action, mcpSelection); err != nil {
-			return 2, err
-		}
-	}
-	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugin.WorkspaceSealed {
-		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
-	}
-
 	switch parsed.action {
 	case "acp":
 		return acpCmdWithInvocation(inv, d, cfg, rt, os.Stdin, acpOutput, os.Stderr)
 	case "attach":
 		return attachCmd(d, cfg, rt, instance, projectRoot, overlay)
-	case "doctor":
-		code, err := lifecycleCmd(d, rt, parsed.action, parsed.follow)
-		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
-		return code, err
-	case "start", "logs", "shell", "restart", "recreate", "clean":
+	case "start", "restart", "recreate":
 		return lifecycleCmd(d, rt, parsed.action, parsed.follow)
 	default:
 		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)

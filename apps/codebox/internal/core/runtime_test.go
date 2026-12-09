@@ -1129,3 +1129,69 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		}
 	})
 }
+
+func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	proxyRT.running["proj-broken"] = true
+	var observedSpec plugin.RuntimeOpenSpec
+	proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+		observedSpec = spec
+		if len(spec.RuntimeConfig) == 0 {
+			return nil
+		}
+		var cfg struct {
+			CPUs *int `json:"cpus"`
+		}
+		if err := json.Unmarshal(spec.RuntimeConfig, &cfg); err != nil {
+			return err
+		}
+		if cfg.CPUs != nil && *cfg.CPUs < 1 {
+			return errors.New("cpus doit être au moins 1")
+		}
+		return nil
+	}
+	lima := &fakeLimaRunner{vms: map[string]string{}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	var out bytes.Buffer
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:     "proxy-vm",
+		AgentID:       "pi",
+		InstanceName:  "proj-broken",
+		ProjectRoot:   t.TempDir(),
+		StateDir:      t.TempDir(),
+		Isolation:     plugin.IsolationFull,
+		SelectedModel: "invalid-unprefixed-broken-model",
+		RuntimeConfigs: map[string]json.RawMessage{
+			"proxy-vm": json.RawMessage(`{"cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(): %v", err)
+	}
+
+	if err := d.Logs(ctx, "proxy-vm", false); err != nil {
+		t.Fatalf("Logs() with broken start+model config failed: %v", err)
+	}
+	if observedSpec.AgentSpec.GuestLogPath != "/var/log/pi.log" {
+		t.Fatalf("Logs() GuestLogPath = %q, want /var/log/pi.log", observedSpec.AgentSpec.GuestLogPath)
+	}
+	if err := d.Check(ctx); err != nil {
+		t.Fatalf("Check() with broken start+model config failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "isolation complète") {
+		t.Fatalf("Check() output missing full-isolation summary: %q", out.String())
+	}
+	if err := d.Doctor(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Doctor() with broken start+model config failed: %v", err)
+	}
+	if err := d.Shell(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Shell() with broken start+model config failed: %v", err)
+	}
+	if err := d.Clean(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Clean() with broken start+model config failed: %v", err)
+	}
+}

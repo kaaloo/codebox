@@ -390,7 +390,11 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeI
 	case 0:
 		return "", nil, errors.New("aucune sandbox codebox n'est en cours d'exécution")
 	case 1:
-		inst, err := d.Instance(running[0])
+		rt, err := d.reg.Runtime(running[0])
+		if err != nil {
+			return "", nil, err
+		}
+		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
 			return "", nil, err
 		}
@@ -398,6 +402,62 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeI
 	default:
 		return "", nil, errors.New("plusieurs runtimes codebox sont en cours d'exécution ; lancez d'abord `codebox stop`")
 	}
+}
+
+// Clean removes the project's instance and local state on runtimeID without
+// requiring valid start-only or agent model configuration.
+func (d *Dispatcher) Clean(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Clean(ctx)
+}
+
+// Doctor runs runtime-specific host diagnostics for runtimeID without
+// requiring valid start-only or agent model configuration.
+func (d *Dispatcher) Doctor(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Doctor(ctx)
+}
+
+// Shell opens an interactive shell in the project's instance on runtimeID
+// without requiring valid start-only or agent model configuration.
+func (d *Dispatcher) Shell(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Shell(ctx)
+}
+
+// Logs reads or follows the guest agent log on runtimeID using the selected
+// agent's GuestLogPath without requiring valid start-only or model config.
+func (d *Dispatcher) Logs(ctx context.Context, runtimeID string, follow bool) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstanceWithLogPath(rt, d.resolvedGuestLogPath())
+	if err != nil {
+		return err
+	}
+	return inst.Logs(ctx, follow)
 }
 
 // Stop stops the current project's instance on every OS-compatible registered
@@ -675,12 +735,33 @@ func (d *Dispatcher) openInspectionInstance(rt plugin.RuntimePlugin) (plugin.Run
 	return rt.Open(spec)
 }
 
+func (d *Dispatcher) resolvedGuestLogPath() string {
+	agent, err := d.resolveAgent()
+	if err != nil || agent == nil {
+		return ""
+	}
+	if lpp, ok := agent.(plugin.LogPathProvider); ok {
+		if path := strings.TrimSpace(lpp.GuestLogPath()); path != "" {
+			return path
+		}
+	}
+	if spec, err := agent.BuildGuestSpec(d.buildRenderInput()); err == nil {
+		return strings.TrimSpace(spec.GuestLogPath)
+	}
+	return ""
+}
+
 // openLifecycleInspectionInstance opens a runtime handle solely for lifecycle
-// inspection or stop, excluding start-only runtime config fields (such as cpus,
-// memory, image, or ports) so broken start settings cannot prevent stopping an
-// already-running sandbox while preserving instance-identity overrides (vmName)
-// and propagating malformed config errors.
+// inspection, logs, shell, doctor, clean, or stop, excluding start-only runtime
+// config fields (such as cpus, memory, image, or ports) so broken start
+// settings cannot prevent inspecting, stopping, or cleaning a sandbox while
+// preserving instance-identity overrides (vmName), backend port, guest log
+// path, and malformed config errors.
 func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+	return d.openLifecycleInspectionInstanceWithLogPath(rt, "")
+}
+
+func (d *Dispatcher) openLifecycleInspectionInstanceWithLogPath(rt plugin.RuntimePlugin, guestLogPath string) (plugin.RuntimeInstance, error) {
 	id := rt.Meta().ID
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
@@ -691,6 +772,10 @@ func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (p
 		ProjectRoot:  d.launch.ProjectRoot,
 		StateDir:     d.launch.StateDir,
 		Isolation:    d.effectiveIsolation(),
+		BackendPort:  int(d.effectiveBackendPort()),
+	}
+	if guestLogPath != "" {
+		spec.AgentSpec.GuestLogPath = guestLogPath
 	}
 	if d.launch.RuntimeConfigs != nil {
 		spec.RuntimeConfig = inspectionRuntimeConfig(d.launch.RuntimeConfigs[id])

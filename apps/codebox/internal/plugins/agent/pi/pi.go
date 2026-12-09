@@ -51,7 +51,8 @@ const (
 )
 
 var (
-	_ plugin.AgentPlugin = (*Plugin)(nil)
+	_ plugin.AgentPlugin     = (*Plugin)(nil)
+	_ plugin.LogPathProvider = (*Plugin)(nil)
 
 	piGuestPrepScript   = mustAsset("assets/pi-guest-prep.sh")
 	piStatusExtensionTS = mustAsset("assets/pi-status-extension.ts")
@@ -70,6 +71,9 @@ type Plugin struct{}
 
 // New returns a new Pi AgentPlugin.
 func New() *Plugin { return &Plugin{} }
+
+// GuestLogPath returns Pi's guest log path for read-only `codebox logs`.
+func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 
 func (p *Plugin) Meta() plugin.PluginMeta {
 	return plugin.PluginMeta{

@@ -474,9 +474,27 @@ func authRemoveCmdWithStore(args []string, globalStore string) (int, error) {
 }
 
 // authRevokeCredentialFn invokes runtime credential revocation before removing
-// a credential from the host store. It is a test seam so CLI tests do not
-// invoke the real Microsandbox SDK or extract its FFI library into t.TempDir().
-var authRevokeCredentialFn = codebox.RevokeCredential
+// a credential from the host store. It defaults to plugin-driven core.Revoker
+// over inv.Registry, and stays injectable so CLI tests do not touch the real
+// host Microsandbox SDK or extract its FFI library into t.TempDir().
+var authRevokeCredentialFn = revokeCredentialViaCore
+
+func revokeCredentialViaCore(ctx context.Context, inv InvocationContext, kind, storeName, activeRef string) (core.RevokeReport, error) {
+	inv, err := inv.EnsureRegistry()
+	if err != nil {
+		return core.RevokeReport{}, err
+	}
+	revoker := core.Revoker{
+		Registry:            inv.Registry,
+		StateDir:            codebox.DefaultStateDir(),
+		ActiveCredentialRef: activeRef,
+	}
+	return revoker.Revoke(ctx, plugin.RevokeRequest{
+		Entry: kind,
+		Kind:  plugin.CredentialKind(kind),
+		Store: storeName,
+	})
+}
 
 func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	kind, _, inv, err := parseAuthArgsWithInvocation(inv, args)
@@ -487,11 +505,10 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	if err != nil {
 		return 1, err
 	}
-	// P09: revoke the access before deleting the credential. Microsandbox
-	// instances bound through the proxy are revoked in place (live when
-	// running, persisted when stopped); agent-vm instances hold the
-	// plaintext credential, so removal while one runs is refused rather than
-	// reported as a revocation it cannot be.
+	// P09: revoke the access before deleting the credential. Proxy-transport
+	// runtimes (such as microsandbox) revoke in place (live when running,
+	// persisted when stopped); plaintext-transport runtimes (such as agent-vm)
+	// refuse removal while running before any proxy runtime is mutated.
 	// Revocation is scoped to the store being edited: the native and
 	// fallback stores can both hold the kind, and removing one must not
 	// revoke sandboxes bound to the other.
@@ -499,8 +516,8 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	// OpenAI-compatible binding here. auth runs before project/config resolution
 	// in main, so it is read explicitly: without it, removing a
 	// differently-named entry that feeds OpenAI-compatible would look harmless
-	// while an agent-vm guest still holds the readable credential.
-	report, err := authRevokeCredentialFn(context.Background(), string(kind), storeName, resolveCredentialRefForAuth())
+	// while a plaintext guest still holds the readable credential.
+	report, err := authRevokeCredentialFn(context.Background(), inv, string(kind), storeName, resolveCredentialRefForAuth())
 	if err != nil {
 		return 1, err
 	}
@@ -510,8 +527,8 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	for _, name := range report.StoppedCleared {
 		fmt.Printf("Référence persistante de %q effacée de %s (effective à son prochain démarrage).\n", kind, name)
 	}
-	if len(report.Revolved) > 0 {
-		fmt.Printf("Liaisons de la sandbox révoquées : %s.\n", strings.Join(report.Revolved, ", "))
+	if len(report.RevokedEnvs) > 0 {
+		fmt.Printf("Liaisons de la sandbox révoquées : %s.\n", strings.Join(report.RevokedEnvs, ", "))
 	}
 	if report.PlaceholderDangles {
 		fmt.Fprintf(os.Stderr, "Attention : une sandbox en cours d'exécution conserve dans son environnement le marqueur %s désormais inerte jusqu'à son redémarrage ; les requêtes vers l'hôte auparavant autorisé échoueront, mais la chaîne du marqueur elle-même est divulguée. Redémarrez l'instance pour l'effacer.\n", kind)

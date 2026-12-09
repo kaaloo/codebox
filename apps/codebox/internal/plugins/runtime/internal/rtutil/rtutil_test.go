@@ -561,3 +561,40 @@ func TestEvaluateBoundEntryChecksRetainedLegacyMarkersAlongsideBoundRecords(t *t
 		t.Fatalf("EvaluateBoundEntry(legacy custom env) = (%v, %v, %v), want (VerdictThisStore, [CODEBOX_PROVIDER_OPENROUTER_API_KEY], true)", verdict, envs, affectsInf)
 	}
 }
+
+func TestEvaluateBoundEntryMatchesLegacyNativeAndConcreteNativeStores(t *testing.T) {
+	t.Parallel()
+
+	legacyNative := &InstanceState{
+		Instance:         "proj-legacy-native",
+		RuntimeID:        "microsandbox",
+		BoundCredentials: []string{"openai-compatible@native#openai-compatible"},
+	}
+	for _, nativeStore := range []string{"native", "keychain", "secret-service", "wincred", "credential-manager"} {
+		verdict, envs, affectsInf := EvaluateBoundEntry(legacyNative, "openai-compatible", nativeStore, nil)
+		if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"OPENAI_COMPATIBLE_API_KEY"}) || !affectsInf {
+			t.Fatalf("legacy native record vs store %q = (%v, %v, %v), want (VerdictThisStore, [OPENAI_COMPATIBLE_API_KEY], true)", nativeStore, verdict, envs, affectsInf)
+		}
+	}
+	if verdict, _, _ := EvaluateBoundEntry(legacyNative, "openai-compatible", "file", nil); verdict != VerdictOther {
+		t.Fatalf("legacy native record vs file store = %v, want VerdictOther", verdict)
+	}
+	if verdict, _, _ := EvaluateBoundEntry(legacyNative, "openai-compatible", "custom-vault", nil); verdict != VerdictOther {
+		t.Fatalf("legacy native record vs custom-vault store = %v, want VerdictOther", verdict)
+	}
+
+	structuredKeychain := &InstanceState{
+		Instance:  "proj-keychain-structured",
+		RuntimeID: "microsandbox",
+		BoundRecords: []BoundCredentialRecord{
+			{Entry: "openai-compatible", Store: "keychain", Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		},
+	}
+	verdict, envs, affectsInf := EvaluateBoundEntry(structuredKeychain, "openai-compatible", "native", nil)
+	if verdict != VerdictThisStore || !reflect.DeepEqual(envs, []string{"OPENAI_COMPATIBLE_API_KEY"}) || !affectsInf {
+		t.Fatalf("structured keychain record vs native scope = (%v, %v, %v), want (VerdictThisStore, [OPENAI_COMPATIBLE_API_KEY], true)", verdict, envs, affectsInf)
+	}
+	if verdict, _, _ := EvaluateBoundEntry(structuredKeychain, "openai-compatible", "file", nil); verdict != VerdictOther {
+		t.Fatalf("structured keychain record vs file scope = %v, want VerdictOther", verdict)
+	}
+}

@@ -147,3 +147,11 @@ type AgentPlugin interface {
 	// guest when Capabilities().SupportsACP is true.
 	ACPCommand(input AgentRenderInput) (cmd string, args []string, err error)
 }
+
+// LogPathProvider may be implemented by an AgentPlugin so read-only `logs`
+// inspection can resolve the agent's guest log path even when full
+// BuildGuestSpec rendering cannot run (for example, broken model or provider
+// configuration).
+type LogPathProvider interface {
+	GuestLogPath() string
+}
