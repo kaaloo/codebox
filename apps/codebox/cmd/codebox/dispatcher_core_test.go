@@ -336,13 +336,13 @@ func TestBuildCoreLaunchContextMapsRuntimeConfigsAndSingletonVMName(t *testing.T
 		t.Fatalf("synthetic-vm config = %v, want tier=fast", synthCfg)
 	}
 
-	// Singleton run (instance == "") sets InstanceName="codebox" and passes agent-vm vmName explicitly.
+	// Singleton run (instance == "") sets InstanceName="codebox-sandbox" and passes agent-vm vmName explicitly.
 	singleCtx, err := buildCoreLaunchContext(inv, cfg, "", "", "", ".", codebox.ManagedOverlay{})
 	if err != nil {
 		t.Fatalf("buildCoreLaunchContext(singleton): %v", err)
 	}
-	if singleCtx.InstanceName != defaultCoreInstanceName {
-		t.Fatalf("singleton InstanceName = %q, want %q", singleCtx.InstanceName, defaultCoreInstanceName)
+	if singleCtx.InstanceName != "codebox-sandbox" {
+		t.Fatalf("singleton InstanceName = %q, want codebox-sandbox", singleCtx.InstanceName)
 	}
 	var avmSingle map[string]any
 	if err := json.Unmarshal(singleCtx.RuntimeConfigs["agent-vm"], &avmSingle); err != nil {
@@ -350,6 +350,60 @@ func TestBuildCoreLaunchContextMapsRuntimeConfigsAndSingletonVMName(t *testing.T
 	}
 	if avmSingle["vmName"] != "opencode-custom" {
 		t.Fatalf("singleton agent-vm vmName = %v, want opencode-custom", avmSingle["vmName"])
+	}
+}
+
+func TestCLIDoctorMicrosandboxRejectsUntrustedManagedRuntime(t *testing.T) {
+	setupTestEnv(t)
+
+	inv, err := (InvocationContext{}).EnsureRegistry()
+	if err != nil {
+		t.Fatalf("EnsureRegistry(): %v", err)
+	}
+	if _, err := inv.Registry.ResolveRuntime("microsandbox"); err != nil {
+		t.Skipf("microsandbox runtime not compiled in: %v", err)
+	}
+
+	home := t.TempDir()
+	for _, dir := range []string{"bin", "lib"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(t.TempDir(), "executed-untrusted-msb")
+	msbName := "msb"
+	if os.PathSeparator == '\\' {
+		msbName = "msb.exe"
+	}
+	// Put an untrusted executable without any trust marker in MSB_HOME/bin.
+	if err := os.WriteFile(filepath.Join(home, "bin", msbName), []byte("#!/bin/sh\necho ran > "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MSB_HOME", home)
+	t.Setenv("MSB_PATH", "")
+	t.Setenv("MSB_LIBKRUNFW_PATH", "")
+
+	_, err = run([]string{"doctor", "--runtime", "microsandbox"})
+	if err == nil {
+		t.Fatal("run(doctor --runtime microsandbox) succeeded with untrusted managed binary, want error")
+	}
+	if os.PathSeparator != '\\' && !strings.Contains(err.Error(), "non prise en charge") && !strings.Contains(err.Error(), "contrôles d'intégrité") {
+		t.Fatalf("run(doctor --runtime microsandbox) err = %v, want untrusted managed runtime rejection", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("CLI doctor executed untrusted managed msb binary: marker stat err=%v", statErr)
+	}
+
+	// Incomplete external override (MSB_PATH without MSB_LIBKRUNFW_PATH) must
+	// also be rejected before execution on all platforms.
+	t.Setenv("MSB_PATH", filepath.Join(home, "bin", msbName))
+	t.Setenv("MSB_LIBKRUNFW_PATH", "")
+	_, extErr := run([]string{"doctor", "--runtime", "microsandbox"})
+	if extErr == nil {
+		t.Fatal("run(doctor --runtime microsandbox) with incomplete external pair succeeded, want error")
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("CLI doctor executed external msb binary despite missing MSB_LIBKRUNFW_PATH: marker stat err=%v", statErr)
 	}
 }
 

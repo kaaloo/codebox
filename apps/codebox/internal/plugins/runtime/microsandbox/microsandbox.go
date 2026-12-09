@@ -112,8 +112,13 @@ type Option func(*Plugin)
 func WithClient(c Client) Option {
 	return func(p *Plugin) {
 		if c != nil {
-			if sdk, ok := c.(SDKClient); ok && sdk.EnsureInstalledFn == nil && p.runtimeInstaller != nil {
-				sdk.EnsureInstalledFn = p.runtimeInstaller
+			if sdk, ok := c.(SDKClient); ok {
+				if sdk.EnsureInstalledFn == nil && p.runtimeInstaller != nil {
+					sdk.EnsureInstalledFn = p.runtimeInstaller
+				}
+				if sdk.ValidateInstalledFn == nil && p.runtimeValidator != nil {
+					sdk.ValidateInstalledFn = p.runtimeValidator
+				}
 				c = sdk
 			}
 			p.client = c
@@ -129,6 +134,18 @@ func WithRuntimeInstaller(fn func(ctx context.Context) error) Option {
 		p.runtimeInstaller = fn
 		if sdk, ok := p.client.(SDKClient); ok {
 			sdk.EnsureInstalledFn = fn
+			p.client = sdk
+		}
+	}
+}
+
+// WithRuntimeValidator configures the read-only Microsandbox runtime integrity
+// and provenance validator invoked by SDKClient.Doctor before executing msb.
+func WithRuntimeValidator(fn func(ctx context.Context) error) Option {
+	return func(p *Plugin) {
+		p.runtimeValidator = fn
+		if sdk, ok := p.client.(SDKClient); ok {
+			sdk.ValidateInstalledFn = fn
 			p.client = sdk
 		}
 	}
@@ -186,6 +203,7 @@ func WithTimings(launchDelay, pollDelay, hardCap time.Duration, launchAttempts i
 type Plugin struct {
 	client           Client
 	runtimeInstaller func(ctx context.Context) error
+	runtimeValidator func(ctx context.Context) error
 	checkInstalled   func(ctx context.Context) (bool, string)
 	healthProbe      func(ctx context.Context, endpoint, username, password string) bool
 	stdout           io.Writer

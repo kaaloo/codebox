@@ -13,7 +13,10 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
-const defaultCoreInstanceName = "codebox"
+// defaultCoreInstanceName matches the legacy Microsandbox singleton sandbox
+// name (codebox.msbSandbox / microsandbox.LegacySandboxName) used when no
+// project is discovered.
+const defaultCoreInstanceName = "codebox-sandbox"
 
 // buildCoreLaunchContext translates the CLI's resolved Config, ManagedOverlay,
 // project identity, and plugin configs into core.ProjectLaunchContext so

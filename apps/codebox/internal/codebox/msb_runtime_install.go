@@ -184,6 +184,13 @@ func validateExternalMSBRuntime(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// ValidateInstalledMSBRuntime performs read-only integrity, provenance, and
+// version validation of the managed or external Microsandbox runtime without
+// downloading or mutating trust markers.
+func ValidateInstalledMSBRuntime(ctx context.Context) error {
+	return validateInstalledMSBRuntime(ctx)
+}
+
 // validateInstalledMSBRuntime checks the selected runtime without repairing,
 // downloading, or changing its provenance marker.
 func validateInstalledMSBRuntime(ctx context.Context) error {

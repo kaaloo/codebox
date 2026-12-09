@@ -1532,6 +1532,69 @@ func TestWithRuntimeInstallerInvokedOnStartAndReconcile(t *testing.T) {
 	}
 }
 
+func TestWithRuntimeValidatorGatesDoctorFailClosed(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Bare SDKClient without ValidateInstalledFn MUST fail closed and never
+	// execute any msb binary pointed at by MSB_PATH.
+	marker := filepath.Join(t.TempDir(), "should-not-exist")
+	script := filepath.Join(t.TempDir(), "fake-msb")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho ran > "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MSB_PATH", script)
+
+	bare := microsandbox.New(microsandbox.WithOutput(io.Discard, io.Discard))
+	bareInst, err := bare.Open(plugin.RuntimeOpenSpec{
+		InstanceName: "proj-unvalidated",
+		StateDir:     t.TempDir(),
+		Isolation:    plugin.IsolationFull,
+	})
+	if err != nil {
+		t.Fatalf("Open(bare): %v", err)
+	}
+	if err := bareInst.Doctor(ctx); err == nil {
+		t.Fatal("Doctor() without ValidateInstalledFn must fail closed")
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("Doctor() executed msb binary without validator: marker stat err=%v", statErr)
+	}
+
+	// 2. WithRuntimeValidator is wired regardless of option order with WithClient(SDKClient{}),
+	// and a validation failure prevents msb execution.
+	sentinel := errors.New("untrusted-runtime-sentinel")
+	calls := 0
+	validator := func(context.Context) error {
+		calls++
+		return sentinel
+	}
+	for _, opts := range [][]microsandbox.Option{
+		{microsandbox.WithRuntimeValidator(validator), microsandbox.WithOutput(io.Discard, io.Discard)},
+		{microsandbox.WithRuntimeValidator(validator), microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithOutput(io.Discard, io.Discard)},
+		{microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithRuntimeValidator(validator), microsandbox.WithOutput(io.Discard, io.Discard)},
+	} {
+		p := microsandbox.New(opts...)
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-validator",
+			StateDir:     t.TempDir(),
+			Isolation:    plugin.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(): %v", err)
+		}
+		before := calls
+		if err := inst.Doctor(ctx); !errors.Is(err, sentinel) {
+			t.Fatalf("Doctor() = %v, want %v", err, sentinel)
+		}
+		if calls != before+1 {
+			t.Fatalf("validator calls = %d, want 1", calls-before)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatalf("Doctor() executed msb binary despite validator rejection: marker stat err=%v", statErr)
+		}
+	}
+}
+
 func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWithoutStateFile(t *testing.T) {
 	t.Parallel()
 

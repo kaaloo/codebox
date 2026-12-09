@@ -418,14 +418,15 @@ func (d *Dispatcher) Clean(ctx context.Context, runtimeID string) error {
 	return inst.Clean(ctx)
 }
 
-// Doctor runs runtime-specific host diagnostics for runtimeID without
-// requiring valid start-only or agent model configuration.
+// Doctor runs runtime-specific host diagnostics for runtimeID, preserving
+// diagnostic configuration fields (such as template, image, and vmName) while
+// stripping unrelated start-only sizing fields and skipping agent rendering.
 func (d *Dispatcher) Doctor(ctx context.Context, runtimeID string) error {
 	rt, err := d.resolveRuntime(runtimeID)
 	if err != nil {
 		return err
 	}
-	inst, err := d.openLifecycleInspectionInstance(rt)
+	inst, err := d.openDoctorInspectionInstance(rt)
 	if err != nil {
 		return err
 	}
@@ -801,6 +802,63 @@ func inspectionRuntimeConfig(raw json.RawMessage) json.RawMessage {
 		}
 	}
 	return nil
+}
+
+// openDoctorInspectionInstance opens a runtime handle for `doctor`, preserving
+// diagnostic configuration fields (such as template, image, vmName, and custom
+// plugin settings) while stripping unrelated start-only sizing/network fields
+// so Doctor diagnoses the actual configured runtime without failing on launch
+// resource typos or broken agent model configs.
+func (d *Dispatcher) openDoctorInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+	id := rt.Meta().ID
+	if inst, ok := d.instances[id]; ok {
+		return inst, nil
+	}
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName: d.launch.InstanceName,
+		ProjectName:  d.launch.ProjectName,
+		ProjectRoot:  d.launch.ProjectRoot,
+		StateDir:     d.launch.StateDir,
+		Isolation:    d.effectiveIsolation(),
+		BackendPort:  int(d.effectiveBackendPort()),
+	}
+	if d.launch.RuntimeConfigs != nil {
+		spec.RuntimeConfig = doctorRuntimeConfig(d.launch.RuntimeConfigs[id])
+	}
+	return rt.Open(spec)
+}
+
+func doctorRuntimeConfig(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		// Preserve malformed JSON so rt.Open surfaces the error.
+		return raw
+	}
+	for _, startOnlyKey := range []string{
+		"cpus",
+		"memoryMB",
+		"memoryGB",
+		"diskGB",
+		"ports",
+		"networkMode",
+		"dnsNameservers",
+		"guestImage",
+		"browserImage",
+	} {
+		delete(obj, startOnlyKey)
+	}
+	if len(obj) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func (d *Dispatcher) ownInstanceName(rt plugin.RuntimePlugin) string {

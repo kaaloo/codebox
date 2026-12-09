@@ -1128,8 +1128,7 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 	}
 	if !exists {
 		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.vmName)
-		_ = os.RemoveAll(i.stageDir())
-		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+		i.cleanupLocalState()
 		return nil
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (VM et état local)...\n", i.vmName)
@@ -1140,10 +1139,22 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 	if res.ExitCode != 0 {
 		return fmt.Errorf("échec de limactl delete (code de sortie %d) : %s", res.ExitCode, res.Stderr)
 	}
-	_ = os.RemoveAll(i.stageDir())
-	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+	i.cleanupLocalState()
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimé.\n", i.vmName)
 	return nil
+}
+
+func (i *Instance) cleanupLocalState() {
+	_ = os.RemoveAll(i.stageDir())
+	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+	// Outside a discoverable project, legacy agent-vm launches staged host
+	// secrets and instance state under instances/<vmName>/ rather than
+	// stripping the opencode- prefix. Clean both so staged secrets never linger.
+	if i.vmName != "" && i.vmName != i.instanceKey() {
+		legacyDir := rtutil.InstanceStateDir(i.spec.StateDir, i.vmName)
+		_ = os.RemoveAll(filepath.Join(legacyDir, "agent-vm"))
+		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.vmName)
+	}
 }
 
 func (i *Instance) Doctor(ctx context.Context) error {
@@ -1177,10 +1188,29 @@ func (i *Instance) Doctor(ctx context.Context) error {
 	return nil
 }
 
+func (i *Instance) effectiveLogPath() string {
+	primary := i.logPath()
+	primaryInfo, primaryErr := os.Stat(primary)
+	// Outside a discoverable project, legacy agent-vm launches wrote logs
+	// under instances/<vmName>/agent-vm.log (e.g. instances/opencode-agent-vm/)
+	// rather than stripping the opencode- prefix. Fall back to the legacy path
+	// when the primary log is missing or older than the legacy log.
+	if i.vmName != "" && i.vmName != i.instanceKey() {
+		legacy := filepath.Join(rtutil.InstanceStateDir(i.spec.StateDir, i.vmName), "agent-vm.log")
+		if legacyInfo, legacyErr := os.Stat(legacy); legacyErr == nil {
+			if primaryErr != nil || legacyInfo.ModTime().After(primaryInfo.ModTime()) {
+				return legacy
+			}
+		}
+	}
+	return primary
+}
+
 func (i *Instance) Logs(ctx context.Context, follow bool) error {
-	args := []string{i.logPath()}
+	logPath := i.effectiveLogPath()
+	args := []string{logPath}
 	if follow {
-		args = []string{"-f", i.logPath()}
+		args = []string{"-f", logPath}
 	}
 	return i.plugin.interactive(ctx, nil, "tail", args...)
 }

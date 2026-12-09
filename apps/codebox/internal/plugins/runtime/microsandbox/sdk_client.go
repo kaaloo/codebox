@@ -33,6 +33,10 @@ type SDKClient struct {
 	// EnsureInstalledFn optionally installs and verifies the managed
 	// Microsandbox runtime before falling back to SDK runtime resolution.
 	EnsureInstalledFn func(ctx context.Context) error
+	// ValidateInstalledFn performs read-only provenance, pair, and version
+	// validation before Doctor executes the host msb binary. Doctor fails
+	// closed when unset or when validation fails.
+	ValidateInstalledFn func(ctx context.Context) error
 }
 
 var _ Client = SDKClient{}
@@ -47,7 +51,13 @@ func (c SDKClient) EnsureInstalled(ctx context.Context) error {
 	return nil
 }
 
-func (SDKClient) Doctor(ctx context.Context) (string, error) {
+func (c SDKClient) Doctor(ctx context.Context) (string, error) {
+	if c.ValidateInstalledFn == nil {
+		return "", errors.New("le validateur d'intégrité du runtime Microsandbox n'est pas configuré ; exécution refusée par défaut")
+	}
+	if err := c.ValidateInstalledFn(ctx); err != nil {
+		return "", err
+	}
 	path, err := msbRuntimeBinary()
 	if err != nil {
 		return "", err

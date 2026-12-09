@@ -1195,3 +1195,83 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 		t.Fatalf("Clean() with broken start+model config failed: %v", err)
 	}
 }
+
+func TestDispatcherDoctorRetainsAgentVMTemplateAndImageConfig(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	lima := &fakeLimaRunner{vms: map[string]string{"agent-vm-base": "Stopped"}}
+	var out bytes.Buffer
+	reg := plugin.NewRegistry(
+		plugin.WithGOOS("linux"),
+		plugin.WithDefaults(plugin.BuildDefaults{
+			Runtime:  "agent-vm",
+			Agent:    "opencode",
+			Provider: "openai-compatible",
+		}),
+	)
+	if err := reg.RegisterRuntime(agentvm.New(
+		agentvm.WithRunner(lima),
+		agentvm.WithStarter(noopStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+		agentvm.WithOutput(&out, &out),
+		agentvm.WithTimings(0, 2, 0, 1),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterAgent(opencode.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:    "agent-vm",
+		InstanceName: "proj-custom-tpl",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		RuntimeConfigs: map[string]json.RawMessage{
+			"agent-vm": json.RawMessage(`{"template":"missing-custom-template","image":"template://ubuntu-24.04","cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(): %v", err)
+	}
+
+	// Custom template does not exist in Lima even though default agent-vm-base does;
+	// Doctor must inspect missing-custom-template rather than falling back to defaults.
+	err = d.Doctor(ctx, "agent-vm")
+	if err == nil || !strings.Contains(err.Error(), "missing-custom-template") {
+		t.Fatalf("Doctor() = %v, want error naming missing-custom-template", err)
+	}
+
+	// Once the configured custom template exists, Doctor succeeds even with cpus=0.
+	lima.vms["missing-custom-template"] = "Stopped"
+	out.Reset()
+	if err := d.Doctor(ctx, "agent-vm"); err != nil {
+		t.Fatalf("Doctor() with present custom template = %v, want nil", err)
+	}
+	if !strings.Contains(out.String(), "missing-custom-template") {
+		t.Fatalf("Doctor() output should report custom template, got: %q", out.String())
+	}
+
+	// Owned default base template not yet provisioned must preserve custom image config.
+	delete(lima.vms, "agent-vm-base")
+	out.Reset()
+	dImg, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:    "agent-vm",
+		InstanceName: "proj-custom-img",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		RuntimeConfigs: map[string]json.RawMessage{
+			"agent-vm": json.RawMessage(`{"template":"agent-vm-base","image":"template://custom-ubuntu-24.04","cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(image): %v", err)
+	}
+	if err := dImg.Doctor(ctx, "agent-vm"); err != nil {
+		t.Fatalf("Doctor(custom image) = %v, want nil", err)
+	}
+	if !strings.Contains(out.String(), "template://custom-ubuntu-24.04") {
+		t.Fatalf("Doctor() output should report custom image, got: %q", out.String())
+	}
+}
