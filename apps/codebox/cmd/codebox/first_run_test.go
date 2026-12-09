@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
 )
 
 func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, forms *[]string, initOpts *initOptions) {
@@ -1187,6 +1189,24 @@ func TestAdvancedSettingsOwnSkillStorage(t *testing.T) {
 }
 
 func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		t.Fatalf("newDefaultInvocation: %v", err)
+	}
+	reg := inv.Registry
+	hasAgentVM := false
+	for _, rt := range reg.AllRuntimes() {
+		if rt.Meta().ID == string(codebox.RuntimeAgentVM) {
+			hasAgentVM = true
+			break
+		}
+	}
+	if !hasAgentVM {
+		if err := reg.RegisterRuntime(agentvm.New()); err != nil {
+			t.Fatalf("RegisterRuntime(agent-vm): %v", err)
+		}
+	}
+
 	for _, tc := range []struct {
 		goos       string
 		wantAgent  bool
@@ -1197,7 +1217,7 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 		{goos: "windows", wantLength: 1},
 	} {
 		t.Run(tc.goos, func(t *testing.T) {
-			options := initRuntimeOptionsForOS(tc.goos)
+			options := wizardRuntimeOptionsForOS(reg, tc.goos)
 			if len(options) != tc.wantLength {
 				t.Fatalf("options = %+v", options)
 			}
@@ -1215,6 +1235,15 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 				t.Fatalf("agent=%v, want %v", agent, tc.wantAgent)
 			}
 		})
+	}
+
+	hostOptions := initRuntimeOptionsForOS(goruntime.GOOS)
+	wantHostLen := 2
+	if goruntime.GOOS == "windows" {
+		wantHostLen = 1
+	}
+	if len(hostOptions) != wantHostLen {
+		t.Fatalf("initRuntimeOptionsForOS(%s) = %+v, want %d options", goruntime.GOOS, hostOptions, wantHostLen)
 	}
 }
 

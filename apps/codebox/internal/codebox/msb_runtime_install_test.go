@@ -273,16 +273,16 @@ func TestExternalMSBRuntimeValidatesVersion(t *testing.T) {
 	}
 }
 
-func TestSDKDoctorRejectsIncompleteExternalRuntime(t *testing.T) {
+func TestValidateInstalledMSBRuntimeRejectsIncompleteExternalRuntime(t *testing.T) {
 	t.Setenv("MSB_PATH", filepath.Join(t.TempDir(), "msb"))
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
-	_, err := (sdkMSBClient{}).Doctor(context.Background())
+	err := ValidateInstalledMSBRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "définissez à la fois MSB_PATH et MSB_LIBKRUNFW_PATH") {
-		t.Fatalf("Doctor error = %v, want external runtime pair diagnostic", err)
+		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want external runtime pair diagnostic", err)
 	}
 }
 
-func TestSDKDoctorRejectsUntrustedManagedRuntime(t *testing.T) {
+func TestValidateInstalledMSBRuntimeRejectsUntrustedManagedRuntime(t *testing.T) {
 	artifact, err := msbRuntimeArtifactFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Skipf("unsupported test platform: %v", err)
@@ -308,16 +308,16 @@ func TestSDKDoctorRejectsUntrustedManagedRuntime(t *testing.T) {
 	t.Setenv("MSB_PATH", "")
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 
-	_, err = (sdkMSBClient{}).Doctor(context.Background())
+	err = ValidateInstalledMSBRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "contrôles d'intégrité") {
-		t.Fatalf("Doctor error = %v, want untrusted managed runtime diagnostic", err)
+		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want untrusted managed runtime diagnostic", err)
 	}
 	if _, err := os.Stat(msbRuntimeMarker(home)); !os.IsNotExist(err) {
-		t.Fatalf("Doctor wrote a trust marker: stat error = %v", err)
+		t.Fatalf("ValidateInstalledMSBRuntime wrote a trust marker: stat error = %v", err)
 	}
 }
 
-func TestSDKDoctorRejectsExternalRuntimeVersionMismatch(t *testing.T) {
+func TestValidateInstalledMSBRuntimeRejectsExternalRuntimeVersionMismatch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture is Unix-only")
 	}
@@ -333,9 +333,9 @@ func TestSDKDoctorRejectsExternalRuntimeVersionMismatch(t *testing.T) {
 	t.Setenv("MSB_PATH", msbPath)
 	t.Setenv("MSB_LIBKRUNFW_PATH", libPath)
 
-	_, err := (sdkMSBClient{}).Doctor(context.Background())
+	err := ValidateInstalledMSBRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "requiert msb "+msbRuntimeVersion) {
-		t.Fatalf("Doctor error = %v, want external runtime version diagnostic", err)
+		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want external runtime version diagnostic", err)
 	}
 }
 

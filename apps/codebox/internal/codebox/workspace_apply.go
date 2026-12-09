@@ -64,7 +64,7 @@ func GuestChangeDigest(c GuestChange) string {
 // The two reads are paired by position and verified to agree in count, so a
 // guest that changed between the two reads fails closed instead of pairing
 // the wrong patch with the wrong path.
-func (m *MicrosandboxRuntime) CollectGuestChanges(ctx context.Context) ([]GuestChange, error) {
+func (m *SealedGuestHost) CollectGuestChanges(ctx context.Context) ([]GuestChange, error) {
 	// `git add -A -N` below mutates the repository it runs in; on a
 	// bind-mounted instance that repository is the user's own checkout.
 	if err := m.requireSealedWorkspace(ctx); err != nil {
@@ -86,7 +86,7 @@ func (m *MicrosandboxRuntime) CollectGuestChanges(ctx context.Context) ([]GuestC
 	// already committed in the guest are collected too (#313), and also covers
 	// edits to excluded local init files (#509).
 	diffBase := m.guestDiffBase()
-	numstatOut, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	numstatOut, stderr, code, err := m.guestExecCapture(ctx,
 		guestDiffCommand(msbGuestWorkspace, diffBase, "--binary --no-renames --numstat -z"))
 	if err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func (m *MicrosandboxRuntime) CollectGuestChanges(ctx context.Context) ([]GuestC
 		return nil, fmt.Errorf("la sandbox n'a pas pu lister ses modifications (code %d) : %s", code, strings.TrimSpace(stderr))
 	}
 	stats := parseNumstatZ(numstatOut)
-	diffOut, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	diffOut, stderr, code, err := m.guestExecCapture(ctx,
 		guestDiffCommand(msbGuestWorkspace, diffBase, "--binary --no-renames"))
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (m *MicrosandboxRuntime) CollectGuestChanges(ctx context.Context) ([]GuestC
 // still offer it even though the diff against the guest's HEAD shows
 // nothing (PR #280 review). stats is the diff's numstat entries, used to
 // skip the paths the diff already reports.
-func (m *MicrosandboxRuntime) synthesizeReversalChanges(ctx context.Context, stats []guestNumstat) ([]GuestChange, error) {
+func (m *SealedGuestHost) synthesizeReversalChanges(ctx context.Context, stats []guestNumstat) ([]GuestChange, error) {
 	store := ApplyRecordStore{Path: ApplyRecordPath(m.stateDirOrDefault(), m.InstanceName())}
 	baselines, err := store.LoadRecoveredBaselines()
 	if err != nil {
@@ -185,7 +185,7 @@ func (m *MicrosandboxRuntime) synthesizeReversalChanges(ctx context.Context, sta
 // the isolated machine, one exec for the whole batch ("deleted" for a path
 // that no longer exists). The output lines pair with rels by position, and
 // a count mismatch fails closed: the guest changed while it was read.
-func (m *MicrosandboxRuntime) guestContentDigests(ctx context.Context, rels []string) (map[string]string, error) {
+func (m *SealedGuestHost) guestContentDigests(ctx context.Context, rels []string) (map[string]string, error) {
 	out := make(map[string]string, len(rels))
 	if len(rels) == 0 {
 		return out, nil
@@ -196,7 +196,7 @@ func (m *MicrosandboxRuntime) guestContentDigests(ctx context.Context, rels []st
 		b.WriteString(" " + shellQuote(rel))
 	}
 	b.WriteString("; do if [ -f \"$f\" ]; then sha256sum -- \"$f\" | cut -d' ' -f1; else echo deleted; fi; done")
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), b.String())
+	stdout, stderr, code, err := m.guestExecCapture(ctx, b.String())
 	if err != nil {
 		return nil, err
 	}
@@ -468,9 +468,9 @@ func parseGuestPushedRemoteRefs(out string) map[string]bool {
 // agent may have created and pushed a branch under another name. A branch
 // that was never created or never pushed is reported as such, not as an
 // error; a git read failure is an error and must not read as "no push".
-func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranchStatus, error) {
+func (m *SealedGuestHost) GuestBranchStatus(ctx context.Context) (GuestBranchStatus, error) {
 	prefix := "cd " + shellQuote(msbGuestWorkspace) + " && "
-	stdout, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	stdout, _, code, err := m.guestExecCapture(ctx,
 		prefix+"git config --get codebox.github-workflow-branch")
 	if err != nil {
 		return GuestBranchStatus{}, err
@@ -479,7 +479,7 @@ func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranc
 	if code == 0 {
 		marker = strings.TrimSpace(stdout)
 	}
-	localsOut, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	localsOut, stderr, code, err := m.guestExecCapture(ctx,
 		prefix+"git for-each-ref --format="+shellQuote("%(refname:short)%00%(committerdate:unix)")+" refs/heads")
 	if err != nil {
 		return GuestBranchStatus{}, err
@@ -487,7 +487,7 @@ func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranc
 	if code != 0 {
 		return GuestBranchStatus{}, fmt.Errorf("échec de `git for-each-ref refs/heads` dans la sandbox : %s", strings.TrimSpace(stderr))
 	}
-	remotesOut, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	remotesOut, stderr, code, err := m.guestExecCapture(ctx,
 		prefix+"git for-each-ref --format="+shellQuote("%(refname:short)%00%(committerdate:unix)")+" refs/remotes/origin")
 	if err != nil {
 		return GuestBranchStatus{}, err
@@ -496,7 +496,7 @@ func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranc
 		return GuestBranchStatus{}, fmt.Errorf("échec de `git for-each-ref refs/remotes/origin` dans la sandbox : %s", strings.TrimSpace(stderr))
 	}
 	remoteBranches := parseGuestLocalBranches(remotesOut)
-	reflogsOut, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	reflogsOut, stderr, code, err := m.guestExecCapture(ctx,
 		prefix+"git reflog --all --format="+shellQuote("%gD%x00%gs"))
 	if err != nil {
 		return GuestBranchStatus{}, err
@@ -516,7 +516,7 @@ func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranc
 	}
 	// The remote HEAD names the default branch, which is not agent work.
 	// Best-effort: an unborn or detached HEAD just means no exclusion.
-	defaultOut, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	defaultOut, _, code, err := m.guestExecCapture(ctx,
 		prefix+"git symbolic-ref --quiet --short refs/remotes/origin/HEAD")
 	if err != nil {
 		return GuestBranchStatus{}, err
@@ -536,7 +536,7 @@ func (m *MicrosandboxRuntime) GuestBranchStatus(ctx context.Context) (GuestBranc
 	// The pull request probe is best-effort: a guest without a usable `gh`
 	// still pushed its branch. Its failure means "PR state unknown", not
 	// "no PR" and not a fatal read error (network may simply be down).
-	out, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	out, _, code, err := m.guestExecCapture(ctx,
 		prefix+"gh pr list --head "+shellQuote(branch)+" --json url,isDraft --limit 1")
 	if err != nil || code != 0 {
 		return status, nil
@@ -746,7 +746,7 @@ func (r ApplyReview) Applicable() []GuestChange {
 
 // PrepareApplyReview collects the guest's changes and classifies each one
 // against the applied-changes record and the transfer filter.
-func PrepareApplyReview(ctx context.Context, m *MicrosandboxRuntime, root string, optIn map[string]bool) (ApplyReview, error) {
+func PrepareApplyReview(ctx context.Context, m *SealedGuestHost, root string, optIn map[string]bool) (ApplyReview, error) {
 	changes, err := m.CollectGuestChanges(ctx)
 	if err != nil {
 		return ApplyReview{}, err
@@ -782,7 +782,7 @@ func PrepareApplyReview(ctx context.Context, m *MicrosandboxRuntime, root string
 // host folder, for the exit screen's recovery block (issue #174). Refused
 // changes still count as unrecovered: the file was modified and the change
 // did not come back, whatever the reason.
-func UnrecoveredGuestChanges(ctx context.Context, m *MicrosandboxRuntime) ([]GuestChange, error) {
+func UnrecoveredGuestChanges(ctx context.Context, m *SealedGuestHost) ([]GuestChange, error) {
 	changes, err := m.CollectGuestChanges(ctx)
 	if err != nil {
 		return nil, err
@@ -806,7 +806,7 @@ func UnrecoveredGuestChanges(ctx context.Context, m *MicrosandboxRuntime) ([]Gue
 // been applied to the host folder nor already pushed to the guest's session
 // branch on origin (#509). When the branch is not pushed or origin/<branch>
 // cannot be diffed, it fails safe and returns all unrecovered changes.
-func UnrecoveredGuestChangesForExit(ctx context.Context, m *MicrosandboxRuntime, status GuestBranchStatus) ([]GuestChange, error) {
+func UnrecoveredGuestChangesForExit(ctx context.Context, m *SealedGuestHost, status GuestBranchStatus) ([]GuestChange, error) {
 	changes, err := UnrecoveredGuestChanges(ctx, m)
 	if err != nil || len(changes) == 0 || !status.Pushed || status.Branch == "" {
 		return changes, err
@@ -827,9 +827,9 @@ func UnrecoveredGuestChangesForExit(ctx context.Context, m *MicrosandboxRuntime,
 // unpushedGuestChangePaths returns the set of guest workspace paths whose
 // current state differs from refs/remotes/origin/<branch>. On any git or exec
 // error it returns ok=false so callers fail safe and keep reporting changes.
-func (m *MicrosandboxRuntime) unpushedGuestChangePaths(ctx context.Context, branch string) (map[string]bool, bool) {
+func (m *SealedGuestHost) unpushedGuestChangePaths(ctx context.Context, branch string) (map[string]bool, bool) {
 	ref := "refs/remotes/origin/" + branch
-	numstatOut, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	numstatOut, _, code, err := m.guestExecCapture(ctx,
 		guestDiffCommand(msbGuestWorkspace, shellQuote(ref), "--binary --no-renames --numstat -z"))
 	if err != nil || code != 0 {
 		return nil, false
@@ -992,9 +992,9 @@ func gitCeilingDirectory(root string) (string, bool) {
 // ReadGuestFile returns one file's current content and permission bits from
 // the isolated machine. The content crosses as base64 so any bytes — text,
 // UTF-8 or binary — survive the exec channel unchanged.
-func (m *MicrosandboxRuntime) ReadGuestFile(ctx context.Context, rel string) ([]byte, os.FileMode, error) {
+func (m *SealedGuestHost) ReadGuestFile(ctx context.Context, rel string) ([]byte, os.FileMode, error) {
 	cmd := "cd " + shellQuote(msbGuestWorkspace) + " && stat -c '%a %s' -- " + shellQuote(rel) + " && base64 -w0 -- " + shellQuote(rel)
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), cmd)
+	stdout, stderr, code, err := m.guestExecCapture(ctx, cmd)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1111,7 +1111,7 @@ func writeRecoveredFile(store ApplyRecordStore, root string, c GuestChange, cont
 //
 // Every applied file records its new host and guest baselines so the next
 // run classifies honestly.
-func ApplySelectedChanges(ctx context.Context, m *MicrosandboxRuntime, root string, selected []GuestChange) (applied, conflicted []GuestChange, err error) {
+func ApplySelectedChanges(ctx context.Context, m *SealedGuestHost, root string, selected []GuestChange) (applied, conflicted []GuestChange, err error) {
 	store := ApplyRecordStore{Path: ApplyRecordPath(m.stateDirOrDefault(), m.InstanceName())}
 	baselines, err := store.LoadRecoveredBaselines()
 	if err != nil {
@@ -1318,7 +1318,7 @@ func SortGuestChanges(changes []GuestChange) {
 // recovery base again while the host still holds the earlier recovered copy;
 // diffing each synthetic path against hostRoot preserves those reversals even
 // if the user declines workspace apply or hits a conflict.
-func BackupGuestChangesForRecreate(ctx context.Context, m *MicrosandboxRuntime, hostRoot string, unrecovered []GuestChange, outPath string) (string, error) {
+func BackupGuestChangesForRecreate(ctx context.Context, m *SealedGuestHost, hostRoot string, unrecovered []GuestChange, outPath string) (string, error) {
 	diffText, err := m.exportGuestDiff(ctx)
 	if err != nil {
 		return "", err
@@ -1367,7 +1367,7 @@ func BackupGuestChangesForRecreate(ctx context.Context, m *MicrosandboxRuntime, 
 // syntheticReversalPatch generates a standard git-appliable diff transitioning
 // each synthetic path from its current host state under hostRoot to the guest's
 // reverted (or deleted) state.
-func syntheticReversalPatch(ctx context.Context, m *MicrosandboxRuntime, hostRoot string, synthetic []GuestChange) ([]byte, error) {
+func syntheticReversalPatch(ctx context.Context, m *SealedGuestHost, hostRoot string, synthetic []GuestChange) ([]byte, error) {
 	if strings.TrimSpace(hostRoot) == "" {
 		return nil, fmt.Errorf("dossier du projet introuvable pour sauvegarder les fichiers réinitialisés")
 	}

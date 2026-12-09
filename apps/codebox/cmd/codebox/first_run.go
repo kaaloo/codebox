@@ -11,6 +11,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // combinedFirstRunInitFn is the project plan/apply seam. Tests replace it to
@@ -24,7 +25,9 @@ var newSetupWizardWithStoreFn = newSetupWizardWithStore
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
-var firstRunChooseModelsFn = func(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, error) {
+var firstRunChooseModelsFn = defaultFirstRunChooseModels
+
+func defaultFirstRunChooseModels(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, error) {
 	models, defaultModel, _, err := promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/6]", true)
 	return models, defaultModel, err
 }
@@ -38,20 +41,34 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
 	}
 	storeID := strings.TrimSpace(opts.CredentialStore)
-	reg, err := newPluginRegistry()
-	if err != nil {
-		return 1, err
+	var inv InvocationContext
+	var err error
+	if opts.Invocation != nil {
+		inv, err = opts.Invocation.WithCredentialStore(storeID, false)
+		if err != nil {
+			return 2, err
+		}
+	} else {
+		inv, err = newInvocation(nil, storeID, false)
+		if err != nil {
+			return 2, err
+		}
 	}
-	storeScope, storeErr := resolveLaunchCredentialStore(reg, storeID)
+	inv, storeErr := inv.ResolveCredentialStore()
 	if storeErr != nil {
 		return 2, storeErr
 	}
+	opts.Invocation = &inv
+	if storeID == "" {
+		storeID = inv.ExplicitStore
+	}
+	storeScope := inv.StoreScope
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
 	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
 
-	ctx := context.Background()
+	ctx := inv.Context(context.Background())
 	fs := codebox.DefaultFS
 	stateDir := codebox.DefaultStateDir()
 	j, err := codebox.ReadSetupJournal(fs, stateDir)
@@ -61,12 +78,12 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	fallback := j.StoreKind == "file"
 	if storeScope != "" {
 		fallback = storeScope == "file"
-		ctx = withCredentialStoreScope(ctx, storeScope)
 		if j.StoreKind != "" && j.StoreKind != storeScope {
 			j.StoreKind = ""
 		}
 	} else if fallback {
-		ctx = withCredentialStoreScope(ctx, "file")
+		inv.StoreScope = "file"
+		ctx = inv.Context(ctx)
 	}
 	completed, err := setupCompletedFn()
 	if err != nil {
@@ -104,11 +121,19 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			return 1, err
 		}
 		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+		var chosen []codebox.SetupPlatform
+		if isDefaultFunc(firstRunChoosePlatformsFn, chooseSetupPlatformsWithTitle) {
+			chosen, err = chooseSetupPlatformsWithRegistry(inv.Registry, current, in, "[2/6] Provider et clé")
+		} else {
+			chosen, err = firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+		}
 		if err != nil {
 			return 1, err
 		}
-		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
+		keyHeader := func(provider codebox.InferenceProvider, fb bool) string {
+			return firstRunProviderKeyScreenHeaderWithRegistry(inv.Registry, provider, fb)
+		}
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, keyHeader, true)
 		if err != nil {
 			return 1, err
 		}
@@ -123,7 +148,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		dropLocal = (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) ||
 			(opts.Replace && hadLocal && !providersContain(providers, codebox.ProviderLocal))
 		machineProviders := mergeFirstRunMachineProvidersWithOptions(providers, dropLocal)
-		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
+		resolvedMachineProviders, err = resolveWizardProviders(inv.Registry, machineProviders)
 		if err != nil {
 			return 1, err
 		}
@@ -142,13 +167,13 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		return 1, err
 	}
 	opts.Providers = providerAnswers.Providers
-	defaultProviders, err := codebox.ResolveProviders(opts.Providers)
+	defaultProviders, err := resolveWizardProviders(inv.Registry, opts.Providers)
 	if err != nil {
 		return 1, err
 	}
 	modelsPicked := false
 	if !opts.Set["model"] {
-		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
+		defaultModel, defaultErr := firstRunDefaultModelWithContext(ctx, opts.Root, defaultProviders)
 		if defaultErr != nil {
 			if !opts.Advanced {
 				return 1, defaultErr
@@ -162,7 +187,14 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 				opts.Set["models"] = true
 				opts.DefaultModel = defaultModel
 			} else {
-				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				var chosenModels []string
+				var chosenDefault string
+				var pickErr error
+				if isDefaultFunc(firstRunChooseModelsFn, defaultFirstRunChooseModels) {
+					chosenModels, chosenDefault, _, pickErr = promptSetupModelsWithPrefixContext(ctx, defaultProviders, currentModels, defaultModel, "[2/6]", true)
+				} else {
+					chosenModels, chosenDefault, pickErr = firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				}
 				if pickErr != nil {
 					if errors.Is(pickErr, huh.ErrUserAborted) {
 						return 1, pickErr
@@ -192,7 +224,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			saveDefault = opts.DefaultModel
 			saveList = opts.Models
 		} else if dropLocal {
-			filtered, reconciledDefault, changed := reconcileUserModelsWithoutLocal(existingUS.Models, existingUS.DefaultModel, providerSettingsOf(resolvedMachineProviders))
+			filtered, reconciledDefault, changed := reconcileUserModelsWithoutLocalWithPrevious(existingUS.Models, existingUS.DefaultModel, existingUS.Providers, providerSettingsOf(resolvedMachineProviders))
 			if changed {
 				saveModels = true
 				saveList = filtered
@@ -444,7 +476,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 				settings = append(filteredSettings, local)
 			}
 		}
-		if err := codebox.ValidateProjectProviders(settings, userProviders); err != nil {
+		if err := validateWizardProjectProviders(opts.registry(), settings, userProviders); err != nil {
 			return nil, fmt.Errorf("la plateforme du projet ne peut pas être approuvée avant de réutiliser un identifiant : %w", err)
 		}
 	}
@@ -453,7 +485,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 			settings = append(settings, us.Providers...)
 		}
 	}
-	providers, err := codebox.ResolveProviders(settings)
+	providers, err := resolveWizardProviders(opts.registry(), settings)
 	if err != nil {
 		return nil, err
 	}
@@ -506,6 +538,11 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 // keeps its built-in default, and custom/Mistral/local providers use their own
 // catalogue.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
+	return firstRunDefaultModelWithContext(context.Background(), root, providers)
+}
+
+func firstRunDefaultModelWithContext(ctx context.Context, root string, providers []codebox.InferenceProvider) (string, error) {
+	reg := wizardRegistryFromContext(ctx)
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
 			for _, provider := range providers {
@@ -540,7 +577,7 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 				}
 			}
 		}
-		models, err := setupProviderCatalogueFn(provider)
+		models, err := fetchWizardProviderCatalogue(ctx, reg, provider)
 		if err != nil {
 			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec 'codebox init --advanced'", provider.Name, err)
 		}
@@ -610,8 +647,8 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 	return merged
 }
 
-func firstRunProviderKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
-	return strings.Replace(providerKeyScreenHeader(provider, fallback), "[1/3]", "[2/6]", 1)
+func firstRunProviderKeyScreenHeaderWithRegistry(reg *plugin.Registry, provider codebox.InferenceProvider, fallback bool) string {
+	return strings.Replace(providerKeyScreenHeaderWithRegistry(reg, provider, fallback), "[1/3]", "[2/6]", 1)
 }
 
 func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs codebox.FS, stateDir string) error {

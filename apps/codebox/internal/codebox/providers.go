@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 // This file implements the inference-platform model introduced by issue #180:
@@ -606,6 +608,21 @@ func ProviderModelIDs(refs []string, kind ProviderKind) []string {
 	return out
 }
 
+// ProviderTargets builds core.ProviderTarget descriptors from resolved
+// InferenceProvider entries so model references resolve through core.ModelRef.
+func ProviderTargets(providers []InferenceProvider) []core.ProviderTarget {
+	out := make([]core.ProviderTarget, 0, len(providers))
+	for _, p := range providers {
+		inst := p.InstanceID()
+		out = append(out, core.ProviderTarget{
+			InstanceID:  inst,
+			Kind:        string(p.Kind),
+			AcceptsBare: p.Kind == ProviderOpenAICompatible && inst == string(ProviderOpenAICompatible),
+		})
+	}
+	return out
+}
+
 // ProviderInstanceModelIDs returns the checked model IDs belonging to one
 // specific provider instance from a canonical v3/v9 model reference list
 // ("<instanceID>/<modelID>"). It matches strictly by "<instanceID>/" prefix
@@ -617,19 +634,7 @@ func ProviderInstanceModelIDs(refs []string, instanceID string, kind ProviderKin
 	if id == "" {
 		id = string(kind)
 	}
-	if id == "" {
-		return nil
-	}
-	prefix := id + "/"
-	var out []string
-	for _, ref := range refs {
-		if strings.HasPrefix(ref, prefix) {
-			if modelID := strings.TrimPrefix(ref, prefix); modelID != "" {
-				out = append(out, modelID)
-			}
-		}
-	}
-	return out
+	return core.FilterModelIDsForInstance(refs, id)
 }
 
 // hasKnownProviderPrefix reports whether ref starts with a managed platform

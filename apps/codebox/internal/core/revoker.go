@@ -150,6 +150,43 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 	return report, nil
 }
 
+// RevokeInstanceBinding drops a single optional binding's proxy registration
+// from one project-scoped sandbox instance across all registered
+// SecretTransportProxy RuntimePlugins (live when running, next-start when
+// stopped). It returns (false, false, nil) when no runtime holds the instance.
+func RevokeInstanceBinding(ctx context.Context, reg *plugin.Registry, instance string, kind plugin.CredentialKind, guestEnv string) (revoked bool, live bool, err error) {
+	if reg == nil {
+		return false, false, errors.New("registre de plugins manquant pour la révocation d'instance")
+	}
+	inst := strings.TrimSpace(instance)
+	env := strings.TrimSpace(guestEnv)
+	if inst == "" || env == "" {
+		return false, false, fmt.Errorf("type d'identifiant ou instance invalide (%q / %q)", kind, instance)
+	}
+	for _, rt := range reg.Runtimes() {
+		if rt.Capabilities().SecretTransport != plugin.SecretTransportProxy {
+			continue
+		}
+		res, rerr := rt.RevokeCredential(ctx, plugin.RevokeRequest{
+			Instance:  inst,
+			Entry:     string(kind),
+			Kind:      kind,
+			GuestEnvs: []string{env},
+		})
+		if rerr != nil {
+			return false, false, rerr
+		}
+		if len(res.LiveRevoked) > 0 {
+			revoked = true
+			live = true
+		}
+		if len(res.StoppedCleared) > 0 {
+			revoked = true
+		}
+	}
+	return revoked, live, nil
+}
+
 func (r Revoker) entryInherentlyAffectsInference(entry string) bool {
 	if ref := strings.TrimSpace(r.ActiveCredentialRef); ref != "" && ref == entry {
 		return true

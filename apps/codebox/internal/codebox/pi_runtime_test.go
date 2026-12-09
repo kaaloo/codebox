@@ -43,11 +43,8 @@ func TestPiGuestInstallAcceptsStderrVersion(t *testing.T) {
 	}
 }
 
-func TestPiPrepAndProbeAcceptStderrVersion(t *testing.T) {
+func TestPiPrepAcceptsStderrVersion(t *testing.T) {
 	if !strings.Contains(piGuestPrepScript, "pi --version 2>&1") {
 		t.Fatal("Pi prep discards the version printed on stderr")
-	}
-	if !strings.Contains(msbGuestPrepareProbeFor(HarnessPi), "pi --version 2>&1") {
-		t.Fatal("Pi readiness discards the version printed on stderr")
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 const (
@@ -264,36 +266,45 @@ func (d *GuestDNSDiagnostic) Error() string {
 		d.Host)
 }
 
-func (m *MicrosandboxRuntime) dnsProbeHost() string {
+func (m *SealedGuestHost) dnsProbeHost() string {
 	providers := m.cfg.Providers
 	model := strings.TrimSpace(m.OpenCodeOverlay.EffectiveOverlay().Model)
 	if len(providers) == 0 {
 		if model != "" && ModelRefProvider(model) == ProviderLocal {
 			return ""
 		}
-		return msbAllowHost
+		return DefaultOpenAICompatibleHost
 	}
 	if model != "" {
-		if prefix, _, ok := strings.Cut(model, "/"); ok && prefix != "" {
+		if ref, ok := core.ResolveModelRef(model, ProviderTargets(providers)); ok {
 			for _, p := range providers {
-				if p.InstanceID() == prefix {
+				if p.InstanceID() == ref.InstanceID {
 					if p.NoKey {
 						return ""
 					}
 					return p.Host
 				}
 			}
-		}
-		targetKind := ModelRefProvider(model)
-		if targetKind == ProviderLocal {
-			return ""
-		}
-		for _, p := range providers {
-			if p.Kind == targetKind {
-				if p.NoKey {
-					return ""
+		} else if builtin, ok := core.ParseBuiltinModelRef(model); ok {
+			if ProviderKind(builtin.ProviderKind) == ProviderLocal {
+				return ""
+			}
+			for _, p := range providers {
+				if p.Kind == ProviderKind(builtin.ProviderKind) {
+					if p.NoKey {
+						return ""
+					}
+					return p.Host
 				}
-				return p.Host
+			}
+		} else {
+			for _, p := range providers {
+				if p.Kind == ProviderOpenAICompatible {
+					if p.NoKey {
+						return ""
+					}
+					return p.Host
+				}
 			}
 		}
 	}
@@ -305,7 +316,7 @@ func (m *MicrosandboxRuntime) dnsProbeHost() string {
 	return ""
 }
 
-func (m *MicrosandboxRuntime) lookupHostDNS(ctx context.Context, host string) bool {
+func (m *SealedGuestHost) lookupHostDNS(ctx context.Context, host string) bool {
 	if m.hostDNSLookup != nil {
 		return m.hostDNSLookup(ctx, host)
 	}
@@ -315,7 +326,7 @@ func (m *MicrosandboxRuntime) lookupHostDNS(ctx context.Context, host string) bo
 	return err == nil && len(addrs) > 0
 }
 
-func (m *MicrosandboxRuntime) inspectHostDNSInfo(ctx context.Context) HostDNSInfo {
+func (m *SealedGuestHost) inspectHostDNSInfo(ctx context.Context) HostDNSInfo {
 	if m.hostDNSInspect != nil {
 		return m.hostDNSInspect(ctx)
 	}
@@ -324,25 +335,25 @@ func (m *MicrosandboxRuntime) inspectHostDNSInfo(ctx context.Context) HostDNSInf
 	return InspectHostDNS(probeCtx, m.hostOS(), (OSRunner{}).Run, DefaultFS)
 }
 
-func (m *MicrosandboxRuntime) hostOS() string {
+func (m *SealedGuestHost) hostOS() string {
 	if m.goos != "" {
 		return m.goos
 	}
 	return runtime.GOOS
 }
 
-// CheckGuestDNS verifies that the running Microsandbox guest can resolve the
+// checkGuestDNS verifies that the running Microsandbox guest can resolve the
 // configured remote inference provider host before attaching an agent TUI
 // (#508). It returns a non-nil *GuestDNSDiagnostic only when the guest fails
 // while the host succeeds (avoiding false positives when offline).
-func (m *MicrosandboxRuntime) CheckGuestDNS(ctx context.Context) *GuestDNSDiagnostic {
+func (m *SealedGuestHost) checkGuestDNS(ctx context.Context) *GuestDNSDiagnostic {
 	host := m.dnsProbeHost()
 	if host == "" {
 		return nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, guestDNSProbeTimeout)
 	defer cancel()
-	_, _, code, err := m.Client.ExecCapture(probeCtx, m.InstanceName(), "getent hosts "+shellQuote(host)+" >/dev/null 2>&1")
+	_, _, code, err := m.guestExecCapture(probeCtx, "getent hosts "+shellQuote(host)+" >/dev/null 2>&1")
 	if err == nil && code == 0 {
 		return nil
 	}

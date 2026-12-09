@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // The exit screen (issue #174) and the apply flow (issue #173) are terminal
@@ -31,16 +33,52 @@ func forceExitStopReply(t *testing.T, reply string) {
 	t.Cleanup(func() { exitStopPromptFn = orig })
 }
 
-// exitScreenBackend is the Backend double for the exit screen: the screen
-// probes IsRunning and, only on an explicit stop answer, calls Stop.
+// exitScreenBackend is the RuntimePlugin/RuntimeInstance double for the exit
+// screen: the screen probes IsRunning and, only on an explicit stop answer,
+// calls Stop.
 type exitScreenBackend struct {
-	codebox.Backend
+	id      string
 	running bool
 	stopped bool
 	stopErr error
 }
 
-func (b *exitScreenBackend) IsRunning(context.Context) (bool, error) { return b.running, nil }
+func (b *exitScreenBackend) Meta() plugin.PluginMeta {
+	id := b.id
+	if id == "" {
+		id = string(codebox.RuntimeMicrosandbox)
+	}
+	return plugin.PluginMeta{ID: id, DisplayName: id}
+}
+func (b *exitScreenBackend) Capabilities() plugin.RuntimeCapabilities {
+	return plugin.RuntimeCapabilities{WorkspaceMode: plugin.WorkspaceSealed, SecretTransport: plugin.SecretTransportProxy}
+}
+func (b *exitScreenBackend) SupportedOS() []string                              { return nil }
+func (b *exitScreenBackend) ConfigFields() []plugin.FieldSpec                   { return nil }
+func (b *exitScreenBackend) CheckInstalled(context.Context) (bool, string)      { return true, "" }
+func (b *exitScreenBackend) RunningInstances(context.Context) ([]string, error) { return nil, nil }
+func (b *exitScreenBackend) StopInstance(context.Context, string) error         { return nil }
+func (b *exitScreenBackend) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	return plugin.RevokeResult{}, nil
+}
+func (b *exitScreenBackend) GuestLoopbackURL(int) (string, error) { return "", nil }
+func (b *exitScreenBackend) Open(plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	return b, nil
+}
+func (b *exitScreenBackend) PluginID() string                                     { return b.Meta().ID }
+func (b *exitScreenBackend) InstanceName() string                                 { return "inst" }
+func (b *exitScreenBackend) Start(context.Context) error                          { return nil }
+func (b *exitScreenBackend) Restart(context.Context) error                        { return nil }
+func (b *exitScreenBackend) Recreate(context.Context) error                       { return nil }
+func (b *exitScreenBackend) Clean(context.Context) error                          { return nil }
+func (b *exitScreenBackend) Doctor(context.Context) error                         { return nil }
+func (b *exitScreenBackend) Logs(context.Context, bool) error                     { return nil }
+func (b *exitScreenBackend) Shell(context.Context) error                          { return nil }
+func (b *exitScreenBackend) IsRunning(context.Context) (bool, error)              { return b.running, nil }
+func (b *exitScreenBackend) Endpoint(context.Context) (string, error)             { return "", nil }
+func (b *exitScreenBackend) Status(context.Context) (string, error)               { return "running", nil }
+func (b *exitScreenBackend) WaitReady(context.Context) error                      { return nil }
+func (b *exitScreenBackend) Session(context.Context) (plugin.GuestSession, error) { return nil, nil }
 
 func (b *exitScreenBackend) Stop(context.Context) error {
 	if b.stopErr != nil {
@@ -48,6 +86,25 @@ func (b *exitScreenBackend) Stop(context.Context) error {
 	}
 	b.stopped = true
 	return nil
+}
+
+func newExitScreenDispatcher(t *testing.T, rt *exitScreenBackend) *core.Dispatcher {
+	t.Helper()
+	reg := plugin.NewRegistry()
+	if rt != nil {
+		if err := reg.RegisterRuntime(rt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		InstanceName: "inst",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 func TestFormatMemoryMB(t *testing.T) {
@@ -194,14 +251,13 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 	if err := store.Observe("measured", codebox.LaunchWarm, 25*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	measured := codebox.NewDispatcherWith(codebox.Config{}, nil)
-	measured.Launch = &codebox.LaunchUX{TimingKey: "measured", TimingStore: store}
+	measuredLaunch := &codebox.LaunchUX{TimingKey: "measured", TimingStore: store}
 
 	cases := []struct {
 		name     string
 		cfg      codebox.Config
 		rt       codebox.Runtime
-		d        *codebox.Dispatcher
+		launch   *codebox.LaunchUX
 		keepLine string
 		stopLine string
 	}{
@@ -209,7 +265,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			name:     "microsandbox announces reserved memory and the resume fallback",
 			cfg:      codebox.Config{MemoryMB: 4096},
 			rt:       codebox.RuntimeMicrosandbox,
-			d:        codebox.NewDispatcherWith(codebox.Config{}, nil),
+			launch:   nil,
 			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n",
 			stopLine: "  Oui : la mémoire est libérée ; la prochaine reprise prend environ 30 secondes.\n",
 		},
@@ -217,7 +273,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			name:     "agent-vm announces its own memory and no resume delay",
 			cfg:      codebox.Config{AgentVMMemoryGB: 8},
 			rt:       codebox.RuntimeAgentVM,
-			d:        codebox.NewDispatcherWith(codebox.Config{}, nil),
+			launch:   nil,
 			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 8 Go de mémoire réservés.\n",
 			stopLine: "  Oui : la mémoire est libérée.\n",
 		},
@@ -225,7 +281,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			name:     "agent-vm with zero memory announces neither reserved memory nor resume delay",
 			cfg:      codebox.Config{},
 			rt:       codebox.RuntimeAgentVM,
-			d:        codebox.NewDispatcherWith(codebox.Config{}, nil),
+			launch:   nil,
 			keepLine: "  Non (recommandé) : la reprise est immédiate.\n",
 			stopLine: "  Oui : la mémoire est libérée.\n",
 		},
@@ -233,7 +289,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			name:     "a measured resume replaces the fallback figure",
 			cfg:      codebox.Config{MemoryMB: 4096},
 			rt:       codebox.RuntimeMicrosandbox,
-			d:        measured,
+			launch:   measuredLaunch,
 			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n",
 			stopLine: "  Oui : la mémoire est libérée ; la prochaine reprise prend 25 secondes.\n",
 		},
@@ -242,7 +298,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &exitScreenBackend{running: true}
 			out := captureStdout(t, func() {
-				exitStopQuestion(context.Background(), b, tc.cfg, tc.rt, tc.d)
+				exitStopQuestion(context.Background(), b, tc.cfg, tc.rt, tc.launch)
 			})
 			if !strings.Contains(out, "\nArrêter la sandbox ?\n") {
 				t.Errorf("question missing from:\n%s", out)
@@ -264,11 +320,9 @@ func TestExitScreenStopAnswerStopsTheMachine(t *testing.T) {
 	forceExitTTY(t, true)
 	forceExitStopReply(t, "o\n")
 	b := &exitScreenBackend{running: true}
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: b,
-	})
+	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, codebox.Config{MemoryMB: 4096}, codebox.RuntimeMicrosandbox, "inst")
+		exitScreen(context.Background(), d, nil, codebox.Config{MemoryMB: 4096}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
 	want := "\nSession terminée.\n" +
 		"\nArrêter la sandbox ?\n" +
@@ -304,11 +358,9 @@ func TestExitScreenAnswers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			forceExitStopReply(t, tc.reply)
 			b := &exitScreenBackend{running: true}
-			d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-				codebox.RuntimeMicrosandbox: b,
-			})
+			d := newExitScreenDispatcher(t, b)
 			out := captureStdout(t, func() {
-				exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeMicrosandbox, "inst")
+				exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 			})
 			if b.stopped != tc.stops {
 				t.Errorf("stopped = %v, want %v", b.stopped, tc.stops)
@@ -324,13 +376,11 @@ func TestExitScreenStopFailureIsReported(t *testing.T) {
 	forceExitTTY(t, true)
 	forceExitStopReply(t, "o\n")
 	b := &exitScreenBackend{running: true, stopErr: errors.New("la machine n'a pas répondu")}
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: b,
-	})
+	d := newExitScreenDispatcher(t, b)
 	var out, errOut string
 	out = captureStdout(t, func() {
 		errOut = captureStderr(t, func() {
-			exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeMicrosandbox, "inst")
+			exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 		})
 	})
 	if !strings.Contains(errOut, "L'arrêt a échoué : la machine n'a pas répondu") {
@@ -350,11 +400,9 @@ func TestExitScreenStopFailureIsReported(t *testing.T) {
 func TestExitScreenNonTTYSkipsTheQuestions(t *testing.T) {
 	forceExitTTY(t, false)
 	b := &exitScreenBackend{running: true}
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: b,
-	})
+	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeMicrosandbox, "inst")
+		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
 	want := "\nSession terminée.\n" +
 		"La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter.\n" +
@@ -370,11 +418,9 @@ func TestExitScreenNonTTYSkipsTheQuestions(t *testing.T) {
 func TestExitScreenNotRunningSkipsEverything(t *testing.T) {
 	forceExitTTY(t, true) // the questions must be skipped because it is not running, not because of the pipe
 	b := &exitScreenBackend{running: false}
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: b,
-	})
+	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeMicrosandbox, "inst")
+		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
 	want := "\nSession terminée.\nPour reprendre cette session : codebox\n"
 	if out != want {
@@ -383,9 +429,9 @@ func TestExitScreenNotRunningSkipsEverything(t *testing.T) {
 }
 
 func TestExitScreenWithoutBackendIsSilent(t *testing.T) {
-	d := codebox.NewDispatcherWith(codebox.Config{}, nil)
+	d := newExitScreenDispatcher(t, nil)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeAgentVM, "inst")
+		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeAgentVM), "inst", nil)
 	})
 	if out != "" {
 		t.Errorf("exitScreen printed %q without a backend", out)

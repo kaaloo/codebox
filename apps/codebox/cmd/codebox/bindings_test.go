@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // TestParseOptionalBindingKindRejectsOpenAICompatible pins the Codex P2 on PR #87:
@@ -92,5 +94,54 @@ func TestResolveCredentialRefReadsTheProjectRoot(t *testing.T) {
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "env-key")
 	if got := resolveCredentialRef(root); got != "env-key" {
 		t.Fatalf("env override = %q", got)
+	}
+}
+
+func TestBindingsRevokeRoutesThroughCoreRevokeInstanceBinding(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv("LOCALAPPDATA", stateDir)
+
+	instance := "cb-synth-binding"
+	approvalsPath := codebox.BindingApprovalsPath(codebox.DefaultStateDir(), instance)
+	if err := codebox.ApproveBinding(codebox.DefaultFS, approvalsPath, codebox.CredentialGithub); err != nil {
+		t.Fatalf("ApproveBinding: %v", err)
+	}
+
+	synth := &syntheticRuntimePlugin{
+		id:           "synthetic-proxy",
+		transport:    plugin.SecretTransportProxy,
+		revokeResult: plugin.RevokeResult{LiveRevoked: []string{instance}, RevokedEnvs: []string{"GITHUB_TOKEN"}},
+	}
+	reg := plugin.NewRegistry()
+	if err := reg.RegisterRuntime(synth); err != nil {
+		t.Fatalf("RegisterRuntime: %v", err)
+	}
+	inv := InvocationContext{Registry: reg}
+
+	code, err := bindingsCmdWithInvocation(inv, []string{"revoke", "github"}, instance)
+	if code != 0 || err != nil {
+		t.Fatalf("bindingsCmdWithInvocation(revoke github) = (%d, %v), want (0, nil)", code, err)
+	}
+	approvals, err := codebox.ReadBindingApprovals(codebox.DefaultFS, approvalsPath)
+	if err != nil {
+		t.Fatalf("ReadBindingApprovals: %v", err)
+	}
+	if approvals.Approves(codebox.CredentialGithub) {
+		t.Fatal("github approval should be removed after bindings revoke")
+	}
+	if len(synth.revokeLiveCalls) != 1 {
+		t.Fatalf("expected 1 single-instance revoke call on synthetic proxy runtime, got %+v", synth.revokeLiveCalls)
+	}
+	call := synth.revokeLiveCalls[0]
+	if call.Instance != instance || call.Kind != plugin.CredentialKind("github") || len(call.GuestEnvs) != 1 || call.GuestEnvs[0] != "GITHUB_TOKEN" {
+		t.Fatalf("unexpected revoke request = %+v", call)
+	}
+
+	// Lookup failures from the runtime plugin surface cleanly through bindings revoke.
+	synth.revokeErr = plugin.ErrRuntimeLookupFailed
+	code, err = bindingsCmdWithInvocation(inv, []string{"revoke", "github"}, instance)
+	if code != 1 || err == nil || !errors.Is(err, codebox.ErrLookupFailed) {
+		t.Fatalf("bindings revoke on lookup failure = (%d, %v), want (1, ErrLookupFailed)", code, err)
 	}
 }

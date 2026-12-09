@@ -47,7 +47,14 @@ func modelsCmd(args []string) (int, error) {
 }
 
 func modelsCmdWithStore(args []string, storeFlag string) (int, error) {
-	explicitStore := strings.TrimSpace(storeFlag)
+	inv, err := newInvocation(nil, storeFlag, false)
+	if err != nil {
+		return 2, err
+	}
+	return modelsCmdWithInvocation(inv, args)
+}
+
+func modelsCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -56,44 +63,53 @@ func modelsCmdWithStore(args []string, storeFlag string) (int, error) {
 			if err != nil {
 				return 2, err
 			}
-			if explicitStore != "" && explicitStore != val {
-				return 2, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			inv, err = inv.WithCredentialStore(val, false)
+			if err != nil {
+				return 2, err
 			}
-			explicitStore = val
 			continue
 		}
 		positional = append(positional, a)
 	}
-	storeScope, err := resolveLaunchCredentialStore(nil, explicitStore)
+	inv, err := inv.ResolveCredentialStore()
 	if err != nil {
 		return 2, err
 	}
 	if len(positional) == 0 {
 		// Default view: list the usable models and validate the current
 		// selection against the catalogue.
-		return modelsListCmdWithStore(storeScope)
+		return modelsListCmdWithInvocation(inv)
 	}
 	switch positional[0] {
 	case "list":
 		if len(positional) > 1 {
 			return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[1])
 		}
-		return modelsListCmdWithStore(storeScope)
+		return modelsListCmdWithInvocation(inv)
 	default:
 		return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[0])
 	}
 }
 
 func modelsListCmd() (int, error) {
-	storeScope, err := resolveLaunchCredentialStore(nil, "")
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		return 1, err
+	}
+	inv, err = inv.ResolveCredentialStore()
 	if err != nil {
 		return 2, err
 	}
-	return modelsListCmdWithStore(storeScope)
+	return modelsListCmdWithInvocation(inv)
 }
 
 func modelsListCmdWithStore(storeScope string) (int, error) {
-	ctx := withCredentialStoreScope(context.Background(), storeScope)
+	inv := InvocationContext{StoreScope: storeScope}
+	return modelsListCmdWithInvocation(inv)
+}
+
+func modelsListCmdWithInvocation(inv InvocationContext) (int, error) {
+	ctx := inv.Context(context.Background())
 	settings, ok := currentUserSettings()
 	if !ok {
 		settings = codebox.UserSettings{SchemaVersion: core.UserSettingsSchemaVersion}

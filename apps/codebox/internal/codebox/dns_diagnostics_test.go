@@ -54,20 +54,8 @@ func TestLoadConfigDNSNameserversDeferredError(t *testing.T) {
 	if badCfg.DNSNameserversErr == nil {
 		t.Fatal("expected deferred error for link-local IPv6 DNS")
 	}
-	m := NewMicrosandboxRuntime(badCfg)
-	if err := m.validateConfig(); err == nil || !strings.Contains(err.Error(), "CODEBOX_DNS_NAMESERVERS") {
-		t.Fatalf("validateConfig must surface DNSNameserversErr: %v", err)
-	}
-}
-
-func TestMSBNetworkConfigWiresExplicitDNSNameservers(t *testing.T) {
-	plain := msbNetworkConfig(0, nil)
-	if plain.DNS != nil {
-		t.Fatalf("default network config must leave DNS nil so host DNS is used: %+v", plain.DNS)
-	}
-	explicit := msbNetworkConfig(0, []string{"9.9.9.9", "2620:fe::fe"})
-	if explicit.DNS == nil || strings.Join(explicit.DNS.Nameservers, ",") != "9.9.9.9,2620:fe::fe" {
-		t.Fatalf("explicit DNS = %+v, want [9.9.9.9 2620:fe::fe]", explicit.DNS)
+	if !strings.Contains(badCfg.DNSNameserversErr.Error(), "CODEBOX_DNS_NAMESERVERS") {
+		t.Fatalf("DNSNameserversErr must mention CODEBOX_DNS_NAMESERVERS: %v", badCfg.DNSNameserversErr)
 	}
 }
 
@@ -131,38 +119,38 @@ resolver #1
 
 func TestCheckGuestDNS(t *testing.T) {
 	t.Run("healthy guest returns nil", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-ok",
 			execCaptureResults: []fakeMSBExecCaptureResult{{code: 0}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-ok")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-ok", ManagedOverlay{}, client, true)
 		m.hostDNSLookup = func(context.Context, string) bool {
 			t.Fatal("host lookup should not run when guest DNS succeeds")
 			return false
 		}
-		if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+		if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 			t.Fatalf("expected nil diagnostic when guest DNS works, got: %v", diag)
 		}
 	})
 
 	t.Run("offline host does not produce false DNS error", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-offline",
 			execCaptureResults: []fakeMSBExecCaptureResult{{code: 2}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-offline")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-offline", ManagedOverlay{}, client, true)
 		m.hostDNSLookup = func(context.Context, string) bool { return false }
-		if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+		if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 			t.Fatalf("expected nil diagnostic when offline, got: %v", diag)
 		}
 	})
 
 	t.Run("guest fails while host succeeds with link-local IPv6 DNS", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-hotspot",
 			execCaptureResults: []fakeMSBExecCaptureResult{{code: 2}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-hotspot")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-hotspot", ManagedOverlay{}, client, true)
 		m.goos = "darwin"
 		m.hostDNSLookup = func(context.Context, string) bool { return true }
 		m.hostDNSInspect = func(context.Context) HostDNSInfo {
@@ -171,12 +159,12 @@ func TestCheckGuestDNS(t *testing.T) {
 				LinkLocalIPv6Only: true,
 			}
 		}
-		diag := m.CheckGuestDNS(context.Background())
+		diag := m.CheckGuestDNS(context.Background(), client)
 		if diag == nil {
 			t.Fatal("expected diagnostic when guest DNS fails while host resolves")
 		}
 		msg := diag.Error()
-		for _, want := range []string{msbAllowHost, "IPv6 lien-local", "fe80::1%en0", "networksetup -setdnsservers", "codebox restart", "CODEBOX_DNS_NAMESERVERS"} {
+		for _, want := range []string{DefaultOpenAICompatibleHost, "IPv6 lien-local", "fe80::1%en0", "networksetup -setdnsservers", "codebox restart", "CODEBOX_DNS_NAMESERVERS"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("diagnostic missing %q:\n%s", want, msg)
 			}
@@ -184,11 +172,11 @@ func TestCheckGuestDNS(t *testing.T) {
 	})
 
 	t.Run("guest fails while host has routable DNS points to restart", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-stale",
 			execCaptureResults: []fakeMSBExecCaptureResult{{code: 2}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-stale")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-stale", ManagedOverlay{}, client, true)
 		m.goos = "darwin"
 		m.hostDNSLookup = func(context.Context, string) bool { return true }
 		m.hostDNSInspect = func(context.Context) HostDNSInfo {
@@ -197,12 +185,12 @@ func TestCheckGuestDNS(t *testing.T) {
 				LinkLocalIPv6Only: false,
 			}
 		}
-		diag := m.CheckGuestDNS(context.Background())
+		diag := m.CheckGuestDNS(context.Background(), client)
 		if diag == nil {
 			t.Fatal("expected diagnostic when guest DNS is stale")
 		}
 		msg := diag.Error()
-		for _, want := range []string{msbAllowHost, "démarrage", "codebox restart"} {
+		for _, want := range []string{DefaultOpenAICompatibleHost, "démarrage", "codebox restart"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("diagnostic missing %q:\n%s", want, msg)
 			}
@@ -210,11 +198,11 @@ func TestCheckGuestDNS(t *testing.T) {
 	})
 
 	t.Run("guest probe deadline exceeded triggers host confirmation and diagnostic", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-timeout",
 			execCaptureResults: []fakeMSBExecCaptureResult{{err: context.DeadlineExceeded}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-timeout")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-timeout", ManagedOverlay{}, client, true)
 		m.goos = "darwin"
 		m.hostDNSLookup = func(context.Context, string) bool { return true }
 		m.hostDNSInspect = func(context.Context) HostDNSInfo {
@@ -223,7 +211,7 @@ func TestCheckGuestDNS(t *testing.T) {
 				LinkLocalIPv6Only: true,
 			}
 		}
-		diag := m.CheckGuestDNS(context.Background())
+		diag := m.CheckGuestDNS(context.Background(), client)
 		if diag == nil {
 			t.Fatal("expected diagnostic when guest DNS probe times out while host resolves")
 		}
@@ -233,16 +221,16 @@ func TestCheckGuestDNS(t *testing.T) {
 	})
 
 	t.Run("unrelated exec error does not emit false DNS diagnostic", func(t *testing.T) {
-		client := &fakeMSBClient{
+		client := &fakeGuestRuntime{
+			name:               "cb-dns-exec-err",
 			execCaptureResults: []fakeMSBExecCaptureResult{{err: context.Canceled}},
 		}
-		m := NewMicrosandboxRuntimeForInstance(Config{}, "cb-dns-exec-err")
-		m.Client = client
+		m := NewSealedGuestHost(Config{}, "cb-dns-exec-err", ManagedOverlay{}, client, true)
 		m.hostDNSLookup = func(context.Context, string) bool {
 			t.Fatal("host lookup should not run on unrelated exec error")
 			return true
 		}
-		if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+		if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 			t.Fatalf("expected nil diagnostic on unrelated exec error, got: %v", diag)
 		}
 	})
@@ -266,14 +254,13 @@ func TestCheckGuestDNS(t *testing.T) {
 		}
 
 		t.Run("explicit mistral model skips unused first provider", func(t *testing.T) {
-			client := &fakeMSBClient{
+			client := &fakeGuestRuntime{
+				name:               "cb-dns-active-mistral",
 				execCaptureResults: []fakeMSBExecCaptureResult{{code: 2}},
 			}
-			m := NewMicrosandboxRuntimeForInstance(Config{
+			m := NewSealedGuestHost(Config{
 				Providers: []InferenceProvider{corp, mistral},
-			}, "cb-dns-active-mistral")
-			m.Client = client
-			m.OpenCodeOverlay = ManagedOverlay{Model: "mistral/mistral-large-latest"}
+			}, "cb-dns-active-mistral", ManagedOverlay{Model: "mistral/mistral-large-latest"}, client, true)
 			var lookedUp string
 			m.hostDNSLookup = func(_ context.Context, host string) bool {
 				lookedUp = host
@@ -281,7 +268,7 @@ func TestCheckGuestDNS(t *testing.T) {
 			}
 			m.hostDNSInspect = func(context.Context) HostDNSInfo { return HostDNSInfo{} }
 
-			diag := m.CheckGuestDNS(context.Background())
+			diag := m.CheckGuestDNS(context.Background(), client)
 			if diag == nil {
 				t.Fatal("expected diagnostic for selected mistral provider")
 			}
@@ -294,16 +281,15 @@ func TestCheckGuestDNS(t *testing.T) {
 		})
 
 		t.Run("explicit openai-compatible model probes corp host", func(t *testing.T) {
-			client := &fakeMSBClient{
+			client := &fakeGuestRuntime{
+				name:               "cb-dns-active-corp",
 				execCaptureResults: []fakeMSBExecCaptureResult{{code: 0}},
 			}
-			m := NewMicrosandboxRuntimeForInstance(Config{
+			m := NewSealedGuestHost(Config{
 				Providers: []InferenceProvider{corp, mistral},
-			}, "cb-dns-active-corp")
-			m.Client = client
-			m.OpenCodeOverlay = ManagedOverlay{Model: "openai-compatible/corp-model"}
+			}, "cb-dns-active-corp", ManagedOverlay{Model: "openai-compatible/corp-model"}, client, true)
 
-			if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+			if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 				t.Fatalf("expected nil diagnostic when active corp provider resolves, got: %v", diag)
 			}
 			if len(client.calls) != 1 || !strings.Contains(client.calls[0], corp.Host) {
@@ -312,21 +298,20 @@ func TestCheckGuestDNS(t *testing.T) {
 		})
 
 		t.Run("effective default model from overlay providers selects mistral", func(t *testing.T) {
-			client := &fakeMSBClient{
+			client := &fakeGuestRuntime{
+				name:               "cb-dns-effective-mistral",
 				execCaptureResults: []fakeMSBExecCaptureResult{{code: 0}},
 			}
-			m := NewMicrosandboxRuntimeForInstance(Config{
+			m := NewSealedGuestHost(Config{
 				Providers: []InferenceProvider{corp, mistral},
-			}, "cb-dns-effective-mistral")
-			m.Client = client
-			m.OpenCodeOverlay = ManagedOverlay{
+			}, "cb-dns-effective-mistral", ManagedOverlay{
 				Providers: []ProviderOverlay{{
 					Kind:   string(ProviderMistral),
 					Models: []ProviderModelConfig{{ID: "mistral-large-latest", Name: "Mistral Large"}},
 				}},
-			}
+			}, client, true)
 
-			if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+			if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 				t.Fatalf("expected nil diagnostic, got: %v", diag)
 			}
 			if len(client.calls) != 1 || !strings.Contains(client.calls[0], mistral.Host) {
@@ -335,15 +320,15 @@ func TestCheckGuestDNS(t *testing.T) {
 		})
 
 		t.Run("empty overlay with default embedded openai-compatible model probes default host", func(t *testing.T) {
-			client := &fakeMSBClient{
+			client := &fakeGuestRuntime{
+				name:               "cb-dns-default-openai",
 				execCaptureResults: []fakeMSBExecCaptureResult{{code: 0}},
 			}
-			m := NewMicrosandboxRuntimeForInstance(Config{
+			m := NewSealedGuestHost(Config{
 				Providers: []InferenceProvider{mistral, defaultOpenAI},
-			}, "cb-dns-default-openai")
-			m.Client = client
+			}, "cb-dns-default-openai", ManagedOverlay{}, client, true)
 
-			if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+			if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 				t.Fatalf("expected nil diagnostic, got: %v", diag)
 			}
 			if len(client.calls) != 1 || !strings.Contains(client.calls[0], defaultOpenAI.Host) {
@@ -352,14 +337,12 @@ func TestCheckGuestDNS(t *testing.T) {
 		})
 
 		t.Run("local active model skips remote DNS probe", func(t *testing.T) {
-			client := &fakeMSBClient{}
-			m := NewMicrosandboxRuntimeForInstance(Config{
+			client := &fakeGuestRuntime{name: "cb-dns-local-model"}
+			m := NewSealedGuestHost(Config{
 				Providers: []InferenceProvider{corp, mistral},
-			}, "cb-dns-local-model")
-			m.Client = client
-			m.OpenCodeOverlay = ManagedOverlay{Model: "local/qwen2.5:3b"}
+			}, "cb-dns-local-model", ManagedOverlay{Model: "local/qwen2.5:3b"}, client, true)
 
-			if diag := m.CheckGuestDNS(context.Background()); diag != nil {
+			if diag := m.CheckGuestDNS(context.Background(), client); diag != nil {
 				t.Fatalf("expected nil diagnostic for local model, got: %v", diag)
 			}
 			if len(client.calls) != 0 {
@@ -448,7 +431,7 @@ func TestMicrosandboxDNSProbeHostResolvesCustomInstance(t *testing.T) {
 		{model: "openai-compatible/gpt-4.1", want: DefaultOpenAICompatibleHost},
 		{model: "ollama/qwen2.5:3b", want: ""},
 	} {
-		rt := &MicrosandboxRuntime{
+		rt := &SealedGuestHost{
 			cfg:             Config{Providers: providers},
 			OpenCodeOverlay: ManagedOverlay{Model: tc.model},
 		}

@@ -234,6 +234,42 @@ func TestPiLaunchInteractiveResolvesWireModelAndResume(t *testing.T) {
 	}
 }
 
+func TestPiResolveWireModelRefPreservesMatchingPrefixAPIModelID(t *testing.T) {
+	t.Parallel()
+
+	input := plugin.AgentRenderInput{
+		Isolation:     plugin.IsolationFull,
+		SelectedModel: "anthropic/sonnet",
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:     "anthropic",
+			Kind:           "openai-compatible",
+			DisplayName:    "Anthropic Gateway",
+			Protocol:       plugin.ProtocolOpenAICompletions,
+			HostBaseURL:    "https://gateway.example.com/v1",
+			GuestBaseURL:   "https://gateway.example.com/v1",
+			AllowHosts:     []string{"gateway.example.com"},
+			GuestAPIKeyEnv: "CODEBOX_PROVIDER_ANTHROPIC_API_KEY",
+			RequiresKey:    true,
+			Models: []plugin.ModelSpec{{
+				Alias:      "sonnet",
+				APIModelID: "anthropic/claude-sonnet-4",
+				Name:       "Claude Sonnet 4",
+				Default:    true,
+			}},
+		}},
+	}
+	cfgJSON, err := ComposeModelsConfig(input)
+	if err != nil {
+		t.Fatalf("ComposeModelsConfig: %v", err)
+	}
+	if !strings.Contains(cfgJSON, `"id": "anthropic/claude-sonnet-4"`) {
+		t.Fatalf("ComposeModelsConfig did not register full API model ID: %s", cfgJSON)
+	}
+	if got := ResolveWireModelRef(input); got != "anthropic/anthropic/claude-sonnet-4" {
+		t.Fatalf("ResolveWireModelRef = %q, want %q", got, "anthropic/anthropic/claude-sonnet-4")
+	}
+}
+
 func TestPiTrustDiscoveryHandlesDeclaredExtensionsPackagesGlobsAndRefusesEscapes(t *testing.T) {
 	t.Parallel()
 

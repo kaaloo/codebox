@@ -42,14 +42,17 @@ const (
 )
 
 var (
-	_ plugin.RuntimePlugin         = (*Plugin)(nil)
-	_ plugin.InstancePortInspector = (*Plugin)(nil)
-	_ plugin.RuntimeInstance       = (*Instance)(nil)
-	_ plugin.Reconciler            = (*Instance)(nil)
-	_ plugin.PortInspector         = (*Instance)(nil)
-	_ plugin.DesiredPortReporter   = (*Instance)(nil)
-	_ plugin.GuestSession          = (*msbSession)(nil)
-	_ plugin.StreamExecutor        = (*msbSession)(nil)
+	_ plugin.RuntimePlugin          = (*Plugin)(nil)
+	_ plugin.InstancePortInspector  = (*Plugin)(nil)
+	_ plugin.RuntimeInstance        = (*Instance)(nil)
+	_ plugin.Reconciler             = (*Instance)(nil)
+	_ plugin.SealedWorkspaceChecker = (*Instance)(nil)
+	_ plugin.RecoverableInstance    = (*Instance)(nil)
+	_ plugin.PortInspector          = (*Instance)(nil)
+	_ plugin.DesiredPortReporter    = (*Instance)(nil)
+	_ plugin.GuestSession           = (*msbSession)(nil)
+	_ plugin.StdinExecutor          = (*msbSession)(nil)
+	_ plugin.StreamExecutor         = (*msbSession)(nil)
 
 	errLegacyRawKeySandbox = errors.New("sandbox historique contenant une clé API en clair")
 )
@@ -112,8 +115,13 @@ type Option func(*Plugin)
 func WithClient(c Client) Option {
 	return func(p *Plugin) {
 		if c != nil {
-			if sdk, ok := c.(SDKClient); ok && sdk.EnsureInstalledFn == nil && p.runtimeInstaller != nil {
-				sdk.EnsureInstalledFn = p.runtimeInstaller
+			if sdk, ok := c.(SDKClient); ok {
+				if sdk.EnsureInstalledFn == nil && p.runtimeInstaller != nil {
+					sdk.EnsureInstalledFn = p.runtimeInstaller
+				}
+				if sdk.ValidateInstalledFn == nil && p.runtimeValidator != nil {
+					sdk.ValidateInstalledFn = p.runtimeValidator
+				}
 				c = sdk
 			}
 			p.client = c
@@ -129,6 +137,18 @@ func WithRuntimeInstaller(fn func(ctx context.Context) error) Option {
 		p.runtimeInstaller = fn
 		if sdk, ok := p.client.(SDKClient); ok {
 			sdk.EnsureInstalledFn = fn
+			p.client = sdk
+		}
+	}
+}
+
+// WithRuntimeValidator configures the read-only Microsandbox runtime integrity
+// and provenance validator invoked by SDKClient.Doctor before executing msb.
+func WithRuntimeValidator(fn func(ctx context.Context) error) Option {
+	return func(p *Plugin) {
+		p.runtimeValidator = fn
+		if sdk, ok := p.client.(SDKClient); ok {
+			sdk.ValidateInstalledFn = fn
 			p.client = sdk
 		}
 	}
@@ -186,6 +206,7 @@ func WithTimings(launchDelay, pollDelay, hardCap time.Duration, launchAttempts i
 type Plugin struct {
 	client           Client
 	runtimeInstaller func(ctx context.Context) error
+	runtimeValidator func(ctx context.Context) error
 	checkInstalled   func(ctx context.Context) (bool, string)
 	healthProbe      func(ctx context.Context, endpoint, username, password string) bool
 	stdout           io.Writer
@@ -375,10 +396,44 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 }
 
 // RevokeCredential drops proxy registrations for the removed host credential
-// across all managed Microsandbox instances — live (NoRestart) for running
-// instances and next-start for stopped instances. When req.DryRun is true, it
-// reports affected instances and guest env names without mutating any sandbox.
+// across all managed Microsandbox instances (or a single named instance when
+// req.Instance is set) — live (NoRestart) for running instances and next-start
+// for stopped instances. When req.DryRun is true, it reports affected instances
+// and guest env names without mutating any sandbox.
 func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	if inst := strings.TrimSpace(req.Instance); inst != "" {
+		sb, exists, err := p.client.Lookup(ctx, inst)
+		if err != nil {
+			return plugin.RevokeResult{}, fmt.Errorf("%w: %v", plugin.ErrRuntimeLookupFailed, err)
+		}
+		if !exists {
+			return plugin.RevokeResult{}, nil
+		}
+		guestEnvs := append([]string(nil), req.GuestEnvs...)
+		if len(guestEnvs) == 0 {
+			guestEnvs = rtutil.FallbackGuestEnvsForEntry(req.EffectiveEntry())
+		}
+		if len(guestEnvs) == 0 {
+			return plugin.RevokeResult{}, fmt.Errorf("type d'identifiant inconnu %q", req.EffectiveEntry())
+		}
+		live := sb.Status == "running"
+		if !req.DryRun {
+			if err := p.client.RemoveSecrets(ctx, inst, guestEnvs, live); err != nil {
+				return plugin.RevokeResult{}, fmt.Errorf("révocation de %s sur %s : %w", req.EffectiveEntry(), inst, err)
+			}
+		}
+		res := plugin.RevokeResult{
+			RevokedEnvs: guestEnvs,
+		}
+		if live {
+			res.LiveRevoked = []string{inst}
+			res.PlaceholderDangles = true
+		} else {
+			res.StoppedCleared = []string{inst}
+		}
+		return res, nil
+	}
+
 	sandboxes, err := p.enumerateSandboxes(ctx)
 	if err != nil {
 		return plugin.RevokeResult{}, err
@@ -690,9 +745,9 @@ func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'environnement de la sandbox %s pour vérifier l'absence de secrets en clair : %w", i.spec.InstanceName, err)
 	}
-	checked := map[string]string{
-		"OPENAI_COMPATIBLE_API_KEY": PlaceholderFor("OPENAI_COMPATIBLE_API_KEY"),
-		legacyPreProxyAPIKeyEnv:     PlaceholderFor(legacyPreProxyAPIKeyEnv),
+	checked := make(map[string]string, len(builtinManagedSecretEnvs)+len(i.spec.ResolvedBindings))
+	for _, envName := range builtinManagedSecretEnvs {
+		checked[envName] = PlaceholderFor(envName)
 	}
 	for _, b := range i.spec.ResolvedBindings {
 		if b.Binding.GuestEnv == "" {
@@ -1023,7 +1078,23 @@ func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []st
 	return i.plugin.client.ModifyNextStart(ctx, i.spec.InstanceName, i.composeGuestEnv(), envRemove, bindings, secretsRemove)
 }
 
+// VerifySealedWorkspace verifies fail-closed that /workspace is guest-owned
+// (never a host bind mount) before any host-to-guest workspace transfer.
+func (i *Instance) VerifySealedWorkspace(ctx context.Context) error {
+	return i.requireSealedWorkspace(ctx)
+}
+
+func (i *Instance) runBeforeBackendLaunch(ctx context.Context) error {
+	if i.spec.Isolation != plugin.IsolationBackend || i.spec.BeforeBackendLaunch == nil {
+		return nil
+	}
+	return i.spec.BeforeBackendLaunch(ctx, &msbSession{inst: i})
+}
+
 func (i *Instance) createAndBoot(ctx context.Context) error {
+	if i.spec.OnFirstStart != nil {
+		i.spec.OnFirstStart()
+	}
 	spec := i.sandboxSpec()
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Création de la microVM %s...\n", i.spec.InstanceName)
 	if err := i.plugin.client.Create(ctx, spec); err != nil {
@@ -1047,6 +1118,9 @@ func (i *Instance) createAndBoot(ctx context.Context) error {
 // Start creates or boots the Microsandbox instance with sealed workspace and
 // secret-proxy invariants enforced fail-closed.
 func (i *Instance) Start(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
@@ -1059,6 +1133,9 @@ func (i *Instance) Start(ctx context.Context) error {
 }
 
 func (i *Instance) startLocked(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
@@ -1069,6 +1146,11 @@ func (i *Instance) startLocked(ctx context.Context) error {
 		sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 		if err != nil {
 			return err
+		}
+		if !exists && i.spec.BeforeCreate != nil {
+			if err := i.spec.BeforeCreate(ctx); err != nil {
+				return err
+			}
 		}
 		if exists {
 			if err := i.requireSealedWorkspace(ctx); err != nil {
@@ -1094,6 +1176,9 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			} else {
 				endpoint, epErr := i.Endpoint(ctx)
 				if epErr != nil || !i.plugin.healthProbe(ctx, endpoint, i.spec.BackendUsername, i.spec.BackendPassword) {
+					if err := i.runBeforeBackendLaunch(ctx); err != nil {
+						return err
+					}
 					if err := i.launchStartScript(ctx); err != nil {
 						return err
 					}
@@ -1105,7 +1190,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			// until Reconcile (or a cold Start/Restart) reconciles them.
 			return nil
 		case exists:
-			desired := i.desiredState()
+			desired := i.desiredState(applied)
 			prevEnvs := previousBoundGuestEnvs(applied)
 			if applied != nil {
 				inFlight := desired.toState()
@@ -1132,6 +1217,9 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
 				return err
 			}
+			if err := i.runBeforeBackendLaunch(ctx); err != nil {
+				return err
+			}
 			if err := i.launchStartScript(ctx); err != nil {
 				return err
 			}
@@ -1146,7 +1234,11 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			}
 		}
 
-		st := i.desiredState().toState()
+		var stateForDesired *rtutil.InstanceState
+		if exists {
+			stateForDesired = applied
+		}
+		st := i.desiredState(stateForDesired).toState()
 		if exists && applied != nil {
 			st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
 			st.PortsConfigured = applied.PortsConfigured
@@ -1166,6 +1258,9 @@ func (i *Instance) Stop(ctx context.Context) error {
 }
 
 func (i *Instance) Restart(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
@@ -1193,7 +1288,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	reasons := creationFixedReasons(applied, i.desiredState())
+	reasons := creationFixedReasons(applied, i.desiredState(applied))
 	if len(reasons) == 0 {
 		reasons = append(reasons, i.persistedRuntimeMismatchReasons(ctx)...)
 	}
@@ -1217,6 +1312,9 @@ func (i *Instance) Restart(ctx context.Context) error {
 }
 
 func (i *Instance) Recreate(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
 		return err
 	}
@@ -1226,15 +1324,114 @@ func (i *Instance) Recreate(ctx context.Context) error {
 	}
 	defer release()
 
+	if i.spec.BeforeCreate != nil {
+		if err := i.spec.BeforeCreate(ctx); err != nil {
+			return err
+		}
+	}
+
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.spec.InstanceName)
 	if err := i.cleanLocked(ctx); err != nil {
 		return err
 	}
-	if err := i.reconcileLocked(ctx); err != nil {
+	if err := i.reconcileLockedWithOptions(ctx, true); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréée.\n", i.spec.InstanceName)
 	return nil
+}
+
+// Recover boots a stopped, sealed sandbox with its persisted start script and
+// persisted secret references (without applying current config) so the user can
+// recover guest changes before a destructive recreate.
+func (i *Instance) Recover(ctx context.Context) error {
+	if err := i.plugin.client.EnsureInstalled(ctx); err != nil {
+		return err
+	}
+	release, err := i.acquireInstanceLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
+	if err != nil {
+		return fmt.Errorf("impossible de rechercher %s pour la récupérer : %w", i.spec.InstanceName, err)
+	}
+	if !exists {
+		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --runtime microsandbox' pour la créer", i.spec.InstanceName)
+	}
+	if err := i.requireSealedWorkspace(ctx); err != nil {
+		return err
+	}
+	if err := i.rejectLegacyRawKey(ctx); err != nil {
+		return err
+	}
+	if sb.Status != "running" {
+		_, _ = fmt.Fprintf(i.plugin.stdout, "Démarrage de %s avec son script de démarrage enregistré...\n", i.spec.InstanceName)
+		refs, err := i.plugin.client.PersistedSecretRefs(ctx, i.spec.InstanceName)
+		if err != nil {
+			return fmt.Errorf("impossible d'inspecter les identifiants enregistrés de %s pour la récupérer : %w", i.spec.InstanceName, err)
+		}
+		var bindings []plugin.ResolvedSecretBinding
+		switch {
+		case i.spec.ResolveRecoveryBindings != nil:
+			bindings, err = i.spec.ResolveRecoveryBindings(ctx, refs)
+			if err != nil {
+				return fmt.Errorf("impossible de résoudre les identifiants pour démarrer %s en récupération : %w", i.spec.InstanceName, err)
+			}
+		case len(refs) == 0:
+			bindings = i.spec.ResolvedBindings
+		case len(i.spec.ResolvedBindings) > 0:
+			bindings = i.spec.ResolvedBindings
+		default:
+			return fmt.Errorf("impossible de résoudre les identifiants persistés de %s pour la récupération : aucun résolveur configuré", i.spec.InstanceName)
+		}
+		if err := WithHostSecrets(bindings, func() error {
+			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
+				return fmt.Errorf("le démarrage de %s en récupération a échoué : %w", i.spec.InstanceName, err)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	_, _ = fmt.Fprintf(i.plugin.stdout, "En attente d'un shell utilisable dans la sandbox %s...\n", i.spec.InstanceName)
+	if err := i.waitForGuestShell(ctx); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(i.plugin.stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --runtime microsandbox' (qui supprime l'état propre à la sandbox).")
+	return nil
+}
+
+func (i *Instance) waitForGuestShell(ctx context.Context) error {
+	attempts := i.plugin.launchAttempts
+	if attempts <= 0 {
+		attempts = defaultLaunchAttempts
+	}
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		res, err := i.plugin.client.Exec(ctx, i.spec.InstanceName, "true")
+		if err == nil && res.ExitCode == 0 {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("le shell de la sandbox s'est terminé avec le code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		}
+		if attempt == attempts {
+			break
+		}
+		if i.plugin.launchDelay > 0 {
+			select {
+			case <-time.After(i.plugin.launchDelay):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return fmt.Errorf("aucun shell utilisable dans %s : %w", i.spec.InstanceName, lastErr)
 }
 
 func (i *Instance) Clean(ctx context.Context) error {
@@ -1463,6 +1660,10 @@ func (s *msbSession) Exec(ctx context.Context, cmd string, args ...string) (plug
 
 func (s *msbSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
 	return s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, script)
+}
+
+func (s *msbSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+	return s.inst.plugin.client.ExecStdin(ctx, s.inst.spec.InstanceName, script, stdin)
 }
 
 func (s *msbSession) ExecInteractive(ctx context.Context, cwd string, env map[string]string, cmd string, args ...string) error {

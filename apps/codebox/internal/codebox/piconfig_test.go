@@ -37,8 +37,8 @@ func TestComposePiModelsConfigUsesAPIIDs(t *testing.T) {
 	}
 	// The key is interpolated from the environment, never written: the guest
 	// holds the value (or, under the Microsandbox proxy, only its placeholder).
-	if openAI.APIKey != "$"+msbAPISecretEnv {
-		t.Fatalf("apiKey = %q, want environment interpolation %q", openAI.APIKey, "$"+msbAPISecretEnv)
+	if openAI.APIKey != "$"+OpenAICompatibleAPIKeyEnv {
+		t.Fatalf("apiKey = %q, want environment interpolation %q", openAI.APIKey, "$"+OpenAICompatibleAPIKeyEnv)
 	}
 	ids := map[string]piModel{}
 	for _, m := range openAI.Models {

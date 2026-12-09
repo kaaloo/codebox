@@ -19,7 +19,7 @@ import (
 // directly when the host still sits at the recovered baseline.
 //
 // The screen texts are the issue's, verbatim.
-func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance string, applyAll bool) (int, error) {
+func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string, applyAll bool) (int, error) {
 	ctx := context.Background()
 	stateDir := codebox.DefaultStateDir()
 	optInStore := codebox.TransferOptInStore{Path: codebox.TransferOptInPath(stateDir, instance), FS: codebox.DefaultFS}
@@ -32,12 +32,12 @@ func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance stri
 		optIn[rel] = true
 	}
 
-	review, err := codebox.PrepareApplyReview(ctx, rt, sourceDir, optIn)
+	review, err := host.PrepareApplyReview(ctx, sourceDir, optIn)
 	if err != nil {
 		return 1, err
 	}
 	// A legacy guest's "no changes" does not cover committed work (#313).
-	if warning, werr := rt.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
+	if warning, werr := host.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
 	}
 	if len(review.Changes) == 0 {
@@ -78,7 +78,7 @@ func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance stri
 	}
 
 	codebox.SortGuestChanges(selected)
-	applied, conflicted, err := codebox.ApplySelectedChanges(ctx, rt, sourceDir, selected)
+	applied, conflicted, err := host.ApplySelectedChanges(ctx, sourceDir, selected)
 	if err != nil {
 		return 1, err
 	}

@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -92,13 +93,27 @@ type EgressDestination struct {
 // SecretBinding describes non-secret metadata for one credential bound into a
 // sandbox guest. It never carries raw secret values.
 type SecretBinding struct {
-	Kind                CredentialKind
-	GuestEnv            string
+	Kind     CredentialKind
+	GuestEnv string
+	// HostEnv optionally overrides the runtime's default transient host
+	// transport variable name (for example project-secret bindings or recovery
+	// of persisted secret references).
+	HostEnv             string
 	Placeholder         string
 	AllowHosts          []string
 	AllowPlaceholderFor []string
 	Optional            bool
 	Provider            bool
+}
+
+// PersistedSecretRef describes one env-reference secret registration read back
+// from a stopped sandbox's persisted configuration so recovery can validate
+// destination/placeholder compatibility and republish the exact host transport
+// variables required to boot the sandbox without rewriting its configuration.
+type PersistedSecretRef struct {
+	HostEnv      string
+	AllowedHosts []string
+	Placeholder  *string
 }
 
 // ResolvedSecretBinding pairs binding metadata with a transiently resolved
@@ -148,6 +163,13 @@ type GuestSession interface {
 	WriteBytes(ctx context.Context, data []byte, guestPath string, mode os.FileMode) error
 }
 
+// StdinExecutor is optionally implemented by a GuestSession when its runtime
+// supports piping bytes to a guest shell command's standard input without
+// placing sensitive data (such as secret-derived digests) into argv.
+type StdinExecutor interface {
+	ExecShellStdin(ctx context.Context, script string, stdin []byte) (ExecResult, error)
+}
+
 // BidirectionalStream represents a non-TTY bidirectional guest process channel
 // used by protocol brokers such as ACP.
 type BidirectionalStream interface {
@@ -168,16 +190,22 @@ type StreamExecutor interface {
 // RuntimeOpenSpec supplies the project-scoped launch inputs needed to open a
 // RuntimeInstance without passing a giant runtime-coupled Config struct.
 type RuntimeOpenSpec struct {
-	InstanceName                 string
-	ProjectName                  string
-	ProjectRoot                  string
-	StateDir                     string
-	Isolation                    Isolation
-	NetworkMode                  NetworkMode
-	AgentID                      string
-	AgentSpec                    AgentGuestSpec
-	RuntimeConfig                json.RawMessage
-	ResolvedBindings             []ResolvedSecretBinding
+	InstanceName     string
+	ProjectName      string
+	ProjectRoot      string
+	StateDir         string
+	Isolation        Isolation
+	NetworkMode      NetworkMode
+	AgentID          string
+	AgentSpec        AgentGuestSpec
+	RuntimeConfig    json.RawMessage
+	ResolvedBindings []ResolvedSecretBinding
+	// BindingsUnresolvedError, when non-nil, carries a transient host
+	// credential-store fault observed before Reconcile. Runtimes that support
+	// Reconcile may tolerate it only on an existing up-to-date running instance
+	// without mutating bindings or weakening revocation tracking; any create,
+	// refresh, or start requiring credentials must fail closed with this error.
+	BindingsUnresolvedError      error
 	Ports                        []PortMapping
 	PortsConfigured              bool
 	BackendPort                  int
@@ -188,11 +216,27 @@ type RuntimeOpenSpec struct {
 	AllowedEgressDestinations    []EgressDestination
 	GitName                      string
 	GitEmail                     string
+	GitHubOrigin                 string
 	CredentialRevision           string
 	CredentialGeneration         string
 	BoundCredentialEntries       []string
 	StartTimeout                 time.Duration
 	GuestCredentialsAcknowledged bool
+	// BeforeCreate optionally gates creating a brand-new sandbox instance
+	// (such as project-secret approval prompts). Existing instances bypass
+	// BeforeCreate so revocation reconciliation can run first.
+	BeforeCreate func(ctx context.Context) error
+	// BeforeBackendLaunch optionally runs inside an existing sandbox before
+	// launching the backend server process (such as reconciling pinned skills
+	// so removed skills are never served).
+	BeforeBackendLaunch func(ctx context.Context, sess GuestSession) error
+	// ResolveRecoveryBindings optionally resolves host secret transport
+	// bindings for a stopped sandbox's persisted secret references during
+	// Recover.
+	ResolveRecoveryBindings func(ctx context.Context, refs []PersistedSecretRef) ([]ResolvedSecretBinding, error)
+	// OnFirstStart is optionally invoked when creating a brand-new sandbox so
+	// callers can report cold-start progress and record timing.
+	OnFirstStart func()
 }
 
 // RuntimeInstance is the project-scoped lifecycle handle for one sandbox.
@@ -220,6 +264,21 @@ type RuntimeInstance interface {
 // supports non-destructive state reconciliation without recreating the guest.
 type Reconciler interface {
 	Reconcile(ctx context.Context) error
+}
+
+// SealedWorkspaceChecker is optionally implemented by a RuntimeInstance whose
+// runtime advertises WorkspaceSealed to verify fail-closed that /workspace is
+// guest-owned (never a host bind mount) before host-to-guest transfers.
+type SealedWorkspaceChecker interface {
+	VerifySealedWorkspace(ctx context.Context) error
+}
+
+// RecoverableInstance is optionally implemented by a RuntimeInstance to boot a
+// stopped sandbox with its persisted start script and persisted secret
+// references (without applying new configuration) solely for workspace
+// recovery.
+type RecoverableInstance interface {
+	Recover(ctx context.Context) error
 }
 
 // PortInspector is optionally implemented by a RuntimeInstance whose runtime
@@ -280,9 +339,18 @@ func (e *ErrRecreateNeeded) Error() string {
 		e.Instance, e.Reason, cmd)
 }
 
+// ErrRuntimeLookupFailed marks a single-instance lookup failure when a runtime
+// control plane cannot verify whether the target instance exists.
+var ErrRuntimeLookupFailed = errors.New("échec de la recherche de l'instance du runtime")
+
 // RevokeRequest describes a host credential removal that every registered
-// runtime must evaluate against its active and stopped instances.
+// runtime must evaluate against its active and stopped instances (or against a
+// single named instance when Instance is non-empty).
 type RevokeRequest struct {
+	// Instance optionally restricts revocation to one project-scoped sandbox
+	// instance (for example `codebox bindings revoke`). Empty sweeps all
+	// managed instances.
+	Instance string
 	// Entry names the credential-store entry being deleted (usually a
 	// CredentialKind or a host-bound credentialRef). Falls back to string(Kind)
 	// when empty.

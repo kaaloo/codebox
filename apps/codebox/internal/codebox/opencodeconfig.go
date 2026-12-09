@@ -5,10 +5,27 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/etalab-ia/codebox/apps/codebox/assets"
 )
 
 // OpenCodeVersion is the managed v2 CLI release (npm package @opencode/cli).
 const OpenCodeVersion = "2.4.1"
+
+var (
+	guestPrepScript        = mustAsset("guest-prep.sh")
+	piGuestPrepScript      = mustAsset("pi-guest-prep.sh")
+	browserGuestPrepScript = mustAsset("browser-guest-prep.sh")
+	opencodeConfigContent  = mustAsset("opencode-config.json")
+)
+
+func mustAsset(name string) string {
+	data, err := assets.Read(name)
+	if err != nil {
+		panic(fmt.Sprintf("codebox : ressource embarquée %s manquante : %v", name, err))
+	}
+	return string(data)
+}
 
 // This file implements the P10 OpenCode configuration composer. Per
 // docs/decisions/2026-09-23-opencode-configuration-contract.md (D-001):

@@ -9,6 +9,8 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // exitIsTTYFn is the terminal probe for the exit screen and the apply flow.
@@ -21,14 +23,17 @@ var exitIsTTYFn = isTTY
 // work and how to recover it, the stop question with the cost of each
 // answer, and the resume command. The word "runtime" never appears: the user
 // manages a session and a machine, not an implementation detail.
-func exitScreen(ctx context.Context, d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance string) {
-	b, err := d.Backend(rt)
+func exitScreen(ctx context.Context, d *core.Dispatcher, sealedHost *codebox.SealedGuestHost, cfg codebox.Config, runtimeID, instance string, launch *codebox.LaunchUX) {
+	if d == nil {
+		return
+	}
+	inst, err := d.InspectionInstance(runtimeID)
 	if err != nil {
 		return
 	}
 	running := false
-	if b != nil {
-		if r, err := b.IsRunning(ctx); err == nil {
+	if inst != nil {
+		if r, err := inst.IsRunning(ctx); err == nil {
 			running = r
 		}
 	}
@@ -37,12 +42,13 @@ func exitScreen(ctx context.Context, d *codebox.Dispatcher, cfg codebox.Config, 
 		fmt.Println("Pour reprendre cette session : codebox")
 		return
 	}
-	// Only the sealed microsandbox guest holds work worth recovering; the
-	// other runtimes get the stop question without the recovery block.
-	if msb, ok := b.(*codebox.MicrosandboxRuntime); ok {
-		exitRecoveryBlock(ctx, msb, instance, cfg.WorkspaceDir)
+	// Only sealed-workspace guests hold work worth recovering; mounted-workspace
+	// runtimes get the stop question without the recovery block.
+	if sealedHost != nil {
+		sealedHost.BindInstance(inst)
+		exitRecoveryBlock(ctx, sealedHost, instance, cfg.WorkspaceDir)
 	}
-	exitStopQuestion(ctx, b, cfg, rt, d)
+	exitStopQuestion(ctx, inst, cfg, codebox.Runtime(runtimeID), launch)
 	fmt.Println("Pour reprendre cette session : codebox")
 }
 
@@ -72,8 +78,8 @@ func guestBranchLine(status codebox.GuestBranchStatus) string {
 // and offers to run the recovery command (issue #174). It prints nothing
 // when there is nothing to report. A branch read failure is reported on
 // stderr, never silently read as "nothing pushed" (#306).
-func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, instance, sourceDir string) {
-	status, err := m.GuestBranchStatus(ctx)
+func exitRecoveryBlock(ctx context.Context, host *codebox.SealedGuestHost, instance, sourceDir string) {
+	status, err := host.GuestBranchStatus(ctx)
 	if err != nil {
 		status = codebox.GuestBranchStatus{}
 		fmt.Fprintln(os.Stderr, "Impossible de lire les branches de la sandbox ; l'état du push et de la pull request n'a pas pu être vérifié.")
@@ -83,10 +89,10 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	// A legacy guest has no recovery base: a clean tree there does NOT mean
 	// all work is recovered, because committed guest work is invisible to
 	// the legacy diff (#313). Say so instead of implying a full recovery.
-	if warning, werr := m.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
+	if warning, werr := host.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
 	}
-	unrecovered, err := codebox.UnrecoveredGuestChangesForExit(ctx, m, status)
+	unrecovered, err := host.UnrecoveredGuestChangesForExit(ctx, status)
 	if err != nil {
 		// A read failure must not read as "nothing to recover": the work is
 		// still in the isolated machine, and only the reading failed.
@@ -108,7 +114,7 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	if err != nil || choice != "apply" {
 		return
 	}
-	if _, err := runWorkspaceApply(m, sourceDir, instance, false); err != nil {
+	if _, err := runWorkspaceApply(host, sourceDir, instance, false); err != nil {
 		fmt.Fprintf(os.Stderr, "La récupération a échoué : %v\n", err)
 	}
 }
@@ -135,7 +141,7 @@ var exitRecoveryChoiceFn = func(count int) (string, error) {
 // exitStopQuestion asks whether to stop the isolated machine, printing the
 // cost of each answer (issue #174). The default keeps it running: the resume
 // is immediate, at the price of the reserved memory.
-func exitStopQuestion(ctx context.Context, b codebox.Backend, cfg codebox.Config, rt codebox.Runtime, d *codebox.Dispatcher) {
+func exitStopQuestion(ctx context.Context, inst plugin.RuntimeInstance, cfg codebox.Config, rt codebox.Runtime, launch *codebox.LaunchUX) {
 	if !exitIsTTYFn() {
 		fmt.Println("La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter.")
 		return
@@ -146,14 +152,14 @@ func exitStopQuestion(ctx context.Context, b codebox.Backend, cfg codebox.Config
 	}
 	keep += "."
 	stop := "Oui : la mémoire est libérée"
-	if dur := resumeDurationPhrase(rt, d.Launch); dur != "" {
+	if dur := resumeDurationPhrase(rt, launch); dur != "" {
 		stop += " ; la prochaine reprise prend " + dur
 	}
 	stop += "."
 	if wizardHuhFn() {
 		stopNow, err := huhConfirm("Arrêter la sandbox ?", keep+"\n"+stop, false)
 		if err == nil && stopNow {
-			if err := b.Stop(ctx); err != nil {
+			if err := inst.Stop(ctx); err != nil {
 				fmt.Fprintf(os.Stderr, "L'arrêt a échoué : %v\n", err)
 				return
 			}
@@ -168,7 +174,7 @@ func exitStopQuestion(ctx context.Context, b codebox.Backend, cfg codebox.Config
 	fmt.Println("  " + stop)
 	switch strings.ToLower(strings.TrimSpace(exitStopPromptFn())) {
 	case "o", "oui", "y", "yes":
-		if err := b.Stop(ctx); err != nil {
+		if err := inst.Stop(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "L'arrêt a échoué : %v\n", err)
 			return
 		}

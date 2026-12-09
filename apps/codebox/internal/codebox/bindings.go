@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // This file implements the P09 binding model: named credentials bound into a
@@ -165,6 +168,21 @@ func bindingForKind(kind CredentialKind) (msbSecretBinding, bool) {
 		return msbSecretBinding{Kind: kind, GuestEnv: OpenAICompatibleAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + OpenAICompatibleAPIKeyEnv, Provider: true, ProviderID: string(ProviderOpenAICompatible)}, true
 	}
 	return msbSecretBinding{}, false
+}
+
+// ErrLookupFailed aliases plugin.ErrRuntimeLookupFailed so callers checking
+// whether a runtime control plane was unreachable during single-instance
+// binding revocation share the same sentinel error.
+var ErrLookupFailed = plugin.ErrRuntimeLookupFailed
+
+// BindingGuestEnv returns the guest environment variable associated with kind,
+// or false when kind is not a registered credential binding.
+func BindingGuestEnv(kind CredentialKind) (string, bool) {
+	b, ok := bindingForKind(kind)
+	if !ok || strings.TrimSpace(b.GuestEnv) == "" {
+		return "", false
+	}
+	return b.GuestEnv, true
 }
 
 // bindingForHostEnv returns the registered binding whose host transport
@@ -632,58 +650,6 @@ func storeBoundEntries(bindings []resolvedBinding) []string {
 // store suffix, so the marker cannot collide with one.
 const pendingBoundEntry = "?@?"
 
-// entryVerdicts reports what a persisted BoundCredentials list says about a
-// credential-store entry being edited, across every record for that entry.
-// One entry can feed several guest bindings at once — `credentialRef:
-// "github"` with the GitHub binding approved records both
-// `github@native#openai-compatible` and `github@native#github` — so the
-// verdict collects every binding rather than stopping at the first record.
-//
-// A record naming the entry in this store contributes its guest binding;
-// naming it in the other store is a known "elsewhere"; a legacy bare record
-// (no store) means the store being edited cannot be ruled out. Records for
-// other entries are ignored. known is false when no record mentions the entry.
-//
-// An empty store means the normal lookup order (native, then fallback): a
-// removal on that path addresses whichever store answered, so any store in
-// the records matches.
-func entryVerdicts(bound []string, entry, store string) (verdict bindingVerdict, bindings []CredentialKind, known bool) {
-	verdict = bindingOther
-	for _, record := range bound {
-		parsed, form := parseBoundStoreEntry(record)
-		if form == boundRecordPending || parsed.Entry != entry {
-			continue
-		}
-		known = true
-		switch form {
-		case boundRecordLegacy:
-			// No store recorded: the store being edited cannot be ruled out.
-			verdict = bindingThisStore
-			bindings = appendUniqueKind(bindings, parsed.Binding)
-		case boundRecordInterim, boundRecordFull:
-			if store == "" || parsed.Store == store {
-				verdict = bindingThisStore
-				bindings = appendUniqueKind(bindings, parsed.Binding)
-			}
-			// A record naming the other store contributes no binding here
-			// and does not flip the verdict to ThisStore.
-		}
-	}
-	if !known {
-		return bindingThisStore, nil, false
-	}
-	return verdict, bindings, known
-}
-
-func appendUniqueKind(list []CredentialKind, kind CredentialKind) []CredentialKind {
-	for _, k := range list {
-		if k == kind {
-			return list
-		}
-	}
-	return append(list, kind)
-}
-
 // placeholderFor returns the exact value the runtime exposes in the guest for
 // a secret registered under envVar: default_placeholder(env_var) = "$MSB_" +
 // env_var. Only this exact value marks a protected secret; a prefix match
@@ -947,14 +913,6 @@ func checkLaunchProviderKeyWith(
 	read credentialReader,
 	probe func(context.Context, InferenceProvider, string) CredentialProbe,
 ) error {
-	targetInstance := ""
-	targetKind := ProviderOpenAICompatible
-	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
-		if prefix, _, ok := strings.Cut(trimmed, "/"); ok && prefix != "" {
-			targetInstance = prefix
-		}
-		targetKind = ModelRefProvider(trimmed)
-	}
 	providers := cfg.Providers
 	if len(providers) == 0 {
 		resolved, err := ResolveProviders(nil)
@@ -965,21 +923,38 @@ func checkLaunchProviderKeyWith(
 	}
 	var target InferenceProvider
 	found := false
-	if targetInstance != "" {
-		for _, p := range providers {
-			if p.InstanceID() == targetInstance {
-				target = p
-				found = true
-				break
+	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
+		if ref, ok := core.ResolveModelRef(trimmed, ProviderTargets(providers)); ok {
+			for _, p := range providers {
+				if p.InstanceID() == ref.InstanceID {
+					target = p
+					found = true
+					break
+				}
+			}
+		} else if builtin, ok := core.ParseBuiltinModelRef(trimmed); ok {
+			if ProviderKind(builtin.ProviderKind) == ProviderLocal {
+				return nil
+			}
+			for _, p := range providers {
+				if p.Kind == ProviderKind(builtin.ProviderKind) {
+					target = p
+					found = true
+					break
+				}
+			}
+		} else {
+			for _, p := range providers {
+				if p.Kind == ProviderOpenAICompatible {
+					target = p
+					found = true
+					break
+				}
 			}
 		}
-	}
-	if !found {
-		if targetKind == ProviderLocal {
-			return nil
-		}
+	} else {
 		for _, p := range providers {
-			if p.Kind == targetKind {
+			if p.Kind == ProviderOpenAICompatible {
 				target = p
 				found = true
 				break

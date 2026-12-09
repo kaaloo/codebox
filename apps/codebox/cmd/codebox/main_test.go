@@ -1328,10 +1328,10 @@ func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := codebox.NewDispatcher(codebox.Config{WorkspaceDir: root})
+	host := codebox.NewSealedGuestHost(codebox.Config{WorkspaceDir: root}, "cb-test", codebox.ManagedOverlay{}, nil, true)
 	// CODEBOX_SECRET_SOURCE=local overrides the gateway manifest without requiring a gateway session.
 	t.Setenv("CODEBOX_SECRET_SOURCE", "local")
-	if err := configureGatewayProjectSecrets(d, reg, root); err != nil {
+	if err := configureGatewayProjectSecrets(host, reg, root); err != nil {
 		t.Fatalf("configureGatewayProjectSecrets with CODEBOX_SECRET_SOURCE=local failed: %v", err)
 	}
 	if projectDeclaresSharedSecrets(root) {
@@ -1343,7 +1343,7 @@ func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
 
 	// Unknown CODEBOX_SECRET_SOURCE must fail closed with plugin.ErrSecretSourceUnconfigured.
 	t.Setenv("CODEBOX_SECRET_SOURCE", "nonexistent-source")
-	if err := configureGatewayProjectSecrets(d, reg, root); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
+	if err := configureGatewayProjectSecrets(host, reg, root); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
 		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want plugin.ErrSecretSourceUnconfigured", err)
 	}
 }

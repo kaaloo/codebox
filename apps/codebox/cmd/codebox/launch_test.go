@@ -14,32 +14,168 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
-type launchReconciler struct {
-	codebox.Backend
-	reconcile func() error
-	endpoint  string
-}
-
-func (b launchReconciler) Reconcile(context.Context) error          { return b.reconcile() }
-func (b launchReconciler) Endpoint(context.Context) (string, error) { return b.endpoint, nil }
-
-type lifecycleLaunchBackend struct {
-	codebox.Backend
+type launchTestRuntime struct {
+	id         string
+	own        string
 	endpoint   string
+	running    []string
+	ports      map[string][]plugin.PortMapping
+	reconcile  func() error
+	onStart    func() error
+	onRestart  func() error
+	onRecreate func() error
+	onExec     func() error
 	operations int
+	started    bool
+	agentRan   bool
 }
 
-func (b *lifecycleLaunchBackend) IsRunning(context.Context) (bool, error)  { return false, nil }
-func (b *lifecycleLaunchBackend) Endpoint(context.Context) (string, error) { return b.endpoint, nil }
-func (b *lifecycleLaunchBackend) Restart(context.Context) error            { b.operations++; return nil }
-func (b *lifecycleLaunchBackend) Recreate(context.Context) error           { b.operations++; return nil }
+func (r *launchTestRuntime) Meta() plugin.PluginMeta {
+	return plugin.PluginMeta{ID: r.id, DisplayName: r.id}
+}
+func (r *launchTestRuntime) Capabilities() plugin.RuntimeCapabilities {
+	return plugin.RuntimeCapabilities{
+		WorkspaceMode:       plugin.WorkspaceSealed,
+		SecretTransport:     plugin.SecretTransportProxy,
+		SupportsBackendMode: true,
+		SupportsPortForward: true,
+		SupportsReconcile:   r.reconcile != nil,
+	}
+}
+func (r *launchTestRuntime) SupportedOS() []string                         { return nil }
+func (r *launchTestRuntime) ConfigFields() []plugin.FieldSpec              { return nil }
+func (r *launchTestRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
+func (r *launchTestRuntime) RunningInstances(context.Context) ([]string, error) {
+	return append([]string(nil), r.running...), nil
+}
+func (r *launchTestRuntime) StopInstance(context.Context, string) error { return nil }
+func (r *launchTestRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	return plugin.RevokeResult{}, nil
+}
+func (r *launchTestRuntime) GuestLoopbackURL(int) (string, error) { return "", nil }
+func (r *launchTestRuntime) InstancePortMappings(_ context.Context, name string) ([]plugin.PortMapping, error) {
+	return r.ports[name], nil
+}
+func (r *launchTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	inst := &launchTestInstance{rt: r, spec: spec}
+	if r.reconcile != nil {
+		return &launchTestReconcilerInstance{launchTestInstance: inst}, nil
+	}
+	return inst, nil
+}
 
-type noLegacyLaunchRunner struct{ codebox.Runner }
+type launchTestInstance struct {
+	rt   *launchTestRuntime
+	spec plugin.RuntimeOpenSpec
+}
 
-func (noLegacyLaunchRunner) Run(context.Context, string, ...string) (codebox.ExecResult, error) {
-	return codebox.ExecResult{ExitCode: 1}, nil
+func (i *launchTestInstance) PluginID() string { return i.rt.id }
+func (i *launchTestInstance) InstanceName() string {
+	if i.rt.own != "" {
+		return i.rt.own
+	}
+	return i.spec.InstanceName
+}
+func (i *launchTestInstance) Start(context.Context) error {
+	i.rt.started = true
+	if i.rt.onStart != nil {
+		return i.rt.onStart()
+	}
+	return nil
+}
+func (i *launchTestInstance) Stop(context.Context) error { return nil }
+func (i *launchTestInstance) Restart(context.Context) error {
+	i.rt.operations++
+	if i.rt.onRestart != nil {
+		return i.rt.onRestart()
+	}
+	return nil
+}
+func (i *launchTestInstance) Recreate(context.Context) error {
+	i.rt.operations++
+	if i.rt.onRecreate != nil {
+		return i.rt.onRecreate()
+	}
+	return nil
+}
+func (i *launchTestInstance) Clean(context.Context) error              { return nil }
+func (i *launchTestInstance) Doctor(context.Context) error             { return nil }
+func (i *launchTestInstance) Logs(context.Context, bool) error         { return nil }
+func (i *launchTestInstance) Shell(context.Context) error              { return nil }
+func (i *launchTestInstance) IsRunning(context.Context) (bool, error)  { return false, nil }
+func (i *launchTestInstance) Endpoint(context.Context) (string, error) { return i.rt.endpoint, nil }
+func (i *launchTestInstance) Status(context.Context) (string, error)   { return "running", nil }
+func (i *launchTestInstance) WaitReady(context.Context) error          { return nil }
+func (i *launchTestInstance) Session(context.Context) (plugin.GuestSession, error) {
+	return &launchTestSession{rt: i.rt}, nil
+}
+
+type launchTestReconcilerInstance struct {
+	*launchTestInstance
+}
+
+func (i *launchTestReconcilerInstance) Reconcile(context.Context) error {
+	i.rt.started = true
+	return i.rt.reconcile()
+}
+
+type launchTestSession struct{ rt *launchTestRuntime }
+
+func (s *launchTestSession) WorkspacePath() string { return "/workspace" }
+func (s *launchTestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
+	return plugin.ExecResult{}, nil
+}
+func (s *launchTestSession) ExecShell(context.Context, string) (plugin.ExecResult, error) {
+	return plugin.ExecResult{}, nil
+}
+func (s *launchTestSession) ExecInteractive(context.Context, string, map[string]string, string, ...string) error {
+	s.rt.agentRan = true
+	if s.rt.onExec != nil {
+		return s.rt.onExec()
+	}
+	return nil
+}
+func (s *launchTestSession) CopyFile(context.Context, string, string, os.FileMode) error { return nil }
+func (s *launchTestSession) WriteBytes(context.Context, []byte, string, os.FileMode) error {
+	return nil
+}
+
+func newLaunchTestDispatcher(t *testing.T, cfg codebox.Config, instance string, rts ...plugin.RuntimePlugin) *core.Dispatcher {
+	t.Helper()
+	reg := buildSyntheticRegistry(t, rts...)
+	var ports []plugin.PortMapping
+	for _, pm := range cfg.Ports {
+		ports = append(ports, plugin.PortMapping{Host: pm.Host, Guest: pm.Guest})
+	}
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:       rts[0].Meta().ID,
+		AgentID:         "opencode",
+		InstanceName:    instance,
+		ProjectRoot:     t.TempDir(),
+		StateDir:        t.TempDir(),
+		Isolation:       plugin.Isolation(cfg.Isolation),
+		Ports:           ports,
+		PortsConfigured: cfg.PortsConfigured,
+		StartTimeout:    cfg.StartTimeout,
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:     "openai-compatible",
+			Kind:           "openai-compatible",
+			DisplayName:    "OpenAI Compatible",
+			Protocol:       plugin.ProtocolOpenAICompletions,
+			GuestBaseURL:   "https://api.example.test/v1",
+			RequiresKey:    true,
+			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+			Models:         []plugin.ModelSpec{{Alias: "test-model", APIModelID: "test-model", Name: "Test"}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("core.NewDispatcher: %v", err)
+	}
+	return d
 }
 
 func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
@@ -59,18 +195,16 @@ func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 					fmt.Fprint(w, `{"version":"2.2.5","pid":1,"urls":[],"paths":{"tmp":"/tmp/opencode"}}`)
 				}))
 				defer srv.Close()
-				b := &lifecycleLaunchBackend{endpoint: srv.URL}
-				d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}, map[codebox.Runtime]codebox.Backend{
-					codebox.RuntimeMicrosandbox: b, codebox.RuntimeAgentVM: b,
-				})
-				d.Runner = noLegacyLaunchRunner{}
-				d.Launch = &codebox.LaunchUX{Terminal: true}
+				rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), endpoint: srv.URL}
+				cfg := codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}
+				d := newLaunchTestDispatcher(t, cfg, "cb-test", rt)
+				launch := &codebox.LaunchUX{Terminal: true}
 				var err error
 				output := captureStderr(t, func() {
-					_, err = lifecycleCmd(d, codebox.RuntimeMicrosandbox, action, false)
+					_, err = lifecycleCmd(d, nil, cfg, string(codebox.RuntimeMicrosandbox), action, launch, codebox.ManagedOverlay{})
 				})
-				if b.operations != 1 {
-					t.Fatalf("runtime operation count = %d", b.operations)
+				if rt.operations != 1 {
+					t.Fatalf("runtime operation count = %d", rt.operations)
 				}
 				if probes.Load() == 0 {
 					t.Fatal("readiness was never checked")
@@ -106,14 +240,18 @@ func TestLaunchTimingWaitsForBackendReadiness(t *testing.T) {
 			defer srv.Close()
 			store := codebox.NewLaunchTimingStore(codebox.DefaultFS, t.TempDir())
 			u := &codebox.LaunchUX{TimingStore: store, TimingKey: "backend"}
-			d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}, nil)
-			d.Launch = u
-			b := launchReconciler{endpoint: srv.URL, reconcile: func() error {
-				elapsed.Add(3)
-				u.RecordFirstStart()
-				return nil
-			}}
-			err := startWithLaunchReport(context.Background(), d, b)
+			rt := &launchTestRuntime{
+				id:       string(codebox.RuntimeMicrosandbox),
+				endpoint: srv.URL,
+				reconcile: func() error {
+					elapsed.Add(3)
+					u.RecordFirstStart()
+					return nil
+				},
+			}
+			cfg := codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}
+			d := newLaunchTestDispatcher(t, cfg, "cb-test", rt)
+			_, err := startWithLaunchReport(context.Background(), d, string(codebox.RuntimeMicrosandbox), cfg, u, codebox.ManagedOverlay{})
 			if probes.Load() == 0 {
 				t.Fatal("readiness was never checked")
 			}
@@ -140,17 +278,20 @@ func TestLaunchMeasuresCompleteReconciliationAndOnlySuccess(t *testing.T) {
 			t.Cleanup(func() { launchNowFn = oldNow })
 			store := codebox.NewLaunchTimingStore(codebox.DefaultFS, t.TempDir())
 			u := &codebox.LaunchUX{TimingStore: store, TimingKey: "measured"}
-			d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationFull}, nil)
-			d.Launch = u
-			b := launchReconciler{reconcile: func() error {
-				now = now.Add(143 * time.Second)
-				u.RecordFirstStart()
-				if fail {
-					return fmt.Errorf("start failed")
-				}
-				return nil
-			}}
-			err := startWithLaunchReport(context.Background(), d, b)
+			rt := &launchTestRuntime{
+				id: string(codebox.RuntimeMicrosandbox),
+				reconcile: func() error {
+					now = now.Add(143 * time.Second)
+					u.RecordFirstStart()
+					if fail {
+						return fmt.Errorf("start failed")
+					}
+					return nil
+				},
+			}
+			cfg := codebox.Config{Isolation: codebox.IsolationFull}
+			d := newLaunchTestDispatcher(t, cfg, "cb-test", rt)
+			_, err := startWithLaunchReport(context.Background(), d, string(codebox.RuntimeMicrosandbox), cfg, u, codebox.ManagedOverlay{})
 			if (err != nil) != fail {
 				t.Fatal(err)
 			}
@@ -229,13 +370,13 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	})
 
 	recoverCalled := false
-	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) {
+	launchRecreateRecoverFn = func(context.Context, *core.Dispatcher, *codebox.SealedGuestHost, codebox.Config, string, string) {
 		recoverCalled = true
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
 		recreateCalled = true
-		return nil
+		return nil, nil
 	}
 	var seenReason string
 	confirmLaunchRecreateFn = func(reason string) (bool, error) {
@@ -247,20 +388,21 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	t.Setenv("XDG_STATE_HOME", stateDir)
 	t.Setenv("LOCALAPPDATA", stateDir)
 	ws := t.TempDir()
-	m := codebox.NewMicrosandboxRuntimeForInstance(codebox.Config{WorkspaceDir: ws}, "cb-test-recreate")
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: m,
-	})
-	recreateErr := &codebox.ErrRecreateNeeded{
-		Instance: "cb-test-recreate",
-		Reason:   "le serveur de modèles local a été activé sur le port 11434 (élément fixé à la création)",
-		Reasons:  []string{"le serveur de modèles local a été activé sur le port 11434"},
+	cfg := codebox.Config{WorkspaceDir: ws}
+	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-test-recreate"}
+	d := newLaunchTestDispatcher(t, cfg, "cb-test-recreate", rt)
+	host := codebox.NewSealedGuestHost(cfg, "cb-test-recreate", codebox.ManagedOverlay{}, nil, true)
+	recreateErr := &plugin.ErrRecreateNeeded{
+		RuntimeID: string(codebox.RuntimeMicrosandbox),
+		Instance:  "cb-test-recreate",
+		Reason:    "le serveur de modèles local a été activé sur le port 11434 (élément fixé à la création)",
+		Reasons:   []string{"le serveur de modèles local a été activé sur le port 11434"},
 	}
 
 	var code int
 	var err error
 	errOut := captureStderr(t, func() {
-		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, m, codebox.Config{WorkspaceDir: ws}, "cb-test-recreate", ws, recreateErr)
+		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, host, cfg, string(codebox.RuntimeMicrosandbox), "cb-test-recreate", ws, nil, codebox.ManagedOverlay{}, recreateErr)
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "rien n'a été détruit") {
 		t.Fatalf("declined recreate = code %d, err %v; want refusal preserving sandbox", code, err)
@@ -300,7 +442,7 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 	wantRelPath := filepath.Join(".opencode", "plugin", "recovered.ts")
 	// Simulate workspace recovery applying a new guest-authored OpenCode plugin
 	// into the host checkout after the initial launch trust check passed.
-	launchRecreateRecoverFn = func(_ context.Context, _ *codebox.MicrosandboxRuntime, cfg codebox.Config, _ string) {
+	launchRecreateRecoverFn = func(_ context.Context, _ *core.Dispatcher, _ *codebox.SealedGuestHost, cfg codebox.Config, _, _ string) {
 		pluginPath := filepath.Join(cfg.WorkspaceDir, wantRelPath)
 		if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 			t.Fatalf("mkdir plugin dir: %v", err)
@@ -315,25 +457,26 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 		return true, nil
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
 		recreateCalled = true
-		return nil
+		return nil, nil
 	}
 
-	m := codebox.NewMicrosandboxRuntimeForInstance(codebox.Config{WorkspaceDir: ws}, "cb-test-trust")
-	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: m,
-	})
-	recreateErr := &codebox.ErrRecreateNeeded{
-		Instance: "cb-test-trust",
-		Reason:   "la mémoire de la sandbox a changé",
-		Reasons:  []string{"la mémoire de la sandbox a changé"},
+	cfg := codebox.Config{WorkspaceDir: ws}
+	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-test-trust"}
+	d := newLaunchTestDispatcher(t, cfg, "cb-test-trust", rt)
+	host := codebox.NewSealedGuestHost(cfg, "cb-test-trust", codebox.ManagedOverlay{}, nil, true)
+	recreateErr := &plugin.ErrRecreateNeeded{
+		RuntimeID: string(codebox.RuntimeMicrosandbox),
+		Instance:  "cb-test-trust",
+		Reason:    "la mémoire de la sandbox a changé",
+		Reasons:   []string{"la mémoire de la sandbox a changé"},
 	}
 
 	var code int
 	var err error
 	captureStderr(t, func() {
-		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, m, codebox.Config{WorkspaceDir: ws}, "cb-test-trust", ws, recreateErr)
+		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, host, cfg, string(codebox.RuntimeMicrosandbox), "cb-test-trust", ws, nil, codebox.ManagedOverlay{}, recreateErr)
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), wantRelPath) || !strings.Contains(err.Error(), "codebox trust approve") {
 		t.Fatalf("unapproved recovered plugin = code %d, err %v; want execution-trust block mentioning %q", code, err, wantRelPath)
@@ -364,35 +507,6 @@ func TestLaunchRecreateBackupPathIsUniqueAcrossRuns(t *testing.T) {
 	}
 }
 
-type fakeRecreateConflictBackend struct {
-	id      codebox.Runtime
-	own     string
-	running []string
-	ports   map[string][]codebox.PortMapping
-}
-
-func (f *fakeRecreateConflictBackend) ID() codebox.Runtime                      { return f.id }
-func (f *fakeRecreateConflictBackend) Start(context.Context) error              { return nil }
-func (f *fakeRecreateConflictBackend) Stop(context.Context) error               { return nil }
-func (f *fakeRecreateConflictBackend) Restart(context.Context) error            { return nil }
-func (f *fakeRecreateConflictBackend) Recreate(context.Context) error           { return nil }
-func (f *fakeRecreateConflictBackend) Clean(context.Context) error              { return nil }
-func (f *fakeRecreateConflictBackend) Doctor(context.Context) error             { return nil }
-func (f *fakeRecreateConflictBackend) Logs(context.Context, bool) error         { return nil }
-func (f *fakeRecreateConflictBackend) Shell() error                             { return nil }
-func (f *fakeRecreateConflictBackend) IsRunning(context.Context) (bool, error)  { return false, nil }
-func (f *fakeRecreateConflictBackend) Endpoint(context.Context) (string, error) { return "", nil }
-func (f *fakeRecreateConflictBackend) RunAgent(context.Context) error           { return nil }
-func (f *fakeRecreateConflictBackend) Status(context.Context) (string, error)   { return "", nil }
-func (f *fakeRecreateConflictBackend) InstanceName() string                     { return f.own }
-func (f *fakeRecreateConflictBackend) RunningInstances(context.Context) ([]string, error) {
-	return f.running, nil
-}
-func (f *fakeRecreateConflictBackend) StopInstance(context.Context, string) error { return nil }
-func (f *fakeRecreateConflictBackend) InstancePortMappings(_ context.Context, name string) ([]codebox.PortMapping, error) {
-	return f.ports[name], nil
-}
-
 func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *testing.T) {
 	oldConfirm := confirmLaunchRecreateFn
 	oldRecover := launchRecreateRecoverFn
@@ -414,12 +528,12 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	os.Stdin = r
 	t.Cleanup(func() { _ = r.Close() })
 
-	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) {}
+	launchRecreateRecoverFn = func(context.Context, *core.Dispatcher, *codebox.SealedGuestHost, codebox.Config, string, string) {}
 	confirmLaunchRecreateFn = func(string) (bool, error) { return true, nil }
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
 		recreateCalled = true
-		return nil
+		return nil, nil
 	}
 
 	ws := t.TempDir()
@@ -429,28 +543,28 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 		PortsConfigured: true,
 		Ports:           []codebox.PortMapping{{Host: 8080, Guest: 8080}}, // new desired port
 	}
-	m := codebox.NewMicrosandboxRuntimeForInstance(cfg, "cb-proj-a")
-	d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: &fakeRecreateConflictBackend{
-			id:      codebox.RuntimeMicrosandbox,
-			own:     "cb-proj-a",
-			running: []string{"cb-proj-b"},
-			ports: map[string][]codebox.PortMapping{
-				"cb-proj-a": {{Host: 8081, Guest: 8081}}, // old persisted port
-				"cb-proj-b": {{Host: 8080, Guest: 8080}}, // collides with A's desired port
-			},
+	msbRT := &launchTestRuntime{
+		id:      string(codebox.RuntimeMicrosandbox),
+		own:     "cb-proj-a",
+		running: []string{"cb-proj-b"},
+		ports: map[string][]plugin.PortMapping{
+			"cb-proj-a": {{Host: 8081, Guest: 8081}}, // old persisted port
+			"cb-proj-b": {{Host: 8080, Guest: 8080}}, // collides with A's desired port
 		},
-		codebox.RuntimeAgentVM: &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
-	})
-	recreateErr := &codebox.ErrRecreateNeeded{
-		Instance: "cb-proj-a",
-		Reason:   "les ports publiés Microsandbox ont changé",
-		Reasons:  []string{"les ports publiés Microsandbox ont changé"},
+	}
+	avmRT := &launchTestRuntime{id: string(codebox.RuntimeAgentVM), own: "opencode-cb-proj-a"}
+	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", msbRT, avmRT)
+	host := codebox.NewSealedGuestHost(cfg, "cb-proj-a", codebox.ManagedOverlay{}, nil, true)
+	recreateErr := &plugin.ErrRecreateNeeded{
+		RuntimeID: string(codebox.RuntimeMicrosandbox),
+		Instance:  "cb-proj-a",
+		Reason:    "les ports publiés Microsandbox ont changé",
+		Reasons:   []string{"les ports publiés Microsandbox ont changé"},
 	}
 
 	var code int
 	captureStderr(t, func() {
-		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, m, cfg, "cb-proj-a", ws, recreateErr)
+		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, host, cfg, string(codebox.RuntimeMicrosandbox), "cb-proj-a", ws, nil, codebox.ManagedOverlay{}, recreateErr)
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "cb-proj-b") || !strings.Contains(err.Error(), "8080") {
 		t.Fatalf("interactive launch recreate = code %d, err %v; want port 8080 conflict with cb-proj-b", code, err)
@@ -469,24 +583,20 @@ func TestAttachCmdFailsFastOnRevokedProviderKey(t *testing.T) {
 		checkedModel = activeModel
 		return errors.New("la clé OpenAI Compatible enregistrée a été refusée ou révoquée (HTTP 401)")
 	}
-	started := false
-	agentRan := false
-	b := &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"}
-	d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationFull}, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: &startTrackingBackend{fakeRecreateConflictBackend: b, started: &started, agentRan: &agentRan},
-		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
-	})
-	code, err := attachCmd(d, codebox.Config{Isolation: codebox.IsolationFull}, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), codebox.ManagedOverlay{Model: "openai-compatible/deepseek-v4-flash"})
+	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-proj-a"}
+	cfg := codebox.Config{Isolation: codebox.IsolationFull}
+	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", rt)
+	code, err := attachCmd(d, nil, cfg, string(codebox.RuntimeMicrosandbox), "cb-proj-a", t.TempDir(), nil, codebox.ManagedOverlay{Model: "openai-compatible/deepseek-v4-flash"})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "refusée ou révoquée") {
 		t.Fatalf("attachCmd with revoked key = code %d, err %v; want immediate rejection", code, err)
 	}
 	if checkedModel != "openai-compatible/deepseek-v4-flash" {
 		t.Fatalf("checkedModel = %q, want openai-compatible/deepseek-v4-flash", checkedModel)
 	}
-	if !started {
+	if !rt.started {
 		t.Fatal("start/reconcile must still run before rejecting the key so pending secret revocations are applied")
 	}
-	if agentRan {
+	if rt.agentRan {
 		t.Fatal("revoked provider key must prevent launching the agent TUI")
 	}
 }
@@ -500,15 +610,13 @@ func TestAttachCmdPassesEffectiveOverlayModelToProviderKeyCheck(t *testing.T) {
 		checkedModel = activeModel
 		return codebox.CheckLaunchProviderKey(ctx, cfg, activeModel)
 	}
-	started := false
-	agentRan := false
 	openAIProbed := false
 	openAISrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		openAIProbed = true
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer openAISrv.Close()
-	b := &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"}
+	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-proj-a"}
 	// OpenAI-compatible and Mistral are both connected, no explicit model is
 	// chosen, and only Mistral models are enabled in the overlay.
 	// EffectiveOverlay selects Mistral so a revoked OpenAI-compatible key must
@@ -532,11 +640,8 @@ func TestAttachCmdPassesEffectiveOverlayModelToProviderKeyCheck(t *testing.T) {
 			Models:    []codebox.ProviderModelConfig{{ID: "mistral-large-latest", Name: "Mistral Large"}},
 		}},
 	}
-	d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
-		codebox.RuntimeMicrosandbox: &startTrackingBackend{fakeRecreateConflictBackend: b, started: &started, agentRan: &agentRan},
-		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
-	})
-	code, err := attachCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), overlay)
+	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", rt)
+	code, err := attachCmd(d, nil, cfg, string(codebox.RuntimeMicrosandbox), "cb-proj-a", t.TempDir(), nil, overlay)
 	if code != 0 || err != nil {
 		t.Fatalf("attachCmd with Mistral effective fallback = code %d, err %v; want success", code, err)
 	}
@@ -546,23 +651,7 @@ func TestAttachCmdPassesEffectiveOverlayModelToProviderKeyCheck(t *testing.T) {
 	if checkedModel != "mistral/mistral-large-latest" {
 		t.Fatalf("checkedModel = %q, want mistral/mistral-large-latest", checkedModel)
 	}
-	if !started || !agentRan {
-		t.Fatalf("expected start and agent launch to proceed: started=%v agentRan=%v", started, agentRan)
+	if !rt.started || !rt.agentRan {
+		t.Fatalf("expected start and agent launch to proceed: started=%v agentRan=%v", rt.started, rt.agentRan)
 	}
-}
-
-type startTrackingBackend struct {
-	*fakeRecreateConflictBackend
-	started  *bool
-	agentRan *bool
-}
-
-func (s *startTrackingBackend) Start(context.Context) error {
-	*s.started = true
-	return nil
-}
-
-func (s *startTrackingBackend) RunAgent(context.Context) error {
-	*s.agentRan = true
-	return nil
 }

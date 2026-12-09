@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // bindingsCmd implements `codebox bindings <subcommand>` (P09): the
@@ -18,6 +20,10 @@ import (
 //	bindings approve <github|context7>
 //	bindings revoke <github|context7>
 func bindingsCmd(args []string, instance string) (int, error) {
+	return bindingsCmdWithInvocation(InvocationContext{}, args, instance)
+}
+
+func bindingsCmdWithInvocation(inv InvocationContext, args []string, instance string) (int, error) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage : codebox bindings list | approve <kind> | revoke <kind>")
 		return 2, nil
@@ -30,7 +36,7 @@ func bindingsCmd(args []string, instance string) (int, error) {
 	case "approve":
 		return bindingsApproveCmd(path, args[1:])
 	case "revoke":
-		return bindingsRevokeCmd(path, instance, args[1:])
+		return bindingsRevokeCmdWithInvocation(inv, path, instance, args[1:])
 	default:
 		return 2, fmt.Errorf("commande bindings inconnue : %s (attendu : list, approve ou revoke)", args[0])
 	}
@@ -90,10 +96,24 @@ func bindingsApproveCmd(path string, args []string) (int, error) {
 	return 0, nil
 }
 
-// bindingsRevokeCmd lifts the approval and revokes the binding from the
-// project's Microsandbox instance when one exists (live when running,
+// revokeInstanceBindingWithInvocation delegates single-instance binding
+// revocation to core.RevokeInstanceBinding across registered proxy runtimes.
+func revokeInstanceBindingWithInvocation(ctx context.Context, inv InvocationContext, instance string, kind codebox.CredentialKind) (revoked bool, live bool, err error) {
+	guestEnv, ok := codebox.BindingGuestEnv(kind)
+	if !ok {
+		return false, false, fmt.Errorf("type d'identifiant inconnu %q", kind)
+	}
+	inv, err = inv.EnsureRegistry()
+	if err != nil {
+		return false, false, err
+	}
+	return core.RevokeInstanceBinding(ctx, inv.Registry, instance, plugin.CredentialKind(kind), guestEnv)
+}
+
+// bindingsRevokeCmdWithInvocation lifts the approval and revokes the binding
+// from the project's sandbox instance when one exists (live when running,
 // persisted when stopped).
-func bindingsRevokeCmd(path, instance string, args []string) (int, error) {
+func bindingsRevokeCmdWithInvocation(inv InvocationContext, path, instance string, args []string) (int, error) {
 	if len(args) != 1 {
 		return 2, fmt.Errorf("Usage : codebox bindings revoke <github|context7>")
 	}
@@ -107,7 +127,7 @@ func bindingsRevokeCmd(path, instance string, args []string) (int, error) {
 	if err := codebox.RevokeBindingApproval(codebox.DefaultFS, path, kind); err != nil {
 		return 1, err
 	}
-	revoked, live, err := codebox.RevokeInstanceBinding(context.Background(), instance, kind)
+	revoked, live, err := revokeInstanceBindingWithInvocation(context.Background(), inv, instance, kind)
 	if err != nil {
 		return 1, err
 	}

@@ -41,6 +41,7 @@ type ProjectLaunchContext struct {
 	MCPConnectors                []plugin.MCPConnector
 	BrowserMCPs                  []plugin.BrowserMCP
 	ResolvedBindings             []plugin.ResolvedSecretBinding
+	BindingsUnresolvedError      error
 	Ports                        []plugin.PortMapping
 	PortsConfigured              bool
 	BackendPort                  int
@@ -48,6 +49,7 @@ type ProjectLaunchContext struct {
 	BackendPassword              string
 	GitName                      string
 	GitEmail                     string
+	GitHubOrigin                 string
 	CredentialRevision           string
 	CredentialGeneration         string
 	BoundCredentialEntries       []string
@@ -73,6 +75,66 @@ func WithConfirmStopConflict(fn func(title, description string) (bool, error)) D
 func WithWorkspaceGate(fn func(ctx context.Context, projectRoot string) error) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.workspaceGate = fn
+	}
+}
+
+// WithBeforeCreate injects an optional create-time gate executed right before
+// creating a brand-new sandbox instance (existing instances bypass it so
+// revocation reconciliation runs first).
+func WithBeforeCreate(fn func(ctx context.Context) error) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.beforeCreate = fn
+	}
+}
+
+// WithBeforeBackendLaunch injects an optional hook run inside an existing
+// sandbox right before launching the backend server process.
+func WithBeforeBackendLaunch(fn func(ctx context.Context, sess plugin.GuestSession) error) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.beforeBackendLaunch = fn
+	}
+}
+
+// WithResolveRecoveryBindings injects an optional persisted-secret resolver
+// used by Recover when booting a stopped sandbox for workspace recovery.
+func WithResolveRecoveryBindings(fn func(ctx context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error)) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.resolveRecoveryBindings = fn
+	}
+}
+
+// WithOnFirstStart registers an optional callback invoked when a runtime
+// creates a brand-new sandbox instance (cold start).
+func WithOnFirstStart(fn func()) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.onFirstStart = fn
+	}
+}
+
+// WithBeforeRestart injects an optional preflight hook executed in Restart
+// before stopping the running sandbox.
+func WithBeforeRestart(fn func(ctx context.Context, inst plugin.RuntimeInstance) error) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.beforeRestart = fn
+	}
+}
+
+// WithAfterStart injects an optional host post-boot hook executed after
+// StartOrReconcile, Restart, or Recreate brings a sandbox up (for example
+// sealed-workspace provisioning, pinned skills, managed secret files, and
+// GitHub workspace setup).
+func WithAfterStart(fn func(ctx context.Context, inst plugin.RuntimeInstance) error) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.afterStart = fn
+	}
+}
+
+// WithOnRecreateNeeded injects an optional cleanup hook invoked when
+// StartOrReconcile or Restart refuses with *plugin.ErrRecreateNeeded on an
+// existing sandbox (for example removing revoked guest secret files).
+func WithOnRecreateNeeded(fn func(ctx context.Context, inst plugin.RuntimeInstance, recreateErr *plugin.ErrRecreateNeeded) error) DispatcherOption {
+	return func(d *Dispatcher) {
+		d.onRecreateNeeded = fn
 	}
 }
 
@@ -112,16 +174,23 @@ func WithPortProbeClient(client *http.Client, budget time.Duration) DispatcherOp
 // through narrow plugin contracts — with zero concrete runtime/agent imports
 // and zero hardcoded plugin IDs.
 type Dispatcher struct {
-	reg                 *plugin.Registry
-	launch              ProjectLaunchContext
-	instances           map[string]plugin.RuntimeInstance
-	confirmStopConflict func(title, description string) (bool, error)
-	workspaceGate       func(ctx context.Context, projectRoot string) error
-	healthChecker       func(ctx context.Context, endpoint, username, password string) error
-	portProbeClient     *http.Client
-	portProbeBudget     time.Duration
-	stdout              io.Writer
-	stderr              io.Writer
+	reg                     *plugin.Registry
+	launch                  ProjectLaunchContext
+	instances               map[string]plugin.RuntimeInstance
+	confirmStopConflict     func(title, description string) (bool, error)
+	workspaceGate           func(ctx context.Context, projectRoot string) error
+	beforeCreate            func(ctx context.Context) error
+	beforeBackendLaunch     func(ctx context.Context, sess plugin.GuestSession) error
+	resolveRecoveryBindings func(ctx context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error)
+	onFirstStart            func()
+	beforeRestart           func(ctx context.Context, inst plugin.RuntimeInstance) error
+	afterStart              func(ctx context.Context, inst plugin.RuntimeInstance) error
+	onRecreateNeeded        func(ctx context.Context, inst plugin.RuntimeInstance, recreateErr *plugin.ErrRecreateNeeded) error
+	healthChecker           func(ctx context.Context, endpoint, username, password string) error
+	portProbeClient         *http.Client
+	portProbeBudget         time.Duration
+	stdout                  io.Writer
+	stderr                  io.Writer
 }
 
 // NewDispatcher constructs a runtime-agnostic Dispatcher over reg and launch.
@@ -278,6 +347,7 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		AgentSpec:                    agentSpec,
 		RuntimeConfig:                rawCfg,
 		ResolvedBindings:             append([]plugin.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
+		BindingsUnresolvedError:      d.launch.BindingsUnresolvedError,
 		Ports:                        append([]plugin.PortMapping(nil), d.launch.Ports...),
 		PortsConfigured:              d.launch.PortsConfigured,
 		BackendPort:                  int(d.effectiveBackendPort()),
@@ -288,11 +358,16 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		AllowedEgressDestinations:    deriveEgressDestinations(d.launch.Endpoints, d.launch.MCPConnectors),
 		GitName:                      d.launch.GitName,
 		GitEmail:                     d.launch.GitEmail,
+		GitHubOrigin:                 d.launch.GitHubOrigin,
 		CredentialRevision:           d.launch.CredentialRevision,
 		CredentialGeneration:         d.launch.CredentialGeneration,
 		BoundCredentialEntries:       append([]string(nil), d.launch.BoundCredentialEntries...),
 		StartTimeout:                 d.launch.StartTimeout,
 		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
+		BeforeCreate:                 d.beforeCreate,
+		BeforeBackendLaunch:          d.beforeBackendLaunch,
+		ResolveRecoveryBindings:      d.resolveRecoveryBindings,
+		OnFirstStart:                 d.onFirstStart,
 	}
 	return spec, agentSpec, renderInput, nil
 }
@@ -324,10 +399,18 @@ func (d *Dispatcher) Instance(runtimeID string) (plugin.RuntimeInstance, error) 
 	return inst, nil
 }
 
-// StartOrReconcile validates cross-axis compatibility, executes the mounted
-// workspace scan gate when required by the runtime's WorkspaceMode, and boots
-// the runtime through plugin.Reconciler when supported or Start otherwise.
-func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+// InspectionInstance opens a lightweight RuntimeInstance handle for runtimeID
+// without requiring valid start-only sizing or agent model configuration (used
+// by workspace transfer/recovery and exit-screen inspection).
+func (d *Dispatcher) InspectionInstance(runtimeID string) (plugin.RuntimeInstance, error) {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	return d.openLifecycleInspectionInstance(rt)
+}
+
+func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
 	if err := d.ValidateCompatibility(runtimeID); err != nil {
 		return nil, err
 	}
@@ -343,20 +426,159 @@ func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (pl
 			return nil, err
 		}
 	}
-	inst, err := d.Instance(rt.Meta().ID)
+	return d.Instance(rt.Meta().ID)
+}
+
+func (d *Dispatcher) handlePossibleRecreateErr(ctx context.Context, inst plugin.RuntimeInstance, err error) error {
+	if err == nil {
+		return nil
+	}
+	var recreateErr *plugin.ErrRecreateNeeded
+	if errors.As(err, &recreateErr) && d.onRecreateNeeded != nil {
+		if hookErr := d.onRecreateNeeded(ctx, inst, recreateErr); hookErr != nil {
+			return hookErr
+		}
+	}
+	return err
+}
+
+// StartOrReconcile validates cross-axis compatibility, executes the mounted
+// workspace scan gate when required by the runtime's WorkspaceMode, boots the
+// runtime through plugin.Reconciler when supported or Start otherwise, and runs
+// any configured post-start host hook.
+func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+	inst, err := d.prepareStartInstance(ctx, runtimeID)
 	if err != nil {
 		return nil, err
 	}
 	if rec, ok := inst.(plugin.Reconciler); ok {
 		if err := rec.Reconcile(ctx); err != nil {
+			return nil, d.handlePossibleRecreateErr(ctx, inst, err)
+		}
+	} else {
+		if err := inst.Start(ctx); err != nil {
+			return nil, d.handlePossibleRecreateErr(ctx, inst, err)
+		}
+	}
+	if d.afterStart != nil {
+		if err := d.afterStart(ctx, inst); err != nil {
 			return nil, err
 		}
-		return inst, nil
 	}
-	if err := inst.Start(ctx); err != nil {
+	return inst, nil
+}
+
+// Restart validates compatibility, runs optional pre-restart preflight hooks
+// before stopping the running sandbox, invokes inst.Restart, and runs any
+// configured post-start host hook.
+func (d *Dispatcher) Restart(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+	inst, err := d.prepareStartInstance(ctx, runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	if d.beforeRestart != nil {
+		if err := d.beforeRestart(ctx, inst); err != nil {
+			return nil, err
+		}
+	}
+	if err := inst.Restart(ctx); err != nil {
+		return nil, d.handlePossibleRecreateErr(ctx, inst, err)
+	}
+	if d.afterStart != nil {
+		if err := d.afterStart(ctx, inst); err != nil {
+			return nil, err
+		}
+	}
+	return inst, nil
+}
+
+// Recreate validates compatibility, destroys and recreates the project's
+// sandbox on runtimeID, and runs any configured post-start host hook.
+func (d *Dispatcher) Recreate(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+	inst, err := d.prepareStartInstance(ctx, runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	if err := inst.Recreate(ctx); err != nil {
+		return nil, err
+	}
+	if d.afterStart != nil {
+		if err := d.afterStart(ctx, inst); err != nil {
+			return nil, err
+		}
+	}
+	return inst, nil
+}
+
+// Recover boots a stopped, sealed sandbox with its persisted configuration and
+// persisted secret references solely so the user can inspect and recover guest
+// workspace changes without requiring valid current start or model settings.
+func (d *Dispatcher) Recover(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName:            d.launch.InstanceName,
+		ProjectName:             d.launch.ProjectName,
+		ProjectRoot:             d.launch.ProjectRoot,
+		StateDir:                d.launch.StateDir,
+		Isolation:               d.effectiveIsolation(),
+		BackendPort:             int(d.effectiveBackendPort()),
+		ResolvedBindings:        append([]plugin.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
+		ResolveRecoveryBindings: d.resolveRecoveryBindings,
+	}
+	if d.launch.RuntimeConfigs != nil {
+		spec.RuntimeConfig = inspectionRuntimeConfig(d.launch.RuntimeConfigs[rt.Meta().ID])
+	}
+	inst, err := rt.Open(spec)
+	if err != nil {
+		return nil, err
+	}
+	rec, ok := inst.(plugin.RecoverableInstance)
+	if !ok {
+		return nil, fmt.Errorf("le runtime %s ne prend pas en charge la récupération de workspace isolé", rt.Meta().ID)
+	}
+	if err := rec.Recover(ctx); err != nil {
 		return nil, err
 	}
 	return inst, nil
+}
+
+// WaitReady waits until the sandbox instance for runtimeID is ready.
+func (d *Dispatcher) WaitReady(ctx context.Context, runtimeID string) error {
+	inst, err := d.Instance(runtimeID)
+	if err != nil {
+		return err
+	}
+	return inst.WaitReady(ctx)
+}
+
+// Endpoint returns the backend HTTP endpoint for runtimeID.
+func (d *Dispatcher) Endpoint(ctx context.Context, runtimeID string) (string, error) {
+	inst, err := d.Instance(runtimeID)
+	if err != nil {
+		return "", err
+	}
+	return inst.Endpoint(ctx)
+}
+
+// IsRunning reports whether this project's instance on runtimeID is running.
+func (d *Dispatcher) IsRunning(ctx context.Context, runtimeID string) (bool, error) {
+	inst, err := d.InspectionInstance(runtimeID)
+	if err != nil {
+		return false, err
+	}
+	return inst.IsRunning(ctx)
+}
+
+// StopRuntime stops this project's instance on runtimeID.
+func (d *Dispatcher) StopRuntime(ctx context.Context, runtimeID string) error {
+	inst, err := d.InspectionInstance(runtimeID)
+	if err != nil {
+		return err
+	}
+	return inst.Stop(ctx)
 }
 
 // Running returns the IDs of all OS-compatible runtimes currently running an
@@ -390,7 +612,11 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeI
 	case 0:
 		return "", nil, errors.New("aucune sandbox codebox n'est en cours d'exécution")
 	case 1:
-		inst, err := d.Instance(running[0])
+		rt, err := d.reg.Runtime(running[0])
+		if err != nil {
+			return "", nil, err
+		}
+		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
 			return "", nil, err
 		}
@@ -398,6 +624,63 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeI
 	default:
 		return "", nil, errors.New("plusieurs runtimes codebox sont en cours d'exécution ; lancez d'abord `codebox stop`")
 	}
+}
+
+// Clean removes the project's instance and local state on runtimeID without
+// requiring valid start-only or agent model configuration.
+func (d *Dispatcher) Clean(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Clean(ctx)
+}
+
+// Doctor runs runtime-specific host diagnostics for runtimeID, preserving
+// diagnostic configuration fields (such as template, image, and vmName) while
+// stripping unrelated start-only sizing fields and skipping agent rendering.
+func (d *Dispatcher) Doctor(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openDoctorInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Doctor(ctx)
+}
+
+// Shell opens an interactive shell in the project's instance on runtimeID
+// without requiring valid start-only or agent model configuration.
+func (d *Dispatcher) Shell(ctx context.Context, runtimeID string) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstance(rt)
+	if err != nil {
+		return err
+	}
+	return inst.Shell(ctx)
+}
+
+// Logs reads or follows the guest agent log on runtimeID using the selected
+// agent's GuestLogPath without requiring valid start-only or model config.
+func (d *Dispatcher) Logs(ctx context.Context, runtimeID string, follow bool) error {
+	rt, err := d.resolveRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	inst, err := d.openLifecycleInspectionInstanceWithLogPath(rt, d.resolvedGuestLogPath())
+	if err != nil {
+		return err
+	}
+	return inst.Logs(ctx, follow)
 }
 
 // Stop stops the current project's instance on every OS-compatible registered
@@ -675,12 +958,33 @@ func (d *Dispatcher) openInspectionInstance(rt plugin.RuntimePlugin) (plugin.Run
 	return rt.Open(spec)
 }
 
+func (d *Dispatcher) resolvedGuestLogPath() string {
+	agent, err := d.resolveAgent()
+	if err != nil || agent == nil {
+		return ""
+	}
+	if lpp, ok := agent.(plugin.LogPathProvider); ok {
+		if path := strings.TrimSpace(lpp.GuestLogPath()); path != "" {
+			return path
+		}
+	}
+	if spec, err := agent.BuildGuestSpec(d.buildRenderInput()); err == nil {
+		return strings.TrimSpace(spec.GuestLogPath)
+	}
+	return ""
+}
+
 // openLifecycleInspectionInstance opens a runtime handle solely for lifecycle
-// inspection or stop, excluding start-only runtime config fields (such as cpus,
-// memory, image, or ports) so broken start settings cannot prevent stopping an
-// already-running sandbox while preserving instance-identity overrides (vmName)
-// and propagating malformed config errors.
+// inspection, logs, shell, doctor, clean, or stop, excluding start-only runtime
+// config fields (such as cpus, memory, image, or ports) so broken start
+// settings cannot prevent inspecting, stopping, or cleaning a sandbox while
+// preserving instance-identity overrides (vmName), backend port, guest log
+// path, and malformed config errors.
 func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+	return d.openLifecycleInspectionInstanceWithLogPath(rt, "")
+}
+
+func (d *Dispatcher) openLifecycleInspectionInstanceWithLogPath(rt plugin.RuntimePlugin, guestLogPath string) (plugin.RuntimeInstance, error) {
 	id := rt.Meta().ID
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
@@ -691,6 +995,10 @@ func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (p
 		ProjectRoot:  d.launch.ProjectRoot,
 		StateDir:     d.launch.StateDir,
 		Isolation:    d.effectiveIsolation(),
+		BackendPort:  int(d.effectiveBackendPort()),
+	}
+	if guestLogPath != "" {
+		spec.AgentSpec.GuestLogPath = guestLogPath
 	}
 	if d.launch.RuntimeConfigs != nil {
 		spec.RuntimeConfig = inspectionRuntimeConfig(d.launch.RuntimeConfigs[id])
@@ -716,6 +1024,63 @@ func inspectionRuntimeConfig(raw json.RawMessage) json.RawMessage {
 		}
 	}
 	return nil
+}
+
+// openDoctorInspectionInstance opens a runtime handle for `doctor`, preserving
+// diagnostic configuration fields (such as template, image, vmName, and custom
+// plugin settings) while stripping unrelated start-only sizing/network fields
+// so Doctor diagnoses the actual configured runtime without failing on launch
+// resource typos or broken agent model configs.
+func (d *Dispatcher) openDoctorInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+	id := rt.Meta().ID
+	if inst, ok := d.instances[id]; ok {
+		return inst, nil
+	}
+	spec := plugin.RuntimeOpenSpec{
+		InstanceName: d.launch.InstanceName,
+		ProjectName:  d.launch.ProjectName,
+		ProjectRoot:  d.launch.ProjectRoot,
+		StateDir:     d.launch.StateDir,
+		Isolation:    d.effectiveIsolation(),
+		BackendPort:  int(d.effectiveBackendPort()),
+	}
+	if d.launch.RuntimeConfigs != nil {
+		spec.RuntimeConfig = doctorRuntimeConfig(d.launch.RuntimeConfigs[id])
+	}
+	return rt.Open(spec)
+}
+
+func doctorRuntimeConfig(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		// Preserve malformed JSON so rt.Open surfaces the error.
+		return raw
+	}
+	for _, startOnlyKey := range []string{
+		"cpus",
+		"memoryMB",
+		"memoryGB",
+		"diskGB",
+		"ports",
+		"networkMode",
+		"dnsNameservers",
+		"guestImage",
+		"browserImage",
+	} {
+		delete(obj, startOnlyKey)
+	}
+	if len(obj) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func (d *Dispatcher) ownInstanceName(rt plugin.RuntimePlugin) string {

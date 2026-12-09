@@ -21,7 +21,7 @@ func TestResolveProvidersDefaultsToOpenAICompatible(t *testing.T) {
 	if len(providers) != 1 || providers[0].Kind != ProviderOpenAICompatible {
 		t.Fatalf("empty settings must mean default OpenAI-compatible, got %+v", providers)
 	}
-	if providers[0].Host != msbAllowHost || providers[0].CatalogueURL != defaultOpenAICompatibleCatalogueURL {
+	if providers[0].Host != DefaultOpenAICompatibleHost || providers[0].CatalogueURL != defaultOpenAICompatibleCatalogueURL {
 		t.Fatalf("default OpenAI-compatible endpoint drifted: %+v", providers[0])
 	}
 }
@@ -546,7 +546,7 @@ func TestResolveProvidersSupportsMultipleOpenAICompatibleInstances(t *testing.T)
 	if providers[1].InstanceID() != "openrouter" || providers[1].APIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
 		t.Fatalf("unexpected second instance: %+v", providers[1])
 	}
-	if !IsProviderAPIKeyEnv(providers[1].APIKeyEnv) || !isProviderGuestEnv(providers[1].APIKeyEnv) {
+	if !IsProviderAPIKeyEnv(providers[1].APIKeyEnv) {
 		t.Fatalf("custom instance env %q must be recognized as a reserved provider env", providers[1].APIKeyEnv)
 	}
 
@@ -617,10 +617,6 @@ func TestResolveProvidersSupportsMultipleOpenAICompatibleInstances(t *testing.T)
 	}
 	if !strings.Contains(piJSON, `"openrouter"`) || !strings.Contains(piJSON, `$CODEBOX_PROVIDER_OPENROUTER_API_KEY`) || !strings.Contains(piJSON, `"openai-compatible"`) {
 		t.Fatalf("Pi models.json missing expected multi-instance blocks:\n%s", piJSON)
-	}
-	names := statusBarProviderNames(providers)
-	if names["openrouter"] != "OpenRouter" || names["openai-compatible"] != DefaultOpenAICompatibleName {
-		t.Fatalf("statusBarProviderNames = %+v", names)
 	}
 
 	// Security boundary: default cfg.APIKey (OPENAI_COMPATIBLE_API_KEY),

@@ -17,14 +17,18 @@ import (
 // manifest secrets block, and derives host-local binding hints from dotenv
 // files available in the project. It never writes a value into the manifest.
 func secretsInitCmd(args []string) (int, error) {
+	return secretsInitCmdWithInvocation(InvocationContext{}, args)
+}
+
+func secretsInitCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	if len(args) != 0 {
 		return 2, fmt.Errorf("secrets init n'accepte aucun argument")
 	}
-	reg, err := newPluginRegistry()
+	inv, err := inv.EnsureRegistry()
 	if err != nil {
 		return 1, err
 	}
-	if _, err := reg.SecretSource("gateway"); err != nil {
+	if _, err := inv.Registry.SecretSource("gateway"); err != nil {
 		return 1, fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, err)
 	}
 	root, err := os.Getwd()

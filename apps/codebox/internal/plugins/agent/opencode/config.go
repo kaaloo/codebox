@@ -39,15 +39,14 @@ func ComposeConfigContent(input plugin.AgentRenderInput) (string, error) {
 		modelRef = agentutil.DefaultModelFromEndpoints(input.Endpoints, nil)
 	}
 	if modelRef != "" {
-		inst, _, ok := strings.Cut(modelRef, "/")
-		if ok && inst != "" {
-			if _, exists := providers[inst]; !exists {
+		if parsed, err := plugin.ParseStrictModelRef(modelRef); err == nil {
+			if _, exists := providers[parsed.InstanceID]; !exists {
 				ids := make([]string, 0, len(providers))
 				for id := range providers {
 					ids = append(ids, id)
 				}
 				sort.Strings(ids)
-				return "", fmt.Errorf("le modèle %q référence un fournisseur sans modèle configuré %q (fournisseurs configurés : %s)", modelRef, inst, strings.Join(ids, ", "))
+				return "", fmt.Errorf("le modèle %q référence un fournisseur sans modèle configuré %q (fournisseurs configurés : %s)", modelRef, parsed.InstanceID, strings.Join(ids, ", "))
 			}
 		}
 	}

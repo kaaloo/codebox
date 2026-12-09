@@ -33,6 +33,10 @@ type SDKClient struct {
 	// EnsureInstalledFn optionally installs and verifies the managed
 	// Microsandbox runtime before falling back to SDK runtime resolution.
 	EnsureInstalledFn func(ctx context.Context) error
+	// ValidateInstalledFn performs read-only provenance, pair, and version
+	// validation before Doctor executes the host msb binary. Doctor fails
+	// closed when unset or when validation fails.
+	ValidateInstalledFn func(ctx context.Context) error
 }
 
 var _ Client = SDKClient{}
@@ -47,7 +51,13 @@ func (c SDKClient) EnsureInstalled(ctx context.Context) error {
 	return nil
 }
 
-func (SDKClient) Doctor(ctx context.Context) (string, error) {
+func (c SDKClient) Doctor(ctx context.Context) (string, error) {
+	if c.ValidateInstalledFn == nil {
+		return "", errors.New("le validateur d'intégrité du runtime Microsandbox n'est pas configuré ; exécution refusée par défaut")
+	}
+	if err := c.ValidateInstalledFn(ctx); err != nil {
+		return "", err
+	}
 	path, err := msbRuntimeBinary()
 	if err != nil {
 		return "", err
@@ -589,6 +599,14 @@ func (SDKClient) PersistedSecretEnvs(ctx context.Context, name string) ([]string
 	return ParsePersistedSecretEnvs(raw)
 }
 
+func (SDKClient) PersistedSecretRefs(ctx context.Context, name string) ([]plugin.PersistedSecretRef, error) {
+	raw, err := readConfigJSON(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePersistedSecretRefs(raw)
+}
+
 func readConfigJSON(ctx context.Context, name string) (string, error) {
 	h, err := msb.GetSandbox(ctx, name)
 	if err != nil {
@@ -829,6 +847,94 @@ func ParsePersistedSecretEnvs(configJSON string) ([]string, error) {
 		}
 	}
 	sort.Strings(out)
+	return out, nil
+}
+
+type persistedSecretSource struct {
+	Kind string `json:"kind"`
+	Var  string `json:"var"`
+}
+
+const persistedHostAny = "*"
+
+type persistedHostPattern struct {
+	Exact    string `json:"exact"`
+	Wildcard string `json:"wildcard"`
+}
+
+func (p *persistedHostPattern) UnmarshalJSON(data []byte) error {
+	var obj struct {
+		Exact    string `json:"exact"`
+		Wildcard string `json:"wildcard"`
+	}
+	if err := json.Unmarshal(data, &obj); err == nil {
+		p.Exact, p.Wildcard = obj.Exact, obj.Wildcard
+		return nil
+	}
+	var unit string
+	if err := json.Unmarshal(data, &unit); err != nil {
+		return fmt.Errorf("décodage du motif d'hôte persisté : %w", err)
+	}
+	if unit == "any" {
+		p.Exact = persistedHostAny
+		return nil
+	}
+	return fmt.Errorf("décodage du motif d'hôte persisté : variante non reconnue %q", unit)
+}
+
+func (p persistedHostPattern) host() string {
+	if p.Exact != "" {
+		return p.Exact
+	}
+	return p.Wildcard
+}
+
+// ParsePersistedSecretRefs extracts env-reference secret registrations (source
+// kind "env") from a persisted local ConfigJSON document, preserving the
+// creation-fixed destination allowlist and placeholder so recovery can verify
+// compatibility before republishing host transport variables.
+func ParsePersistedSecretRefs(configJSON string) ([]plugin.PersistedSecretRef, error) {
+	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
+	if err != nil {
+		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+	}
+	var raw struct {
+		Network struct {
+			Secrets struct {
+				Secrets []struct {
+					EnvVar       string                 `json:"env_var"`
+					Source       persistedSecretSource  `json:"source"`
+					Placeholder  *string                `json:"placeholder"`
+					AllowedHosts []persistedHostPattern `json:"allowed_hosts"`
+				} `json:"secrets"`
+			} `json:"secrets"`
+		} `json:"network"`
+	}
+	if err := json.Unmarshal(specJSON, &raw); err != nil {
+		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+	}
+	seen := make(map[string]struct{}, len(raw.Network.Secrets.Secrets))
+	var out []plugin.PersistedSecretRef
+	for _, s := range raw.Network.Secrets.Secrets {
+		if s.Source.Kind != "env" || s.Source.Var == "" {
+			continue
+		}
+		if _, ok := seen[s.Source.Var]; ok {
+			continue
+		}
+		seen[s.Source.Var] = struct{}{}
+		allowed := make([]string, 0, len(s.AllowedHosts))
+		for _, p := range s.AllowedHosts {
+			if host := p.host(); host != "" {
+				allowed = append(allowed, host)
+			}
+		}
+		out = append(out, plugin.PersistedSecretRef{
+			HostEnv:      s.Source.Var,
+			AllowedHosts: allowed,
+			Placeholder:  s.Placeholder,
+		})
+	}
 	return out, nil
 }
 

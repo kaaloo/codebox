@@ -1129,3 +1129,342 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		}
 	})
 }
+
+func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	proxyRT := newFakeProxyRuntime("proxy-vm")
+	proxyRT.running["proj-broken"] = true
+	var observedSpec plugin.RuntimeOpenSpec
+	proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+		observedSpec = spec
+		if len(spec.RuntimeConfig) == 0 {
+			return nil
+		}
+		var cfg struct {
+			CPUs *int `json:"cpus"`
+		}
+		if err := json.Unmarshal(spec.RuntimeConfig, &cfg); err != nil {
+			return err
+		}
+		if cfg.CPUs != nil && *cfg.CPUs < 1 {
+			return errors.New("cpus doit être au moins 1")
+		}
+		return nil
+	}
+	lima := &fakeLimaRunner{vms: map[string]string{}}
+	reg := buildTestRegistry(t, proxyRT, lima)
+
+	var out bytes.Buffer
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:     "proxy-vm",
+		AgentID:       "pi",
+		InstanceName:  "proj-broken",
+		ProjectRoot:   t.TempDir(),
+		StateDir:      t.TempDir(),
+		Isolation:     plugin.IsolationFull,
+		SelectedModel: "invalid-unprefixed-broken-model",
+		RuntimeConfigs: map[string]json.RawMessage{
+			"proxy-vm": json.RawMessage(`{"cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(): %v", err)
+	}
+
+	if err := d.Logs(ctx, "proxy-vm", false); err != nil {
+		t.Fatalf("Logs() with broken start+model config failed: %v", err)
+	}
+	if observedSpec.AgentSpec.GuestLogPath != "/var/log/pi.log" {
+		t.Fatalf("Logs() GuestLogPath = %q, want /var/log/pi.log", observedSpec.AgentSpec.GuestLogPath)
+	}
+	if err := d.Check(ctx); err != nil {
+		t.Fatalf("Check() with broken start+model config failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "isolation complète") {
+		t.Fatalf("Check() output missing full-isolation summary: %q", out.String())
+	}
+	if err := d.Doctor(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Doctor() with broken start+model config failed: %v", err)
+	}
+	if err := d.Shell(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Shell() with broken start+model config failed: %v", err)
+	}
+	if err := d.Clean(ctx, "proxy-vm"); err != nil {
+		t.Fatalf("Clean() with broken start+model config failed: %v", err)
+	}
+}
+
+func TestDispatcherDoctorRetainsAgentVMTemplateAndImageConfig(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	lima := &fakeLimaRunner{vms: map[string]string{"agent-vm-base": "Stopped"}}
+	var out bytes.Buffer
+	reg := plugin.NewRegistry(
+		plugin.WithGOOS("linux"),
+		plugin.WithDefaults(plugin.BuildDefaults{
+			Runtime:  "agent-vm",
+			Agent:    "opencode",
+			Provider: "openai-compatible",
+		}),
+	)
+	if err := reg.RegisterRuntime(agentvm.New(
+		agentvm.WithRunner(lima),
+		agentvm.WithStarter(noopStarter{}),
+		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
+		agentvm.WithOutput(&out, &out),
+		agentvm.WithTimings(0, 2, 0, 1),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterAgent(opencode.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:    "agent-vm",
+		InstanceName: "proj-custom-tpl",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		RuntimeConfigs: map[string]json.RawMessage{
+			"agent-vm": json.RawMessage(`{"template":"missing-custom-template","image":"template://ubuntu-24.04","cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(): %v", err)
+	}
+
+	// Custom template does not exist in Lima even though default agent-vm-base does;
+	// Doctor must inspect missing-custom-template rather than falling back to defaults.
+	err = d.Doctor(ctx, "agent-vm")
+	if err == nil || !strings.Contains(err.Error(), "missing-custom-template") {
+		t.Fatalf("Doctor() = %v, want error naming missing-custom-template", err)
+	}
+
+	// Once the configured custom template exists, Doctor succeeds even with cpus=0.
+	lima.vms["missing-custom-template"] = "Stopped"
+	out.Reset()
+	if err := d.Doctor(ctx, "agent-vm"); err != nil {
+		t.Fatalf("Doctor() with present custom template = %v, want nil", err)
+	}
+	if !strings.Contains(out.String(), "missing-custom-template") {
+		t.Fatalf("Doctor() output should report custom template, got: %q", out.String())
+	}
+
+	// Owned default base template not yet provisioned must preserve custom image config.
+	delete(lima.vms, "agent-vm-base")
+	out.Reset()
+	dImg, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
+		RuntimeID:    "agent-vm",
+		InstanceName: "proj-custom-img",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		RuntimeConfigs: map[string]json.RawMessage{
+			"agent-vm": json.RawMessage(`{"template":"agent-vm-base","image":"template://custom-ubuntu-24.04","cpus":0}`),
+		},
+	}, core.WithOutput(&out, &out))
+	if err != nil {
+		t.Fatalf("NewDispatcher(image): %v", err)
+	}
+	if err := dImg.Doctor(ctx, "agent-vm"); err != nil {
+		t.Fatalf("Doctor(custom image) = %v, want nil", err)
+	}
+	if !strings.Contains(out.String(), "template://custom-ubuntu-24.04") {
+		t.Fatalf("Doctor() output should report custom image, got: %q", out.String())
+	}
+}
+
+type hookableTestRuntime struct {
+	*fakeProxyRuntime
+	reconcileErr   error
+	restartCalled  int
+	recreateCalled int
+	recoverCalled  int
+	recoveryRefs   []plugin.PersistedSecretRef
+}
+
+func (r *hookableTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	base, err := r.fakeProxyRuntime.Open(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &hookableTestInstance{
+		fakeProxyInstance: base.(*fakeProxyInstance),
+		rt:                r,
+	}, nil
+}
+
+type hookableTestInstance struct {
+	*fakeProxyInstance
+	rt *hookableTestRuntime
+}
+
+func (i *hookableTestInstance) Reconcile(ctx context.Context) error {
+	if i.rt.reconcileErr != nil {
+		return i.rt.reconcileErr
+	}
+	return i.fakeProxyInstance.Reconcile(ctx)
+}
+
+func (i *hookableTestInstance) Restart(ctx context.Context) error {
+	i.rt.restartCalled++
+	return i.fakeProxyInstance.Restart(ctx)
+}
+
+func (i *hookableTestInstance) Recreate(ctx context.Context) error {
+	i.rt.recreateCalled++
+	return i.fakeProxyInstance.Recreate(ctx)
+}
+
+func (i *hookableTestInstance) Recover(ctx context.Context) error {
+	i.rt.recoverCalled++
+	if i.spec.ResolveRecoveryBindings != nil {
+		if _, err := i.spec.ResolveRecoveryBindings(ctx, i.rt.recoveryRefs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	newRegistryWith := func(rt plugin.RuntimePlugin) *plugin.Registry {
+		reg := plugin.NewRegistry(plugin.WithDefaults(plugin.BuildDefaults{
+			Runtime: rt.Meta().ID,
+			Agent:   "opencode",
+		}))
+		if err := reg.RegisterRuntime(rt); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.RegisterAgent(opencode.New()); err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	launchBase := core.ProjectLaunchContext{
+		RuntimeID:    "hook-vm",
+		AgentID:      "opencode",
+		InstanceName: "cb-hook-proj",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		Isolation:    plugin.IsolationFull,
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:     "openai-compatible",
+			Kind:           "openai-compatible",
+			DisplayName:    "OpenAI Compatible",
+			Protocol:       plugin.ProtocolOpenAICompletions,
+			HostBaseURL:    "https://api.openai.com/v1",
+			GuestBaseURL:   "https://api.openai.com/v1",
+			AllowHosts:     []string{"api.openai.com"},
+			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+			RequiresKey:    true,
+			Models:         []plugin.ModelSpec{{Alias: "gpt-4.1", APIModelID: "gpt-4.1", Name: "GPT-4.1", Default: true}},
+		}},
+		SelectedModel: "openai-compatible/gpt-4.1",
+	}
+
+	t.Run("BeforeRestart-aborts-before-stopping-or-restarting", func(t *testing.T) {
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm")}
+		wantErr := errors.New("invalid pinned skill")
+		afterCalls := 0
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithBeforeRestart(func(context.Context, plugin.RuntimeInstance) error { return wantErr }),
+			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Restart(ctx, "hook-vm"); !errors.Is(err, wantErr) {
+			t.Fatalf("Restart() error = %v, want %v", err, wantErr)
+		}
+		if rt.restartCalled != 0 || afterCalls != 0 {
+			t.Fatalf("Restart/AfterStart must not run when BeforeRestart fails: restart=%d after=%d", rt.restartCalled, afterCalls)
+		}
+	})
+
+	t.Run("Restart-and-Recreate-invoke-AfterStart", func(t *testing.T) {
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm")}
+		afterCalls := 0
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Restart(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Restart(): %v", err)
+		}
+		if _, err := d.Recreate(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Recreate(): %v", err)
+		}
+		if rt.restartCalled != 1 || rt.recreateCalled != 1 || afterCalls != 2 {
+			t.Fatalf("restart=%d recreate=%d after=%d, want 1/1/2", rt.restartCalled, rt.recreateCalled, afterCalls)
+		}
+	})
+
+	t.Run("OnRecreateNeeded-runs-before-returning-ErrRecreateNeeded", func(t *testing.T) {
+		recreateErr := &plugin.ErrRecreateNeeded{RuntimeID: "hook-vm", Instance: "cb-hook-proj", Reason: "cpus changed"}
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm"), reconcileErr: recreateErr}
+		hookCalled := false
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithOnRecreateNeeded(func(_ context.Context, _ plugin.RuntimeInstance, got *plugin.ErrRecreateNeeded) error {
+				hookCalled = true
+				if got != recreateErr {
+					t.Errorf("OnRecreateNeeded received %v, want %v", got, recreateErr)
+				}
+				return nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.StartOrReconcile(ctx, "hook-vm")
+		if !errors.Is(err, recreateErr) {
+			t.Fatalf("StartOrReconcile() error = %v, want %v", err, recreateErr)
+		}
+		if !hookCalled {
+			t.Fatal("expected OnRecreateNeeded hook to fire before surfacing ErrRecreateNeeded")
+		}
+	})
+
+	t.Run("Recover-wires-ResolveRecoveryBindings-and-rejects-non-recoverable-runtime", func(t *testing.T) {
+		placeholder := "$MSB_OPENAI_COMPATIBLE_API_KEY"
+		rt := &hookableTestRuntime{
+			fakeProxyRuntime: newFakeProxyRuntime("hook-vm"),
+			recoveryRefs:     []plugin.PersistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", Placeholder: &placeholder}},
+		}
+		var observedRefs []plugin.PersistedSecretRef
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithResolveRecoveryBindings(func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
+				observedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
+				return nil, nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Recover(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Recover(): %v", err)
+		}
+		if rt.recoverCalled != 1 || len(observedRefs) != 1 || observedRefs[0].HostEnv != "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY" {
+			t.Fatalf("recoverCalled=%d observedRefs=%+v", rt.recoverCalled, observedRefs)
+		}
+
+		// Plain fakeProxyRuntime does not implement RecoverableInstance and must fail closed.
+		nonRecRT := newFakeProxyRuntime("plain-vm")
+		nonRecLaunch := launchBase
+		nonRecLaunch.RuntimeID = "plain-vm"
+		dNonRec, err := core.NewDispatcher(newRegistryWith(nonRecRT), nonRecLaunch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dNonRec.Recover(ctx, "plain-vm"); err == nil || !strings.Contains(err.Error(), "récupération") {
+			t.Fatalf("Recover(non-recoverable) = %v, want unsupported recovery error", err)
+		}
+	})
+}

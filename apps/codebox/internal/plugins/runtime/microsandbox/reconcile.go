@@ -75,6 +75,7 @@ type DesiredState struct {
 	NetworkMode                plugin.NetworkMode
 	NetworkAllowedDestinations []string
 	AgentConfigDigest          string
+	GitHubOrigin               string
 	CredentialRev              string
 	CredentialGeneration       string
 	BackendUsername            string
@@ -97,6 +98,9 @@ func (d DesiredState) ConfigRevision() string {
 		"agent:" + d.AgentConfigDigest,
 		"rev:" + d.CredentialRev,
 		"gen:" + d.CredentialGeneration,
+	}
+	if d.GitHubOrigin != "" {
+		parts = append(parts, "github:"+d.GitHubOrigin)
 	}
 	for _, part := range parts {
 		_, _ = h.Write([]byte(part))
@@ -129,6 +133,7 @@ func (d DesiredState) toState() rtutil.InstanceState {
 		NetworkMode:                string(d.NetworkMode),
 		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
 		ConfigRevision:             d.ConfigRevision(),
+		GitHubOrigin:               d.GitHubOrigin,
 		CredentialRev:              d.CredentialRev,
 		CredentialGen:              rtutil.CredentialGenJSON(d.CredentialGeneration),
 		BoundCredentials:           append([]string(nil), d.BoundCredentials...),
@@ -285,13 +290,25 @@ func hasOp(ops []ReconcileOp, target ReconcileOp) bool {
 	return false
 }
 
-func (i *Instance) desiredState() DesiredState {
+func hasResolvedGitHubBinding(bindings []plugin.ResolvedSecretBinding) bool {
+	for _, b := range bindings {
+		if b.Binding.Kind == plugin.CredentialKind("github") || b.Binding.GuestEnv == "GITHUB_TOKEN" {
+			return true
+		}
+	}
+	return false
+}
+
+func (i *Instance) desiredState(applied *rtutil.InstanceState) DesiredState {
 	image := i.effectiveImage()
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
 	netMode := i.effectiveNetworkMode()
 	var netAllowed []string
 	if netMode != plugin.NetworkModeOpen {
 		netAllowed = AllowedDestinationKeys(StrictAllowedDestinations(image, i.spec.AllowedEgressDestinations, bindings))
+		if i.spec.BindingsUnresolvedError != nil && applied != nil && applied.NetworkMode == string(netMode) && len(applied.NetworkAllowedDestinations) > 0 {
+			netAllowed = append([]string(nil), applied.NetworkAllowedDestinations...)
+		}
 	}
 	records, legacy := rtutil.BoundRecordsFromResolved(i.spec.ResolvedBindings)
 	if len(legacy) == 0 && len(i.spec.BoundCredentialEntries) > 0 {
@@ -303,7 +320,20 @@ func (i *Instance) desiredState() DesiredState {
 		firstLocalPort = localPorts[0]
 	}
 	scriptHash := sha256.Sum256([]byte(i.composeStartScript()))
-	return DesiredState{
+	var githubOrigin string
+	if i.spec.BindingsUnresolvedError == nil {
+		if hasResolvedGitHubBinding(i.spec.ResolvedBindings) {
+			githubOrigin = strings.TrimSpace(i.spec.GitHubOrigin)
+		} else if applied != nil {
+			// Revoking the GitHub binding removes its proxy credential, not the
+			// recorded origin: reapproval for another repository must still
+			// trip the origin-change guard before guest mutations.
+			githubOrigin = applied.GitHubOrigin
+		}
+	} else if applied != nil {
+		githubOrigin = applied.GitHubOrigin
+	}
+	d := DesiredState{
 		Instance:                   i.spec.InstanceName,
 		AgentID:                    i.spec.AgentID,
 		Isolation:                  i.spec.Isolation,
@@ -319,6 +349,7 @@ func (i *Instance) desiredState() DesiredState {
 		NetworkMode:                netMode,
 		NetworkAllowedDestinations: netAllowed,
 		AgentConfigDigest:          i.spec.AgentSpec.ConfigDigest,
+		GitHubOrigin:               githubOrigin,
 		CredentialRev:              i.effectiveCredentialRevision(),
 		CredentialGeneration:       i.spec.CredentialGeneration,
 		BackendUsername:            i.spec.BackendUsername,
@@ -326,6 +357,21 @@ func (i *Instance) desiredState() DesiredState {
 		BoundRecords:               records,
 		AppliedGuestEnvs:           rtutil.AppliedGuestEnvsFromResolved(i.spec.ResolvedBindings),
 	}
+	if i.spec.BindingsUnresolvedError != nil {
+		// Preserve persisted credential provenance when a transient store fault
+		// occurred so Reconcile never treats unresolved credentials as an empty
+		// desired set or wipes live secret registrations.
+		if applied != nil {
+			d.CredentialRev = applied.CredentialRev
+			d.CredentialGeneration = string(applied.CredentialGen)
+			d.BoundCredentials = append([]string(nil), applied.BoundCredentials...)
+			d.BoundRecords = append([]rtutil.BoundCredentialRecord(nil), applied.BoundRecords...)
+			d.AppliedGuestEnvs = append([]string(nil), applied.AppliedGuestEnvs...)
+		} else {
+			d.BoundCredentials = []string{rtutil.PendingBoundEntry}
+		}
+	}
+	return d
 }
 
 func (i *Instance) effectiveCredentialRevision() string {
@@ -374,20 +420,28 @@ func (i *Instance) Reconcile(ctx context.Context) error {
 }
 
 func (i *Instance) reconcileLocked(ctx context.Context) error {
+	return i.reconcileLockedWithOptions(ctx, false)
+}
+
+func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCreate bool) error {
 	statePath := rtutil.RuntimeInstanceStatePath(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	applied, err := rtutil.ReadRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
 
-	desired := i.desiredState()
 	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 	if err != nil {
 		return err
 	}
 	if !exists {
 		applied = nil
+		if i.spec.BindingsUnresolvedError != nil {
+			return i.spec.BindingsUnresolvedError
+		}
 	}
+
+	desired := i.desiredState(applied)
 
 	facts := ReconcileFacts{
 		Exists:  exists,
@@ -408,7 +462,7 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 			facts.CreationFixedChanged = true
 			facts.CreationFixedReasons = reasons
 		}
-		if applied != nil {
+		if applied != nil && i.spec.BindingsUnresolvedError == nil {
 			facts.CredentialChanged = applied.CredentialRev != desired.CredentialRev || string(applied.CredentialGen) != desired.CredentialGeneration
 		}
 		if facts.Running {
@@ -423,7 +477,7 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 
 	plan := PlanReconcile(applied, desired, facts)
 	if plan.NeedsRecreate() {
-		if facts.Exists {
+		if facts.Exists && i.spec.BindingsUnresolvedError == nil {
 			if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, facts.Running); err != nil {
 				return err
 			}
@@ -445,6 +499,23 @@ func (i *Instance) reconcileLocked(ctx context.Context) error {
 			return i.WaitReady(ctx)
 		}
 		return nil
+	}
+
+	if i.spec.BindingsUnresolvedError != nil {
+		// Only a healthy running no-op (handled above) or an in-VM backend
+		// relaunch that does not boot/modify proxy secrets may proceed while
+		// host credentials are unavailable.
+		for _, op := range pending {
+			if op != OpRestartBackend {
+				return i.spec.BindingsUnresolvedError
+			}
+		}
+	}
+
+	if !skipBeforeCreate && plan.CreatesInstance() && i.spec.BeforeCreate != nil {
+		if err := i.spec.BeforeCreate(ctx); err != nil {
+			return err
+		}
 	}
 
 	prevEnvs := previousBoundGuestEnvs(applied)
@@ -609,6 +680,9 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
 			return err
 		}
+		if err := i.runBeforeBackendLaunch(ctx); err != nil {
+			return err
+		}
 		if err := i.launchStartScript(ctx); err != nil {
 			return err
 		}
@@ -623,6 +697,9 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
 			return err
 		}
+		if err := i.runBeforeBackendLaunch(ctx); err != nil {
+			return err
+		}
 		if err := i.launchStartScript(ctx); err != nil {
 			return err
 		}
@@ -631,6 +708,9 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		}
 		return nil
 	case OpRestartBackend:
+		if err := i.runBeforeBackendLaunch(ctx); err != nil {
+			return err
+		}
 		return i.launchStartScript(ctx)
 	default:
 		return fmt.Errorf("opération de réconciliation inconnue : %s", op)

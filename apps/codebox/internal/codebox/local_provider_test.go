@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
 func TestResolveLocalProviderValidation(t *testing.T) {
@@ -62,8 +60,8 @@ func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveProviders local-only: %v", err)
 	}
-	if len(localOnly) != 1 || localModelPortFor(localOnly) != 11434 {
-		t.Fatalf("local-only resolved = %+v, port = %d", localOnly, localModelPortFor(localOnly))
+	if len(localOnly) != 1 || localOnly[0].LocalPort != 11434 {
+		t.Fatalf("local-only resolved = %+v", localOnly)
 	}
 
 	// Local with a credentialRef is refused.
@@ -83,8 +81,8 @@ func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveProviders with local: %v", err)
 	}
-	if len(resolved) != 3 || localModelPortFor(resolved) != 11434 {
-		t.Fatalf("resolved = %+v, port = %d", resolved, localModelPortFor(resolved))
+	if len(resolved) != 3 || resolved[2].LocalPort != 11434 {
+		t.Fatalf("resolved = %+v", resolved)
 	}
 	// Secret proxy bindings skip keyless local provider.
 	for _, b := range msbSecretBindingsFor(resolved) {
@@ -107,54 +105,6 @@ func TestLocalProviderRefusedOnNonMicrosandboxRuntimes(t *testing.T) {
 	}, context.Background(), Config{Providers: resolved}, "")
 	if err == nil || !strings.Contains(err.Error(), "Microsandbox") {
 		t.Fatalf("non-Microsandbox ResolveProviderKeysWith = %v, want Microsandbox-only error", err)
-	}
-}
-
-func TestMSBNetworkConfigAllowsOnlyLocalModelHostAndPort(t *testing.T) {
-	// Without a valid local server port: deny-by-default egress, no LocalModelHost
-	// domain rule, and no "host" group rule beyond gateway DNS (port 53).
-	for _, port := range []int{0, -1, 70000} {
-		plain := msbNetworkConfig(port, nil)
-		if plain.DefaultEgress != msb.PolicyActionDeny {
-			t.Fatalf("msbNetworkConfig(%d).DefaultEgress = %q, want %q", port, plain.DefaultEgress, msb.PolicyActionDeny)
-		}
-		for _, r := range plain.Rules {
-			if r.Destination == LocalModelHost {
-				t.Fatalf("msbNetworkConfig(%d) unexpected domain rule: %+v", port, r)
-			}
-			if r.Destination == string(msb.NetworkProfileHost) && r.Port != "53" {
-				t.Fatalf("msbNetworkConfig(%d) unexpected host rule beyond DNS: %+v", port, r)
-			}
-		}
-	}
-
-	// With local server on 11434: host.microsandbox.internal is a static /etc/hosts
-	// gateway entry under Microsandbox's "host" group, not a DNS-resolved domain.
-	// Allow ONLY TCP 11434 on "host", never a domain rule or broad "host" rule.
-	withLocal := msbNetworkConfig(11434, nil)
-	if withLocal.DefaultEgress != msb.PolicyActionDeny {
-		t.Fatalf("DefaultEgress = %q, want %q", withLocal.DefaultEgress, msb.PolicyActionDeny)
-	}
-	found := 0
-	for _, r := range withLocal.Rules {
-		if r.Destination == LocalModelHost {
-			t.Fatalf("must not emit domain rule for static /etc/hosts gateway %s: %+v", LocalModelHost, r)
-		}
-		if r.Destination == string(msb.NetworkProfileHost) {
-			if r.Port == "" || len(r.Ports) != 0 {
-				t.Fatalf("must not open broad host group: %+v", r)
-			}
-			if r.Port == "53" {
-				continue
-			}
-			if r.Action != msb.PolicyActionAllow || r.Direction != msb.PolicyDirectionEgress || r.Port != "11434" || len(r.Protocols) != 1 || r.Protocols[0] != msb.PolicyProtocolTCP {
-				t.Fatalf("unexpected local model egress rule: %+v", r)
-			}
-			found++
-		}
-	}
-	if found != 1 {
-		t.Fatalf("found %d narrow host:11434 egress rules, want 1 in %+v", found, withLocal.Rules)
 	}
 }
 
@@ -417,116 +367,5 @@ func TestDetectLocalModelServersProbesConcurrently(t *testing.T) {
 	found := DetectLocalModelServers(ctx, client)
 	if len(found) != 1 || found[0].Port != 8080 || found[0].Name != "llama.cpp" || len(found[0].Models) != 1 || found[0].Models[0] != "qwen2.5:3b" {
 		t.Fatalf("DetectLocalModelServers with stalled earlier ports = %+v, want llama.cpp on 8080", found)
-	}
-}
-
-func TestMicrosandboxLocalOnlyCreatesWithoutSecretRotationAndOpensOnlyLocalPort(t *testing.T) {
-	localProviders, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
-	})
-	if err != nil {
-		t.Fatalf("ResolveProviders local-only: %v", err)
-	}
-	client := &fakeMSBClient{
-		execDefault: &fakeMSBExecResult{code: msbPrepareReady},
-	}
-	rt := NewMicrosandboxRuntime(Config{
-		WorkspaceDir: t.TempDir(),
-		Harness:      HarnessPi,
-		Isolation:    IsolationFull,
-		Providers:    localProviders,
-		StartTimeout: time.Second,
-	})
-	rt.OpenCodeOverlay = ManagedOverlay{
-		Model: "local/qwen2.5:3b",
-		Providers: []ProviderOverlay{{
-			Kind:    string(ProviderLocal),
-			Name:    "Ollama",
-			BaseURL: LocalGuestBaseURL(11434),
-			Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
-		}},
-	}
-	rt.Client = client
-	rt.StateDir = t.TempDir()
-	if err := rt.startInstanceWithBackendPreflight(context.Background(), nil, func() error { return nil }); err != nil {
-		t.Fatalf("startInstanceWithBackendPreflight local-only: %v", err)
-	}
-	if client.created == nil {
-		t.Fatal("expected Create to be called")
-	}
-	if client.created.LocalModelPort != 11434 {
-		t.Fatalf("created.LocalModelPort = %d, want 11434", client.created.LocalModelPort)
-	}
-	if len(client.created.Bindings) != 0 {
-		t.Fatalf("local-only created.Bindings = %+v, want empty", client.created.Bindings)
-	}
-	for _, call := range client.calls {
-		if strings.HasPrefix(call, "rotate ") {
-			t.Fatalf("local-only Microsandbox with zero bindings must not call RotateSecretsLive; calls = %v", client.calls)
-		}
-	}
-	rawPi := client.created.Env["CODEBOX_PI_MODELS_JSON"]
-	if rawPi == "" {
-		t.Fatalf("local-only Pi sandbox missing CODEBOX_PI_MODELS_JSON in env: %+v", client.created.Env)
-	}
-	var piDoc map[string]any
-	if err := json.Unmarshal([]byte(rawPi), &piDoc); err != nil {
-		t.Fatalf("invalid CODEBOX_PI_MODELS_JSON: %v", err)
-	}
-	providers, _ := piDoc["providers"].(map[string]any)
-	localEntry, _ := providers["local"].(map[string]any)
-	if localEntry["baseUrl"] != LocalGuestBaseURL(11434) || localEntry["apiKey"] != "local" {
-		t.Fatalf("Pi local provider entry = %+v", localEntry)
-	}
-}
-
-func TestMicrosandboxForwardsAllConfiguredLocalProviderPorts(t *testing.T) {
-	multiLocal, err := ResolveProviders([]ProviderSettings{
-		{ID: "ollama", Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
-		{ID: "lmstudio", Kind: ProviderLocal, Name: "LM Studio", BaseURL: "http://localhost:1234/v1"},
-	})
-	if err != nil {
-		t.Fatalf("ResolveProviders multi-local: %v", err)
-	}
-	rt := NewMicrosandboxRuntime(Config{
-		WorkspaceDir: t.TempDir(),
-		Harness:      HarnessOpenCode,
-		Isolation:    IsolationFull,
-		Providers:    multiLocal,
-		StartTimeout: time.Second,
-	})
-	spec := rt.sandboxSpec(nil)
-	if len(spec.LocalModelPorts) != 2 || spec.LocalModelPorts[0] != 1234 || spec.LocalModelPorts[1] != 11434 {
-		t.Fatalf("sandboxSpec LocalModelPorts = %v, want [1234 11434]", spec.LocalModelPorts)
-	}
-
-	netCfg := msbNetworkConfigForPorts(NetworkModeStrict, nil, effectiveLocalModelPorts(spec.LocalModelPort, spec.LocalModelPorts), nil)
-	hostPorts := map[string]bool{}
-	for _, r := range netCfg.Rules {
-		if r.Destination == string(msb.NetworkProfileHost) && r.Action == msb.PolicyActionAllow && r.Direction == msb.PolicyDirectionEgress && r.Port != "53" {
-			hostPorts[r.Port] = true
-		}
-	}
-	if !hostPorts["1234"] || !hostPorts["11434"] || len(hostPorts) != 2 {
-		t.Fatalf("msbNetworkConfigForPorts host allow ports = %v, want {1234, 11434}", hostPorts)
-	}
-
-	// Adding a second local provider port to an existing single-port sandbox must trigger recreation.
-	appliedSingle := &InstanceState{
-		Isolation:      string(IsolationFull),
-		Image:          spec.Image,
-		Harness:        string(HarnessOpenCode),
-		LocalModelPort: 11434,
-	}
-	desiredMulti := DesiredState{
-		Isolation:       IsolationFull,
-		Image:           spec.Image,
-		Harness:         HarnessOpenCode,
-		LocalModelPort:  11434,
-		LocalModelPorts: []int{1234, 11434},
-	}
-	reasons := creationFixedReasons(appliedSingle, desiredMulti)
-	if len(reasons) == 0 || !strings.Contains(strings.Join(reasons, " "), "1234") || !strings.Contains(strings.Join(reasons, " "), "11434") {
-		t.Fatalf("creationFixedReasons(single -> multi local ports) = %v, want port-change reason mentioning 1234 and 11434", reasons)
 	}
 }

@@ -44,6 +44,10 @@ var (
 var ErrCodeboxServerNotConfigured = errors.New("aucun serveur codebox configuré ; définissez CODEBOX_SERVER_URL ou utilisez une version publiée avec un endpoint passerelle")
 
 func secretsRemoteCmd(args []string) (int, error) {
+	return secretsRemoteCmdWithInvocation(InvocationContext{}, args)
+}
+
+func secretsRemoteCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		printSecretsRemoteUsage()
 		return 0, nil
@@ -56,7 +60,7 @@ func secretsRemoteCmd(args []string) (int, error) {
 	case "check":
 		return secretsCheckCmd(args[1:])
 	case "init":
-		return secretsInitCmd(args[1:])
+		return secretsInitCmdWithInvocation(inv, args[1:])
 	case "push":
 		return secretsPushCmd(args[1:])
 	case "members":

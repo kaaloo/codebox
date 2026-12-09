@@ -7,10 +7,9 @@ import (
 )
 
 // Phase 2 runtime wiring: an approved project binding must reach the runtime
-// binding set, and a lifted approval must be named explicitly so the runtime's
-// patch-style secret modification actually unregisters it.
+// binding set, and unapproved/missing/unreadable entries must fail closed.
 
-func approveProjectBindingForTest(t *testing.T, m *MicrosandboxRuntime, b ProjectSecretBinding) {
+func approveProjectBindingForTest(t *testing.T, m *SealedGuestHost, b ProjectSecretBinding) {
 	t.Helper()
 	store, err := m.projectSecretStore()
 	if err != nil {
@@ -25,7 +24,7 @@ func approveProjectBindingForTest(t *testing.T, m *MicrosandboxRuntime, b Projec
 }
 
 func TestResolveBindingsIncludesApprovedProjectSecret(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	store := newProjectSecretFakeStore()
@@ -72,7 +71,7 @@ func TestResolveBindingsIncludesApprovedProjectSecret(t *testing.T) {
 }
 
 func TestResolveBindingsWithoutApprovalDeliversNothing(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	store := newProjectSecretFakeStore()
@@ -84,7 +83,6 @@ func TestResolveBindingsWithoutApprovalDeliversNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An imported but unapproved value must never be bound implicitly.
 	for _, b := range bindings {
 		if b.Project != nil {
 			t.Fatalf("an unapproved import reached the runtime: %+v", b)
@@ -93,14 +91,13 @@ func TestResolveBindingsWithoutApprovalDeliversNothing(t *testing.T) {
 }
 
 func TestResolveBindingsFailsClosedOnApprovedButMissingEntry(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	store := newProjectSecretFakeStore()
 	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
 	m.ProjectSecrets = s
 	importProjectSecrets(t, s, "development", ".env", map[string]string{"API_KEY": "project-value"})
-	// Approve a variable that was never imported.
 	approveProjectBindingForTest(t, m, ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "NOT_IMPORTED",
 		GuestEnv: "JC_NOT_IMPORTED", Destinations: []string{"api.example.com"},
@@ -111,7 +108,7 @@ func TestResolveBindingsFailsClosedOnApprovedButMissingEntry(t *testing.T) {
 }
 
 func TestResolveBindingsFailsClosedOnLockedProjectStore(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	store := newProjectSecretFakeStore()
@@ -122,39 +119,11 @@ func TestResolveBindingsFailsClosedOnLockedProjectStore(t *testing.T) {
 		Profile: "development", Component: ".env", Name: "API_KEY",
 		GuestEnv: "JC_API_KEY", Destinations: []string{"api.example.com"},
 	})
-	// A store that refuses reads must fail the start: dropping the binding
-	// here would make the omission the desired set, and the runtime patch
-	// semantics would then unregister a live credential.
 	store.mu.Lock()
 	store.values = map[CredentialKind]string{}
 	store.mu.Unlock()
 	if _, err := m.resolveBindings(context.Background()); err == nil {
 		t.Fatal("a project value that no longer resolves must block the start")
-	}
-}
-
-func TestStaleProjectBindingsAreNamedForRemoval(t *testing.T) {
-	desired := []msbSecretBinding{
-		{Kind: CredentialOpenAICompatible, GuestEnv: msbAPISecretEnv, HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{msbAllowHost}},
-		{Kind: CredentialKind("JC_KEPT"), GuestEnv: "JC_KEPT", HostEnv: "CODEBOX_HOST_PROJECT_JC_KEPT", AllowHosts: []string{"api.example.com"}},
-	}
-	stale := staleBindingGuestEnvs(desired, []string{"JC_KEPT", "JC_DROPPED"})
-	if !containsString(stale, "JC_DROPPED") {
-		t.Fatalf("the lifted approval must be unregistered, got %v", stale)
-	}
-	// A previously applied variable that is still desired must not be removed,
-	// or every refresh would drop a live binding.
-	for _, env := range stale {
-		if env == "JC_KEPT" || env == msbAPISecretEnv {
-			t.Fatalf("a desired binding was scheduled for removal: %v", stale)
-		}
-	}
-	// With nothing previously applied the result must equal the built-in
-	// non-desired inventory plus the deprecated pre-rename marker.
-	onlyPrimary := []msbSecretBinding{desired[0]}
-	got := staleBindingGuestEnvs(onlyPrimary, nil)
-	if strings.Join(got, ",") != "ALBERT_API_KEY,CONTEXT7_API_KEY,GITHUB_TOKEN,MISTRAL_API_KEY" {
-		t.Fatalf("built-in inventory changed: %v", got)
 	}
 }
 
@@ -190,7 +159,6 @@ func TestProjectSecretBindingsRecordSurfacesUnresolvedState(t *testing.T) {
 	if record.Profile != "development" || len(record.Bindings) != 1 || record.Pending != "" {
 		t.Fatalf("approved record: %+v", record)
 	}
-	// The guest variable is derived when the caller does not supply one.
 	if record.Bindings[0].GuestEnv != "JC_API_KEY" {
 		t.Fatalf("guest variable must be derived: %q", record.Bindings[0].GuestEnv)
 	}
@@ -209,7 +177,6 @@ func TestProjectSecretBindingsRecordSurfacesUnresolvedState(t *testing.T) {
 	if err != nil || len(record.Bindings) != 0 {
 		t.Fatalf("after revocation: %+v, %v", record, err)
 	}
-	// The active profile survives revocation, so re-approving is one step.
 	if record.Profile != "development" {
 		t.Fatalf("active profile must survive a revocation: %q", record.Profile)
 	}

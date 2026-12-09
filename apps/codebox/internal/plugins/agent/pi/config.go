@@ -115,15 +115,14 @@ func ComposeModelsConfig(input plugin.AgentRenderInput) (string, error) {
 	}
 
 	if sel := strings.TrimSpace(input.SelectedModel); sel != "" {
-		inst, _, ok := strings.Cut(sel, "/")
-		if ok && inst != "" {
-			if _, exists := providers[inst]; !exists {
+		if parsed, err := plugin.ParseStrictModelRef(sel); err == nil {
+			if _, exists := providers[parsed.InstanceID]; !exists {
 				names := make([]string, 0, len(providers))
 				for name := range providers {
 					names = append(names, name)
 				}
 				sort.Strings(names)
-				return "", fmt.Errorf("le modèle %q appartient à la plateforme %q, qui n'a aucun modèle compatible pour Pi (plateformes configurées : %s)", sel, inst, strings.Join(names, ", "))
+				return "", fmt.Errorf("le modèle %q appartient à la plateforme %q, qui n'a aucun modèle compatible pour Pi (plateformes configurées : %s)", sel, parsed.InstanceID, strings.Join(names, ", "))
 			}
 		}
 	}
@@ -177,17 +176,17 @@ func ResolveWireModelRef(input plugin.AgentRenderInput) string {
 	if selection == "" {
 		return ""
 	}
-	inst, modelID, ok := strings.Cut(selection, "/")
-	if !ok || inst == "" || modelID == "" {
+	parsed, err := plugin.ParseStrictModelRef(selection)
+	if err != nil {
 		return selection
 	}
 	for _, ep := range input.Endpoints {
-		if ep.InstanceID != inst {
+		if ep.InstanceID != parsed.InstanceID {
 			continue
 		}
-		if m, found := ep.FindModel(modelID); found {
+		if m, found := ep.FindModel(parsed.ModelID); found {
 			if wire := strings.TrimSpace(m.APIModelID); wire != "" {
-				return inst + "/" + wire
+				return (plugin.ModelRef{InstanceID: parsed.InstanceID, ModelID: wire}).String()
 			}
 			return selection
 		}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
@@ -499,6 +500,16 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 		AffectsInference: true,
 	}); !errors.As(err, &blocked) {
 		t.Fatalf("expected blanket inference refusal while VMs run, got %v", err)
+	}
+
+	// Single-instance targeting ignores unrelated running VMs.
+	if res3, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Instance:         "other-proj",
+		Entry:            "mistral",
+		StateDir:         stateDir,
+		AffectsInference: true,
+	}); err != nil || len(res3.BlockedInstances) != 0 {
+		t.Fatalf("unrelated target instance should not block, got (%+v, %v)", res3, err)
 	}
 }
 
@@ -1282,4 +1293,124 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatalf("failed Start leaked added secret into staged guest.env:\n%s", string(staged))
 		}
 	})
+}
+
+func TestAgentVMLogsFallsBackToLegacySingletonLogPath(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	legacyLogDir := rtutil.InstanceStateDir(stateDir, "opencode-agent-vm")
+	if err := os.MkdirAll(legacyLogDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyLogPath := filepath.Join(legacyLogDir, "agent-vm.log")
+	if err := os.WriteFile(legacyLogPath, []byte("legacy log line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls [][]string
+	p := agentvm.New(
+		agentvm.WithInteractive(func(_ context.Context, _ []string, name string, args ...string) error {
+			calls = append(calls, append([]string{name}, args...))
+			return nil
+		}),
+		agentvm.WithOutput(io.Discard, io.Discard),
+	)
+	inst, err := p.Open(plugin.RuntimeOpenSpec{
+		InstanceName:  "codebox-sandbox",
+		ProjectRoot:   t.TempDir(),
+		StateDir:      stateDir,
+		RuntimeConfig: json.RawMessage(`{"vmName":"opencode-agent-vm"}`),
+	})
+	if err != nil {
+		t.Fatalf("Open(): %v", err)
+	}
+
+	if err := inst.Logs(ctx, false); err != nil {
+		t.Fatalf("Logs(follow=false): %v", err)
+	}
+	if err := inst.Logs(ctx, true); err != nil {
+		t.Fatalf("Logs(follow=true): %v", err)
+	}
+	want := [][]string{
+		{"tail", legacyLogPath},
+		{"tail", "-f", legacyLogPath},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("tail invocations = %v, want %v", calls, want)
+	}
+
+	// Once a primary plugin-scoped log exists and is at least as new, it takes precedence.
+	primaryLogDir := rtutil.InstanceStateDir(stateDir, "agent-vm")
+	if err := os.MkdirAll(primaryLogDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	primaryLogPath := filepath.Join(primaryLogDir, "agent-vm.log")
+	if err := os.WriteFile(primaryLogPath, []byte("primary log line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	older := time.Now().Add(-2 * time.Minute)
+	newer := time.Now().Add(-1 * time.Minute)
+	if err := os.Chtimes(legacyLogPath, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(primaryLogPath, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err := inst.Logs(ctx, false); err != nil {
+		t.Fatalf("Logs(primary): %v", err)
+	}
+	if !reflect.DeepEqual(calls, [][]string{{"tail", primaryLogPath}}) {
+		t.Fatalf("tail primary invocation = %v, want [[tail %s]]", calls, primaryLogPath)
+	}
+
+	// If a legacy singleton launch subsequently writes a newer log, Logs follows the newer legacy log.
+	newest := time.Now()
+	if err := os.Chtimes(legacyLogPath, newest, newest); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err := inst.Logs(ctx, false); err != nil {
+		t.Fatalf("Logs(newer legacy): %v", err)
+	}
+	if !reflect.DeepEqual(calls, [][]string{{"tail", legacyLogPath}}) {
+		t.Fatalf("tail newer legacy invocation = %v, want [[tail %s]]", calls, legacyLogPath)
+	}
+
+	// Clean must also delete legacy singleton staged secrets directory.
+	legacyStage := filepath.Join(legacyLogDir, "agent-vm")
+	if err := os.MkdirAll(legacyStage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyStage, "guest.env"), []byte("KEY=val\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanPlugin := agentvm.New(
+		agentvm.WithRunner(&fakeRunner{
+			handler: func(name string, args []string, _ string) (plugin.ExecResult, error) {
+				if name == "limactl" && len(args) > 0 && args[0] == "list" {
+					return plugin.ExecResult{Stdout: ""}, nil
+				}
+				return plugin.ExecResult{}, nil
+			},
+		}),
+		agentvm.WithOutput(io.Discard, io.Discard),
+	)
+	cleanInst, err := cleanPlugin.Open(plugin.RuntimeOpenSpec{
+		InstanceName:  "codebox-sandbox",
+		ProjectRoot:   t.TempDir(),
+		StateDir:      stateDir,
+		RuntimeConfig: json.RawMessage(`{"vmName":"opencode-agent-vm"}`),
+	})
+	if err != nil {
+		t.Fatalf("Open(clean): %v", err)
+	}
+	if err := cleanInst.Clean(ctx); err != nil {
+		t.Fatalf("Clean(): %v", err)
+	}
+	if _, err := os.Stat(legacyStage); !os.IsNotExist(err) {
+		t.Fatalf("legacy stage dir %s should be removed by Clean, stat err=%v", legacyStage, err)
+	}
 }

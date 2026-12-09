@@ -82,6 +82,7 @@ type InstanceState struct {
 	NetworkMode                string                  `json:"networkMode,omitempty"`
 	NetworkAllowedDestinations []string                `json:"networkAllowedDestinations,omitempty"`
 	ConfigRevision             string                  `json:"configRevision"`
+	GitHubOrigin               string                  `json:"githubOrigin,omitempty"`
 	CredentialRev              string                  `json:"credentialRev,omitempty"`
 	CredentialGen              CredentialGenJSON       `json:"credentialGen,omitempty"`
 	BoundCredentials           []string                `json:"boundCredentials,omitempty"`
@@ -336,7 +337,7 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		if rec.Entry != entry {
 			continue
 		}
-		if store == "" || rec.Store == "" || rec.Store == store {
+		if storesMatch(rec.Store, store) {
 			matchedThisStore = true
 			if rec.GuestEnv != "" {
 				envs = append(envs, rec.GuestEnv)
@@ -367,7 +368,7 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		if recEntry != entry {
 			continue
 		}
-		if legacyBare || store == "" || recStore == "" || recStore == store {
+		if legacyBare || storesMatch(recStore, store) {
 			matchedThisStore = true
 			if recBinding == "" {
 				hasUnqualifiedLegacyMatch = true
@@ -398,6 +399,25 @@ func EvaluateBoundEntry(st *InstanceState, entry, store string, fallbackEnvs []s
 		return VerdictPending, dedupeStrings(fallbackEnvs), false
 	}
 	return VerdictOther, nil, false
+}
+
+// normalizeStoreScope maps every built-in native OS credential store identifier
+// ("native", "keychain", "secret-service", "wincred", "credential-manager") to
+// "native" so revoking from a native store matches instances recorded under
+// either the legacy "native" scope or a concrete native plugin ID.
+func normalizeStoreScope(store string) string {
+	switch strings.TrimSpace(store) {
+	case "native", "keychain", "secret-service", "wincred", "credential-manager":
+		return "native"
+	default:
+		return strings.TrimSpace(store)
+	}
+}
+
+func storesMatch(recorded, requested string) bool {
+	rec := normalizeStoreScope(recorded)
+	req := normalizeStoreScope(requested)
+	return req == "" || rec == "" || rec == req
 }
 
 // FallbackGuestEnvsForEntry returns conservative built-in guest environment

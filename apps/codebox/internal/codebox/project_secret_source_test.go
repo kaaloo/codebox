@@ -32,7 +32,7 @@ func TestResolveProjectSecretValueSetRemoteResolvesAllOnce(t *testing.T) {
 	source := &countingProjectSecretSource{values: map[ProjectSecretIdentity]ProjectSecretValue{
 		id: {Value: "remote-value", Source: "gateway", Reference: "remote-ref"},
 	}}
-	runtime := &MicrosandboxRuntime{ProjectSecretValues: source}
+	runtime := &SealedGuestHost{ProjectSecretValues: source}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "API_KEY",
 	}, Reference: "local-ref"}}
@@ -52,7 +52,7 @@ func TestResolveProjectSecretValueSetRemoteResolvesAllOnce(t *testing.T) {
 
 func TestResolveProjectSecretValueSetRemoteMissingValueFailsClosed(t *testing.T) {
 	id := ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_KEY"}
-	runtime := &MicrosandboxRuntime{ProjectSecretValues: &countingProjectSecretSource{values: map[ProjectSecretIdentity]ProjectSecretValue{}}}
+	runtime := &SealedGuestHost{ProjectSecretValues: &countingProjectSecretSource{values: map[ProjectSecretIdentity]ProjectSecretValue{}}}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: id.Profile, Component: id.Component, Name: id.Name,
 	}}}
@@ -63,7 +63,7 @@ func TestResolveProjectSecretValueSetRemoteMissingValueFailsClosed(t *testing.T)
 
 func TestResolveProjectSecretValueSetRemoteErrorPropagates(t *testing.T) {
 	sentinel := errors.New("gateway unavailable")
-	runtime := &MicrosandboxRuntime{ProjectSecretValues: &countingProjectSecretSource{err: sentinel}}
+	runtime := &SealedGuestHost{ProjectSecretValues: &countingProjectSecretSource{err: sentinel}}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "API_KEY",
 	}}}
@@ -73,7 +73,7 @@ func TestResolveProjectSecretValueSetRemoteErrorPropagates(t *testing.T) {
 }
 
 func TestResolveProjectSecretValueSetDeclaredWithoutResolverFailsClosed(t *testing.T) {
-	runtime := &MicrosandboxRuntime{ProjectSecretsDeclared: true}
+	runtime := &SealedGuestHost{ProjectSecretsDeclared: true}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "API_KEY",
 	}}}
@@ -90,7 +90,7 @@ func TestResolveProjectSecretValueSetManifestDeclaredWithoutResolverFailsClosed(
 	if err := WriteProjectManifest(DefaultFS, path, manifest); err != nil {
 		t.Fatalf("WriteProjectManifest: %v", err)
 	}
-	runtime := &MicrosandboxRuntime{cfg: Config{WorkspaceDir: tmp}}
+	runtime := &SealedGuestHost{cfg: Config{WorkspaceDir: tmp}}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "API_KEY",
 	}}}
@@ -115,7 +115,7 @@ func TestResolveProjectSecretValueSetManifestLocalSourceUsesLocalStore(t *testin
 	if _, err := projectStore.Import(context.Background(), "development", ".env", map[string]string{"API_KEY": "local-secret-value"}); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
-	runtime := &MicrosandboxRuntime{cfg: Config{WorkspaceDir: tmp}, StateDir: stateDir}
+	runtime := &SealedGuestHost{cfg: Config{WorkspaceDir: tmp}, StateDir: stateDir}
 	deliveries := []ProjectSecretDelivery{{ProjectSecretBinding: ProjectSecretBinding{
 		Profile: "development", Component: ".env", Name: "API_KEY",
 	}}}
@@ -153,7 +153,7 @@ func TestResolveProjectSecretValueSetEnvOverrideLocalBypassesGatewayManifest(t *
 	}}}
 
 	t.Setenv("CODEBOX_SECRET_SOURCE", "local")
-	runtime := &MicrosandboxRuntime{cfg: Config{WorkspaceDir: tmp}, StateDir: stateDir}
+	runtime := &SealedGuestHost{cfg: Config{WorkspaceDir: tmp}, StateDir: stateDir}
 	got, err := runtime.resolveProjectSecretValueSet(context.Background(), projectStore, deliveries)
 	if err != nil {
 		t.Fatalf("CODEBOX_SECRET_SOURCE=local must resolve locally on gateway manifest, got: %v", err)

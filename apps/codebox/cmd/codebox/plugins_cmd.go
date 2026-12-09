@@ -36,6 +36,14 @@ type PluginsReport struct {
 }
 
 func pluginsCmd(args []string) (int, error) {
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		return 1, err
+	}
+	return pluginsCmdWithInvocation(inv, args)
+}
+
+func pluginsCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	jsonOut := false
 	for _, a := range args {
 		switch a {
@@ -49,11 +57,11 @@ func pluginsCmd(args []string) (int, error) {
 			return 2, fmt.Errorf("option inconnue pour plugins : %s (attendu : --json)", a)
 		}
 	}
-	reg, err := newPluginRegistry()
+	inv, err := inv.EnsureRegistry()
 	if err != nil {
 		return 1, err
 	}
-	return writePluginsReport(os.Stdout, reg, jsonOut)
+	return writePluginsReport(os.Stdout, inv.Registry, jsonOut)
 }
 
 func buildPluginsReport(reg *plugin.Registry) PluginsReport {

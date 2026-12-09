@@ -8,6 +8,7 @@
 package agentvm
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -55,6 +56,7 @@ var (
 	_ plugin.PortInspector         = (*Instance)(nil)
 	_ plugin.DesiredPortReporter   = (*Instance)(nil)
 	_ plugin.GuestSession          = (*limaSession)(nil)
+	_ plugin.StdinExecutor         = (*limaSession)(nil)
 
 	basePrepScript = mustAsset("assets/agentvm-base-prep.sh")
 )
@@ -458,6 +460,15 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	if err != nil {
 		return plugin.RevokeResult{}, err
 	}
+	if target := strings.TrimSpace(req.Instance); target != "" {
+		var matched []string
+		for _, vm := range running {
+			if vm == target || strings.TrimPrefix(vm, ManagedVMPrefix) == target {
+				matched = append(matched, vm)
+			}
+		}
+		running = matched
+	}
 	if len(running) == 0 {
 		return plugin.RevokeResult{}, nil
 	}
@@ -617,6 +628,9 @@ func (i *Instance) validateStartConfig() error {
 }
 
 func (i *Instance) runPreflights(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	if err := i.validateStartConfig(); err != nil {
 		return err
 	}
@@ -1128,8 +1142,7 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 	}
 	if !exists {
 		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.vmName)
-		_ = os.RemoveAll(i.stageDir())
-		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+		i.cleanupLocalState()
 		return nil
 	}
 	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (VM et état local)...\n", i.vmName)
@@ -1140,10 +1153,22 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 	if res.ExitCode != 0 {
 		return fmt.Errorf("échec de limactl delete (code de sortie %d) : %s", res.ExitCode, res.Stderr)
 	}
-	_ = os.RemoveAll(i.stageDir())
-	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+	i.cleanupLocalState()
 	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimé.\n", i.vmName)
 	return nil
+}
+
+func (i *Instance) cleanupLocalState() {
+	_ = os.RemoveAll(i.stageDir())
+	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.instanceKey())
+	// Outside a discoverable project, legacy agent-vm launches staged host
+	// secrets and instance state under instances/<vmName>/ rather than
+	// stripping the opencode- prefix. Clean both so staged secrets never linger.
+	if i.vmName != "" && i.vmName != i.instanceKey() {
+		legacyDir := rtutil.InstanceStateDir(i.spec.StateDir, i.vmName)
+		_ = os.RemoveAll(filepath.Join(legacyDir, "agent-vm"))
+		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.vmName)
+	}
 }
 
 func (i *Instance) Doctor(ctx context.Context) error {
@@ -1177,10 +1202,29 @@ func (i *Instance) Doctor(ctx context.Context) error {
 	return nil
 }
 
+func (i *Instance) effectiveLogPath() string {
+	primary := i.logPath()
+	primaryInfo, primaryErr := os.Stat(primary)
+	// Outside a discoverable project, legacy agent-vm launches wrote logs
+	// under instances/<vmName>/agent-vm.log (e.g. instances/opencode-agent-vm/)
+	// rather than stripping the opencode- prefix. Fall back to the legacy path
+	// when the primary log is missing or older than the legacy log.
+	if i.vmName != "" && i.vmName != i.instanceKey() {
+		legacy := filepath.Join(rtutil.InstanceStateDir(i.spec.StateDir, i.vmName), "agent-vm.log")
+		if legacyInfo, legacyErr := os.Stat(legacy); legacyErr == nil {
+			if primaryErr != nil || legacyInfo.ModTime().After(primaryInfo.ModTime()) {
+				return legacy
+			}
+		}
+	}
+	return primary
+}
+
 func (i *Instance) Logs(ctx context.Context, follow bool) error {
-	args := []string{i.logPath()}
+	logPath := i.effectiveLogPath()
+	args := []string{logPath}
 	if follow {
-		args = []string{"-f", i.logPath()}
+		args = []string{"-f", logPath}
 	}
 	return i.plugin.interactive(ctx, nil, "tail", args...)
 }
@@ -1301,6 +1345,10 @@ func (s *limaSession) Exec(ctx context.Context, cmd string, args ...string) (plu
 func (s *limaSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
 	fullScript := fmt.Sprintf("set -a; [ -f %s ] && . %s; set +a\n%s", guestSecretsEnvPath, guestSecretsEnvPath, script)
 	return s.inst.plugin.runner.RunStdin(ctx, strings.NewReader(fullScript), "limactl", "shell", s.inst.vmName, "sh", "-s")
+}
+
+func (s *limaSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+	return s.inst.plugin.runner.RunStdin(ctx, bytes.NewReader(stdin), "limactl", "shell", s.inst.vmName, "sh", "-c", sourcedCommand(script))
 }
 
 func (s *limaSession) ExecInteractive(ctx context.Context, cwd string, env map[string]string, cmd string, args ...string) error {

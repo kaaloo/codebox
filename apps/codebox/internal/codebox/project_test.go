@@ -1,7 +1,6 @@
 package codebox
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -415,34 +414,24 @@ func TestProjectLockConcurrentSetupSingleWinner(t *testing.T) {
 	}
 }
 
-func TestMicrosandboxInstanceNameThreading(t *testing.T) {
-	// A backend built for an instance must operate on that instance, not the
-	// legacy singleton: every client call carries the project name.
-	client := &fakeMSBClient{exists: true, status: "running"}
-	m := NewMicrosandboxRuntimeForInstance(Config{
+func TestSealedGuestHostInstanceNameThreading(t *testing.T) {
+	h := NewSealedGuestHost(Config{
 		APIKey:       "key",
 		WorkspaceDir: t.TempDir(),
 		Username:     "opencode",
 		Password:     "pw",
-	}, "cb-demo-ab12c")
-	m.Client = client
-	if m.InstanceName() != "cb-demo-ab12c" {
-		t.Fatalf("InstanceName = %q", m.InstanceName())
-	}
-	if err := m.Stop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !hasCall(client, "stop cb-demo-ab12c") {
-		t.Fatalf("Stop did not target the project instance; calls: %v", client.calls)
+	}, "cb-demo-ab12c", ManagedOverlay{}, nil, true)
+	if h.InstanceName() != "cb-demo-ab12c" {
+		t.Fatalf("InstanceName = %q", h.InstanceName())
 	}
 }
 
-func TestMicrosandboxDefaultStaysLegacySingleton(t *testing.T) {
-	// Compatibility: a backend built without an instance keeps operating on
+func TestSealedGuestHostDefaultStaysLegacySingleton(t *testing.T) {
+	// Compatibility: a host service built without an instance keeps operating on
 	// the legacy singleton name, so existing users' sandboxes are found.
-	m := NewMicrosandboxRuntime(Config{APIKey: "key", WorkspaceDir: t.TempDir()})
-	if m.InstanceName() != msbSandbox {
-		t.Fatalf("default InstanceName = %q, want legacy %q", m.InstanceName(), msbSandbox)
+	h := NewSealedGuestHost(Config{APIKey: "key", WorkspaceDir: t.TempDir()}, "", ManagedOverlay{}, nil, true)
+	if h.InstanceName() != msbSandbox {
+		t.Fatalf("default InstanceName = %q, want legacy %q", h.InstanceName(), msbSandbox)
 	}
 }
 

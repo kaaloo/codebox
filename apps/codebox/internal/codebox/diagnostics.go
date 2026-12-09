@@ -245,7 +245,7 @@ func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projec
 		})
 		return section
 	}
-	state, err := ReadInstanceState(fs, instanceStatePath(stateDir, project.InstanceName()))
+	state, err := readStoredInstanceMetadata(fs, stateDir, project.InstanceName())
 	if err != nil {
 		section.Items = append(section.Items, DiagnosticItem{Name: "Instance du projet", Value: project.InstanceName(), Detail: err.Error(), Status: DiagnosticWarn})
 		return section

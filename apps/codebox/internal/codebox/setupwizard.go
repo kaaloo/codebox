@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -327,7 +328,7 @@ func (w SetupWizard) PutCredential(ctx context.Context, kind CredentialKind, val
 	if err != nil {
 		return err
 	}
-	if !containsStr(j.CredentialKinds, string(kind)) {
+	if !slices.Contains(j.CredentialKinds, string(kind)) {
 		j.CredentialKinds = append(j.CredentialKinds, string(kind))
 	}
 	return WriteSetupJournal(w.FS, w.StateDir, j)

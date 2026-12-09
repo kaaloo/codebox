@@ -97,6 +97,10 @@ func parseProjectSecretsImportArgs(args []string) (projectSecretsImportOptions, 
 }
 
 func secretsCmd(args []string) (int, error) {
+	return secretsCmdWithInvocation(InvocationContext{}, args)
+}
+
+func secretsCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		printSecretsUsage()
 		return 0, nil
@@ -109,7 +113,7 @@ func secretsCmd(args []string) (int, error) {
 	case "profile":
 		return secretsProfileCmd(args[1:])
 	case "login", "logout", "check", "init", "push", "members":
-		return secretsRemoteCmd(args)
+		return secretsRemoteCmdWithInvocation(inv, args)
 	default:
 		return 2, fmt.Errorf("commande inconnue de secrets %q", args[0])
 	}

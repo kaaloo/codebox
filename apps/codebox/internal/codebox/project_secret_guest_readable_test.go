@@ -177,7 +177,7 @@ func TestMarkerOnlyFileIsNotChmodded(t *testing.T) {
 func TestGuestReadableBindingIsNotRegisteredWithTheProxy(t *testing.T) {
 	// The approvals must live where the runtime reads them: its own state dir,
 	// not a second temporary one.
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	store := newProjectSecretFakeStore()
 	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
 	m.ProjectSecrets = s

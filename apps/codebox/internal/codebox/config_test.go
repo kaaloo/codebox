@@ -160,32 +160,6 @@ func TestLoadConfigInvalidAgentVMResourcesIsNotFatal(t *testing.T) {
 	}
 }
 
-// A user-supplied template must be recognisable as not-ours, so it is never
-// built or replaced.
-func TestAgentVMTemplateOwnership(t *testing.T) {
-	a := newTestAgentVM(t, &fakeRunner{})
-	if !a.ownsBaseTemplate() {
-		t.Errorf("the default template name must be owned by codebox")
-	}
-	a.Config.AgentVMTemplate = "my-team-base"
-	if a.ownsBaseTemplate() {
-		t.Errorf("a custom template name must not be owned by codebox")
-	}
-}
-
-func TestAgentVMBaseTemplateSpecUsesConfigResources(t *testing.T) {
-	a := newTestAgentVM(t, &fakeRunner{})
-	a.Config.AgentVMImage = "template:debian-13"
-	a.Config.AgentVMDiskGB = 33
-	a.Config.AgentVMMemoryGB = 7
-	a.Config.AgentVMCPUs = 5
-	spec := a.BaseTemplateSpec()
-	if spec.Name != DefaultAgentVMTemplate || spec.Image != "template:debian-13" ||
-		spec.DiskGB != 33 || spec.MemoryGB != 7 || spec.CPUs != 5 {
-		t.Errorf("BaseTemplateSpec = %+v, want the configured resources", spec)
-	}
-}
-
 func TestDotenvDirsSearchesCwdThenExecutable(t *testing.T) {
 	dirs := dotenvDirs()
 	if len(dirs) == 0 || dirs[0] != "." {

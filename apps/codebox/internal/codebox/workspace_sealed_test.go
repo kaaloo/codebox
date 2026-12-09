@@ -18,14 +18,14 @@ const testRecoveryBaseSHA = "0123456789abcdef0123456789abcdef01234567"
 // path end to end at the client boundary: the guest receives one archive,
 // built from the filtered set, and the .env in the checkout is not in it.
 func TestProvisionGuestWorkspaceWritesFilteredPayload(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		// The guest has no repository yet: provisioning must run.
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "no"},                // guestWorkspaceProvisioned
 			{stdout: testRecoveryBaseSHA}, // recordRecoveryBase
 		},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	writeFile(t, m.cfg.WorkspaceDir, ".env", "CANARY=must-not-cross\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -65,8 +65,8 @@ func TestProvisionGuestWorkspaceWritesFilteredPayload(t *testing.T) {
 // already carries its repository is not re-provisioned, so a plain start
 // never overwrites guest work.
 func TestProvisionGuestWorkspaceIsIdempotent(t *testing.T) {
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "yes"}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "yes"}}
+	m := newTestSealedGuestHost(t, client)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 
@@ -82,13 +82,13 @@ func TestProvisionGuestWorkspaceIsIdempotent(t *testing.T) {
 // refresh stops when the guest holds uncommitted work, names it, and only
 // proceeds with Force.
 func TestSyncRefusesOverGuestChanges(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "yes"},                          // guestWorkspaceProvisioned
 			{stdout: " M main.go\n?? scratch.txt\n"}, // guestWorkingTreeDirty
 		},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), testRecoveryBaseSHA)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -121,14 +121,14 @@ func TestSyncRefusesOverGuestChanges(t *testing.T) {
 // committed guest work: refresh refuses by default, and Force records a new
 // comparison base without absorbing those commits into the guest HEAD (#313).
 func TestSyncRefusesOverCommittedGuestChanges(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "yes"},
 			{stdout: ""},
 			{code: 1},
 		},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), testRecoveryBaseSHA)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -167,7 +167,7 @@ func TestSyncRefusesOverCommittedGuestChanges(t *testing.T) {
 
 func TestSyncRecoveredGuestAdvancesRecoveryBase(t *testing.T) {
 	previousSHA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "yes"},
 			{stdout: ""},
@@ -176,7 +176,7 @@ func TestSyncRecoveredGuestAdvancesRecoveryBase(t *testing.T) {
 		},
 		execCaptureDefault: &fakeMSBExecCaptureResult{stdout: ""},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), previousSHA)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -190,7 +190,7 @@ func TestSyncRecoveredGuestAdvancesRecoveryBase(t *testing.T) {
 
 func TestSyncCleanGuestAdvancesRecoveryBase(t *testing.T) {
 	previousSHA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "yes"},
 			{stdout: ""},
@@ -198,7 +198,7 @@ func TestSyncCleanGuestAdvancesRecoveryBase(t *testing.T) {
 			{stdout: testRecoveryBaseSHA},
 		},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), previousSHA)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -211,10 +211,10 @@ func TestSyncCleanGuestAdvancesRecoveryBase(t *testing.T) {
 }
 
 func TestSyncRefusesLegacyGuestWithoutRecoveryBase(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "yes"}},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Force: true, Print: func(string) {}})
@@ -230,8 +230,8 @@ func TestSyncRefusesLegacyGuestWithoutRecoveryBase(t *testing.T) {
 // would hand the guest an empty workspace: that is a configuration mistake
 // worth stopping for, not a silent empty project.
 func TestSyncRefusesEmptyTransferSet(t *testing.T) {
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: ""}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: ""}}
+	m := newTestSealedGuestHost(t, client)
 	// Only a dotenv file: everything is filtered out.
 	writeFile(t, m.cfg.WorkspaceDir, ".env", "X=1\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -344,10 +344,10 @@ func TestGuestRepositoryBootstrapIgnoresCustomDefaultBranch(t *testing.T) {
 // empty project (the default './workspace' on a fresh install), so it gets a
 // repository rather than an error.
 func TestProvisionEmptySourceCreatesEmptyRepository(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "no"}, {stdout: testRecoveryBaseSHA}},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 	// gitInitForTransfer leaves a .git directory only: no working-tree file.
 	var out strings.Builder
@@ -367,8 +367,8 @@ func TestProvisionEmptySourceCreatesEmptyRepository(t *testing.T) {
 // be reviewed before anything is applied.
 func TestExportGuestChangesWritesPatchForReview(t *testing.T) {
 	patch := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n"
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: patch}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: patch}}
+	m := newTestSealedGuestHost(t, client)
 	out := filepath.Join(t.TempDir(), "guest.patch")
 
 	path, err := m.ExportGuestChanges(context.Background(), out)
@@ -390,8 +390,8 @@ func TestExportGuestChangesWritesPatchForReview(t *testing.T) {
 // TestExportGuestChangesEmptyWhenClean pins the quiet case: no changes means
 // no patch file, not an empty one a user might mistake for work.
 func TestExportGuestChangesEmptyWhenClean(t *testing.T) {
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "  \n"}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "  \n"}}
+	m := newTestSealedGuestHost(t, client)
 	path, err := m.ExportGuestChanges(context.Background(), filepath.Join(t.TempDir(), "none.patch"))
 	if err != nil {
 		t.Fatal(err)
@@ -419,8 +419,8 @@ func TestGuestRepositoryUsesConfiguredIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: ""}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: ""}}
+	m := newTestSealedGuestHost(t, client)
 	if err := m.ensureGuestRepository(context.Background()); err != nil {
 		t.Fatalf("ensureGuestRepository: %v", err)
 	}
@@ -435,22 +435,22 @@ func TestGuestRepositoryUsesConfiguredIdentity(t *testing.T) {
 // the host checkout, so an unguarded sync would extract over the user's files
 // and an export would stage them in their repository. Both must refuse.
 func TestWorkspaceOpsRefuseLegacyBindMount(t *testing.T) {
-	ops := map[string]func(*MicrosandboxRuntime) error{
-		"provision": func(m *MicrosandboxRuntime) error {
+	ops := map[string]func(*SealedGuestHost) error{
+		"provision": func(m *SealedGuestHost) error {
 			return m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
 		},
-		"sync": func(m *MicrosandboxRuntime) error {
+		"sync": func(m *SealedGuestHost) error {
 			return m.SyncGuestWorkspace(context.Background(), SyncOptions{Force: true, Print: func(string) {}})
 		},
-		"export": func(m *MicrosandboxRuntime) error {
+		"export": func(m *SealedGuestHost) error {
 			_, err := m.ExportGuestChanges(context.Background(), "")
 			return err
 		},
 	}
 	for name, op := range ops {
 		t.Run(name, func(t *testing.T) {
-			client := &fakeMSBClient{exists: true, mount: "/Users/someone/project"}
-			m := newTestMicrosandbox(t, client)
+			client := &fakeGuestRuntime{exists: true, mount: "/Users/someone/project"}
+			m := newTestSealedGuestHost(t, client)
 			writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 			err := op(m)
 			if err == nil {
@@ -472,8 +472,8 @@ func TestWorkspaceOpsRefuseLegacyBindMount(t *testing.T) {
 // cannot be read as sealed.
 func TestWorkspaceOpsRefuseUnprovenProvenance(t *testing.T) {
 	notOwned := false
-	client := &fakeMSBClient{exists: true, owned: &notOwned}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, owned: &notOwned}
+	m := newTestSealedGuestHost(t, client)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Force: true, Print: func(string) {}})
 	if err == nil {
@@ -487,7 +487,7 @@ func TestWorkspaceOpsRefuseUnprovenProvenance(t *testing.T) {
 // TestWorkspaceOpsRefuseMissingInstance keeps the failure actionable: there is
 // nothing to transfer into before the instance exists.
 func TestWorkspaceOpsRefuseMissingInstance(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{exists: false})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{exists: false})
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
 	if err == nil || !strings.Contains(err.Error(), "n'existe pas encore") {
 		t.Fatalf("expected an actionable not-found error, got %v", err)
@@ -498,8 +498,8 @@ func TestWorkspaceOpsRefuseMissingInstance(t *testing.T) {
 // decision reaches the transfer even when the caller passes no opt-in set:
 // otherwise the initial provisioning would silently ignore 'workspace allow'.
 func TestSyncHonoursRecordedOptInWithoutTheFlag(t *testing.T) {
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: testRecoveryBaseSHA}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: testRecoveryBaseSHA}}
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), testRecoveryBaseSHA)
 	writeFile(t, m.cfg.WorkspaceDir, ".env", "SECRET=allowed-by-decision\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
@@ -542,13 +542,13 @@ func writeRecoveryBase(t *testing.T, stateDir, instance, sha string) {
 // host transfer is the guest's HEAD at that moment, so later agent commits
 // cannot move it (#313).
 func TestProvisionGuestWorkspaceRecordsRecoveryBase(t *testing.T) {
-	client := &fakeMSBClient{exists: true,
+	client := &fakeGuestRuntime{exists: true,
 		execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: "no"},                // guestWorkspaceProvisioned
 			{stdout: testRecoveryBaseSHA}, // recordRecoveryBase
 		},
 	}
-	m := newTestMicrosandbox(t, client)
+	m := newTestSealedGuestHost(t, client)
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 	if err := m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}}); err != nil {
@@ -569,7 +569,7 @@ func TestProvisionGuestWorkspaceRecordsRecoveryBase(t *testing.T) {
 // TestProvisionGuestWorkspaceWithoutBaseFallsBackToHEAD: an environment with
 // no recorded base keeps the legacy HEAD diff, never a guessed base (#313).
 func TestProvisionGuestWorkspaceWithoutBaseFallsBackToHEAD(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{exists: true})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{exists: true})
 	if got := m.guestDiffBase(); got != "HEAD" {
 		t.Fatalf("guestDiffBase without a record = %q, want HEAD", got)
 	}
@@ -579,8 +579,8 @@ func TestProvisionGuestWorkspaceWithoutBaseFallsBackToHEAD(t *testing.T) {
 // against the recorded base, with binary content enabled (#313).
 func TestExportGuestChangesUsesRecordedRecoveryBase(t *testing.T) {
 	patch := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n"
-	client := &fakeMSBClient{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: patch}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureDefault: &fakeMSBExecCaptureResult{stdout: patch}}
+	m := newTestSealedGuestHost(t, client)
 	writeRecoveryBase(t, m.StateDir, m.InstanceName(), testRecoveryBaseSHA)
 	out := filepath.Join(t.TempDir(), "guest.patch")
 	if _, err := m.ExportGuestChanges(context.Background(), out); err != nil {

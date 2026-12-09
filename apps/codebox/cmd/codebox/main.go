@@ -34,6 +34,10 @@ func main() {
 }
 
 func run(args []string) (int, error) {
+	return runWithInvocation(InvocationContext{}, args)
+}
+
+func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// Hidden flag for CI (msb-runtime-watch workflow): prints the Microsandbox
 	// SDK version the binary embeds, without touching config or runtimes.
 	if len(args) == 1 && args[0] == "-print-msb-sdk-version" {
@@ -62,28 +66,41 @@ func run(args []string) (int, error) {
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = acpOutput }()
 	}
+	inv, err := newInvocation(baseInv.Registry, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
+	if baseInv.ExplicitStore != "" || baseInv.Fallback {
+		inv, err = inv.WithCredentialStore(baseInv.ExplicitStore, baseInv.Fallback)
+		if err != nil {
+			return 2, err
+		}
+	}
+	if baseInv.SecretSource != "" {
+		inv.SecretSource = baseInv.SecretSource
+	}
 	if parsed.action == "mcp" {
 		return mcpCommand(parsed.mcpArgs)
 	}
 
 	if parsed.action == "config" {
-		return configCmd(parsed)
+		return configCmdWithInvocation(inv, parsed)
 	}
 	if parsed.action == "ports" {
 		return portsCommand(parsed.portsArgs)
 	}
 	if parsed.action == "secrets" {
-		return secretsCmd(parsed.secretsArgs)
+		return secretsCmdWithInvocation(inv, parsed.secretsArgs)
 	}
 	// auth runs before any config load: credential operations must not
 	// depend on a workspace or a resolved runtime.
 	if parsed.action == "auth" {
-		return authCmdWithStore(parsed.authArgs, parsed.credentialStore)
+		return authCmdWithInvocation(inv, parsed.authArgs)
 	}
 	// setup runs before any config load: a first-run wizard must not depend
 	// on a resolved runtime (P11).
 	if parsed.action == "setup" {
-		return setupCmdWithStore(parsed.setupArgs, parsed.credentialStore)
+		return setupCmdWithInvocation(inv, parsed.setupArgs)
 	}
 	// stats manages the product-statistics consent and the local queue. It
 	// needs no project config and must work before any credential resolves.
@@ -93,7 +110,7 @@ func run(args []string) (int, error) {
 	// plugins prints the compiled-in plugin inventory and defaults without
 	// requiring a project or credentials.
 	if parsed.action == "plugins" {
-		return pluginsCmd(parsed.pluginsArgs)
+		return pluginsCmdWithInvocation(inv, parsed.pluginsArgs)
 	}
 
 	cfg := codebox.LoadConfigEnvQuiet()
@@ -153,7 +170,7 @@ func run(args []string) (int, error) {
 	if projErr == nil && isLaunchAction(parsed.action) {
 		// configured is belt-and-braces: every false path also returns an
 		// error, but a future caller must not read "no error" as "go ahead".
-		configured, code, err := offerProjectInit(projectRoot, parsed)
+		configured, code, err := offerProjectInitWithInvocation(inv, projectRoot, parsed)
 		if err != nil || !configured {
 			return code, err
 		}
@@ -179,10 +196,7 @@ func run(args []string) (int, error) {
 			cfg.GitHubRemote = remote
 		}
 	}
-	reg, err := newPluginRegistry()
-	if err != nil {
-		return 1, err
-	}
+	reg := inv.Registry
 	// The project manifest's runtime and isolation choices (P12b). They are
 	// applied here, after discovery, because they are resolved from the
 	// discovered root; the flag and the exported CODEBOX_* variables still win,
@@ -242,13 +256,13 @@ func run(args []string) (int, error) {
 		}
 	}
 	cfg.CredentialRef = resolveCredentialRef(projectRoot)
-	launchStore, storeErr := resolveLaunchCredentialStore(reg, parsed.credentialStore)
-	if storeErr != nil {
+	if resolvedInv, storeErr := inv.ResolveCredentialStore(); storeErr != nil {
 		if parsed.credentialStore != "" || isLaunchAction(parsed.action) || parsed.action == "check" || parsed.action == "doctor" {
 			return 2, storeErr
 		}
 	} else {
-		cfg.CredentialStore = launchStore
+		inv = resolvedInv
+		cfg.CredentialStore = inv.StoreScope
 	}
 
 	// Managed OpenCode configuration (P10): the model selection from the
@@ -352,13 +366,13 @@ func run(args []string) (int, error) {
 		if projErr != nil {
 			return 2, fmt.Errorf("bindings exige un dossier de projet : %v", projErr)
 		}
-		return bindingsCmd(parsed.bindingsArgs, instance)
+		return bindingsCmdWithInvocation(inv, parsed.bindingsArgs, instance)
 	}
 
 	// models shows the validated provider model catalogues (P10). It runs
 	// before any runtime is constructed and needs no project.
 	if parsed.action == "models" {
-		return modelsCmdWithStore(parsed.modelsArgs, parsed.credentialStore)
+		return modelsCmdWithInvocation(inv, parsed.modelsArgs)
 	}
 
 	// trust manages the host-local approval of execution-relevant project
@@ -374,7 +388,7 @@ func run(args []string) (int, error) {
 	// any runtime is constructed and needs only a directory, so a machine that
 	// cannot run a guest yet can still be configured.
 	if parsed.action == "init" {
-		return initCmd(forwardGlobalInitArgs(parsed))
+		return initCmdWithInvocation(inv, forwardGlobalInitArgs(parsed))
 	}
 
 	// workspace manages the sealed guest workspace (P22): the transfer
@@ -386,50 +400,20 @@ func run(args []string) (int, error) {
 		if projErr != nil {
 			return 2, fmt.Errorf("workspace exige un dossier de projet : %v", projErr)
 		}
-		return workspaceCmd(parsed.workspaceArgs, cfg, instance)
-	}
-
-	// The dispatcher and its backends are built from the resolved config,
-	// bound to the project instance when discovery succeeded. Discovery
-	// failure falls back to the singleton rather than blocking lifecycle
-	// commands on a non-Git directory.
-	var d *codebox.Dispatcher
-	if projErr == nil {
-		d = codebox.NewDispatcherForInstance(cfg, instance)
-		d.ProjectName = pc.Name
-	} else {
-		d = codebox.NewDispatcher(cfg)
-	}
-	if parsed.action != "acp" && isTTY() {
-		d.ConfirmStopConflict = confirmStopConflictFn
-	}
-	d.SetOpenCodeOverlay(overlay)
-	if projErr == nil && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
-		// Set a create-time gate, not an immediate launch failure: an
-		// existing instance must reconcile first so a revoked binding can be
-		// unregistered even if the manifest still declares it.
-		root := projectRoot
-		d.SetProjectSecretApprovalGate(func() error { return ensureDeclaredBindingApprovals(root) })
-		if err := configureGatewayProjectSecrets(d, reg, projectRoot); err != nil {
-			if isLaunchAction(parsed.action) {
-				return 1, err
-			}
-			fmt.Fprintf(os.Stderr, "Attention : les secrets de développement partagés ne sont pas configurés (%v)\n", err)
+		wsRuntime := parsed.runtime
+		if wsRuntime == "" {
+			wsRuntime = runtimePreferenceFromSources(manifestRuntime)
 		}
-	}
-	if launch != nil {
-		d.SetLaunchUX(launch)
-		launch.RecordModel(modelSelection)
-		for _, model := range overlay.Models {
-			if modelSelection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID {
-				launch.RecordModel(model.Name)
-			}
-		}
+		return workspaceCmdWithInvocation(inv, parsed.workspaceArgs, cfg, wsRuntime, instance, projectRoot, overlay)
 	}
 
 	// These actions resolve their own target (or need none), so they must not be
 	// gated on a configured runtime. check consumes the isolation level, so it
 	// is the one action here that must surface a deferred isolation error.
+	projectName := ""
+	if projErr == nil {
+		projectName = pc.Name
+	}
 	switch parsed.action {
 	case "help":
 		usage()
@@ -438,15 +422,25 @@ func run(args []string) (int, error) {
 		printBuildInfo()
 		return 0, nil
 	case "stop":
-		if parsed.stopAll {
-			return 0, d.StopAll(context.Background())
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, "", instance, projectName, projectRoot, overlay, isTTY())
+		if derr != nil {
+			return 1, derr
 		}
-		return 0, d.Stop(context.Background())
+		if parsed.stopAll {
+			_, err := coreDisp.StopAll(context.Background())
+			return 0, err
+		}
+		_, err := coreDisp.Stop(context.Background())
+		return 0, err
 	case "check":
 		if isoErr != nil {
 			return 2, isoErr
 		}
-		return 0, d.Check(context.Background(), nil)
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, "", instance, projectName, projectRoot, overlay, false)
+		if derr != nil {
+			return 1, derr
+		}
+		return 0, coreDisp.Check(context.Background())
 	}
 
 	// Precedence: --runtime flag > CODEBOX_RUNTIME > project manifest > user
@@ -460,15 +454,30 @@ func run(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	rt, err := codebox.ResolveRuntime(rtPlugin.Meta().ID, "")
-	if err != nil {
-		return 2, err
-	}
 	// A typo in CODEBOX_ISOLATION must not block commands that never read it,
 	// so it is validated only here, where the level is actually consumed.
 	if isoErr != nil {
 		return 2, isoErr
 	}
+
+	runtimeID := rtPlugin.Meta().ID
+	switch parsed.action {
+	case "doctor":
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, runtimeID, instance, projectName, projectRoot, overlay, false)
+		if derr != nil {
+			return 1, derr
+		}
+		code, err := coreLifecycleCmd(coreDisp, runtimeID, parsed.action, parsed.follow)
+		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
+		return code, err
+	case "logs", "shell", "clean":
+		coreDisp, derr := buildCoreDispatcher(inv, cfg, runtimeID, instance, projectName, projectRoot, overlay, isTTY())
+		if derr != nil {
+			return 1, derr
+		}
+		return coreLifecycleCmd(coreDisp, runtimeID, parsed.action, parsed.follow)
+	}
+
 	if isLaunchAction(parsed.action) {
 		agPlugin, agErr := reg.ResolveAgent(string(cfg.EffectiveHarness()))
 		if agErr != nil {
@@ -482,17 +491,43 @@ func run(args []string) (int, error) {
 		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
 	}
 
+	if launch != nil {
+		launch.RecordModel(modelSelection)
+		for _, model := range overlay.Models {
+			if modelSelection == core.FormatModelRef(string(codebox.ProviderOpenAICompatible), model.ID) {
+				launch.RecordModel(model.Name)
+			}
+		}
+	}
+
+	// Launch actions (start, restart, recreate, attach, acp) run strictly
+	// through core.Dispatcher and Registered RuntimePlugin / AgentPlugin
+	// instances without legacy dispatcher construction.
+	coreDisp, sealedHost, derr := buildCoreLaunchDispatcher(
+		context.Background(),
+		inv,
+		cfg,
+		runtimeID,
+		parsed.action,
+		instance,
+		projectName,
+		projectRoot,
+		projErr == nil,
+		overlay,
+		launch,
+		parsed.action != "acp" && isTTY(),
+	)
+	if derr != nil {
+		return 1, derr
+	}
+
 	switch parsed.action {
 	case "acp":
-		return acpCmd(d, cfg, rt, os.Stdin, acpOutput, os.Stderr)
+		return acpCmdWithInvocation(inv, coreDisp, cfg, runtimeID, launch, overlay, os.Stdin, acpOutput, os.Stderr)
 	case "attach":
-		return attachCmd(d, cfg, rt, instance, projectRoot, overlay)
-	case "doctor":
-		code, err := lifecycleCmd(d, rt, parsed.action, parsed.follow)
-		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
-		return code, err
-	case "start", "logs", "shell", "restart", "recreate", "clean":
-		return lifecycleCmd(d, rt, parsed.action, parsed.follow)
+		return attachCmd(coreDisp, sealedHost, cfg, runtimeID, instance, projectRoot, launch, overlay)
+	case "start", "restart", "recreate":
+		return lifecycleCmd(coreDisp, sealedHost, cfg, runtimeID, parsed.action, launch, overlay)
 	default:
 		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)
 	}
@@ -527,37 +562,15 @@ func forwardGlobalInitArgs(parsed parsedArgs) []string {
 // plugin config block) and normalized to the internal store scope ("native" or
 // "file").
 func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
-	selected := strings.TrimSpace(flagValue)
-	if selected == "" {
-		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
-			selected = envStore
-		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) != "" {
-			selected = strings.TrimSpace(us.CredentialStore)
-		}
-	}
-	if selected == "" {
-		return "", nil
-	}
-	if reg == nil {
-		var err error
-		reg, err = newPluginRegistry()
-		if err != nil {
-			return "", err
-		}
-	}
-	p, err := reg.CredentialStore(selected)
+	inv, err := newInvocation(reg, flagValue, false)
 	if err != nil {
 		return "", err
 	}
-	if storeCfg := configuredCredentialStoreConfig(selected); len(storeCfg) > 0 {
-		if _, oerr := p.Open(storeCfg); oerr != nil {
-			return "", oerr
-		}
+	resolved, err := inv.ResolveCredentialStore()
+	if err != nil {
+		return "", err
 	}
-	if p.Capabilities().Native {
-		return "native", nil
-	}
-	return codebox.NormalizeCredentialStoreScope(selected), nil
+	return resolved.StoreScope, nil
 }
 
 // resolveProviderPluginEndpoints resolves each configured provider through its
@@ -700,14 +713,30 @@ func sameWorkspacePath(a, b string) bool {
 	return ca == cb
 }
 
+type projectSecretHost interface {
+	SetGatewayProjectSecrets(source codebox.ProjectSecretValueSource, manifest *codebox.ProjectSecretsManifest)
+	SetProjectSecretSourceOverride(sourceID string)
+}
+
 // configureGatewayProjectSecrets resolves the effective project secret source
 // (CODEBOX_SECRET_SOURCE > project manifest secrets.source), verifies the
 // selected secret source plugin against reg (failing closed with
 // plugin.ErrSecretSourceUnconfigured if absent or excluded at compile time),
-// propagates any explicit override to the Microsandbox backend, and injects the
-// remote value source when the gateway source is selected.
-func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry, projectRoot string) error {
-	envSource := strings.TrimSpace(os.Getenv(core.EnvSecretSource))
+// propagates any explicit override to host, and injects the remote value
+// source when the gateway source is selected.
+func configureGatewayProjectSecrets(host projectSecretHost, reg *plugin.Registry, projectRoot string) error {
+	inv, err := newInvocation(reg, "", false)
+	if err != nil {
+		return err
+	}
+	return configureGatewayProjectSecretsWithInvocation(inv, host, projectRoot)
+}
+
+func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, host projectSecretHost, projectRoot string) error {
+	envSource := strings.TrimSpace(inv.SecretSource)
+	if envSource == "" {
+		envSource = strings.TrimSpace(os.Getenv(core.EnvSecretSource))
+	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -730,19 +759,17 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry,
 	if effective == "" {
 		return nil
 	}
-	if reg == nil {
-		reg, err = newPluginRegistry()
-		if err != nil {
-			return err
-		}
+	inv, err = inv.EnsureRegistry()
+	if err != nil {
+		return err
 	}
-	srcPlugin, serr := reg.SecretSource(effective)
+	srcPlugin, serr := inv.Registry.SecretSource(effective)
 	if serr != nil {
 		return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
 	}
 	if srcPlugin.Meta().ID == "local" {
-		if d != nil {
-			d.SetProjectSecretSourceOverride("local")
+		if host != nil {
+			host.SetProjectSecretSourceOverride("local")
 		}
 		return nil
 	}
@@ -752,8 +779,8 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry,
 	if manifest.Secrets == nil || strings.TrimSpace(manifest.Secrets.ProjectID) == "" {
 		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugin.ErrSecretSourceUnconfigured, effective)
 	}
-	if d != nil && envSource != "" {
-		d.SetProjectSecretSourceOverride("gateway")
+	if host != nil && envSource != "" {
+		host.SetProjectSecretSourceOverride("gateway")
 	}
 	store := codebox.DefaultCredentialStore()
 	if store == nil {
@@ -763,8 +790,8 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry,
 	if err != nil {
 		return err
 	}
-	if d != nil {
-		d.SetGatewayProjectSecrets(source, manifest.Secrets)
+	if host != nil {
+		host.SetGatewayProjectSecrets(source, manifest.Secrets)
 	}
 	return nil
 }
@@ -1536,6 +1563,14 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 // its winning source (flags > CODEBOX_* env > project > user > default),
 // secrets never included.
 func configCmd(parsed parsedArgs) (int, error) {
+	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
+	return configCmdWithInvocation(inv, parsed)
+}
+
+func configCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
@@ -1543,7 +1578,7 @@ func configCmd(parsed parsedArgs) (int, error) {
 	}
 	switch args[0] {
 	case "explain":
-		return configExplainCmd(parsed)
+		return configExplainCmdWithInvocation(inv, parsed)
 	default:
 		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
 	}
@@ -1553,11 +1588,19 @@ func configCmd(parsed parsedArgs) (int, error) {
 // scalar settings through core.ConfigResolver and prints secret-free
 // provenance (flags > CODEBOX_* env > project > user > defaults).
 func configExplainCmd(parsed parsedArgs) (int, error) {
-	reg, err := newPluginRegistry()
+	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
+	return configExplainCmdWithInvocation(inv, parsed)
+}
+
+func configExplainCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
+	inv, err := inv.EnsureRegistry()
 	if err != nil {
 		return 1, err
 	}
-	resolver, err := core.NewConfigResolver(reg)
+	resolver, err := core.NewConfigResolver(inv.Registry)
 	if err != nil {
 		return 1, err
 	}
@@ -1602,11 +1645,14 @@ func configExplainCmd(parsed parsedArgs) (int, error) {
 
 var launchProviderKeyCheckFn = codebox.CheckLaunchProviderKey
 
-func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance, projectRoot string, overlay codebox.ManagedOverlay) (int, error) {
-	b, err := d.Backend(rt)
-	if err != nil {
-		return 0, err
-	}
+func attachCmd(
+	d *core.Dispatcher,
+	sealedHost *codebox.SealedGuestHost,
+	cfg codebox.Config,
+	runtimeID, instance, projectRoot string,
+	launch *codebox.LaunchUX,
+	overlay codebox.ManagedOverlay,
+) (int, error) {
 	ctx := context.Background()
 	if cfg.Isolation != codebox.IsolationFull {
 		if err := codebox.ValidateOpenCodeBackend(cfg); err != nil {
@@ -1617,20 +1663,30 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 			return 0, fmt.Errorf("OpenCode v2 est requis sur le poste ; installez-le avec 'npm install -g @opencode/cli@%s'", codebox.OpenCodeVersion)
 		}
 	}
-	if err := d.Prepare(ctx, rt); err != nil {
+	if err := d.Prepare(ctx, runtimeID); err != nil {
 		return 0, err
 	}
-	// Reconcile when the backend supports it (P07): an existing instance
+	if strings.TrimSpace(cfg.WorkspaceDir) != "" {
+		if err := os.MkdirAll(cfg.WorkspaceDir, 0o755); err != nil {
+			return 0, err
+		}
+	}
+	if sealedHost != nil {
+		sealedHost.NoteWorkspaceHygiene(ctx)
+	}
+	// Reconcile when the runtime supports it (P07): an existing instance
 	// gets its configuration classified and an interrupted apply resumed,
 	// instead of a blind start. This must run before rejecting a revoked
 	// provider key so any pending secret-approval revocation on an existing
 	// sandbox is still applied (#520).
-	if err := startWithLaunchReport(ctx, d, b); err != nil {
-		var recreateErr *codebox.ErrRecreateNeeded
-		if msb, ok := b.(*codebox.MicrosandboxRuntime); ok && errors.As(err, &recreateErr) && attachIsTTYFn() {
-			if code, rerr := handleInteractiveRecreateOnLaunch(ctx, d, msb, cfg, instance, projectRoot, recreateErr); rerr != nil {
+	inst, err := startWithLaunchReport(ctx, d, runtimeID, cfg, launch, overlay)
+	if err != nil {
+		var recreateErr *plugin.ErrRecreateNeeded
+		if sealedHost != nil && errors.As(err, &recreateErr) && attachIsTTYFn() {
+			if code, rerr := handleInteractiveRecreateOnLaunch(ctx, d, sealedHost, cfg, runtimeID, instance, projectRoot, launch, overlay, recreateErr); rerr != nil {
 				return code, rerr
 			}
+			inst, _ = d.Instance(runtimeID)
 		} else {
 			return 0, err
 		}
@@ -1638,20 +1694,21 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	if err := launchProviderKeyCheckFn(ctx, cfg, overlay.EffectiveOverlay().Model); err != nil {
 		return 1, err
 	}
-	if msb, ok := b.(*codebox.MicrosandboxRuntime); ok {
-		if diag := msb.CheckGuestDNS(ctx); diag != nil {
+	if sealedHost != nil && inst != nil {
+		if diag := sealedHost.CheckGuestDNS(ctx, inst); diag != nil {
 			return 1, diag
 		}
 	}
 	if cfg.Isolation == codebox.IsolationFull {
 		// The whole agent lives in the guest: no host opencode preflight, no
 		// health endpoint, no attach. The host is only a terminal passthrough.
-		agentErr := b.RunAgent(ctx)
+		printLaunchReport(launch)
+		agentErr := d.LaunchInteractive(ctx, runtimeID)
 		code := exitCodeOf(agentErr)
-		exitScreen(ctx, d, cfg, rt, instance)
+		exitScreen(ctx, d, sealedHost, cfg, runtimeID, instance, launch)
 		return code, agentErr
 	}
-	endpoint, err := b.Endpoint(ctx)
+	endpoint, err := d.Endpoint(ctx, runtimeID)
 	if err != nil {
 		return 0, err
 	}
@@ -1665,13 +1722,13 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		return 0, fmt.Errorf("la CLI 'opencode' est requise pour attacher l'interface mais est introuvable dans le PATH ; installez-la avec 'npm install -g @opencode/cli@%s'", codebox.OpenCodeVersion)
 	}
 	// Microsandbox's launch report has already waited before saving its timing.
-	if d.Launch == nil {
+	if launch == nil {
 		fmt.Fprintln(os.Stderr, "Préparation de l'agent…")
 		health := codebox.DefaultHealthConfig()
 		health.Deadline = cfg.StartTimeout
 		health.Progress = os.Stderr
 		if err := codebox.WaitHealthy(ctx, endpoint, cfg.Username, cfg.Password, health, nil); err != nil {
-			return 0, fmt.Errorf("%w\n  Lancez 'codebox logs --runtime %s' pour voir la cause, ou 'codebox restart --runtime %s' pour la recréer.", err, rt, rt)
+			return 0, fmt.Errorf("%w\n  Lancez 'codebox logs --runtime %s' pour voir la cause, ou 'codebox restart --runtime %s' pour la recréer.", err, runtimeID, runtimeID)
 		}
 	}
 
@@ -1683,16 +1740,16 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	}
 	resumeArgs, warn := codebox.OpenCodeResumeArgs(hasSessions, sessionErr, help, helpErr)
 	if warn {
-		if d.Launch != nil && d.Launch.Terminal {
-			d.Launch.AddWarning("reprise automatique indisponible ; les sessions restent accessibles dans OpenCode")
+		if launch != nil && launch.Terminal {
+			launch.AddWarning("reprise automatique indisponible ; les sessions restent accessibles dans OpenCode")
 		} else {
 			codebox.WarnOpenCodeResumeUnavailable("sur le poste")
 		}
 	}
-	printLaunchReport(d.Launch)
+	printLaunchReport(launch)
 	attachErr := codebox.RunInteractiveEnv(codebox.OpenCodeClientEnv(cfg.Password), "opencode", openCodeAttachArgs(endpoint, resumeArgs)...)
 	code := exitCodeOf(attachErr)
-	exitScreen(ctx, d, cfg, rt, instance)
+	exitScreen(ctx, d, sealedHost, cfg, runtimeID, instance, launch)
 	return code, attachErr
 }
 
@@ -1704,11 +1761,14 @@ func openCodeAttachArgs(endpoint string, resumeArgs []string) []string {
 	return append(args, resumeArgs...)
 }
 
-func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, follow bool) (int, error) {
-	b, err := d.Backend(rt)
-	if err != nil {
-		return 0, err
-	}
+func lifecycleCmd(
+	d *core.Dispatcher,
+	sealedHost *codebox.SealedGuestHost,
+	cfg codebox.Config,
+	runtimeID, action string,
+	launch *codebox.LaunchUX,
+	overlay codebox.ManagedOverlay,
+) (int, error) {
 	ctx := context.Background()
 
 	// start, restart and recreate all refuse to run while another
@@ -1717,46 +1777,54 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 	// would start a second environment while the first is still up,
 	// violating the one-active-instance policy.
 	if action == "start" || action == "restart" {
-		if err := d.Prepare(ctx, rt); err != nil {
+		if err := d.Prepare(ctx, runtimeID); err != nil {
 			return 0, err
 		}
 	} else if action == "recreate" {
-		if err := d.PrepareForRecreate(ctx, rt); err != nil {
+		if err := d.PrepareForRecreate(ctx, runtimeID); err != nil {
 			return 0, err
 		}
 	}
+	if strings.TrimSpace(cfg.WorkspaceDir) != "" {
+		if err := os.MkdirAll(cfg.WorkspaceDir, 0o755); err != nil {
+			return 0, err
+		}
+	}
+	if sealedHost != nil {
+		sealedHost.NoteWorkspaceHygiene(ctx)
+	}
 
+	var inst plugin.RuntimeInstance
+	var err error
 	switch action {
 	case "start":
-		err = startWithLaunchReport(ctx, d, b)
+		inst, err = startWithLaunchReport(ctx, d, runtimeID, cfg, launch, overlay)
 	case "restart":
 		// restart is non-destructive (P07): it stops and starts the existing
 		// instance, preserving disk and guest state.
-		err = b.Restart(ctx)
+		inst, err = d.Restart(ctx, runtimeID)
 	case "recreate":
 		// recreate is the explicit destructive rebuild. The destruction is
 		// named and confirmed; on a non-TTY (CI, scripts) it refuses rather
 		// than destroying silently.
-		if code, cerr := confirmRecreateFn(rt); cerr != nil {
+		if code, cerr := confirmRecreateFn(codebox.Runtime(runtimeID)); cerr != nil {
 			return code, cerr
 		}
-		err = b.Recreate(ctx)
-	case "clean":
-		err = b.Clean(ctx)
-	case "doctor":
-		err = b.Doctor(ctx)
-	case "logs":
-		err = b.Logs(ctx, follow)
-	case "shell":
-		err = b.Shell()
+		inst, err = d.Recreate(ctx, runtimeID)
+		if err == nil && sealedHost != nil {
+			err = sealedHost.ClearApplyRecord()
+		}
 	default:
 		err = fmt.Errorf("action non prise en charge %q", action)
 	}
 	if err == nil && (action == "restart" || action == "recreate") {
-		err = d.WaitLaunchReady(ctx, b)
+		err = waitLaunchReadyCore(ctx, cfg, launch, inst)
 	}
 	if err == nil && (action == "start" || action == "restart" || action == "recreate") {
-		printLaunchReport(d.Launch)
+		if action != "start" {
+			recordLaunchDetails(launch, cfg, overlay)
+		}
+		printLaunchReport(launch)
 	}
 	if err == nil && action == "recreate" {
 		fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
@@ -1816,20 +1884,22 @@ func launchRecreateBackupPath(stateDir, instance string) string {
 // launchRecreateRecoverFn and launchRecreateRunFn are test seams so cmd/codebox
 // unit tests can exercise handleInteractiveRecreateOnLaunch without touching a
 // real Microsandbox SDK client or host state (#507).
-var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance string) {
-	if err := msb.Recover(ctx); err != nil {
+var launchRecreateRecoverFn = func(ctx context.Context, d *core.Dispatcher, host *codebox.SealedGuestHost, cfg codebox.Config, runtimeID, instance string) {
+	inst, err := d.Recover(ctx, runtimeID)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique impossible avant recréation : %v\n", err)
 		return
 	}
-	if status, serr := msb.GuestBranchStatus(ctx); serr == nil {
+	host.BindInstance(inst)
+	if status, serr := host.GuestBranchStatus(ctx); serr == nil {
 		if line := guestBranchLine(status); line != "" {
 			fmt.Fprintln(os.Stderr, line)
 		}
 	}
-	if warning, werr := msb.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
+	if warning, werr := host.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
 	}
-	unrecovered, uerr := codebox.UnrecoveredGuestChanges(ctx, msb)
+	unrecovered, uerr := host.UnrecoveredGuestChanges(ctx)
 	if uerr != nil {
 		fmt.Fprintf(os.Stderr, "Impossible de vérifier les modifications de la sandbox : %v\n", uerr)
 		return
@@ -1839,18 +1909,18 @@ var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.Microsandbo
 		return
 	}
 	backupTarget := launchRecreateBackupPath(codebox.DefaultStateDir(), instance)
-	if patchPath, perr := codebox.BackupGuestChangesForRecreate(ctx, msb, cfg.WorkspaceDir, unrecovered, backupTarget); perr != nil {
+	if patchPath, perr := host.BackupGuestChangesForRecreate(ctx, cfg.WorkspaceDir, unrecovered, backupTarget); perr != nil {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique du patch impossible : %v\n", perr)
 	} else if patchPath != "" {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique enregistrée : %s\n", patchPath)
 	}
-	if _, aerr := runWorkspaceApply(msb, cfg.WorkspaceDir, instance, false); aerr != nil {
+	if _, aerr := runWorkspaceApply(host, cfg.WorkspaceDir, instance, false); aerr != nil {
 		fmt.Fprintf(os.Stderr, "La récupération dans votre dossier a échoué : %v (le patch de sauvegarde reste disponible).\n", aerr)
 	}
 }
 
-var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime) error {
-	return msb.Recreate(ctx)
+var launchRecreateRunFn = func(ctx context.Context, d *core.Dispatcher, runtimeID string) (plugin.RuntimeInstance, error) {
+	return d.Recreate(ctx, runtimeID)
 }
 
 // handleInteractiveRecreateOnLaunch explains the exact creation-fixed change,
@@ -1859,7 +1929,16 @@ var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRun
 // case recovery wrote or changed plugins/extensions/MCP commands, asks one
 // yes/no confirmation, and recreates the sandbox so attachCmd can launch the
 // agent directly (#507).
-func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance, projectRoot string, recreateErr *codebox.ErrRecreateNeeded) (int, error) {
+func handleInteractiveRecreateOnLaunch(
+	ctx context.Context,
+	d *core.Dispatcher,
+	sealedHost *codebox.SealedGuestHost,
+	cfg codebox.Config,
+	runtimeID, instance, projectRoot string,
+	launch *codebox.LaunchUX,
+	overlay codebox.ManagedOverlay,
+	recreateErr *plugin.ErrRecreateNeeded,
+) (int, error) {
 	fmt.Fprintf(os.Stderr, "\nLa sandbox (%s) doit être recréée : %s.\n", recreateErr.Instance, recreateErr.Reason)
 
 	// Automatically inspect and back up sealed-workspace work before asking
@@ -1867,7 +1946,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 	// without review: automatic backup writes a 0600 patch to a unique path in
 	// host state, and applying into the checkout goes through the existing
 	// reviewed apply flow.
-	launchRecreateRecoverFn(ctx, msb, cfg, instance)
+	launchRecreateRecoverFn(ctx, d, sealedHost, cfg, runtimeID, instance)
 
 	// Recovery may have applied new or modified execution inputs (.opencode
 	// plugins, opencode.json MCP commands, .pi extensions/settings) into the
@@ -1896,44 +1975,68 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 	if !confirmed {
 		return 1, fmt.Errorf("recréation annulée ; rien n'a été détruit")
 	}
-	if err := d.PrepareForRecreate(ctx, codebox.RuntimeMicrosandbox); err != nil {
+	if err := d.PrepareForRecreate(ctx, runtimeID); err != nil {
 		return 1, err
 	}
 	begun := launchNowFn()
-	if err := launchRecreateRunFn(ctx, msb); err != nil {
+	inst, err := launchRecreateRunFn(ctx, d, runtimeID)
+	if err != nil {
 		return 1, err
 	}
-	if err := d.WaitLaunchReady(ctx, msb); err != nil {
+	if sealedHost != nil {
+		if err := sealedHost.ClearApplyRecord(); err != nil {
+			return 1, err
+		}
+	}
+	if err := waitLaunchReadyCore(ctx, cfg, launch, inst); err != nil {
 		return 1, err
 	}
-	if d.Launch != nil {
-		d.Launch.Observe(launchNowFn().Sub(begun))
-		d.RecordLaunchSkills()
-		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
+	if launch != nil {
+		launch.Observe(launchNowFn().Sub(begun))
+		recordLaunchDetails(launch, cfg, overlay)
 	}
-	printLaunchReport(d.Launch)
+	printLaunchReport(launch)
 	return 0, nil
 }
 
 var launchNowFn = time.Now
 
-func startWithLaunchReport(ctx context.Context, d *codebox.Dispatcher, b codebox.Backend) error {
-	if d.Launch != nil && d.Launch.Terminal {
-		fmt.Fprintf(os.Stderr, "Démarrage de la sandbox pour %s…\n", d.Launch.ProjectName)
+func recordLaunchDetails(launch *codebox.LaunchUX, cfg codebox.Config, overlay codebox.ManagedOverlay) {
+	if launch == nil {
+		return
+	}
+	var names []string
+	for _, skill := range cfg.ProjectSkills {
+		names = append(names, skill.ID)
+	}
+	launch.RecordSkills(names)
+	launch.RecordMCP(overlay.MCPConnectors)
+}
+
+func startWithLaunchReport(
+	ctx context.Context,
+	d *core.Dispatcher,
+	runtimeID string,
+	cfg codebox.Config,
+	launch *codebox.LaunchUX,
+	overlay codebox.ManagedOverlay,
+) (plugin.RuntimeInstance, error) {
+	if launch != nil && launch.Terminal {
+		fmt.Fprintf(os.Stderr, "Démarrage de la sandbox pour %s…\n", launch.ProjectName)
 	}
 	begun := launchNowFn()
-	if err := codebox.StartOrReconcile(ctx, b); err != nil {
-		return err
+	inst, err := d.StartOrReconcile(ctx, runtimeID)
+	if err != nil {
+		return nil, err
 	}
-	if err := d.WaitLaunchReady(ctx, b); err != nil {
-		return err
+	if err := waitLaunchReadyCore(ctx, cfg, launch, inst); err != nil {
+		return nil, err
 	}
-	d.Launch.Observe(launchNowFn().Sub(begun))
-	if m, ok := b.(*codebox.MicrosandboxRuntime); ok && d.Launch != nil {
-		d.RecordLaunchSkills()
-		d.Launch.RecordMCP(m.OpenCodeOverlay.MCPConnectors)
+	if launch != nil {
+		launch.Observe(launchNowFn().Sub(begun))
+		recordLaunchDetails(launch, cfg, overlay)
 	}
-	return nil
+	return inst, nil
 }
 
 func printLaunchReport(launch *codebox.LaunchUX) {

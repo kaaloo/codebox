@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 // workspaceCmd implements `codebox workspace <subcommand>` (P22): the
@@ -25,6 +26,18 @@ import (
 // dir (WORKSPACE_DIR, or the discovered project root) — the same source
 // provisioning copies from, so the two sides of the boundary agree.
 func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, error) {
+	return workspaceCmdWithInvocation(InvocationContext{}, args, cfg, "", instance, cfg.WorkspaceDir, codebox.ManagedOverlay{})
+}
+
+func workspaceCmdWithInvocation(
+	inv InvocationContext,
+	args []string,
+	cfg codebox.Config,
+	requestedRuntime string,
+	instance string,
+	projectRoot string,
+	overlay codebox.ManagedOverlay,
+) (int, error) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage : codebox workspace status | sync [--force] | allow <path> | deny <path> | export [--out <file>] | apply [--all] | recover")
 		return 2, nil
@@ -38,6 +51,31 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 	optIn := map[string]bool{}
 	for rel := range records {
 		optIn[rel] = true
+	}
+
+	openSealedHost := func() (*codebox.SealedGuestHost, error) {
+		var rerr error
+		inv, rerr = inv.EnsureRegistry()
+		if rerr != nil {
+			return nil, rerr
+		}
+		rtID, rerr := resolveSealedWorkspaceRuntimeID(inv.Registry, requestedRuntime)
+		if rerr != nil {
+			return nil, rerr
+		}
+		d, rerr := buildCoreDispatcher(inv, cfg, rtID, instance, "", projectRoot, overlay, false)
+		if rerr != nil {
+			return nil, rerr
+		}
+		inst, rerr := d.InspectionInstance(rtID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		effectiveInst := instance
+		if effectiveInst == "" {
+			effectiveInst = defaultCoreInstanceName
+		}
+		return codebox.NewSealedGuestHost(cfg, effectiveInst, overlay, inst, true), nil
 	}
 
 	switch args[0] {
@@ -54,8 +92,11 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 			// an unforced sync is the confusing half of a typo.
 			return 2, fmt.Errorf("option workspace sync inconnue : %s (attendu : --force)", a)
 		}
-		rt := codebox.NewMicrosandboxRuntimeForInstance(cfg, instance)
-		if err := rt.SyncGuestWorkspace(context.Background(), codebox.SyncOptions{Force: force, OptIn: optIn}); err != nil {
+		host, err := openSealedHost()
+		if err != nil {
+			return 1, err
+		}
+		if err := host.SyncGuestWorkspace(context.Background(), codebox.SyncOptions{Force: force, OptIn: optIn}); err != nil {
 			return 1, err
 		}
 		return 0, nil
@@ -87,13 +128,16 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 				return 2, fmt.Errorf("workspace export accepte un seul --out <file>")
 			}
 		}
-		rt := codebox.NewMicrosandboxRuntimeForInstance(cfg, instance)
+		host, err := openSealedHost()
+		if err != nil {
+			return 1, err
+		}
 		// A legacy guest's "no changes" does not cover committed work
 		// (#313): say so before reporting an empty export.
-		if warning, werr := rt.GuestRecoveryWarning(context.Background()); werr == nil && warning != "" {
+		if warning, werr := host.GuestRecoveryWarning(context.Background()); werr == nil && warning != "" {
 			fmt.Fprintln(os.Stderr, warning)
 		}
-		path, err := rt.ExportGuestChanges(context.Background(), out)
+		path, err := host.ExportGuestChanges(context.Background(), out)
 		if err != nil {
 			return 1, err
 		}
@@ -114,14 +158,44 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 			// skipping the review screen is the confusing half of a typo.
 			return 2, fmt.Errorf("option workspace apply inconnue : %s (attendu : --all)", a)
 		}
-		rt := codebox.NewMicrosandboxRuntimeForInstance(cfg, instance)
-		return runWorkspaceApply(rt, cfg.WorkspaceDir, instance, applyAll)
+		host, err := openSealedHost()
+		if err != nil {
+			return 1, err
+		}
+		return runWorkspaceApply(host, cfg.WorkspaceDir, instance, applyAll)
 	case "recover":
 		if len(args) != 1 {
 			return 2, fmt.Errorf("workspace recover n'accepte aucune option")
 		}
-		rt := codebox.NewMicrosandboxRuntimeForInstance(cfg, instance)
-		if err := rt.Recover(context.Background()); err != nil {
+		inv, err = inv.EnsureRegistry()
+		if err != nil {
+			return 1, err
+		}
+		rtID, err := resolveSealedWorkspaceRuntimeID(inv.Registry, requestedRuntime)
+		if err != nil {
+			return 1, err
+		}
+		effectiveInst := instance
+		if effectiveInst == "" {
+			effectiveInst = defaultCoreInstanceName
+		}
+		guestHost := codebox.NewSealedGuestHost(cfg, effectiveInst, overlay, nil, true)
+		if projectRoot != "" {
+			if cerr := configureGatewayProjectSecretsWithInvocation(inv, guestHost, projectRoot); cerr != nil {
+				fmt.Fprintf(os.Stderr, "Attention : les secrets de développement partagés ne sont pas configurés (%v)\n", cerr)
+			}
+		}
+		launchCtx, err := buildCoreLaunchContext(inv, cfg, rtID, instance, "", projectRoot, overlay)
+		if err != nil {
+			return 1, err
+		}
+		d, err := core.NewDispatcher(inv.Registry, launchCtx,
+			core.WithResolveRecoveryBindings(guestHost.ResolveRecoveryBindings),
+		)
+		if err != nil {
+			return 1, err
+		}
+		if _, err := d.Recover(context.Background(), rtID); err != nil {
 			return 1, err
 		}
 		return 0, nil
