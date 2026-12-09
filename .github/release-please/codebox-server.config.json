@@ -1,7 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "bootstrap-sha": "2aa140eb470cd393eda0578588d71a98b7a71c4f",
+  "bootstrap-sha": "94a9a90382917bfdbb93f7a88e6053bcbb84e40e",
   "separate-pull-requests": true,
+  "always-update": true,
   "changelog-sections": [
     {"type": "feat", "section": "Features"},
     {"type": "feature", "section": "Features"},
@@ -20,6 +21,7 @@
   "packages": {
     "apps/codebox-server": {
       "release-type": "simple",
+      "versioning": "default",
       "bump-minor-pre-major": true,
       "changelog-path": "CHANGELOG.md",
       "initial-version": "0.1.0",
