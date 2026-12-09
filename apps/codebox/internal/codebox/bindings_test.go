@@ -17,7 +17,7 @@ func TestRegisteredBindingsAreValid(t *testing.T) {
 
 func TestBindingForKindResolvesPlatformKinds(t *testing.T) {
 	for kind, wantEnv := range map[CredentialKind]string{
-		CredentialOpenAICompatible: msbAPISecretEnv,
+		CredentialOpenAICompatible: OpenAICompatibleAPIKeyEnv,
 		CredentialMistral:          MistralAPIKeyEnv,
 	} {
 		b, ok := bindingForKind(kind)
@@ -142,48 +142,6 @@ func TestParseBoundStoreEntryFormats(t *testing.T) {
 	}
 }
 
-// TestEntryVerdictMapsEntryToGuestBinding pins the Codex P1 on the second
-// review: revocation addresses credential-store entries, but what it must
-// drop is the guest binding the entry fed — not the binding sharing the
-// entry's name.
-func TestEntryVerdictMapsEntryToGuestBinding(t *testing.T) {
-	// credentialRef "github" feeds OPENAI_COMPATIBLE_API_KEY from the fallback store.
-	bound := []string{"github@file#openai-compatible"}
-	verdict, bindings, known := entryVerdicts(bound, "github", "file")
-	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialOpenAICompatible {
-		t.Fatalf("removing the entry must drop the guest binding it fed: %v, %v, %v", verdict, bindings, known)
-	}
-	// Editing the native store must not touch a fallback-bound instance.
-	verdict, _, known = entryVerdicts(bound, "github", "native")
-	if !known || verdict != bindingOther {
-		t.Fatalf("another store's entry must be left alone: %v, %v", verdict, known)
-	}
-	// A record for a different entry does not mention this one.
-	if _, _, known := entryVerdicts([]string{"openai-compatible@native#openai-compatible"}, "github", "native"); known {
-		t.Fatal("an unrelated record must not answer for this entry")
-	}
-	// A legacy bare record has no store, so it cannot be ruled out.
-	verdict, bindings, known = entryVerdicts([]string{"openai-compatible"}, "openai-compatible", "file")
-	if !known || verdict != bindingThisStore || len(bindings) != 1 || bindings[0] != CredentialOpenAICompatible {
-		t.Fatalf("a store-less record must be revoked: %v, %v, %v", verdict, bindings, known)
-	}
-}
-
-// TestEntryVerdictCollectsEveryFedBinding pins the Codex P1 on the third
-// review: one entry can feed several guest bindings at once (credentialRef
-// "github" plus an approved GitHub binding), and revocation must remove all
-// of them, not just the first recorded.
-func TestEntryVerdictCollectsEveryFedBinding(t *testing.T) {
-	bound := []string{"github@native#openai-compatible", "github@native#github"}
-	verdict, bindings, known := entryVerdicts(bound, "github", "native")
-	if !known || verdict != bindingThisStore {
-		t.Fatalf("the entry is bound in this store: %v, %v, %v", verdict, bindings, known)
-	}
-	if len(bindings) != 2 || bindings[0] != CredentialOpenAICompatible || bindings[1] != CredentialGithub {
-		t.Fatalf("both fed bindings must be collected: %v", bindings)
-	}
-}
-
 // TestCredentialGenerationBumpsOnWrite pins the rotation detection the third
 // review asked for: `auth add` bumps a non-secret per-kind counter, so
 // reconcile can see a value change without hashing or deriving anything from
@@ -228,20 +186,6 @@ func TestBindingsRevisionIncludesStore(t *testing.T) {
 	}}
 	if bindingsRevision(fromNative) == bindingsRevision(otherEntry) {
 		t.Fatal("a different credentialRef entry must move the revision")
-	}
-}
-
-// TestCredentialGenerationMovesTheRevision pins the third review's P1: a
-// value rotation must be visible to reconcile even when the binding set is
-// otherwise unchanged. The generation counter participates in the config
-// revision, so `auth add` over an existing credential schedules a refresh on
-// the next reconcile instead of the no-op path.
-func TestCredentialGenerationMovesTheRevision(t *testing.T) {
-	base := DesiredState{Instance: "i", Isolation: IsolationBackend, Image: "img", Username: "u"}
-	rotated := base
-	rotated.CredentialGeneration = "3"
-	if base.ConfigRevision() == rotated.ConfigRevision() {
-		t.Fatal("a credential generation change must move the revision")
 	}
 }
 
@@ -323,7 +267,7 @@ func TestResolveOpenAICompatibleTrimsEnvironment(t *testing.T) {
 }
 
 func TestResolveBindingsSkipsUnapprovedOptionals(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	bindings, err := m.resolveBindings(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +278,7 @@ func TestResolveBindingsSkipsUnapprovedOptionals(t *testing.T) {
 }
 
 func TestResolveBindingsApprovedOptionalIsBound(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	path := bindingApprovalsPath(m.StateDir, m.InstanceName())
@@ -354,7 +298,7 @@ func TestResolveBindingsApprovedOptionalIsBound(t *testing.T) {
 }
 
 func TestResolveBindingsApprovedButUnstoredIsSkipped(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
 	}
@@ -392,113 +336,6 @@ func TestApproveBindingRejectsUnknownAndRequired(t *testing.T) {
 	a, err = ReadBindingApprovals(DefaultFS, path)
 	if err != nil || a.Approves(CredentialGithub) {
 		t.Fatalf("revocation round trip: %+v, %v", a, err)
-	}
-}
-
-// TestStartCreateRotatesSentinelBeforeLaunch pins the create-path ordering:
-// create (sentinel) -> rotate to env reference -> launch. A rotation failure
-// must remove the incomplete sandbox.
-func TestStartCreateRotatesSentinelBeforeLaunch(t *testing.T) {
-	client := &fakeMSBClient{}
-	m := newTestMicrosandbox(t, client)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	var createIdx, rotateIdx, execIdx = -1, -1, -1
-	for i, call := range client.calls {
-		switch {
-		case call == "create":
-			createIdx = i
-		case call == "rotate "+msbSandbox:
-			rotateIdx = i
-		case strings.HasPrefix(call, "exec "):
-			if execIdx == -1 {
-				execIdx = i
-			}
-		}
-	}
-	if createIdx == -1 || rotateIdx == -1 || execIdx == -1 || !(createIdx < rotateIdx && rotateIdx < execIdx) {
-		t.Fatalf("expected create -> rotate -> launch ordering: %v", client.calls)
-	}
-}
-
-func TestStartCreateRotationFailureRemovesSandbox(t *testing.T) {
-	client := &fakeMSBClient{modifyErr: errTest}
-	m := newTestMicrosandbox(t, client)
-	err := m.Start(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "a été supprimée") {
-		t.Fatalf("rotation failure must be reported with the rollback: %v", err)
-	}
-	if !hasCall(client, "remove "+msbSandbox) {
-		t.Fatalf("the incomplete sandbox must be removed: %v", client.calls)
-	}
-	if hasCall(client, "exec ") {
-		t.Fatalf("the start script must not run on an unrotated sandbox: %v", client.calls)
-	}
-}
-
-// TestStaleBindingIsRemovedFromTheProxy pins the Codex P1 on PR #87: the SDK
-// modification is a patch, so omitting a binding never removes it. An
-// optional binding whose approval is lifted must be named in SecretsRemove,
-// or its proxy registration (and therefore its credential) survives every
-// later refresh and restart.
-func TestStaleBindingIsRemovedFromTheProxy(t *testing.T) {
-	// Only openai-compatible is desired; github, context7 and mistral are approved nowhere.
-	options := msbNextStartOptions(nil, bindingsMetadata(testBindings("k")), nil)
-	for _, guestEnv := range []string{"GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv} {
-		if !containsString(options.SecretsRemove, guestEnv) {
-			t.Fatalf("%s must be revoked in the same modification: %v", guestEnv, options.SecretsRemove)
-		}
-		if _, present := options.Secrets[guestEnv]; present {
-			t.Fatalf("%s must not be re-registered: %+v", guestEnv, options.Secrets)
-		}
-	}
-	if containsString(options.SecretsRemove, msbAPISecretEnv) {
-		t.Fatalf("a desired binding must never be in SecretsRemove: %v", options.SecretsRemove)
-	}
-	// Every managed guest variable is still scrubbed from the guest
-	// environment, which is what removes a raw value an earlier version
-	// persisted there.
-	for _, guestEnv := range []string{msbAPISecretEnv, legacyPreProxyAPIKeyEnv, "GITHUB_TOKEN", "CONTEXT7_API_KEY", MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv} {
-		if !containsString(options.EnvRemove, guestEnv) {
-			t.Fatalf("%s must stay in EnvRemove: %v", guestEnv, options.EnvRemove)
-		}
-	}
-	// With every current platform and both optionals present, only the
-	// deprecated pre-rename proxy registration remains scheduled for removal.
-	providers, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderMistral},
-		{Kind: ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	all := msbSecretBindingsFor(providers)
-	if got := msbNextStartOptions(nil, all, nil).SecretsRemove; !reflect.DeepEqual(got, []string{legacyPreProxyAPIKeyEnv}) {
-		t.Fatalf("only legacy pre-rename secret may be stale when every current binding is desired: %v", got)
-	}
-}
-
-// TestUnresolvedBindingSetCarriesAppliedState pins the companion decision:
-// a refresh built from an unresolved (empty) binding set must not strip the
-// references the guest already holds, and must keep the bound-store markers
-// so a later revocation still knows what the instance resolved from.
-func TestUnresolvedBindingSetCarriesAppliedState(t *testing.T) {
-	applied := &InstanceState{CredentialRev: "abc", BoundCredentials: []string{"openai-compatible@native"}}
-	d := (&MicrosandboxRuntime{}).desiredState(false, nil, applied)
-	// The revision is carried, so the set is not classified as changed by
-	// an absence that only reflects a missing credential.
-	if d.CredentialRev != "abc" {
-		t.Fatalf("unresolved apply must carry the applied revision: %+v", d)
-	}
-	if !reflect.DeepEqual(d.BoundCredentials, []string{"openai-compatible@native"}) {
-		t.Fatalf("bound-store markers must survive: %v", d.BoundCredentials)
-	}
-	// With nothing applied, the unknown marker keeps revocation from
-	// skipping an instance an earlier apply may have bound.
-	bare := (&MicrosandboxRuntime{}).desiredState(false, nil, nil)
-	if !reflect.DeepEqual(bare.BoundCredentials, []string{pendingBoundEntry}) {
-		t.Fatalf("unresolved apply without state must record the marker: %v", bare.BoundCredentials)
 	}
 }
 
@@ -559,7 +396,7 @@ func TestReadStoredWithNoSilentFallback(t *testing.T) {
 // aborts the resolution. Skipping it would make the omission the desired
 // set, and the refresh would strip the persisted registration.
 func TestResolveBindingsApprovedOptionalHardError(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.credentialRead = func(_ context.Context, kind CredentialKind, from string) (string, string, error) {
 		if kind == CredentialGithub {
 			return "", "", storeErrorf("get", "secret-service", "locked", "collection locked")
@@ -650,7 +487,7 @@ func TestStoreGenerationFollowsTheResolvedStore(t *testing.T) {
 
 func TestProjectSecretsCannotShadowAProviderVariable(t *testing.T) {
 	reserved := reservedGuestEnvs()
-	for _, env := range []string{msbAPISecretEnv, MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv, "GITHUB_TOKEN", "CONTEXT7_API_KEY"} {
+	for _, env := range []string{MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv, "GITHUB_TOKEN", "CONTEXT7_API_KEY"} {
 		if !reserved[env] {
 			t.Fatalf("%s must be reserved against project-secret shadowing", env)
 		}
@@ -687,16 +524,6 @@ func TestGitHubBindingAllowsPlaceholderForInferenceHosts(t *testing.T) {
 	wantPlaceholder := []string{"api.mistral.ai", "api.openai.com"}
 	if strings.Join(gh.AllowPlaceholderFor, ",") != strings.Join(wantPlaceholder, ",") {
 		t.Fatalf("github AllowPlaceholderFor = %v, want %v", gh.AllowPlaceholderFor, wantPlaceholder)
-	}
-
-	// SDK modify & live-rotate options must forward AllowPlaceholderFor.
-	next := msbNextStartOptions(nil, []msbSecretBinding{*gh}, nil)
-	if got := next.Secrets["GITHUB_TOKEN"].AllowPlaceholderFor; strings.Join(got, ",") != strings.Join(wantPlaceholder, ",") {
-		t.Fatalf("msbNextStartOptions AllowPlaceholderFor = %v, want %v", got, wantPlaceholder)
-	}
-	live := msbRotateLiveOptions([]msbSecretBinding{*gh})
-	if got := live.Secrets["GITHUB_TOKEN"].AllowPlaceholderFor; strings.Join(got, ",") != strings.Join(wantPlaceholder, ",") {
-		t.Fatalf("msbRotateLiveOptions AllowPlaceholderFor = %v, want %v", got, wantPlaceholder)
 	}
 
 	// bindingsRevision must change when AllowPlaceholderFor changes so existing
@@ -775,12 +602,12 @@ func TestExplicitCredentialStoreBypassesRecordedFilePin(t *testing.T) {
 		t.Fatalf("readStoredWith(file) = (%q, %q, %v), want (file-key, file, nil)", v, store, err)
 	}
 
-	// NewMicrosandboxRuntime propagates cfg.CredentialStore and CheckLaunchProviderKey forwards it.
+	// NewSealedGuestHost propagates cfg.CredentialStore and CheckLaunchProviderKey forwards it.
 	nativeErr = nil
 	cfg := Config{CredentialStore: "native"}
-	msb := NewMicrosandboxRuntime(cfg)
-	if msb.CredentialStore != "native" {
-		t.Fatalf("NewMicrosandboxRuntime().CredentialStore = %q, want native", msb.CredentialStore)
+	host := NewSealedGuestHost(cfg, "cb-test", ManagedOverlay{}, nil, true)
+	if host.CredentialStore != "native" {
+		t.Fatalf("NewSealedGuestHost().CredentialStore = %q, want native", host.CredentialStore)
 	}
 	var seenFrom string
 	err = checkLaunchProviderKeyWith(ctx, cfg, "openai-compatible/gpt-4.1",

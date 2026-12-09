@@ -8,15 +8,17 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
-// guestFSClient is the fake sandbox client with a small in-memory guest
-// filesystem, so the publish path can be exercised for real: writes land in
-// the map, the atomic rename actually moves the temporary file, and reads see
-// what was written. The base fake records calls and provides every other
-// method unchanged.
+// guestFSClient is the fake sandbox runtime instance with a small in-memory
+// guest filesystem implementing plugin.RuntimeInstance, plugin.GuestSession,
+// and plugin.StdinExecutor so the publish path can be exercised for real:
+// writes land in the map, the atomic rename actually moves the temporary file,
+// and reads see what was written.
 type guestFSClient struct {
-	*fakeMSBClient
+	*fakeGuestRuntime
 	files map[string]string
 	// modes records the permission set for a path, so a test can assert that
 	// a file holding a real secret was restricted before it became visible
@@ -30,11 +32,15 @@ type guestFSClient struct {
 }
 
 func newGuestFSClient() *guestFSClient {
-	return &guestFSClient{fakeMSBClient: &fakeMSBClient{}, files: map[string]string{}, modes: map[string]os.FileMode{}}
+	return &guestFSClient{fakeGuestRuntime: &fakeGuestRuntime{exists: true, status: "running"}, files: map[string]string{}, modes: map[string]os.FileMode{}}
 }
 
-func (c *guestFSClient) WriteFile(_ context.Context, name, guestPath string, data []byte) error {
-	c.record("writefile " + name + " " + guestPath)
+func (c *guestFSClient) Session(context.Context) (plugin.GuestSession, error) {
+	return c, nil
+}
+
+func (c *guestFSClient) WriteBytes(_ context.Context, data []byte, guestPath string, _ os.FileMode) error {
+	c.record("writefile " + c.instanceName() + " " + guestPath)
 	c.files[guestPath] = string(data)
 	// The mode is deliberately left alone: the real runtime writes into an
 	// existing file without changing its permissions (measured by the
@@ -64,78 +70,76 @@ func guestFileFromCommand(command string) (string, bool) {
 	return rest[1 : 1+end], true
 }
 
-// Exec understands only the shapes this package issues: mkdir -p, chmod, the
-// atomic mv, the header-checked removal, and plain rm -f. Anything else is a
-// test bug and must not be reported as success.
-func (c *guestFSClient) Exec(_ context.Context, name, command string) (int, string, error) {
-	c.record("exec " + name + " " + command)
+// ExecShell understands the guest-secret filesystem shapes this package issues
+// (mkdir -p, umask 077, chmod, atomic mv, header-checked removal, rm -f) and
+// delegates non-FS guest probes (such as git rev-parse during AfterStart) to
+// the embedded fakeGuestRuntime.
+func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.ExecResult, error) {
+	name := c.instanceName()
 	switch {
 	case strings.HasPrefix(command, "mkdir -p "):
-		return 0, "", nil
+		c.record("exec " + name + " " + command)
+		return plugin.ExecResult{}, nil
 	case strings.HasPrefix(command, "umask 077; : > "):
-		// Pre-create the temporary file with the restrictive mode, before any
-		// payload exists. umask applies to the creation, so the file is 0600
-		// from the first instant, as it is in the guest.
+		c.record("exec " + name + " " + command)
 		path := unquoteGuest(strings.TrimPrefix(command, "umask 077; : > "))
 		c.files[path] = ""
 		c.modes[path] = 0o600
 		if c.tmpModeOverride != nil {
 			c.modes[path] = *c.tmpModeOverride
 		}
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	case strings.Contains(command, "stat -c %a"):
-		// The mode check and the rename are one guest invocation, so a file
-		// that lost its restriction is never published under its final name.
+		c.record("exec " + name + " " + command)
 		path, ok := guestFileFromCommand(command)
 		if !ok {
-			return 1, "unexpected move shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		if c.modes[path] != 0o600 {
 			delete(c.files, path)
 			delete(c.modes, path)
-			return 5, "mode is not 600", nil
+			return plugin.ExecResult{ExitCode: 5, Stderr: "mode is not 600"}, nil
 		}
 		idx := strings.LastIndex(command, "mv -f ")
 		if idx < 0 {
-			return 1, "unexpected move shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		parts := strings.Fields(command[idx:])
 		if len(parts) != 4 {
-			return 1, "unexpected mv shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		src, dst := unquoteGuest(parts[2]), unquoteGuest(parts[3])
 		content, ok := c.files[src]
 		if !ok {
-			return 1, "no such file", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
 		}
 		delete(c.files, src)
 		c.files[dst] = content
 		delete(c.modes, src)
 		c.modes[dst] = 0o600
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	case strings.HasPrefix(command, "chmod "):
-		// chmod <mode> <path>: the mode is recorded per path, so a test can
-		// assert the restriction happened on the temporary file, before the
-		// content was reachable under its final name.
+		c.record("exec " + name + " " + command)
 		parts := strings.Fields(command)
 		if len(parts) != 3 {
-			return 1, "unexpected chmod shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected chmod shape"}, nil
 		}
 		mode, err := strconv.ParseUint(parts[1], 8, 32)
 		if err != nil {
-			return 1, "unexpected chmod mode", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected chmod mode"}, nil
 		}
 		c.modes[unquoteGuest(parts[2])] = os.FileMode(mode)
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	case strings.HasPrefix(command, "mv -f "):
+		c.record("exec " + name + " " + command)
 		parts := strings.Fields(command)
 		if len(parts) != 4 {
-			return 1, "unexpected mv shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected mv shape"}, nil
 		}
 		src, dst := unquoteGuest(parts[2]), unquoteGuest(parts[3])
 		content, ok := c.files[src]
 		if !ok {
-			return 1, "no such file", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
 		}
 		delete(c.files, src)
 		c.files[dst] = content
@@ -143,17 +147,16 @@ func (c *guestFSClient) Exec(_ context.Context, name, command string) (int, stri
 			delete(c.modes, src)
 			c.modes[dst] = mode
 		}
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	case strings.Contains(command, "grep -qxF"):
-		// Header-checked removal: only a file still bearing codebox's
-		// header is deleted, mirroring the guest script.
+		c.record("exec " + name + " " + command)
 		path, ok := guestFileFromCommand(command)
 		if !ok {
-			return 1, "unexpected removal shape", nil
+			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected removal shape"}, nil
 		}
 		content, present := c.files[path]
 		if !present {
-			return 0, "", nil
+			return plugin.ExecResult{}, nil
 		}
 		first := content
 		if idx := strings.IndexByte(content, '\n'); idx >= 0 {
@@ -162,55 +165,33 @@ func (c *guestFSClient) Exec(_ context.Context, name, command string) (int, stri
 		if first == guestSecretHeaderPrefix {
 			delete(c.files, path)
 		}
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	case strings.HasPrefix(command, "rm -f "):
+		c.record("exec " + name + " " + command)
 		delete(c.files, unquoteGuest(strings.TrimPrefix(command, "rm -f ")))
-		return 0, "", nil
+		return plugin.ExecResult{}, nil
 	default:
-		return 1, "unsupported command", nil
+		return c.fakeGuestRuntime.ExecShell(ctx, command)
 	}
 }
 
-func (c *guestFSClient) ExecCapture(_ context.Context, name, command string) (string, string, int, error) {
-	c.record("execcapture " + name + " " + command)
-	path, ok := guestFileFromCommand(command)
-	if !ok {
-		return "", "unsupported command", 1, nil
-	}
-	content, present := c.files[path]
-	if !present {
-		return "", "", 3, nil
-	}
-	return content, "", 0, nil
-}
-
-// ExecCaptureStdin answers the observation command the way the real guest
+// ExecShellStdin answers the observation command the way the real guest
 // does: the expected digest arrives on stdin, the file's first line is
-// compared byte for byte, and only a digest match prints the token. The fake
-// implements the contract the shell script relies on — `read -r` for the
-// digest, and a literal string comparison for the header — because a fake that
-// echoed the file would hide exactly the leak the real command is built to
-// avoid, and a fake that normalised the header (stripping CR or NUL, as a shell
-// variable would) would hide the forgeries the real command must reject.
-func (c *guestFSClient) ExecCaptureStdin(_ context.Context, name, command string, stdin []byte) (string, string, int, error) {
-	c.record("execcapturestdin " + name + " " + command)
+// compared byte for byte, and only a digest match prints the token.
+func (c *guestFSClient) ExecShellStdin(_ context.Context, command string, stdin []byte) (plugin.ExecResult, error) {
+	c.record("execcapturestdin " + c.instanceName() + " " + command)
 	if !strings.Contains(command, "sha256sum") {
-		return "", "unsupported command", 1, nil
+		return plugin.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
 	}
 	path, ok := guestFileFromCommand(command)
 	if !ok {
-		return "", "unsupported command", 1, nil
+		return plugin.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
 	}
 	content, present := c.files[path]
 	if !present {
-		return "", "", 3, nil
+		return plugin.ExecResult{ExitCode: 3}, nil
 	}
 	want := strings.TrimRight(string(stdin), "\n")
-	// Byte-exact, over the first guestSecretHeaderLineBytes bytes: the same
-	// comparison the guest performs, so a header that differs by an embedded
-	// NUL or CR — or by anything following the marker on the same line — is
-	// not ours. A fake that trimmed or prefix-matched would accept forgeries
-	// the real command rejects.
 	line := content
 	if len(line) > guestSecretHeaderLineBytes {
 		line = line[:guestSecretHeaderLineBytes]
@@ -226,25 +207,22 @@ func (c *guestFSClient) ExecCaptureStdin(_ context.Context, name, command string
 	if hex.EncodeToString(sum[:]) == want {
 		out += guestSecretDigestToken + "\n"
 	}
-	return out, "", 0, nil
+	return plugin.ExecResult{Stdout: out}, nil
 }
 
 func unquoteGuest(value string) string {
 	return strings.Trim(value, "'\"")
 }
 
-func newGuestFSRuntime(t *testing.T, files map[string]string) (*MicrosandboxRuntime, *guestFSClient) {
+func newGuestFSRuntime(t *testing.T, files map[string]string) (*SealedGuestHost, *guestFSClient) {
 	t.Helper()
 	client := newGuestFSClient()
 	for path, content := range files {
 		client.files[path] = content
 	}
-	// newTestMicrosandbox wires the shared defaults (state dir, probe, the
-	// "guest already provisioned" exec default); the client is replaced
-	// afterwards with this wrapper, which keeps the file semantics.
-	m := newTestMicrosandbox(t, client.fakeMSBClient)
-	m.Client = client
-	return m, client
+	h := newTestSealedGuestHost(t, client.fakeGuestRuntime)
+	h.BindInstance(client)
+	return h, client
 }
 
 func testDelivery(component, name, guestEnv, marker string, hosts ...string) ProjectSecretDelivery {
@@ -687,4 +665,8 @@ func TestGeneratedMarkerMatchesTheEnvironmentBinding(t *testing.T) {
 	}
 }
 
-var _ msbClient = (*guestFSClient)(nil)
+var (
+	_ plugin.RuntimeInstance = (*guestFSClient)(nil)
+	_ plugin.GuestSession    = (*guestFSClient)(nil)
+	_ plugin.StdinExecutor   = (*guestFSClient)(nil)
+)

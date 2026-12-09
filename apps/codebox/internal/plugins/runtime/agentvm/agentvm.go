@@ -460,6 +460,15 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 	if err != nil {
 		return plugin.RevokeResult{}, err
 	}
+	if target := strings.TrimSpace(req.Instance); target != "" {
+		var matched []string
+		for _, vm := range running {
+			if vm == target || strings.TrimPrefix(vm, ManagedVMPrefix) == target {
+				matched = append(matched, vm)
+			}
+		}
+		running = matched
+	}
 	if len(running) == 0 {
 		return plugin.RevokeResult{}, nil
 	}

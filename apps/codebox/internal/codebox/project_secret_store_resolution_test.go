@@ -223,7 +223,7 @@ func TestNativeImportStaysResolvable(t *testing.T) {
 // preflight with an empty binding set, and Restart could stop a usable sandbox
 // before the same error appeared later in the start.
 func TestProjectSecretDeliveriesPropagatesSelectionFailure(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	root, state := t.TempDir(), t.TempDir()
 	m.cfg.WorkspaceDir = root
 	m.StateDir = state
@@ -244,7 +244,7 @@ func TestProjectSecretDeliveriesPropagatesSelectionFailure(t *testing.T) {
 // secrets, so a default workspace that does not exist yet must not fail the
 // preflight (Restart creates it).
 func TestProjectSecretDeliveriesToleratesAnAbsentProjectScope(t *testing.T) {
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m := newTestSealedGuestHost(t, &fakeGuestRuntime{})
 	m.cfg.WorkspaceDir = ""
 	if _, err := m.projectSecretDeliveries(context.Background()); err != nil {
 		t.Fatalf("no project scope must not be an error: %v", err)
@@ -312,42 +312,5 @@ func TestPreferRecordedCredentialStoreKeepsActiveWhenRecordMatches(t *testing.T)
 	}
 	if got != CredentialStore(active) {
 		t.Fatalf("matching store was replaced: got kind %q", got.Kind())
-	}
-}
-
-// TestRestartRechecksProjectSecretsAfterCreatingWorkspace pins the second P2:
-// a workspace deleted while its sandbox and project-secret state survived is
-// not "no project scope". Restart must not stop a usable sandbox before the
-// recorded store is checked.
-//
-// The assertion is on the stop call, not on the error: Start reports the same
-// failure either way, so returning an error proves nothing. What the fix buys
-// is that the sandbox is never taken down.
-func TestRestartRechecksProjectSecretsAfterCreatingWorkspace(t *testing.T) {
-	// The sandbox must be running: a stopped one makes Stop a no-op that
-	// records nothing, so the test could not tell whether it was taken down.
-	client := &fakeMSBClient{exists: true, status: "running"}
-	m := newTestMicrosandbox(t, client)
-	root := filepath.Join(t.TempDir(), "missing", "workspace")
-	m.cfg.WorkspaceDir = root
-	// The state dir already records a store this host cannot build, exactly as
-	// a project whose secrets were imported elsewhere would.
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	foreign := "gpg-agent"
-	if storeAvailability() == foreign {
-		t.Skipf("test needs a kind this host does not provide")
-	}
-	writeRecordedStoreKind(t, root, m.StateDir, foreign)
-	if err := os.RemoveAll(root); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := m.Restart(context.Background()); err == nil {
-		t.Fatal("Restart must report the unresolvable recorded store")
-	}
-	if hasCall(client, "stop") {
-		t.Fatalf("Restart stopped a usable sandbox before reporting the credential failure; calls: %v", client.calls)
 	}
 }

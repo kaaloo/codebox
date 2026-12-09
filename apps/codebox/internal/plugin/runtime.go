@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -338,9 +339,18 @@ func (e *ErrRecreateNeeded) Error() string {
 		e.Instance, e.Reason, cmd)
 }
 
+// ErrRuntimeLookupFailed marks a single-instance lookup failure when a runtime
+// control plane cannot verify whether the target instance exists.
+var ErrRuntimeLookupFailed = errors.New("échec de la recherche de l'instance du runtime")
+
 // RevokeRequest describes a host credential removal that every registered
-// runtime must evaluate against its active and stopped instances.
+// runtime must evaluate against its active and stopped instances (or against a
+// single named instance when Instance is non-empty).
 type RevokeRequest struct {
+	// Instance optionally restricts revocation to one project-scoped sandbox
+	// instance (for example `codebox bindings revoke`). Empty sweeps all
+	// managed instances.
+	Instance string
 	// Entry names the credential-store entry being deleted (usually a
 	// CredentialKind or a host-bound credentialRef). Falls back to string(Kind)
 	// when empty.

@@ -14,7 +14,7 @@ import (
 // A manifest hint alone is not an approval; every delivery must have a matching
 // active host-local binding with the same component, variable, profile and
 // delivery shape.
-func (m *MicrosandboxRuntime) resolveRemoteProjectSecretDeliveries(ctx context.Context) (projectSecretResolution, error) {
+func (m *SealedGuestHost) resolveRemoteProjectSecretDeliveries(ctx context.Context) (projectSecretResolution, error) {
 	if m.ProjectSecretsManifest == nil {
 		return projectSecretResolution{}, nil
 	}

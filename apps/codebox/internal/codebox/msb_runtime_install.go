@@ -476,3 +476,20 @@ func atomicCopyFile(destination string, source io.Reader, mode os.FileMode) erro
 func writeMSBRuntimeMarker(home string, artifact msbRuntimeArtifact) error {
 	return atomicCopyFile(msbRuntimeMarker(home), strings.NewReader(markerContent(artifact)), 0o644)
 }
+
+// msbRuntimeBinary returns the path to the managed (or MSB_PATH-overridden)
+// msb CLI binary for host diagnostics.
+func msbRuntimeBinary() (string, error) {
+	if path := os.Getenv("MSB_PATH"); path != "" {
+		return path, nil
+	}
+	home, err := msbRuntimeHome()
+	if err != nil {
+		return "", err
+	}
+	name := "msb"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(home, "bin", name), nil
+}

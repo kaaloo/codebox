@@ -579,7 +579,7 @@ func validateManagedGuestPath(guestPath string) error {
 // through a temporary file in the same directory followed by a rename, so a
 // reader never observes a half-written dotenv. Removals only ever target a
 // path the plan classified as managed.
-func (m *MicrosandboxRuntime) publishGuestSecretFiles(ctx context.Context, plan GuestSecretPublishPlan) error {
+func (m *SealedGuestHost) publishGuestSecretFiles(ctx context.Context, plan GuestSecretPublishPlan) error {
 	if len(plan.Conflicts) > 0 {
 		return fmt.Errorf("refus de publier les fichiers de secrets de projet : %s est déjà présent%s dans la sandbox sans avoir été écrit par codebox ; "+
 			"mettez ces fichiers de côté, ou cessez de générer ce composant, puis relancez",
@@ -606,7 +606,7 @@ func (m *MicrosandboxRuntime) publishGuestSecretFiles(ctx context.Context, plan 
 // codebox's header, checked in the same shell invocation as the removal: a
 // separate read would leave a window in which a guest process replaces the
 // file with its own content, and the removal would then destroy user data.
-func (m *MicrosandboxRuntime) removeManagedGuestFile(ctx context.Context, guestPath string) error {
+func (m *SealedGuestHost) removeManagedGuestFile(ctx context.Context, guestPath string) error {
 	if err := validateManagedGuestPath(guestPath); err != nil {
 		return err
 	}
@@ -626,7 +626,7 @@ func (m *MicrosandboxRuntime) removeManagedGuestFile(ctx context.Context, guestP
 // way permanently. Writing into an existing file preserves its mode: the
 // phase-4 probe measures this (`rewrite-mode`: 0600 after a rewrite of a 0600
 // file), which is what makes the ordering safe.
-func (m *MicrosandboxRuntime) writeGuestFileAtomically(ctx context.Context, guestPath string, payload []byte, secret bool) error {
+func (m *SealedGuestHost) writeGuestFileAtomically(ctx context.Context, guestPath string, payload []byte, secret bool) error {
 	dir := path.Dir(guestPath)
 	tmp := guestPath + ".cb-tmp"
 	if err := m.guestShell(ctx, "mkdir -p "+shellQuote(dir)); err != nil {
@@ -639,7 +639,7 @@ func (m *MicrosandboxRuntime) writeGuestFileAtomically(ctx context.Context, gues
 			return fmt.Errorf("création de %s avec des permissions restrictives : %w", tmp, err)
 		}
 	}
-	if err := m.Client.WriteFile(ctx, m.InstanceName(), tmp, payload); err != nil {
+	if err := m.guestWriteFile(ctx, tmp, payload); err != nil {
 		return err
 	}
 	move := "mv -f " + shellQuote(tmp) + " " + shellQuote(guestPath)
@@ -715,7 +715,7 @@ const guestSecretHeaderLineDigest = "84c8aa89b837ae7ba21441e923ba4f4e7aa27c2f45f
 // A path that is genuinely absent is reported absent. A path that exists but
 // cannot be read is an error, not an absence: treating it as absence would
 // turn a conflict with the project's own file into an overwrite.
-func (m *MicrosandboxRuntime) observeGuestSecretFile(ctx context.Context, guestPath, wantedDigest string) (GuestSecretPublishObservation, error) {
+func (m *SealedGuestHost) observeGuestSecretFile(ctx context.Context, guestPath, wantedDigest string) (GuestSecretPublishObservation, error) {
 	var obs GuestSecretPublishObservation
 	if err := validateManagedGuestPath(guestPath); err != nil {
 		return obs, err
@@ -743,7 +743,7 @@ func (m *MicrosandboxRuntime) observeGuestSecretFile(ctx context.Context, guestP
 		"if [ ! -f \"$f\" ]; then exit 4; fi; " +
 		headerScript + "; " +
 		digestScript
-	stdout, stderr, code, err := m.Client.ExecCaptureStdin(ctx, m.InstanceName(), script, []byte(wantedDigest+"\n"))
+	stdout, stderr, code, err := m.guestExecCaptureStdin(ctx, script, []byte(wantedDigest+"\n"))
 	if err != nil {
 		return obs, err
 	}
@@ -782,7 +782,7 @@ func guestSecretManagedPaths(files []GuestSecretFile) ([]string, error) {
 // syncGuestSecretFiles is the runtime entry point: render the approved
 // deliveries, compare them with the guest, refuse on a conflict, and apply.
 // It returns the guest paths now managed, for the caller to persist.
-func (m *MicrosandboxRuntime) syncGuestSecretFiles(ctx context.Context, deliveries []ProjectSecretDelivery, previouslyManaged []string) ([]string, error) {
+func (m *SealedGuestHost) syncGuestSecretFiles(ctx context.Context, deliveries []ProjectSecretDelivery, previouslyManaged []string) ([]string, error) {
 	desired, err := BuildGuestSecretFiles(deliveries)
 	if err != nil {
 		return nil, err

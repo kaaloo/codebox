@@ -430,8 +430,8 @@ func TestTransferRefusesUnattributableFinding(t *testing.T) {
 	if len(man.UnmappedFindings) == 0 {
 		t.Fatal("an unattributable finding must be recorded")
 	}
-	client := &fakeMSBClient{exists: true, execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "no"}}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "no"}}}
+	m := newTestSealedGuestHost(t, client)
 	m.cfg.WorkspaceDir = dir
 	if err := m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}}); err == nil {
 		t.Fatal("provisioning must refuse while a finding cannot be attributed")
@@ -762,8 +762,8 @@ func TestTransferUserVisibleTextNamesNoScanner(t *testing.T) {
 	if strings.Contains(strings.ToLower(man.Summary()), "gitleaks") {
 		t.Fatalf("the summary must not name the scanner: %q", man.Summary())
 	}
-	client := &fakeMSBClient{exists: true, execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "no"}}}
-	m := newTestMicrosandbox(t, client)
+	client := &fakeGuestRuntime{exists: true, execCaptureResults: []fakeMSBExecCaptureResult{{stdout: "no"}}}
+	m := newTestSealedGuestHost(t, client)
 	m.cfg.WorkspaceDir = dir
 	err = m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
 	if err == nil {

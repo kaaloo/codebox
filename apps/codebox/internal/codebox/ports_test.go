@@ -55,33 +55,3 @@ func TestWriteProjectPortsPreservesRuntimeConfigAndRejectsLegacy(t *testing.T) {
 		t.Errorf("v9 manifest must not write legacy portsConfigured field: %s", got)
 	}
 }
-
-func TestPortChangesRequireRecreate(t *testing.T) {
-	applied := InstanceState{SchemaVersion: instanceStateSchemaVersion, Instance: "p", Isolation: string(IsolationFull), Image: "image", ConfigRevision: "same"}
-	desired := DesiredState{Instance: "p", Isolation: IsolationFull, Image: "image", PortsConfigured: true, Ports: []PortMapping{{Host: 8080, Guest: 80}}}
-	applied.ConfigRevision = desired.ConfigRevision()
-	facts := ReconcileFacts{Exists: true, Running: true, Healthy: true, CreationFixedChanged: true}
-	plan := PlanReconcile(&applied, desired, facts)
-	if !plan.NeedsRecreate() {
-		t.Fatalf("port configuration change should require explicit recreation, got %+v", plan)
-	}
-	if plan.Reason == "" {
-		t.Fatal("recreation plan should explain why")
-	}
-	if !portMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
-		t.Fatal("changed mapping should be detected as creation-fixed")
-	}
-}
-
-func TestLegacyPortStateDoesNotRequestRecreation(t *testing.T) {
-	applied := InstanceState{SchemaVersion: instanceStateSchemaVersion, Instance: "p", Isolation: string(IsolationFull), Image: "image", ConfigRevision: "same"}
-	desired := DesiredState{Instance: "p", Isolation: IsolationFull, Image: "image"}
-	applied.ConfigRevision = desired.ConfigRevision()
-	facts := ReconcileFacts{Exists: true, Running: true, Healthy: true}
-	if plan := PlanReconcile(&applied, desired, facts); !plan.IsNoOp() {
-		t.Fatalf("legacy default port configuration should remain compatible, got %+v", plan)
-	}
-	if portMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
-		t.Fatal("unchanged legacy port state must not require recreation")
-	}
-}

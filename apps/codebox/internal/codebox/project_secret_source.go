@@ -84,7 +84,7 @@ func (s resolvedSecretSet) get(identity ProjectSecretIdentity) (ProjectSecretVal
 // needs, once. It is the only place the runtime chooses between the local OS
 // store and an injected remote source, and it is shared by all three value-read
 // paths so they cannot disagree about a value.
-func (m *MicrosandboxRuntime) resolveProjectSecretValueSet(ctx context.Context, store *ProjectSecretStore, deliveries []ProjectSecretDelivery) (resolvedSecretSet, error) {
+func (m *SealedGuestHost) resolveProjectSecretValueSet(ctx context.Context, store *ProjectSecretStore, deliveries []ProjectSecretDelivery) (resolvedSecretSet, error) {
 	requests := make([]ProjectSecretValueRequest, 0, len(deliveries))
 	seen := map[ProjectSecretIdentity]bool{}
 	for _, d := range deliveries {

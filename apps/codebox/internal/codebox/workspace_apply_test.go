@@ -16,19 +16,19 @@ import (
 
 func boolPtr(b bool) *bool { return &b }
 
-// sealedFakeMSB returns a fake client whose instance passes
-// requireSealedWorkspace: it exists with guest-owned /workspace storage.
-func sealedFakeMSB() *fakeMSBClient {
-	return &fakeMSBClient{exists: true, owned: boolPtr(true)}
+// sealedFakeMSB returns a fake instance that passes requireSealedWorkspace:
+// it exists with guest-owned /workspace storage.
+func sealedFakeMSB() *fakeGuestRuntime {
+	return &fakeGuestRuntime{name: "test-instance", exists: true, owned: boolPtr(true)}
 }
 
-// applyTestRuntime binds a sealed fake client to a runtime with a test
-// state directory, so record stores land in t.TempDir().
-func applyTestRuntime(t *testing.T, client *fakeMSBClient) (*MicrosandboxRuntime, string) {
+// applyTestRuntime binds a sealed fake runtime instance to a SealedGuestHost
+// with a test state directory, so record stores land in t.TempDir().
+func applyTestRuntime(t *testing.T, client *fakeGuestRuntime) (*SealedGuestHost, string) {
 	t.Helper()
 	stateDir := t.TempDir()
-	m := NewMicrosandboxRuntimeForInstance(Config{}, "test-instance")
-	m.Client = client
+	client.name = "test-instance"
+	m := NewSealedGuestHost(Config{}, "test-instance", ManagedOverlay{}, client, true)
 	m.StateDir = stateDir
 	return m, stateDir
 }
@@ -568,7 +568,7 @@ func TestGuestBranchStatus(t *testing.T) {
 // numstat and diff reads run against it, not HEAD, so committed guest work is
 // collected (#313); without one, the legacy HEAD command is kept.
 func TestCollectGuestChangesUsesRecordedRecoveryBase(t *testing.T) {
-	newClient := func() *fakeMSBClient {
+	newClient := func() *fakeGuestRuntime {
 		client := sealedFakeMSB()
 		client.execCaptureResults = []fakeMSBExecCaptureResult{
 			{stdout: "yes"},           // provisioned probe
@@ -699,22 +699,22 @@ func TestCollectGuestChangesReportsGuestFailures(t *testing.T) {
 func TestCollectGuestChangesRefusesUnsealedWorkspace(t *testing.T) {
 	cases := []struct {
 		name   string
-		client *fakeMSBClient
+		client *fakeGuestRuntime
 		want   string
 	}{
 		{
 			"missing instance",
-			&fakeMSBClient{exists: false},
+			&fakeGuestRuntime{exists: false},
 			"n'existe pas encore",
 		},
 		{
 			"bind-mounted workspace",
-			&fakeMSBClient{exists: true, mount: "/home/user/proj"},
+			&fakeGuestRuntime{exists: true, mount: "/home/user/proj"},
 			"monté depuis le poste",
 		},
 		{
 			"unowned storage",
-			&fakeMSBClient{exists: true, owned: boolPtr(false)},
+			&fakeGuestRuntime{exists: true, owned: boolPtr(false)},
 			"n'est pas un stockage propre à la sandbox",
 		},
 	}

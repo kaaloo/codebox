@@ -138,15 +138,3 @@ func TestResolveRuntimeErrors(t *testing.T) {
 		}
 	}
 }
-
-func TestSupportedRuntimesOn(t *testing.T) {
-	if got := supportedRuntimesOn("windows"); len(got) != 1 || got[0] != RuntimeMicrosandbox {
-		t.Errorf("supportedRuntimesOn(windows) = %v, want [microsandbox]", got)
-	}
-	if got := supportedRuntimesOn("linux"); len(got) != 2 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeAgentVM {
-		t.Errorf("supportedRuntimesOn(linux) = %v, want [microsandbox agent-vm]", got)
-	}
-	if got := supportedRuntimesOn("darwin"); len(got) != 2 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeAgentVM {
-		t.Errorf("supportedRuntimesOn(darwin) = %v, want [microsandbox agent-vm]", got)
-	}
-}

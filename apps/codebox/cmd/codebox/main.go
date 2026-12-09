@@ -366,7 +366,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		if projErr != nil {
 			return 2, fmt.Errorf("bindings exige un dossier de projet : %v", projErr)
 		}
-		return bindingsCmd(parsed.bindingsArgs, instance)
+		return bindingsCmdWithInvocation(inv, parsed.bindingsArgs, instance)
 	}
 
 	// models shows the validated provider model catalogues (P10). It runs

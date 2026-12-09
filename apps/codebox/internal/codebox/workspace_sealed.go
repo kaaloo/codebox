@@ -52,7 +52,7 @@ func (o SyncOptions) print(msg string) {
 
 // WorkspaceManifest resolves the transfer set for this project without
 // sending anything, so a caller can show the user what would cross.
-func (m *MicrosandboxRuntime) WorkspaceManifest(ctx context.Context, opts SyncOptions) (TransferManifest, error) {
+func (m *SealedGuestHost) WorkspaceManifest(ctx context.Context, opts SyncOptions) (TransferManifest, error) {
 	return ResolveTransferSet(ctx, m.cfg.WorkspaceDir, TransferOptions{OptIn: opts.OptIn})
 }
 
@@ -60,7 +60,7 @@ func (m *MicrosandboxRuntime) WorkspaceManifest(ctx context.Context, opts SyncOp
 // freshly created sandbox and creates the guest repository. It is idempotent:
 // a guest that already carries a repository is left alone (use
 // SyncGuestWorkspace to refresh).
-func (m *MicrosandboxRuntime) ProvisionGuestWorkspace(ctx context.Context, opts SyncOptions) error {
+func (m *SealedGuestHost) ProvisionGuestWorkspace(ctx context.Context, opts SyncOptions) error {
 	// Never transfer into a workspace whose isolation is unproven: with a
 	// pre-P22 bind mount, /workspace is the host checkout and this call would
 	// extract over the user's files and commit them.
@@ -88,7 +88,7 @@ func (m *MicrosandboxRuntime) ProvisionGuestWorkspace(ctx context.Context, opts 
 // additive by nature — it does not delete files the guest added — but a file
 // the guest edited and the host also changed would be clobbered, which is the
 // case worth stopping for.)
-func (m *MicrosandboxRuntime) SyncGuestWorkspace(ctx context.Context, opts SyncOptions) error {
+func (m *SealedGuestHost) SyncGuestWorkspace(ctx context.Context, opts SyncOptions) error {
 	if err := m.requireSealedWorkspace(ctx); err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (m *MicrosandboxRuntime) SyncGuestWorkspace(ctx context.Context, opts SyncO
 // mergeRecordedOptIn folds the persisted per-file re-inclusions into the
 // caller's set. The store lives in host state, keyed by instance, so it
 // follows the project rather than the invocation.
-func (m *MicrosandboxRuntime) mergeRecordedOptIn(given map[string]bool) map[string]bool {
+func (m *SealedGuestHost) mergeRecordedOptIn(given map[string]bool) map[string]bool {
 	out := map[string]bool{}
 	for rel, allowed := range given {
 		out[rel] = allowed
@@ -160,7 +160,7 @@ func (m *MicrosandboxRuntime) mergeRecordedOptIn(given map[string]bool) map[stri
 }
 
 // transferIntoGuest resolves, filters, archives, and writes the transfer set.
-func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOptions, headline string) error {
+func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOptions, headline string) error {
 	manifest, err := m.WorkspaceManifest(ctx, opts)
 	if err != nil {
 		return err
@@ -209,7 +209,7 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 	if !terminalLaunch {
 		opts.print(fmt.Sprintf("%s depuis %s : écriture de %s dans la sandbox...\n", headline, manifest.Root, FormatByteSize(int64(len(payload)))))
 	}
-	if err := m.Client.WriteFile(ctx, m.InstanceName(), msbTransferArchivePath, payload); err != nil {
+	if err := m.guestWriteFile(ctx, msbTransferArchivePath, payload); err != nil {
 		return fmt.Errorf("l'écriture de la charge de transfert dans la sandbox a échoué : %w", err)
 	}
 	// Extraction is the only thing that creates content in /workspace, and it
@@ -221,7 +221,7 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 		if !isCommitSHA(base) {
 			return fmt.Errorf("la base de récupération de la sandbox a changé avant l'actualisation ; pushez ou récupérez le travail de la sandbox et recréez-la avant d'actualiser")
 		}
-		stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), guestRecoveryRefreshScript(
+		stdout, stderr, code, err := m.guestExecCapture(ctx, guestRecoveryRefreshScript(
 			msbGuestWorkspace, msbTransferArchivePath, base, m.gitIdentityName(), m.gitIdentityEmail()))
 		if err != nil {
 			return err
@@ -394,7 +394,7 @@ func isCommitSHA(s string) bool {
 
 // recordRecoveryBase stores the guest's current HEAD as the recovery base
 // after a host-initiated snapshot commit.
-func (m *MicrosandboxRuntime) recordRecoveryBase(ctx context.Context) error {
+func (m *SealedGuestHost) recordRecoveryBase(ctx context.Context) error {
 	head, err := m.guestOutput(ctx, "git rev-parse HEAD")
 	if err != nil {
 		return fmt.Errorf("enregistrement de la base de récupération de la sandbox : %w", err)
@@ -407,7 +407,7 @@ func (m *MicrosandboxRuntime) recordRecoveryBase(ctx context.Context) error {
 }
 
 // storeRecoveryBase persists a validated guest commit as the comparison base.
-func (m *MicrosandboxRuntime) storeRecoveryBase(sha string) error {
+func (m *SealedGuestHost) storeRecoveryBase(sha string) error {
 	if !isCommitSHA(sha) {
 		return fmt.Errorf("enregistrement de la base de récupération de la sandbox : commit inattendu %q", sha)
 	}
@@ -422,7 +422,7 @@ func (m *MicrosandboxRuntime) storeRecoveryBase(sha string) error {
 // recorded recovery base, or "HEAD" for an environment created before this
 // tracking existed (#313). The legacy fallback keeps old behavior, and
 // GuestRecoveryWarning makes its limit explicit instead of guessing a base.
-func (m *MicrosandboxRuntime) guestDiffBase() string {
+func (m *SealedGuestHost) guestDiffBase() string {
 	data, err := os.ReadFile(recoveryBasePath(m.stateDirOrDefault(), m.InstanceName()))
 	if err != nil {
 		return "HEAD"
@@ -438,7 +438,7 @@ func (m *MicrosandboxRuntime) guestDiffBase() string {
 // invisible to the legacy HEAD diff, so "no changes" must not read as "all
 // work recovered". It returns "" for a guest with a recorded base and for a
 // guest that was never provisioned (which holds no work at all).
-func (m *MicrosandboxRuntime) GuestRecoveryWarning(ctx context.Context) (string, error) {
+func (m *SealedGuestHost) GuestRecoveryWarning(ctx context.Context) (string, error) {
 	provisioned, err := m.guestWorkspaceProvisioned(ctx)
 	if err != nil || !provisioned {
 		return "", err
@@ -470,7 +470,7 @@ func guestRepositoryBootstrapScript(workspace, gitName, gitEmail string) string 
 		" commit -q -m " + shellQuote("codebox : instantané initial de la sandbox depuis l’arbre de travail du poste") + " --allow-empty"
 }
 
-func (m *MicrosandboxRuntime) ensureGuestRepository(ctx context.Context) error {
+func (m *SealedGuestHost) ensureGuestRepository(ctx context.Context) error {
 	// -q and an explicit identity keep the command independent of the guest's
 	// global configuration, which the user may have changed. The publication
 	// guard precedes any staging or write. Missing or unreadable markers mean
@@ -480,12 +480,12 @@ func (m *MicrosandboxRuntime) ensureGuestRepository(ctx context.Context) error {
 
 // gitIdentityName and gitIdentityEmail resolve the guest commit identity from
 // the P11 user settings, falling back to the documented defaults.
-func (m *MicrosandboxRuntime) gitIdentityName() string {
+func (m *SealedGuestHost) gitIdentityName() string {
 	name, _ := guestGitIdentity(hostGitIdentity())
 	return name
 }
 
-func (m *MicrosandboxRuntime) gitIdentityEmail() string {
+func (m *SealedGuestHost) gitIdentityEmail() string {
 	_, email := guestGitIdentity(hostGitIdentity())
 	return email
 }
@@ -497,8 +497,8 @@ func (m *MicrosandboxRuntime) gitIdentityEmail() string {
 // repository with no commit (an interrupted provision, or a hand-made empty
 // repo) cannot produce a diff, so treating it as provisioned would leave
 // change delivery broken with no way to notice.
-func (m *MicrosandboxRuntime) guestWorkspaceProvisioned(ctx context.Context) (bool, error) {
-	stdout, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+func (m *SealedGuestHost) guestWorkspaceProvisioned(ctx context.Context) (bool, error) {
+	stdout, _, code, err := m.guestExecCapture(ctx,
 		"cd "+shellQuote(msbGuestWorkspace)+" && git rev-parse --verify -q HEAD >/dev/null && echo yes || echo no")
 	if err != nil {
 		return false, err
@@ -571,8 +571,8 @@ func guestDiffCommand(workspace, baseRefToken, extraFlags string) string {
 // tree is clean. A guest without a repository (or with an unreadable one) is
 // reported as an error rather than as clean: reading a failure as "nothing to
 // lose" is how a refresh would overwrite work.
-func (m *MicrosandboxRuntime) guestWorkingTreeDirty(ctx context.Context) (string, error) {
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+func (m *SealedGuestHost) guestWorkingTreeDirty(ctx context.Context) (string, error) {
+	stdout, stderr, code, err := m.guestExecCapture(ctx,
 		guestWorkingTreeDirtyScript(msbGuestWorkspace))
 	if err != nil {
 		return "", err
@@ -590,8 +590,8 @@ func (m *MicrosandboxRuntime) guestWorkingTreeDirty(ctx context.Context) (string
 // guestChangesSinceBase reports whether tracked guest content differs from the
 // last host snapshot, including committed work that a HEAD-only dirty check
 // would miss. Untracked files are covered separately by guestWorkingTreeDirty.
-func (m *MicrosandboxRuntime) guestChangesSinceBase(ctx context.Context, base string) (bool, error) {
-	_, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+func (m *SealedGuestHost) guestChangesSinceBase(ctx context.Context, base string) (bool, error) {
+	_, stderr, code, err := m.guestExecCapture(ctx,
 		"cd "+shellQuote(msbGuestWorkspace)+" && git diff --quiet "+base+" --")
 	if err != nil {
 		return false, err
@@ -607,8 +607,8 @@ func (m *MicrosandboxRuntime) guestChangesSinceBase(ctx context.Context, base st
 }
 
 // guestShell runs a command in the guest, surfacing stderr on failure.
-func (m *MicrosandboxRuntime) guestShell(ctx context.Context, command string) error {
-	code, stderr, err := m.Client.Exec(ctx, m.InstanceName(), command)
+func (m *SealedGuestHost) guestShell(ctx context.Context, command string) error {
+	code, stderr, err := m.guestExec(ctx, command)
 	if err != nil {
 		return err
 	}
@@ -618,7 +618,7 @@ func (m *MicrosandboxRuntime) guestShell(ctx context.Context, command string) er
 	return nil
 }
 
-func (m *MicrosandboxRuntime) exportGuestDiff(ctx context.Context) (string, error) {
+func (m *SealedGuestHost) exportGuestDiff(ctx context.Context) (string, error) {
 	// `git add -A -N` below mutates the repository it runs in; on a
 	// bind-mounted instance that repository is the user's own checkout.
 	if err := m.requireSealedWorkspace(ctx); err != nil {
@@ -630,7 +630,7 @@ func (m *MicrosandboxRuntime) exportGuestDiff(ctx context.Context) (string, erro
 	// already committed is exported too (#313); --binary carries binary
 	// content.
 	cmd := guestDiffCommand(msbGuestWorkspace, m.guestDiffBase(), "--binary")
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), cmd)
+	stdout, stderr, code, err := m.guestExecCapture(ctx, cmd)
 	if err != nil {
 		return "", err
 	}
@@ -647,7 +647,7 @@ func (m *MicrosandboxRuntime) exportGuestDiff(ctx context.Context) (string, erro
 //
 // The patch is written outside the project by default (host state), so
 // reviewing it does not itself dirty the checkout.
-func (m *MicrosandboxRuntime) ExportGuestChanges(ctx context.Context, outPath string) (string, error) {
+func (m *SealedGuestHost) ExportGuestChanges(ctx context.Context, outPath string) (string, error) {
 	stdout, err := m.exportGuestDiff(ctx)
 	if err != nil {
 		return "", err

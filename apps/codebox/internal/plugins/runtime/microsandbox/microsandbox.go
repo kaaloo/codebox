@@ -396,10 +396,44 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 }
 
 // RevokeCredential drops proxy registrations for the removed host credential
-// across all managed Microsandbox instances — live (NoRestart) for running
-// instances and next-start for stopped instances. When req.DryRun is true, it
-// reports affected instances and guest env names without mutating any sandbox.
+// across all managed Microsandbox instances (or a single named instance when
+// req.Instance is set) — live (NoRestart) for running instances and next-start
+// for stopped instances. When req.DryRun is true, it reports affected instances
+// and guest env names without mutating any sandbox.
 func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+	if inst := strings.TrimSpace(req.Instance); inst != "" {
+		sb, exists, err := p.client.Lookup(ctx, inst)
+		if err != nil {
+			return plugin.RevokeResult{}, fmt.Errorf("%w: %v", plugin.ErrRuntimeLookupFailed, err)
+		}
+		if !exists {
+			return plugin.RevokeResult{}, nil
+		}
+		guestEnvs := append([]string(nil), req.GuestEnvs...)
+		if len(guestEnvs) == 0 {
+			guestEnvs = rtutil.FallbackGuestEnvsForEntry(req.EffectiveEntry())
+		}
+		if len(guestEnvs) == 0 {
+			return plugin.RevokeResult{}, fmt.Errorf("type d'identifiant inconnu %q", req.EffectiveEntry())
+		}
+		live := sb.Status == "running"
+		if !req.DryRun {
+			if err := p.client.RemoveSecrets(ctx, inst, guestEnvs, live); err != nil {
+				return plugin.RevokeResult{}, fmt.Errorf("révocation de %s sur %s : %w", req.EffectiveEntry(), inst, err)
+			}
+		}
+		res := plugin.RevokeResult{
+			RevokedEnvs: guestEnvs,
+		}
+		if live {
+			res.LiveRevoked = []string{inst}
+			res.PlaceholderDangles = true
+		} else {
+			res.StoppedCleared = []string{inst}
+		}
+		return res, nil
+	}
+
 	sandboxes, err := p.enumerateSandboxes(ctx)
 	if err != nil {
 		return plugin.RevokeResult{}, err

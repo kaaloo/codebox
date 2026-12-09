@@ -392,3 +392,10 @@ func withEnv(base []string, kv ...string) []string {
 func commandNotFound(err error) bool {
 	return errors.Is(err, exec.ErrNotFound)
 }
+
+// shellQuote makes s safe for a POSIX shell to parse as a single-quoted
+// word: wrap in single quotes, replacing embedded single quotes with the
+// '\” idiom. This is the standard safe representation for arbitrary data.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

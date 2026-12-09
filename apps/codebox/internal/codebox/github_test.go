@@ -481,11 +481,10 @@ func TestGitHubSnapshotBranchScriptRefusesChangesAndKeepsRemoteBase(t *testing.T
 }
 
 func TestConfigureGitHubWorkspaceRequiresResolvedApproval(t *testing.T) {
-	client := &fakeMSBClient{}
-	m := NewMicrosandboxRuntimeForInstance(Config{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345"}
+	m := NewSealedGuestHost(Config{
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
-	}, "opencode-cb-test-12345")
-	m.Client = client
+	}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	if err := m.configureGitHubWorkspace(context.Background(), nil); err != nil {
 		t.Fatalf("disabled GitHub workflow: %v", err)
 	}
@@ -727,7 +726,7 @@ func TestGitHubSnapshotPublicationGateAfterFilteredTransfer(t *testing.T) {
 	}
 }
 
-func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
+func TestAfterStartValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 	isolateHostState(t)
 	remote := GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
 	for _, tc := range []struct {
@@ -741,11 +740,10 @@ func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateHostState(t)
-			client := &fakeMSBClient{exists: true, status: "running"}
-			m := newTestMicrosandbox(t, client)
+			client := &fakeGuestRuntime{exists: true, status: "running"}
+			m := newTestSealedGuestHost(t, client)
 			m.cfg.Isolation = IsolationFull
 			m.cfg.GitHubRemote = remote
-			m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
 			m.credentialRead = stubReader("stored")
 			if tc.name == "approved credential missing" {
 				m.credentialRead = func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
@@ -766,22 +764,12 @@ func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 			if err := ApproveBinding(DefaultFS, bindingApprovalsPath(m.stateDirOrDefault(), m.InstanceName()), CredentialGithub); err != nil {
 				t.Fatal(err)
 			}
-			resolved, resolveErr := m.resolveBindings(context.Background())
-			if tc.name == "approved credential missing" {
-				if resolveErr != nil || hasResolvedGitHubBinding(resolved) {
-					t.Fatalf("fixture must omit the missing approved GitHub credential: %v", resolveErr)
-				}
-			} else if tc.name == "credential store unavailable" {
-				if resolveErr == nil {
-					t.Fatal("fixture must exercise an unavailable GitHub credential store")
-				}
-			} else if resolveErr != nil || !hasResolvedGitHubBinding(resolved) {
-				t.Fatalf("fixture must resolve the approved GitHub binding: %v", resolveErr)
+			_, _, transientErr, fatalErr := m.ResolveProxyBindings(context.Background())
+			if fatalErr != nil {
+				t.Fatalf("unexpected fatalErr: %v", fatalErr)
 			}
-			desired := m.desiredState(resolveErr == nil, resolved, nil)
-			statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
-			if err := WriteInstanceState(DefaultFS, statePath, desired.toState()); err != nil {
-				t.Fatal(err)
+			if tc.name == "credential store unavailable" && transientErr == nil {
+				t.Fatal("fixture must exercise an unavailable GitHub credential store")
 			}
 			policy := ""
 			if tc.valid {
@@ -793,13 +781,21 @@ func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 				{stdout: remote.URL + "\n"},
 				{stdout: policy},
 			}
+			if tc.valid {
+				client.execCaptureResults = append(client.execCaptureResults,
+					fakeMSBExecCaptureResult{stdout: "yes"},
+					fakeMSBExecCaptureResult{stdout: remote.URL + "\n"},
+					fakeMSBExecCaptureResult{stdout: remote.URL + "\n"},
+					fakeMSBExecCaptureResult{stdout: policy},
+				)
+			}
 			callsBefore := len(client.calls)
-			err := m.Reconcile(context.Background())
+			err := m.AfterStart(context.Background(), client, true)
 			if tc.valid && err != nil {
-				t.Fatalf("current publication policy must remain a healthy no-op: %v", err)
+				t.Fatalf("current publication policy must succeed: %v", err)
 			}
 			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "ancienne règle")) {
-				t.Fatalf("healthy no-op launch must reject the legacy publication policy: %v", err)
+				t.Fatalf("AfterStart must reject the legacy publication policy even without credential resolution: %v", err)
 			}
 			foundPolicyProbe := false
 			for _, call := range client.calls[callsBefore:] {
@@ -807,11 +803,11 @@ func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 					foundPolicyProbe = true
 				}
 				if strings.Contains(call, "git reset") || strings.Contains(call, "git branch ") || strings.Contains(call, "git config --file") {
-					t.Fatalf("the no-op policy check rewrote guest history or config: %s", call)
+					t.Fatalf("the policy check rewrote guest history or config: %s", call)
 				}
 			}
 			if !foundPolicyProbe {
-				t.Fatalf("healthy no-op launch bypassed the policy check: %v", client.calls)
+				t.Fatalf("AfterStart bypassed the policy check: %v", client.calls)
 			}
 		})
 	}
@@ -819,11 +815,10 @@ func TestReconcileNoOpValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 
 func TestExistingGitHubPublicationPolicyAllowsUninitializedGuestWorkspace(t *testing.T) {
 	remote := GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
-	client := &fakeMSBClient{exists: true, status: "running", execCaptureResults: []fakeMSBExecCaptureResult{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345", exists: true, status: "running", execCaptureResults: []fakeMSBExecCaptureResult{
 		{code: 128, stderr: "fatal: --local can only be used inside a git repository"},
 	}}
-	m := NewMicrosandboxRuntimeForInstance(Config{GitHubRemote: remote}, "opencode-cb-test-12345")
-	m.Client = client
+	m := NewSealedGuestHost(Config{GitHubRemote: remote}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	if err := m.validateExistingGitHubPublicationPolicy(context.Background()); err != nil {
 		t.Fatalf("a guest workspace not yet initialized as a repository must be provisioned normally: %v", err)
 	}
@@ -837,11 +832,10 @@ func TestExistingGitHubPublicationPolicyAllowsUninitializedGuestWorkspace(t *tes
 func TestConfigureGitHubWorkspaceRefusesLegacySnapshotPolicy(t *testing.T) {
 	remote := GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
 	for _, policy := range []fakeMSBExecCaptureResult{{code: 1}, {stdout: "unknown-policy\n"}, {err: errors.New("cannot read policy")}} {
-		client := &fakeMSBClient{execCaptureResults: []fakeMSBExecCaptureResult{
+		client := &fakeGuestRuntime{name: "opencode-cb-test-12345", execCaptureResults: []fakeMSBExecCaptureResult{
 			{stdout: remote.URL}, {stdout: remote.URL}, policy,
 		}}
-		m := NewMicrosandboxRuntimeForInstance(Config{GitHubRemote: remote}, "opencode-cb-test-12345")
-		m.Client = client
+		m := NewSealedGuestHost(Config{GitHubRemote: remote}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 		err := m.configureGitHubWorkspace(context.Background(), []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub}}})
 		if err == nil || !strings.Contains(err.Error(), "ancienne règle") || !strings.Contains(err.Error(), "workspace apply ne les récupère pas") {
 			t.Fatalf("legacy guest must refuse with honest recovery guidance: %v", err)
@@ -855,44 +849,30 @@ func TestConfigureGitHubWorkspaceRefusesLegacySnapshotPolicy(t *testing.T) {
 }
 
 func TestGitHubOriginMismatchRefusesBeforeRuntimeChanges(t *testing.T) {
-	for _, action := range []string{"start", "restart", "reconcile"} {
-		t.Run(action, func(t *testing.T) {
-			isolateHostState(t)
-			client := &fakeMSBClient{exists: true, status: "running"}
-			m := newTestMicrosandbox(t, client)
-			m.StateDir = DefaultStateDir()
-			m.credentialRead = stubReader("stored")
-			m.cfg.GitHubRemote = GitHubRemote{URL: "https://github.com/owner/new.git", Repo: "owner/new"}
-			if err := ApproveBinding(DefaultFS, BindingApprovalsPath(m.StateDir, m.InstanceName()), CredentialGithub); err != nil {
-				t.Fatal(err)
-			}
-			if err := WriteInstanceState(DefaultFS, instanceStatePath(m.StateDir, m.InstanceName()), InstanceState{
-				SchemaVersion: 1, Instance: m.InstanceName(), GitHubOrigin: "https://github.com/owner/old.git",
-			}); err != nil {
-				t.Fatal(err)
-			}
-			var err error
-			switch action {
-			case "start":
-				err = m.Start(context.Background())
-			case "restart":
-				err = m.Restart(context.Background())
-			case "reconcile":
-				err = m.Reconcile(context.Background())
-			}
-			if err == nil || !strings.Contains(err.Error(), "diffère de l'origine GitHub") {
-				t.Fatalf("%s origin mismatch = %v", action, err)
-			}
-			if len(client.calls) != 0 {
-				t.Fatalf("%s touched the runtime before refusing: %v", action, client.calls)
-			}
-		})
+	isolateHostState(t)
+	client := &fakeGuestRuntime{exists: true, status: "running"}
+	m := newTestSealedGuestHost(t, client)
+	m.StateDir = DefaultStateDir()
+	m.credentialRead = stubReader("stored")
+	m.cfg.GitHubRemote = GitHubRemote{URL: "https://github.com/owner/new.git", Repo: "owner/new"}
+	if err := ApproveBinding(DefaultFS, BindingApprovalsPath(m.StateDir, m.InstanceName()), CredentialGithub); err != nil {
+		t.Fatal(err)
+	}
+	writeStoredInstanceMetadataForTest(t, m.StateDir, m.InstanceName(), storedInstanceMetadata{
+		GitHubOrigin: "https://github.com/owner/old.git",
+	})
+	_, _, _, err := m.ResolveProxyBindings(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "diffère de l'origine GitHub") {
+		t.Fatalf("ResolveProxyBindings origin mismatch = %v", err)
+	}
+	if len(client.calls) != 0 {
+		t.Fatalf("ResolveProxyBindings touched the runtime before refusing: %v", client.calls)
 	}
 }
 
 func TestConfigureGitHubWorkspaceChecksAccessBeforeSeedingBranch(t *testing.T) {
 	remote := GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
-	client := &fakeMSBClient{execCaptureResults: []fakeMSBExecCaptureResult{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345", execCaptureResults: []fakeMSBExecCaptureResult{
 		{code: 1}, // no codebox origin marker
 		{code: 1}, // no existing origin remote
 		{stdout: ""},
@@ -903,9 +883,8 @@ func TestConfigureGitHubWorkspaceChecksAccessBeforeSeedingBranch(t *testing.T) {
 		{stdout: "true\n"},
 		{stdout: testRecoveryBaseSHA}, // recovery base after remote branch seeding
 	}}
-	m := NewMicrosandboxRuntimeForInstance(Config{GitHubRemote: remote}, "opencode-cb-test-12345")
+	m := NewSealedGuestHost(Config{GitHubRemote: remote}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	m.StateDir = t.TempDir()
-	m.Client = client
 	bindings := []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"}, value: "synthetic-test-token"}}
 	if err := m.configureGitHubWorkspace(context.Background(), bindings); err != nil {
 		t.Fatalf("configureGitHubWorkspace: %v", err)
@@ -935,7 +914,7 @@ func TestConfigureGitHubWorkspaceChecksAccessBeforeSeedingBranch(t *testing.T) {
 }
 
 func TestConfigureGitHubWorkspaceRejectsMissingWritePermission(t *testing.T) {
-	client := &fakeMSBClient{execCaptureResults: []fakeMSBExecCaptureResult{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345", execCaptureResults: []fakeMSBExecCaptureResult{
 		{code: 1}, // no marker
 		{code: 1}, // no origin remote
 		{},        // no other remotes
@@ -945,10 +924,9 @@ func TestConfigureGitHubWorkspaceRejectsMissingWritePermission(t *testing.T) {
 		{}, // valid branch name
 		{stdout: "false\n"},
 	}}
-	m := NewMicrosandboxRuntimeForInstance(Config{
+	m := NewSealedGuestHost(Config{
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
-	}, "opencode-cb-test-12345")
-	m.Client = client
+	}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	bindings := []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"}}}
 	err := m.configureGitHubWorkspace(context.Background(), bindings)
 	if err == nil || !strings.Contains(err.Error(), "droits de push") {
@@ -962,13 +940,12 @@ func TestConfigureGitHubWorkspaceRejectsMissingWritePermission(t *testing.T) {
 }
 
 func TestConfigureGitHubWorkspaceRejectsAuthenticationBeforeSeeding(t *testing.T) {
-	client := &fakeMSBClient{execCaptureResults: []fakeMSBExecCaptureResult{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345", execCaptureResults: []fakeMSBExecCaptureResult{
 		{code: 1}, {code: 1}, {}, {code: 1, stderr: "synthetic-sensitive-cli-diagnostic"},
 	}}
-	m := NewMicrosandboxRuntimeForInstance(Config{
+	m := NewSealedGuestHost(Config{
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
-	}, "opencode-cb-test-12345")
-	m.Client = client
+	}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	err := m.configureGitHubWorkspace(context.Background(), []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub}}})
 	if err == nil || !strings.Contains(err.Error(), "n'a pas été accepté") {
 		t.Fatalf("authentication failure = %v", err)
@@ -985,11 +962,10 @@ func TestConfigureGitHubWorkspaceRejectsAuthenticationBeforeSeeding(t *testing.T
 
 func TestConfigureGitHubWorkspaceDoesNotReseedAnInitializedGuest(t *testing.T) {
 	remote := GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
-	client := &fakeMSBClient{execCaptureResults: []fakeMSBExecCaptureResult{
+	client := &fakeGuestRuntime{name: "opencode-cb-test-12345", execCaptureResults: []fakeMSBExecCaptureResult{
 		{stdout: remote.URL}, {stdout: remote.URL}, {stdout: "remote-only-v1\n"},
 	}}
-	m := NewMicrosandboxRuntimeForInstance(Config{GitHubRemote: remote}, "opencode-cb-test-12345")
-	m.Client = client
+	m := NewSealedGuestHost(Config{GitHubRemote: remote}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	if err := m.configureGitHubWorkspace(context.Background(), []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub}}}); err != nil {
 		t.Fatal(err)
 	}

@@ -29,7 +29,7 @@ type guestSkillInventory struct {
 	Skills        []guestSkillEntry `json:"skills"`
 }
 
-func (m *MicrosandboxRuntime) installProjectSkills(ctx context.Context) error {
+func (m *SealedGuestHost) installProjectSkills(ctx context.Context) error {
 	inventory, packages, err := m.preflightProjectSkills(ctx)
 	if err != nil || !m.cfg.ProjectSkillsManaged {
 		return err
@@ -46,7 +46,7 @@ func (m *MicrosandboxRuntime) installProjectSkills(ctx context.Context) error {
 			return err
 		}
 		indexArchive := "/tmp/codebox-project-skills.json"
-		if err := m.Client.WriteFile(ctx, m.InstanceName(), indexArchive, append(data, '\n')); err != nil {
+		if err := m.guestWriteFile(ctx, indexArchive, append(data, '\n')); err != nil {
 			return fmt.Errorf("préparation de l'inventaire des skills du projet dans la sandbox : %w", err)
 		}
 		if err := m.commitGuestSkillInventory(ctx, entries, indexArchive); err != nil {
@@ -57,7 +57,7 @@ func (m *MicrosandboxRuntime) installProjectSkills(ctx context.Context) error {
 	for _, id := range m.cfg.ProjectSkillIDs {
 		skill := packages[id]
 		archivePath := "/tmp/codebox-skill-" + skill.Name + "-" + skill.Lock.SHA256 + ".tar.gz"
-		if err := m.Client.WriteFile(ctx, m.InstanceName(), archivePath, skill.Archive); err != nil {
+		if err := m.guestWriteFile(ctx, archivePath, skill.Archive); err != nil {
 			return fmt.Errorf("copie du skill %s dans la sandbox : %w", skill.ID, err)
 		}
 		if err := m.installOneProjectSkill(ctx, skill, archivePath); err != nil {
@@ -69,7 +69,7 @@ func (m *MicrosandboxRuntime) installProjectSkills(ctx context.Context) error {
 
 // preflightProjectSkills validates the desired pins and current guest state
 // without writing to the guest, so Restart can refuse before stopping it.
-func (m *MicrosandboxRuntime) preflightProjectSkills(ctx context.Context) (guestSkillInventory, map[string]SkillPackage, error) {
+func (m *SealedGuestHost) preflightProjectSkills(ctx context.Context) (guestSkillInventory, map[string]SkillPackage, error) {
 	if !m.cfg.ProjectSkillsManaged {
 		return guestSkillInventory{}, nil, nil
 	}
@@ -98,7 +98,7 @@ func (m *MicrosandboxRuntime) preflightProjectSkills(ctx context.Context) (guest
 	return inventory, packages, nil
 }
 
-func (m *MicrosandboxRuntime) preflightLocalOnlySkillInstructions(ctx context.Context) error {
+func (m *SealedGuestHost) preflightLocalOnlySkillInstructions(ctx context.Context) error {
 	stdout, stderr, code, err := m.execCaptureWithGuestAgentRetry(ctx, readGuestManagedInstructionsScript())
 	if err != nil {
 		return fmt.Errorf("inspection des instructions de skills gérés dans la sandbox : %w", err)
@@ -200,7 +200,7 @@ func skillPackagesBySelection(ids []string, packages []SkillPackage) (map[string
 	return byID, nil
 }
 
-func (m *MicrosandboxRuntime) readGuestSkillInventory(ctx context.Context) (guestSkillInventory, error) {
+func (m *SealedGuestHost) readGuestSkillInventory(ctx context.Context) (guestSkillInventory, error) {
 	stdout, stderr, code, err := m.execCaptureWithGuestAgentRetry(ctx, readGuestSkillInventoryScript(m.cfg.EffectiveHarness()))
 	if err != nil {
 		return guestSkillInventory{}, fmt.Errorf("lecture de l'inventaire des skills de la sandbox : %w", err)
@@ -232,13 +232,13 @@ func (m *MicrosandboxRuntime) readGuestSkillInventory(ctx context.Context) (gues
 	return inventory, nil
 }
 
-func (m *MicrosandboxRuntime) execCaptureWithGuestAgentRetry(ctx context.Context, script string) (stdout, stderr string, code int, err error) {
+func (m *SealedGuestHost) execCaptureWithGuestAgentRetry(ctx context.Context, script string) (stdout, stderr string, code int, err error) {
 	delay := m.launchRetryDelay
 	if delay == 0 {
 		delay = msbLaunchRetryDelay
 	}
 	for attempt := 1; attempt <= msbLaunchAttempts; attempt++ {
-		stdout, stderr, code, err = m.Client.ExecCapture(ctx, m.InstanceName(), script)
+		stdout, stderr, code, err = m.guestExecCapture(ctx, script)
 		if err == nil || attempt == msbLaunchAttempts {
 			return stdout, stderr, code, err
 		}
@@ -283,7 +283,7 @@ func skillNameFromID(id string) string {
 
 // preflightGuestSkills refuses all destructive reconciliation unless every
 // existing codebox-owned directory matches its pinned digest and inventory.
-func (m *MicrosandboxRuntime) preflightGuestSkills(ctx context.Context, old guestSkillInventory, desired map[string]SkillPackage) error {
+func (m *SealedGuestHost) preflightGuestSkills(ctx context.Context, old guestSkillInventory, desired map[string]SkillPackage) error {
 	allowed := make(map[string]map[string]bool)
 	for _, item := range old.Skills {
 		marker := item.Revision + ":" + item.SHA256
@@ -390,7 +390,7 @@ func guestSkillDirectoryIntegrityScript(dest string) string {
 		"  if [ \"$actual\" != \"$expected\" ] || ! (cd \"" + dest + "\" && sha256sum -c .codebox-checksums >/dev/null 2>&1); then echo 'le contenu d’un skill géré a été modifié ; il est préservé et la mise à jour est refusée' >&2; exit 1; fi\n"
 }
 
-func (m *MicrosandboxRuntime) installOneProjectSkill(ctx context.Context, skill SkillPackage, archivePath string) error {
+func (m *SealedGuestHost) installOneProjectSkill(ctx context.Context, skill SkillPackage, archivePath string) error {
 	marker := skill.Lock.Revision + ":" + skill.Lock.SHA256
 	var b strings.Builder
 	b.WriteString(guestSkillPathsPrelude(m.cfg.EffectiveHarness()))
@@ -419,7 +419,7 @@ func (m *MicrosandboxRuntime) installOneProjectSkill(ctx context.Context, skill 
 	return m.guestShell(ctx, b.String())
 }
 
-func (m *MicrosandboxRuntime) commitGuestSkillInventory(ctx context.Context, desired []guestSkillEntry, indexArchive string) error {
+func (m *SealedGuestHost) commitGuestSkillInventory(ctx context.Context, desired []guestSkillEntry, indexArchive string) error {
 	var b strings.Builder
 	b.WriteString(guestSkillPathsPrelude(m.cfg.EffectiveHarness()))
 	b.WriteString("index=\"$config_home/codebox/project-skills.json\"\n")
@@ -432,7 +432,7 @@ func (m *MicrosandboxRuntime) commitGuestSkillInventory(ctx context.Context, des
 	return nil
 }
 
-func (m *MicrosandboxRuntime) verifyProjectSkills(ctx context.Context) (err error) {
+func (m *SealedGuestHost) verifyProjectSkills(ctx context.Context) (err error) {
 	if len(m.cfg.ProjectSkills) == 0 {
 		return nil
 	}
@@ -501,8 +501,8 @@ func (m *MicrosandboxRuntime) verifyProjectSkills(ctx context.Context) (err erro
 	return problem
 }
 
-func (m *MicrosandboxRuntime) openCodeServiceStoppedForVerification(ctx context.Context) (bool, error) {
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), "opencode service status")
+func (m *SealedGuestHost) openCodeServiceStoppedForVerification(ctx context.Context) (bool, error) {
+	stdout, stderr, code, err := m.guestExecCapture(ctx, "opencode service status")
 	if err != nil {
 		return false, fmt.Errorf("vérification de la découverte des skills : inspection de l'état du service OpenCode : %w", err)
 	}
@@ -519,8 +519,8 @@ func (m *MicrosandboxRuntime) openCodeServiceStoppedForVerification(ctx context.
 	return false, fmt.Errorf("vérification de la découverte des skills : état du service OpenCode non reconnu %q", status)
 }
 
-func (m *MicrosandboxRuntime) stopOpenCodeServiceForVerification(ctx context.Context) error {
-	_, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), "opencode service stop")
+func (m *SealedGuestHost) stopOpenCodeServiceForVerification(ctx context.Context) error {
+	_, stderr, code, err := m.guestExecCapture(ctx, "opencode service stop")
 	if err != nil {
 		return fmt.Errorf("vérification de la découverte des skills : arrêt du service OpenCode utilisé pour la vérification : %w", err)
 	}
@@ -534,8 +534,8 @@ func (m *MicrosandboxRuntime) stopOpenCodeServiceForVerification(ctx context.Con
 // it discovered and returns the pinned skills that were not reported (missing)
 // and the full set of reported names (returned). Command, exit and JSON errors
 // are returned as hard errors.
-func (m *MicrosandboxRuntime) queryOpenCodeSkillDiscovery(ctx context.Context, expected map[string]bool) (missing, returned []string, err error) {
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), "opencode api GET /api/skill")
+func (m *SealedGuestHost) queryOpenCodeSkillDiscovery(ctx context.Context, expected map[string]bool) (missing, returned []string, err error) {
+	stdout, stderr, code, err := m.guestExecCapture(ctx, "opencode api GET /api/skill")
 	if err != nil {
 		return nil, nil, fmt.Errorf("vérification de la découverte des skills dans la sandbox : %w", err)
 	}
@@ -583,7 +583,7 @@ func firstDuplicate(expected map[string]bool, returned []string) string {
 // directory Pi reads. Each managed skill directory carries its own
 // .codebox-source marker and a verified checksum list, so the check reads
 // codebox's own bookkeeping rather than trusting a listing.
-func (m *MicrosandboxRuntime) verifyPiProjectSkills(ctx context.Context) error {
+func (m *SealedGuestHost) verifyPiProjectSkills(ctx context.Context) error {
 	var b strings.Builder
 	b.WriteString(guestSkillPathsPrelude(HarnessPi))
 	for _, skill := range m.cfg.ProjectSkills {

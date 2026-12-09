@@ -19,6 +19,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -28,8 +30,9 @@ const msbHardwareQualificationEnv = "CODEBOX_MSB_HARDWARE_QUALIFICATION"
 // so ordinary unit test runs never download the runtime or require a live
 // hypervisor. When opted in on a host with Linux /dev/kvm or macOS Apple
 // Silicon Hypervisor.framework, it exercises the production managed installer,
-// real libkrun microVM boot, sealed-workspace provisioning with .env canary
-// exclusion, real AttachInteractive PTY roundtrip, and stop/restart persistence.
+// real libkrun microVM boot via internal/plugins/runtime/microsandbox,
+// sealed-workspace provisioning with .env canary exclusion, real
+// AttachInteractive PTY roundtrip, and stop/restart persistence.
 func TestMSBHardwareQualification(t *testing.T) {
 	if os.Getenv(msbHardwareQualificationEnv) != "1" {
 		t.Skip("hardware qualification is disabled; set CODEBOX_MSB_HARDWARE_QUALIFICATION=1 on a KVM or Apple Silicon host")
@@ -84,7 +87,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 	}
 	marker := "hardware-" + hex.EncodeToString(nonce[:])
 	name := "codebox-hardware-" + hex.EncodeToString(nonce[:])
-	client := sdkMSBClient{}
+	client := msbplugin.SDKClient{}
 	defer func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cleanupCancel()
@@ -93,10 +96,10 @@ func TestMSBHardwareQualification(t *testing.T) {
 		}
 	}()
 
-	spec := msbSandboxSpec{
+	spec := msbplugin.SandboxSpec{
 		Name:            name,
 		Image:           "docker.io/library/alpine:3.22",
-		Isolation:       IsolationFull,
+		Isolation:       plugin.IsolationFull,
 		Env:             map[string]string{},
 		CPUs:            1,
 		MemoryMB:        512,
@@ -104,39 +107,53 @@ func TestMSBHardwareQualification(t *testing.T) {
 		SealedWorkspace: true,
 		// The minimal Alpine image installs git via apk at startup; opt into
 		// the curated registries egress policy rather than strict-empty deny.
-		NetworkMode: NetworkModeRegistries,
+		NetworkMode: plugin.NetworkModeRegistries,
 		StartScript: "exec sleep 600\n",
 	}
 	if err := client.Create(ctx, spec); err != nil {
 		t.Fatalf("create real Microsandbox VM: %v", err)
 	}
 
+	// Open the production Microsandbox runtime plugin instance for the live VM.
+	stateDir := t.TempDir()
+	inst, err := msbplugin.New(msbplugin.WithClient(client)).Open(plugin.RuntimeOpenSpec{
+		InstanceName: name,
+		Isolation:    plugin.IsolationFull,
+		StateDir:     stateDir,
+	})
+	if err != nil {
+		t.Fatalf("open Microsandbox runtime plugin instance: %v", err)
+	}
+	sess, err := inst.Session(ctx)
+	if err != nil {
+		t.Fatalf("open Microsandbox guest session: %v", err)
+	}
+
 	// Install git inside the minimal Alpine image so the production sealed
 	// workspace provisioner initializes the guest repository and recovery base.
-	stdout, stderr, code, err := client.ExecCapture(ctx, name, "apk add --no-cache git >/dev/null && git --version")
-	if err != nil || code != 0 {
-		t.Fatalf("install git in qualification guest: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
+	res, err := sess.ExecShell(ctx, "apk add --no-cache git >/dev/null && git --version")
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("install git in qualification guest: code=%d stdout=%q stderr=%q err=%v", res.ExitCode, res.Stdout, res.Stderr, err)
 	}
 
 	// Provision a sealed workspace from a disposable host checkout containing
 	// both a regular source file and a synthetic .env canary.
 	hostProj := initHardwareHostProject(t, marker)
-	rt := NewMicrosandboxRuntimeForInstance(Config{
+	host := NewSealedGuestHost(Config{
 		Isolation:    IsolationFull,
 		WorkspaceDir: hostProj,
-	}, name)
-	rt.Client = client
-	rt.StateDir = t.TempDir()
+	}, name, ManagedOverlay{}, inst, true)
+	host.StateDir = stateDir
 
-	if err := rt.ProvisionGuestWorkspace(ctx, SyncOptions{Print: func(s string) { t.Log(strings.TrimSpace(s)) }}); err != nil {
+	if err := host.ProvisionGuestWorkspace(ctx, SyncOptions{Print: func(s string) { t.Log(strings.TrimSpace(s)) }}); err != nil {
 		t.Fatalf("provision sealed workspace in real Microsandbox VM: %v", err)
 	}
 
 	// Verify transferred README arrived, guest repo exists, and .env canary was excluded.
-	stdout, stderr, code, err = client.ExecCapture(ctx, name,
+	res, err = sess.ExecShell(ctx,
 		"cat /workspace/README.md && test ! -e /workspace/.env && git -C /workspace rev-parse --is-inside-work-tree")
-	if err != nil || code != 0 || !strings.Contains(stdout, marker) || !strings.Contains(stdout, "true") {
-		t.Fatalf("sealed workspace verification failed: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
+	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, marker) || !strings.Contains(res.Stdout, "true") {
+		t.Fatalf("sealed workspace verification failed: code=%d stdout=%q stderr=%q err=%v", res.ExitCode, res.Stdout, res.Stderr, err)
 	}
 	t.Log("sealed workspace transfer, guest git repo, and .env canary exclusion verified")
 
@@ -147,11 +164,11 @@ func TestMSBHardwareQualification(t *testing.T) {
 
 	// Write a guest-side marker, stop and restart the microVM, and confirm
 	// owned-workspace persistence while .env remains absent.
-	stdout, stderr, code, err = client.ExecCapture(ctx, name, "printf '%s\n' '"+marker+"' > /workspace/qualification-marker && cat /workspace/qualification-marker")
-	if err != nil || code != 0 || strings.TrimSpace(stdout) != marker {
-		t.Fatalf("write/read owned workspace: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
+	res, err = sess.ExecShell(ctx, "printf '%s\n' '"+marker+"' > /workspace/qualification-marker && cat /workspace/qualification-marker")
+	if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != marker {
+		t.Fatalf("write/read owned workspace: code=%d stdout=%q stderr=%q err=%v", res.ExitCode, res.Stdout, res.Stderr, err)
 	}
-	if err := client.Stop(ctx, name); err != nil {
+	if err := inst.Stop(ctx); err != nil {
 		t.Fatalf("stop real Microsandbox VM: %v", err)
 	}
 	if info, ok, lerr := client.Lookup(ctx, name); lerr == nil && ok {
@@ -161,10 +178,10 @@ func TestMSBHardwareQualification(t *testing.T) {
 		logMSBStartFailureDiagnostics(t, ctx, msbHome, name)
 		t.Fatalf("restart real Microsandbox VM: %v", err)
 	}
-	stdout, stderr, code, err = client.ExecCapture(ctx, name,
+	res, err = client.Exec(ctx, name,
 		"cat /workspace/qualification-marker && cat /workspace/README.md && test ! -e /workspace/.env")
-	if err != nil || code != 0 || !strings.Contains(stdout, "qualification-"+marker) || strings.Count(stdout, marker) < 2 {
-		t.Fatalf("workspace did not survive restart cleanly: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
+	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, "qualification-"+marker) || strings.Count(res.Stdout, marker) < 2 {
+		t.Fatalf("workspace did not survive restart cleanly: code=%d stdout=%q stderr=%q err=%v", res.ExitCode, res.Stdout, res.Stderr, err)
 	}
 	t.Log("real VM boot, sealed workspace + .env exclusion, PTY attach roundtrip, restart persistence and version checks passed")
 }

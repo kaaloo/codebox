@@ -501,6 +501,16 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	}); !errors.As(err, &blocked) {
 		t.Fatalf("expected blanket inference refusal while VMs run, got %v", err)
 	}
+
+	// Single-instance targeting ignores unrelated running VMs.
+	if res3, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		Instance:         "other-proj",
+		Entry:            "mistral",
+		StateDir:         stateDir,
+		AffectsInference: true,
+	}); err != nil || len(res3.BlockedInstances) != 0 {
+		t.Fatalf("unrelated target instance should not block, got (%+v, %v)", res3, err)
+	}
 }
 
 func TestValidateBaseTemplateImageWitnessAndBuildRollback(t *testing.T) {

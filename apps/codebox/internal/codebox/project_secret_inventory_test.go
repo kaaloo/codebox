@@ -6,24 +6,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
-// Regression tests for the three defects an independent review found in the
-// revocation path (PR #183 review, 2026-10-14). Each one covers a composition
-// the original tests missed: they exercised syncGuestSecretFiles in isolation
-// and never the start/reconcile path that actually runs in production.
-
-func projectSecretTestRuntime(t *testing.T, client msbClient) *MicrosandboxRuntime {
+func projectSecretTestRuntime(t *testing.T, inst plugin.RuntimeInstance) *SealedGuestHost {
 	t.Helper()
-	m := newTestMicrosandbox(t, &fakeMSBClient{})
-	m.Client = client
+	var rt *fakeGuestRuntime
+	if fg, ok := inst.(*fakeGuestRuntime); ok {
+		rt = fg
+	} else {
+		rt = &fakeGuestRuntime{}
+	}
+	m := newTestSealedGuestHost(t, rt)
+	if inst != nil {
+		m.BindInstance(inst)
+	}
 	store := newProjectSecretFakeStore()
 	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
 	m.ProjectSecrets = s
 	return m
 }
 
-func approveForTest(t *testing.T, m *MicrosandboxRuntime, name, guestEnv string) {
+func approveForTest(t *testing.T, m *SealedGuestHost, name, guestEnv string) {
 	t.Helper()
 	if err := SetProjectSecretActiveProfile(DefaultFS, m.StateDir, m.ProjectSecrets.Namespace(), "development"); err != nil {
 		t.Fatal(err)
@@ -36,7 +41,7 @@ func approveForTest(t *testing.T, m *MicrosandboxRuntime, name, guestEnv string)
 	}
 }
 
-func revokeForTest(t *testing.T, m *MicrosandboxRuntime, name string) {
+func revokeForTest(t *testing.T, m *SealedGuestHost, name string) {
 	t.Helper()
 	removed, err := RevokeProjectSecretBinding(DefaultFS, m.StateDir, m.ProjectSecrets.Namespace(), "development", ".env", name)
 	if err != nil || !removed {
@@ -44,64 +49,37 @@ func revokeForTest(t *testing.T, m *MicrosandboxRuntime, name string) {
 	}
 }
 
-// Finding 1: the direct Start path (what `restart` runs) applies the binding
-// but used to record nothing, so the next removal could not name it.
-func TestAppliedInventoryIsRecordedByTheStartPath(t *testing.T) {
+func TestAppliedInventoryIsRecordedAndRevokedOnSync(t *testing.T) {
 	m, client := newGuestFSRuntimeWithStore(t)
 	importProjectSecrets(t, m.ProjectSecrets, "development", ".env", map[string]string{"API_KEY": "project-value"})
 	approveForTest(t, m, "API_KEY", "JC_API_KEY")
 
-	// Direct start, not reconcile: this is the path `restart` takes.
 	if err := m.syncProjectSecretDelivery(context.Background(), mustResolveProjectBindings(t, m)); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.appliedProjectBindings(); len(got) != 1 || got[0] != "JC_API_KEY" {
-		t.Fatalf("the start path must record the applied guest variable, got %v", got)
+	applied, err := ReadProjectSecretApplied(DefaultFS, m.StateDir, m.ProjectSecrets.Namespace())
+	if err != nil || len(applied.Envs) != 1 || applied.Envs[0] != "JC_API_KEY" {
+		t.Fatalf("syncProjectSecretDelivery must record the applied guest variable, got %+v (%v)", applied, err)
 	}
 
-	// Revoking and applying again must name the variable for removal.
 	revokeForTest(t, m, "API_KEY")
 	bindings := mustResolveProjectBindings(t, m)
-	if len(bindings) != 1 { // only the required OpenAI-compatible binding remains
+	if len(bindings) != 1 {
 		t.Fatalf("the revoked binding must leave the desired set: %+v", bindings)
 	}
-	options := msbNextStartOptions(m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings())
-	if !containsString(options.SecretsRemove, "JC_API_KEY") {
-		t.Fatalf("a revoked binding must be named in SecretsRemove: %v", options.SecretsRemove)
-	}
-	// And the managed guest file is removed at the same time.
 	if err := m.syncProjectSecretDelivery(context.Background(), bindings); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := client.files[msbGuestWorkspace+"/.env"]; ok {
 		t.Fatal("the revoked approval's guest file must be removed")
 	}
-}
-
-// Finding 2: a resumed journal must still name the variables a revocation has
-// to unregister. The previous inventory is read from the host-local record at
-// the moment the refresh runs, so it cannot be overwritten by the journal.
-func TestResumedRefreshStillNamesTheRevokedBinding(t *testing.T) {
-	m, _ := newGuestFSRuntimeWithStore(t)
-	importProjectSecrets(t, m.ProjectSecrets, "development", ".env", map[string]string{"API_KEY": "project-value"})
-	approveForTest(t, m, "API_KEY", "JC_API_KEY")
-	if err := m.syncProjectSecretDelivery(context.Background(), mustResolveProjectBindings(t, m)); err != nil {
-		t.Fatal(err)
-	}
-	revokeForTest(t, m, "API_KEY")
-
-	// Simulate the resumed apply: the desired set no longer contains the
-	// binding, and the inventory is read fresh — it must still name it.
-	bindings := mustResolveProjectBindings(t, m)
-	options := msbNextStartOptions(m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings())
-	if !containsString(options.SecretsRemove, "JC_API_KEY") {
-		t.Fatalf("a resumed refresh must still name the revoked variable: %v", options.SecretsRemove)
+	after, err := ReadProjectSecretApplied(DefaultFS, m.StateDir, m.ProjectSecrets.Namespace())
+	if err != nil || len(after.Envs) != 0 || len(after.Files) != 0 {
+		t.Fatalf("inventory after revocation must be empty, got %+v (%v)", after, err)
 	}
 }
 
-// Finding 3: the applied inventory is host-local, so the reconcile journal
-// write cannot clobber it. The record must survive a state-file rewrite.
-func TestReconcileJournalDoesNotClobberTheAppliedInventory(t *testing.T) {
+func TestInstanceStateWriteDoesNotClobberTheAppliedInventory(t *testing.T) {
 	m, _ := newGuestFSRuntimeWithStore(t)
 	importProjectSecrets(t, m.ProjectSecrets, "development", ".env", map[string]string{"API_KEY": "project-value"})
 	approveForTest(t, m, "API_KEY", "JC_API_KEY")
@@ -114,23 +92,13 @@ func TestReconcileJournalDoesNotClobberTheAppliedInventory(t *testing.T) {
 		t.Fatalf("inventory after the first apply: %+v, %v", applied, err)
 	}
 
-	// A reconcile-style state write must not touch the inventory file.
-	st := InstanceState{SchemaVersion: instanceStateSchemaVersion, Instance: m.InstanceName()}
-	if err := WriteInstanceState(DefaultFS, instanceStatePath(m.StateDir, m.InstanceName()), st); err != nil {
-		t.Fatal(err)
-	}
+	writeStoredInstanceMetadataForTest(t, m.StateDir, m.InstanceName(), storedInstanceMetadata{})
 	after, err := ReadProjectSecretApplied(DefaultFS, m.StateDir, m.ProjectSecrets.Namespace())
 	if err != nil || len(after.Files) != len(applied.Files) || len(after.Envs) != len(applied.Envs) {
 		t.Fatalf("the inventory must be independent of the instance state: %+v, %v", after, err)
 	}
-	if got := m.appliedProjectBindings(); len(got) != 1 || got[0] != "JC_API_KEY" {
-		t.Fatalf("applied inventory read back wrong: %v", got)
-	}
 }
 
-// Finding 4: a configured workspace that cannot be scoped must fail rather
-// than resolve to nothing, because an empty set would unregister live
-// bindings.
 func TestUnresolvableProjectScopeDoesNotSilentlyDropBindings(t *testing.T) {
 	m, _ := newGuestFSRuntimeWithStore(t)
 	importProjectSecrets(t, m.ProjectSecrets, "development", ".env", map[string]string{"API_KEY": "project-value"})
@@ -138,8 +106,6 @@ func TestUnresolvableProjectScopeDoesNotSilentlyDropBindings(t *testing.T) {
 	if err := m.syncProjectSecretDelivery(context.Background(), mustResolveProjectBindings(t, m)); err != nil {
 		t.Fatal(err)
 	}
-	// The workspace root disappears: the project scope is configured but
-	// cannot be resolved.
 	m.ProjectSecrets = nil
 	m.cfg.WorkspaceDir = m.cfg.WorkspaceDir + "/gone"
 	if err := m.syncProjectSecretDelivery(context.Background(), nil); err == nil {
@@ -147,8 +113,6 @@ func TestUnresolvableProjectScopeDoesNotSilentlyDropBindings(t *testing.T) {
 	}
 }
 
-// The published files must survive a second apply unchanged, and the
-// inventory must describe exactly what the guest holds.
 func TestAppliedInventoryMatchesTheGuest(t *testing.T) {
 	m, client := newGuestFSRuntimeWithStore(t)
 	importProjectSecrets(t, m.ProjectSecrets, "development", ".env", map[string]string{"KEY_A": "a"})
@@ -179,7 +143,6 @@ func TestAppliedInventoryMatchesTheGuest(t *testing.T) {
 			t.Fatalf("recorded file %s is not in the guest", guestPath)
 		}
 	}
-	// A second apply is a no-op and the inventory is unchanged.
 	if err := m.syncProjectSecretDelivery(context.Background(), bindings); err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +152,6 @@ func TestAppliedInventoryMatchesTheGuest(t *testing.T) {
 	}
 }
 
-// A record from another project, or one naming a path outside the workspace,
-// must be refused rather than obeyed.
 func TestAppliedInventoryRecordValidation(t *testing.T) {
 	state := t.TempDir()
 	if err := WriteProjectSecretApplied(DefaultFS, state, "ns", ProjectSecretApplied{
@@ -199,8 +160,6 @@ func TestAppliedInventoryRecordValidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A record copied into another namespace's path must be refused, not
-	// obeyed: the namespace is checked as well as the location.
 	copied, err := ReadProjectSecretApplied(DefaultFS, state, "ns")
 	if err != nil {
 		t.Fatal(err)
@@ -224,12 +183,12 @@ func TestAppliedInventoryRecordValidation(t *testing.T) {
 	if err := WriteProjectSecretApplied(DefaultFS, state, "ns", ProjectSecretApplied{Files: []string{"/etc/passwd"}}); err == nil {
 		t.Fatal("a path outside the guest workspace must be refused")
 	}
-	if err := WriteProjectSecretApplied(DefaultFS, state, "ns", ProjectSecretApplied{Envs: []string{msbAPISecretEnv}}); err == nil {
+	if err := WriteProjectSecretApplied(DefaultFS, state, "ns", ProjectSecretApplied{Envs: []string{OpenAICompatibleAPIKeyEnv}}); err == nil {
 		t.Fatal("a reserved guest variable must be refused")
 	}
 }
 
-func newGuestFSRuntimeWithStore(t *testing.T) (*MicrosandboxRuntime, *guestFSClient) {
+func newGuestFSRuntimeWithStore(t *testing.T) (*SealedGuestHost, *guestFSClient) {
 	t.Helper()
 	m, client := newGuestFSRuntime(t, nil)
 	store := newProjectSecretFakeStore()
@@ -238,7 +197,7 @@ func newGuestFSRuntimeWithStore(t *testing.T) (*MicrosandboxRuntime, *guestFSCli
 	return m, client
 }
 
-func mustResolveProjectBindings(t *testing.T, m *MicrosandboxRuntime) []resolvedBinding {
+func mustResolveProjectBindings(t *testing.T, m *SealedGuestHost) []resolvedBinding {
 	t.Helper()
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")

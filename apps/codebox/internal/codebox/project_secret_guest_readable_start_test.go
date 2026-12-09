@@ -2,8 +2,6 @@ package codebox
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,8 +25,6 @@ func TestStartPathDeliversGuestReadableValue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The runtime is invoked the way the start path invokes it, with the
-	// bindings it resolved.
 	m.cfg.APIKey = ""
 	m.credentialRead = stubReader("stored")
 	bindings, err := m.resolveBindings(context.Background())
@@ -50,9 +46,6 @@ func TestStartPathDeliversGuestReadableValue(t *testing.T) {
 	if mode := client.modes[guestPath]; mode != 0o600 {
 		t.Fatalf("the delivered file must be 0600, got %v", mode)
 	}
-	// A guest-readable binding contributes no proxy variable, so the applied
-	// inventory must not claim one: that inventory is what a later revocation
-	// unregisters.
 	applied, err := ReadProjectSecretApplied(DefaultFS, m.StateDir, s.Namespace())
 	if err != nil {
 		t.Fatal(err)
@@ -80,20 +73,13 @@ func TestStartPathDeliversGuestReadableValue(t *testing.T) {
 	}
 }
 
-// `codebox start` does not call Start: it reconciles, and a healthy sandbox
-// whose VM configuration is unchanged plans a no-op. The approvals are
-// host-local and deliberately absent from that revision, so without an explicit
-// step here an approval delivers nothing and, worse, a revocation leaves the
-// plaintext file in the guest while the CLI says the revocation is handled.
-func TestReconcileNoOpAppliesGuestReadableDeliveryAndRevocation(t *testing.T) {
+// AfterStart and OnRecreateNeeded reconcile guest-readable project secret files
+// even on healthy no-op starts and before ErrRecreateNeeded refusals, so a
+// revoked plaintext file never lingers in the guest.
+func TestAfterStartAndOnRecreateNeededApplyGuestReadableDeliveryAndRevocation(t *testing.T) {
 	isolateHostState(t)
 	m, client := newGuestFSRuntime(t, nil)
-	// The sandbox must already exist and be healthy, or the plan is not a
-	// no-op and the test would exercise the create path instead.
-	client.fakeMSBClient.exists = true
-	client.fakeMSBClient.status = "running"
 	m.cfg.Isolation = IsolationFull
-	m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
 
 	store := newProjectSecretFakeStore()
 	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
@@ -108,33 +94,29 @@ func TestReconcileNoOpAppliesGuestReadableDeliveryAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The persisted state already matches the desired state, so the plan is a
-	// no-op — the path a healthy `codebox start` takes.
-	desired := m.desiredState(true, testBindings(m.cfg.APIKey), nil)
-	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
-	if err := WriteInstanceState(DefaultFS, statePath, desired.toState()); err != nil {
-		t.Fatal(err)
+	if _, _, transientErr, fatalErr := m.ResolveProxyBindings(context.Background()); transientErr != nil || fatalErr != nil {
+		t.Fatalf("ResolveProxyBindings: transient=%v fatal=%v", transientErr, fatalErr)
 	}
-
-	if err := m.Reconcile(context.Background()); err != nil {
+	if err := m.AfterStart(context.Background(), client, true); err != nil {
 		t.Fatal(err)
 	}
 	guestPath := msbGuestWorkspace + "/.env"
 	if _, ok := client.files[guestPath]; !ok {
-		t.Fatalf("a no-op reconcile must still deliver an approved guest-readable value: %v", client.calls)
+		t.Fatalf("AfterStart must deliver an approved guest-readable value: %v", client.calls)
 	}
 
-	// The revocation half is the one that matters: what stays behind is the
-	// real value, not an inert placeholder.
+	// Withdrawing approval and running OnRecreateNeeded removes the plaintext
+	// before surfacing ErrRecreateNeeded.
 	if _, err := RevokeProjectSecretBinding(DefaultFS, m.StateDir, s.Namespace(), "development", ".env", "DB_PASSWORD"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Reconcile(context.Background()); err != nil {
+	if _, _, transientErr, fatalErr := m.ResolveProxyBindings(context.Background()); transientErr != nil || fatalErr != nil {
+		t.Fatalf("ResolveProxyBindings after revoke: transient=%v fatal=%v", transientErr, fatalErr)
+	}
+	if err := m.OnRecreateNeeded(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
 	if _, still := client.files[guestPath]; still {
-		t.Fatal("a no-op reconcile after a revocation must remove the delivered plaintext")
+		t.Fatal("OnRecreateNeeded after a revocation must remove the delivered plaintext")
 	}
-	_ = os.Remove(statePath)
-	_ = os.RemoveAll(filepath.Dir(statePath))
 }

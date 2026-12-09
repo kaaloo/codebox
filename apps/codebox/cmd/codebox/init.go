@@ -2516,7 +2516,9 @@ func approveGitHubForProject(root string) error {
 }
 
 var approveGitHubForProjectFn = approveGitHubForProject
-var revokeMCPBindingFn = codebox.RevokeInstanceBinding
+var revokeMCPBindingFn = func(ctx context.Context, instance string, kind codebox.CredentialKind) (bool, bool, error) {
+	return revokeInstanceBindingWithInvocation(ctx, InvocationContext{}, instance, kind)
+}
 var mcpBindingStateDirFn = codebox.DefaultStateDir
 
 // resolvedOrDefault renders the value a reader can reason about: what will

@@ -51,6 +51,8 @@ type fakeMSBClient struct {
 	rotateErr           error
 	modifyErr           error
 	stopErr             error
+	lookupErr           error
+	listErr             error
 	seenHostEnv         map[string]string
 	streamFactory       func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
 }
@@ -111,6 +113,9 @@ func (f *fakeMSBClient) Lookup(_ context.Context, name string) (microsandbox.San
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lookupCalls++
+	if f.lookupErr != nil {
+		return microsandbox.SandboxInfo{}, false, f.lookupErr
+	}
 	if sb, ok := f.sandboxes[name]; ok {
 		return sb, true, nil
 	}
@@ -121,6 +126,9 @@ func (f *fakeMSBClient) Lookup(_ context.Context, name string) (microsandbox.San
 func (f *fakeMSBClient) List(_ context.Context) ([]microsandbox.SandboxInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	out := make([]microsandbox.SandboxInfo, 0, len(f.sandboxes))
 	for _, sb := range f.sandboxes {
 		out = append(out, sb)

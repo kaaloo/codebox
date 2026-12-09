@@ -368,11 +368,11 @@ type projectSecretResolution struct {
 // project secret records: the binding approvals and the applied inventory.
 // It exists so the two callers can state their intent, while the resolution
 // rule stays in one place.
-func (m *MicrosandboxRuntime) projectSecretInventoryStore() (*ProjectSecretStore, error) {
+func (m *SealedGuestHost) projectSecretInventoryStore() (*ProjectSecretStore, error) {
 	return m.projectSecretStore()
 }
 
-func (m *MicrosandboxRuntime) projectSecretStore() (*ProjectSecretStore, error) {
+func (m *SealedGuestHost) projectSecretStore() (*ProjectSecretStore, error) {
 	if m.ProjectSecrets != nil {
 		return m.ProjectSecrets, nil
 	}
@@ -393,7 +393,7 @@ func (m *MicrosandboxRuntime) projectSecretStore() (*ProjectSecretStore, error) 
 // projectSecretDeliveries returns the approved bindings for the current
 // project, or an empty resolution when this project has none. A project with
 // no binding record is not an error: it simply has no project secrets.
-func (m *MicrosandboxRuntime) projectSecretDeliveries(ctx context.Context) (projectSecretResolution, error) {
+func (m *SealedGuestHost) projectSecretDeliveries(ctx context.Context) (projectSecretResolution, error) {
 	if m.ProjectSecretsManifest != nil {
 		return m.resolveRemoteProjectSecretDeliveries(ctx)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // This file implements the P09 binding model: named credentials bound into a
@@ -167,6 +168,21 @@ func bindingForKind(kind CredentialKind) (msbSecretBinding, bool) {
 		return msbSecretBinding{Kind: kind, GuestEnv: OpenAICompatibleAPIKeyEnv, HostEnv: "CODEBOX_HOST_" + OpenAICompatibleAPIKeyEnv, Provider: true, ProviderID: string(ProviderOpenAICompatible)}, true
 	}
 	return msbSecretBinding{}, false
+}
+
+// ErrLookupFailed aliases plugin.ErrRuntimeLookupFailed so callers checking
+// whether a runtime control plane was unreachable during single-instance
+// binding revocation share the same sentinel error.
+var ErrLookupFailed = plugin.ErrRuntimeLookupFailed
+
+// BindingGuestEnv returns the guest environment variable associated with kind,
+// or false when kind is not a registered credential binding.
+func BindingGuestEnv(kind CredentialKind) (string, bool) {
+	b, ok := bindingForKind(kind)
+	if !ok || strings.TrimSpace(b.GuestEnv) == "" {
+		return "", false
+	}
+	return b.GuestEnv, true
 }
 
 // bindingForHostEnv returns the registered binding whose host transport
@@ -633,58 +649,6 @@ func storeBoundEntries(bindings []resolvedBinding) []string {
 // by an earlier apply; do not skip its revocation". Every real entry has a
 // store suffix, so the marker cannot collide with one.
 const pendingBoundEntry = "?@?"
-
-// entryVerdicts reports what a persisted BoundCredentials list says about a
-// credential-store entry being edited, across every record for that entry.
-// One entry can feed several guest bindings at once — `credentialRef:
-// "github"` with the GitHub binding approved records both
-// `github@native#openai-compatible` and `github@native#github` — so the
-// verdict collects every binding rather than stopping at the first record.
-//
-// A record naming the entry in this store contributes its guest binding;
-// naming it in the other store is a known "elsewhere"; a legacy bare record
-// (no store) means the store being edited cannot be ruled out. Records for
-// other entries are ignored. known is false when no record mentions the entry.
-//
-// An empty store means the normal lookup order (native, then fallback): a
-// removal on that path addresses whichever store answered, so any store in
-// the records matches.
-func entryVerdicts(bound []string, entry, store string) (verdict bindingVerdict, bindings []CredentialKind, known bool) {
-	verdict = bindingOther
-	for _, record := range bound {
-		parsed, form := parseBoundStoreEntry(record)
-		if form == boundRecordPending || parsed.Entry != entry {
-			continue
-		}
-		known = true
-		switch form {
-		case boundRecordLegacy:
-			// No store recorded: the store being edited cannot be ruled out.
-			verdict = bindingThisStore
-			bindings = appendUniqueKind(bindings, parsed.Binding)
-		case boundRecordInterim, boundRecordFull:
-			if store == "" || parsed.Store == store {
-				verdict = bindingThisStore
-				bindings = appendUniqueKind(bindings, parsed.Binding)
-			}
-			// A record naming the other store contributes no binding here
-			// and does not flip the verdict to ThisStore.
-		}
-	}
-	if !known {
-		return bindingThisStore, nil, false
-	}
-	return verdict, bindings, known
-}
-
-func appendUniqueKind(list []CredentialKind, kind CredentialKind) []CredentialKind {
-	for _, k := range list {
-		if k == kind {
-			return list
-		}
-	}
-	return append(list, kind)
-}
 
 // placeholderFor returns the exact value the runtime exposes in the guest for
 // a secret registered under envVar: default_placeholder(env_var) = "$MSB_" +

@@ -76,7 +76,7 @@ func (i *bridgeTestInstance) VerifySealedWorkspace(context.Context) error {
 	return i.sealedErr
 }
 
-func TestPluginGuestClientRoutesGuestSessionAndForbidsLifecycle(t *testing.T) {
+func TestSealedGuestHostRoutesDirectlyThroughPluginGuestSession(t *testing.T) {
 	ctx := context.Background()
 	baseSess := &bridgeTestSession{
 		shellResult: plugin.ExecResult{Stdout: "ok-out", Stderr: "ok-err", ExitCode: 0},
@@ -89,79 +89,44 @@ func TestPluginGuestClientRoutesGuestSessionAndForbidsLifecycle(t *testing.T) {
 		sess:    stdinSess,
 	}
 
-	c := &pluginGuestClient{inst: inst, sealedVerified: true}
+	h := NewSealedGuestHost(Config{}, "cb-proj", ManagedOverlay{}, inst, true)
 
-	// Exec, ExecCapture, ExecCaptureStdin, and WriteFile route cleanly through plugin.GuestSession.
-	code, stderr, err := c.Exec(ctx, "cb-proj", "echo hi")
+	// Exec, ExecCapture, ExecCaptureStdin, and WriteFile route directly through plugin.GuestSession.
+	code, stderr, err := h.guestExec(ctx, "echo hi")
 	if err != nil || code != 0 || stderr != "ok-err" {
-		t.Fatalf("Exec = (%d, %q, %v), want (0, ok-err, nil)", code, stderr, err)
+		t.Fatalf("guestExec = (%d, %q, %v), want (0, ok-err, nil)", code, stderr, err)
 	}
-	stdout, stderr, code, err := c.ExecCapture(ctx, "cb-proj", "echo cap")
+	stdout, stderr, code, err := h.guestExecCapture(ctx, "echo cap")
 	if err != nil || code != 0 || stdout != "ok-out" || stderr != "ok-err" {
-		t.Fatalf("ExecCapture = (%q, %q, %d, %v)", stdout, stderr, code, err)
+		t.Fatalf("guestExecCapture = (%q, %q, %d, %v)", stdout, stderr, code, err)
 	}
-	stdout, stderr, code, err = c.ExecCaptureStdin(ctx, "cb-proj", "cat", []byte("secret-digest"))
+	stdout, stderr, code, err = h.guestExecCaptureStdin(ctx, "cat", []byte("secret-digest"))
 	if err != nil || code != 0 || stdout != "ok-out" || len(baseSess.stdinCalls) != 1 || baseSess.stdinCalls[0].stdin != "secret-digest" {
-		t.Fatalf("ExecCaptureStdin = (%q, %q, %d, %v) calls=%+v", stdout, stderr, code, err, baseSess.stdinCalls)
+		t.Fatalf("guestExecCaptureStdin = (%q, %q, %d, %v) calls=%+v", stdout, stderr, code, err, baseSess.stdinCalls)
 	}
-	if err := c.WriteFile(ctx, "cb-proj", "/workspace/a.txt", []byte("hello")); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	if err := h.guestWriteFile(ctx, "/workspace/a.txt", []byte("hello")); err != nil {
+		t.Fatalf("guestWriteFile: %v", err)
 	}
 	if len(baseSess.writeCalls) != 1 || baseSess.writeCalls[0].path != "/workspace/a.txt" || baseSess.writeCalls[0].data != "hello" {
 		t.Fatalf("writeCalls = %+v", baseSess.writeCalls)
 	}
 
-	// Sealed workspace verification delegates to plugin.SealedWorkspaceChecker.
-	if mnt, err := c.WorkspaceMount(ctx, "cb-proj"); err != nil || mnt != "" {
-		t.Fatalf("WorkspaceMount = (%q, %v), want ('', nil)", mnt, err)
+	// Sealed workspace verification delegates directly to plugin.SealedWorkspaceChecker.
+	if err := h.requireSealedWorkspace(ctx); err != nil {
+		t.Fatalf("requireSealedWorkspace = %v, want nil", err)
 	}
-	if owned, err := c.WorkspaceOwned(ctx, "cb-proj"); err != nil || !owned {
-		t.Fatalf("WorkspaceOwned = (%v, %v), want (true, nil)", owned, err)
-	}
-	if inst.sealedHits != 2 {
-		t.Fatalf("VerifySealedWorkspace calls = %d, want 2", inst.sealedHits)
+	if inst.sealedHits != 1 {
+		t.Fatalf("VerifySealedWorkspace calls = %d, want 1", inst.sealedHits)
 	}
 	inst.sealedErr = errors.New("host bind mount detected")
-	if _, err := c.WorkspaceMount(ctx, "cb-proj"); !errors.Is(err, inst.sealedErr) {
-		t.Fatalf("WorkspaceMount error = %v, want %v", err, inst.sealedErr)
-	}
-	if owned, err := c.WorkspaceOwned(ctx, "cb-proj"); owned || !errors.Is(err, inst.sealedErr) {
-		t.Fatalf("WorkspaceOwned = (%v, %v), want (false, %v)", owned, err, inst.sealedErr)
+	if err := h.requireSealedWorkspace(ctx); !errors.Is(err, inst.sealedErr) {
+		t.Fatalf("requireSealedWorkspace error = %v, want %v", err, inst.sealedErr)
 	}
 
 	// A session lacking plugin.StdinExecutor must fail closed rather than leaking data into argv.
 	inst.sess = baseSess
-	if _, _, _, err := c.ExecCaptureStdin(ctx, "cb-proj", "cat", []byte("digest")); err == nil || !strings.Contains(err.Error(), "stdin") {
-		t.Fatalf("ExecCaptureStdin without StdinExecutor = %v, want fail-closed stdin error", err)
-	}
-
-	// Every direct SDK lifecycle method must fail closed with errBridgeLifecycleForbidden.
-	lifecycleChecks := []struct {
-		name string
-		err  error
-	}{
-		{"EnsureInstalled", c.EnsureInstalled(ctx)},
-		{"Doctor", func() error { _, err := c.Doctor(ctx); return err }()},
-		{"Create", c.Create(ctx, msbSandboxSpec{})},
-		{"Start", c.Start(ctx, "cb-proj")},
-		{"Stop", c.Stop(ctx, "cb-proj")},
-		{"Remove", c.Remove(ctx, "cb-proj")},
-		{"Shell", c.Shell("cb-proj")},
-		{"List", func() error { _, err := c.List(ctx); return err }()},
-		{"ServerPortForwarded", func() error { _, err := c.ServerPortForwarded(ctx, "cb-proj"); return err }()},
-		{"StartScript", func() error { _, err := c.StartScript(ctx, "cb-proj"); return err }()},
-		{"Env", func() error { _, err := c.Env(ctx, "cb-proj"); return err }()},
-		{"PersistedSecretRefs", func() error { _, err := c.PersistedSecretRefs(ctx, "cb-proj"); return err }()},
-		{"AppliedPortMappings", func() error { _, err := c.AppliedPortMappings(ctx, "cb-proj"); return err }()},
-		{"ModifyNextStart", c.ModifyNextStart(ctx, "cb-proj", nil, nil, nil)},
-		{"RotateSecretsLive", c.RotateSecretsLive(ctx, "cb-proj", nil)},
-		{"RemoveSecrets", c.RemoveSecrets(ctx, "cb-proj", nil, false)},
-		{"AttachInteractive", func() error { _, err := c.AttachInteractive(ctx, "cb-proj", "", nil, ""); return err }()},
-	}
-	for _, tc := range lifecycleChecks {
-		if !errors.Is(tc.err, errBridgeLifecycleForbidden) {
-			t.Errorf("%s error = %v, want errBridgeLifecycleForbidden", tc.name, tc.err)
-		}
+	if _, _, _, err := h.guestExecCaptureStdin(ctx, "cat", []byte("digest")); err == nil || !strings.Contains(err.Error(), "stdin") {
+		t.Fatalf("guestExecCaptureStdin without StdinExecutor = %v, want fail-closed stdin error", err)
 	}
 }
 
@@ -170,34 +135,48 @@ func TestValidateStoredGitHubOriginReadsRuntimeNamespacedMicrosandboxState(t *te
 
 	stateDir := DefaultStateDir()
 	instance := "cb-origin-guard"
-	msbStatePath := filepath.Join(InstanceStateDir(stateDir, instance), "microsandbox.json")
-	if err := WriteInstanceState(DefaultFS, msbStatePath, InstanceState{
-		SchemaVersion: instanceStateSchemaVersion,
-		Instance:      instance,
-		GitHubOrigin:  "https://github.com/owner/original.git",
-	}); err != nil {
-		t.Fatalf("WriteInstanceState: %v", err)
-	}
+	writeStoredInstanceMetadataForTest(t, stateDir, instance, storedInstanceMetadata{
+		GitHubOrigin: "https://github.com/owner/original.git",
+	})
 
-	m := NewMicrosandboxRuntimeForInstance(Config{
+	h := NewSealedGuestHost(Config{
 		GitHubRemote: GitHubRemote{
 			URL:  "https://github.com/owner/different.git",
 			Repo: "owner/different",
 		},
-	}, instance)
+	}, instance, ManagedOverlay{}, nil, true)
 	bindings := []resolvedBinding{{
 		msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"},
 	}}
-	if err := m.validateStoredGitHubOrigin(bindings); err == nil {
+	if err := h.validateStoredGitHubOrigin(bindings); err == nil {
 		t.Fatal("validateStoredGitHubOrigin allowed repository change when microsandbox.json recorded original origin")
 	}
 
 	// Matching origin succeeds.
-	m.cfg.GitHubRemote = GitHubRemote{
+	h.cfg.GitHubRemote = GitHubRemote{
 		URL:  "https://github.com/owner/original.git",
 		Repo: "owner/original",
 	}
-	if err := m.validateStoredGitHubOrigin(bindings); err != nil {
+	if err := h.validateStoredGitHubOrigin(bindings); err != nil {
 		t.Fatalf("validateStoredGitHubOrigin(matching) = %v, want nil", err)
+	}
+
+	// Legacy reconcile.json fallback is also honored when microsandbox.json is absent.
+	legacyInstance := "cb-origin-legacy"
+	legacyPath := filepath.Join(InstanceStateDir(stateDir, legacyInstance), "reconcile.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, []byte(`{"schemaVersion":2,"githubOrigin":"https://github.com/owner/legacy.git"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hLegacy := NewSealedGuestHost(Config{
+		GitHubRemote: GitHubRemote{
+			URL:  "https://github.com/owner/different.git",
+			Repo: "owner/different",
+		},
+	}, legacyInstance, ManagedOverlay{}, nil, true)
+	if err := hLegacy.validateStoredGitHubOrigin(bindings); err == nil {
+		t.Fatal("validateStoredGitHubOrigin allowed repository change when legacy reconcile.json recorded original origin")
 	}
 }

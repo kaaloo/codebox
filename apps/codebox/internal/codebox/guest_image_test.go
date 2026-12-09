@@ -97,10 +97,6 @@ func TestLoadConfigGuestImageOverrides(t *testing.T) {
 	if badCfg.GuestImageErr == nil {
 		t.Fatal("expected GuestImageErr for floating tag")
 	}
-	rt := NewMicrosandboxRuntime(badCfg)
-	if err := rt.validateConfig(); err == nil {
-		t.Fatal("validateConfig must surface GuestImageErr")
-	}
 }
 
 func TestGuestPrepSkipsNetworkInstallsOnPrebakedImage(t *testing.T) {

@@ -3,7 +3,6 @@ package codebox
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ func hasResolvedGitHubBinding(bindings []resolvedBinding) bool {
 	return false
 }
 
-func (m *MicrosandboxRuntime) validateAppliedGitHubOrigin(bindings []resolvedBinding, applied *InstanceState) error {
+func (m *SealedGuestHost) validateAppliedGitHubOrigin(bindings []resolvedBinding, applied *storedInstanceMetadata) error {
 	if !hasResolvedGitHubBinding(bindings) {
 		return nil
 	}
@@ -30,21 +29,13 @@ func (m *MicrosandboxRuntime) validateAppliedGitHubOrigin(bindings []resolvedBin
 	return nil
 }
 
-func (m *MicrosandboxRuntime) validateStoredGitHubOrigin(bindings []resolvedBinding) error {
+func (m *SealedGuestHost) validateStoredGitHubOrigin(bindings []resolvedBinding) error {
 	if !hasResolvedGitHubBinding(bindings) {
 		return nil
 	}
-	stateDir := m.stateDirOrDefault()
-	pluginPath := filepath.Join(InstanceStateDir(stateDir, m.InstanceName()), string(RuntimeMicrosandbox)+".json")
-	applied, err := ReadInstanceState(DefaultFS, pluginPath)
+	applied, err := readStoredInstanceMetadata(DefaultFS, m.stateDirOrDefault(), m.InstanceName())
 	if err != nil {
 		return err
-	}
-	if applied == nil {
-		applied, err = ReadInstanceState(DefaultFS, instanceStatePath(stateDir, m.InstanceName()))
-		if err != nil {
-			return err
-		}
 	}
 	return m.validateAppliedGitHubOrigin(bindings, applied)
 }
@@ -54,15 +45,15 @@ func (m *MicrosandboxRuntime) validateStoredGitHubOrigin(bindings []resolvedBind
 // workflow markers, never a credential, and performs no writes. The healthy
 // no-op path calls it before guest mutations even when token resolution fails:
 // publishable branch bypass the migration gate on a healthy no-op launch.
-func (m *MicrosandboxRuntime) validateExistingGitHubPublicationPolicy(ctx context.Context) error {
+func (m *SealedGuestHost) validateExistingGitHubPublicationPolicy(ctx context.Context) error {
 	if m.cfg.GitHubRemote.URL == "" {
 		return nil
 	}
-	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
-	if err != nil || !exists || sandbox.Status != "running" {
+	running, err := m.guestRunning(ctx)
+	if err != nil || !running {
 		return err
 	}
-	marker, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(),
+	marker, stderr, code, err := m.guestExecCapture(ctx,
 		"cd "+shellQuote(msbGuestWorkspace)+" && git config --local --get codebox.github-workflow-origin")
 	if err != nil {
 		return fmt.Errorf("impossible de lire le marqueur du flux de travail GitHub de la sandbox : %w", err)
@@ -96,7 +87,7 @@ func (m *MicrosandboxRuntime) validateExistingGitHubPublicationPolicy(ctx contex
 // configureGitHubWorkspace provisions the guest-only GitHub workflow. It runs
 // only when the P09 host-local approval resolved a stored GitHub credential.
 // The secret itself remains a proxy placeholder in the guest environment.
-func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bindings []resolvedBinding) error {
+func (m *SealedGuestHost) configureGitHubWorkspace(ctx context.Context, bindings []resolvedBinding) error {
 	if !hasResolvedGitHubBinding(bindings) {
 		return nil
 	}
@@ -189,8 +180,8 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 // guestOutput executes a command in the guest and returns stdout only. Stderr
 // is deliberately omitted from errors: an external CLI can include request
 // details there, and a GitHub credential must never reach host logs.
-func (m *MicrosandboxRuntime) guestOutput(ctx context.Context, command string) (string, error) {
-	stdout, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), "cd "+shellQuote(msbGuestWorkspace)+" && "+command)
+func (m *SealedGuestHost) guestOutput(ctx context.Context, command string) (string, error) {
+	stdout, _, code, err := m.guestExecCapture(ctx, "cd "+shellQuote(msbGuestWorkspace)+" && "+command)
 	if err != nil {
 		return "", err
 	}
