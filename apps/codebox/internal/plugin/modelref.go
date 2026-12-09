@@ -23,19 +23,26 @@ func (m ModelRef) IsZero() bool {
 }
 
 // String formats the canonical "<instanceID>/<modelID>" representation when
-// both fields are populated, falling back to ModelID or Raw otherwise.
+// both fields are populated, preserving ModelID verbatim even when its first
+// slash-delimited segment equals InstanceID (for example instance "anthropic"
+// with API model ID "anthropic/claude-sonnet-4" -> "anthropic/anthropic/claude-sonnet-4").
 func (m ModelRef) String() string {
-	if m.InstanceID != "" && m.ModelID != "" {
-		return FormatModelRef(m.InstanceID, m.ModelID)
+	inst := strings.TrimSpace(m.InstanceID)
+	id := strings.TrimSpace(m.ModelID)
+	if inst != "" && id != "" {
+		return inst + "/" + id
 	}
-	if m.ModelID != "" {
-		return m.ModelID
+	if id != "" {
+		return id
 	}
 	return m.Raw
 }
 
-// FormatModelRef constructs the canonical "<instanceID>/<modelID>" reference,
-// stripping a duplicate leading "<instanceID>/" prefix if already present.
+// FormatModelRef constructs the canonical "<instanceID>/<modelID>" reference
+// from a potentially already-prefixed string, stripping a duplicate leading
+// "<instanceID>/" prefix when present. Callers that already hold separated
+// (instanceID, modelID) pairs should use ModelRef{InstanceID, ModelID}.String()
+// so model IDs whose own first segment matches instanceID are preserved verbatim.
 func FormatModelRef(instanceID, modelID string) string {
 	inst := strings.TrimSpace(instanceID)
 	id := strings.TrimSpace(modelID)

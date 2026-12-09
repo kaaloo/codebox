@@ -238,7 +238,7 @@ func canonicalModelOptionRef(raw string, providers []codebox.InferenceProvider) 
 	}
 	if len(providers) > 0 {
 		if parsed, ok := core.ResolveModelRef(ref, providerTargets(providers)); ok {
-			return plugin.FormatModelRef(parsed.InstanceID, parsed.ModelID)
+			return parsed.String()
 		}
 	}
 	if builtin, ok := core.ParseBuiltinModelRef(ref); ok {

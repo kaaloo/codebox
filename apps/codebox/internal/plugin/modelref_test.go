@@ -25,6 +25,12 @@ func TestParseStrictModelRef(t *testing.T) {
 			wantStr:  "openrouter/anthropic/claude-sonnet-4",
 		},
 		{
+			raw:      "anthropic/anthropic/claude-sonnet-4",
+			wantInst: "anthropic",
+			wantID:   "anthropic/claude-sonnet-4",
+			wantStr:  "anthropic/anthropic/claude-sonnet-4",
+		},
+		{
 			raw:      "  ollama/qwen2.5:3b  ",
 			wantInst: "ollama",
 			wantID:   "qwen2.5:3b",

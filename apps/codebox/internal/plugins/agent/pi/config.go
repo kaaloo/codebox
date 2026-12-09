@@ -186,7 +186,7 @@ func ResolveWireModelRef(input plugin.AgentRenderInput) string {
 		}
 		if m, found := ep.FindModel(parsed.ModelID); found {
 			if wire := strings.TrimSpace(m.APIModelID); wire != "" {
-				return plugin.FormatModelRef(parsed.InstanceID, wire)
+				return (plugin.ModelRef{InstanceID: parsed.InstanceID, ModelID: wire}).String()
 			}
 			return selection
 		}

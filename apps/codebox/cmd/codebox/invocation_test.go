@@ -258,9 +258,20 @@ func TestSetupWizardStoreUsesInvocationFromContext(t *testing.T) {
 func TestRunPropagatesGlobalCredentialStoreFlags(t *testing.T) {
 	setupTestEnv(t)
 
+	origRevoke := authRevokeCredentialFn
+	var revokedStore string
+	authRevokeCredentialFn = func(_ context.Context, _ string, storeName string, _ string) (codebox.RevokeReport, error) {
+		revokedStore = storeName
+		return codebox.RevokeReport{}, nil
+	}
+	t.Cleanup(func() { authRevokeCredentialFn = origRevoke })
+
 	// Repeating the same --credential-store globally and on a subcommand must not conflict.
 	if code, err := run([]string{"--credential-store", "file", "auth", "remove", "--credential-store", "file"}); code != 0 || err != nil {
 		t.Fatalf("run(same global+subcommand store) = (%d, %v), want (0, nil)", code, err)
+	}
+	if revokedStore != "file" {
+		t.Fatalf("revokedStore = %q, want file", revokedStore)
 	}
 
 	// Conflicting global and subcommand --credential-store flags must fail cleanly with exit 2.

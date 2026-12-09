@@ -473,6 +473,11 @@ func authRemoveCmdWithStore(args []string, globalStore string) (int, error) {
 	return authRemoveCmdWithInvocation(inv, args)
 }
 
+// authRevokeCredentialFn invokes runtime credential revocation before removing
+// a credential from the host store. It is a test seam so CLI tests do not
+// invoke the real Microsandbox SDK or extract its FFI library into t.TempDir().
+var authRevokeCredentialFn = codebox.RevokeCredential
+
 func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	kind, _, inv, err := parseAuthArgsWithInvocation(inv, args)
 	if err != nil {
@@ -495,7 +500,7 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	// in main, so it is read explicitly: without it, removing a
 	// differently-named entry that feeds OpenAI-compatible would look harmless
 	// while an agent-vm guest still holds the readable credential.
-	report, err := codebox.RevokeCredential(context.Background(), string(kind), storeName, resolveCredentialRefForAuth())
+	report, err := authRevokeCredentialFn(context.Background(), string(kind), storeName, resolveCredentialRefForAuth())
 	if err != nil {
 		return 1, err
 	}
