@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,8 +28,14 @@ type syntheticRuntimePlugin struct {
 	mu              sync.Mutex
 	id              string
 	transport       plugin.SecretTransportMode
+	workspaceMode   plugin.WorkspaceMode
 	running         map[string]bool
 	lastSpec        plugin.RuntimeOpenSpec
+	started         []string
+	restarted       []string
+	recreated       []string
+	recovered       []string
+	interactiveCmds []string
 	stopped         []string
 	cleaned         []string
 	doctored        []string
@@ -43,11 +53,12 @@ type syntheticRuntimePlugin struct {
 
 func newSyntheticRuntimePlugin(id string, transport plugin.SecretTransportMode) *syntheticRuntimePlugin {
 	return &syntheticRuntimePlugin{
-		id:          id,
-		transport:   transport,
-		running:     make(map[string]bool),
-		statusText:  id + " : running",
-		endpointURL: "http://127.0.0.1:4096",
+		id:            id,
+		transport:     transport,
+		workspaceMode: plugin.WorkspaceSealed,
+		running:       make(map[string]bool),
+		statusText:    id + " : running",
+		endpointURL:   "http://127.0.0.1:4096",
 	}
 }
 
@@ -56,8 +67,12 @@ func (p *syntheticRuntimePlugin) Meta() plugin.PluginMeta {
 }
 
 func (p *syntheticRuntimePlugin) Capabilities() plugin.RuntimeCapabilities {
+	wsMode := p.workspaceMode
+	if wsMode == "" {
+		wsMode = plugin.WorkspaceSealed
+	}
 	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceSealed,
+		WorkspaceMode:        wsMode,
 		SecretTransport:      p.transport,
 		SupportsBackendMode:  true,
 		SupportsPortForward:  false,
@@ -126,14 +141,40 @@ type syntheticRuntimeInstance struct {
 	spec plugin.RuntimeOpenSpec
 }
 
-func (i *syntheticRuntimeInstance) PluginID() string                { return i.p.id }
-func (i *syntheticRuntimeInstance) InstanceName() string            { return i.spec.InstanceName }
-func (i *syntheticRuntimeInstance) Start(context.Context) error     { return nil }
-func (i *syntheticRuntimeInstance) Restart(context.Context) error   { return nil }
-func (i *syntheticRuntimeInstance) Recreate(context.Context) error  { return nil }
-func (i *syntheticRuntimeInstance) WaitReady(context.Context) error { return nil }
+func (i *syntheticRuntimeInstance) PluginID() string     { return i.p.id }
+func (i *syntheticRuntimeInstance) InstanceName() string { return i.spec.InstanceName }
+func (i *syntheticRuntimeInstance) Start(context.Context) error {
+	i.p.mu.Lock()
+	defer i.p.mu.Unlock()
+	i.p.started = append(i.p.started, i.spec.InstanceName)
+	i.p.running[i.spec.InstanceName] = true
+	return nil
+}
+func (i *syntheticRuntimeInstance) Restart(context.Context) error {
+	i.p.mu.Lock()
+	defer i.p.mu.Unlock()
+	i.p.restarted = append(i.p.restarted, i.spec.InstanceName)
+	i.p.running[i.spec.InstanceName] = true
+	return nil
+}
+func (i *syntheticRuntimeInstance) Recreate(context.Context) error {
+	i.p.mu.Lock()
+	defer i.p.mu.Unlock()
+	i.p.recreated = append(i.p.recreated, i.spec.InstanceName)
+	i.p.running[i.spec.InstanceName] = true
+	return nil
+}
+func (i *syntheticRuntimeInstance) Recover(context.Context) error {
+	i.p.mu.Lock()
+	defer i.p.mu.Unlock()
+	i.p.recovered = append(i.p.recovered, i.spec.InstanceName)
+	i.p.running[i.spec.InstanceName] = true
+	return nil
+}
+func (i *syntheticRuntimeInstance) VerifySealedWorkspace(context.Context) error { return nil }
+func (i *syntheticRuntimeInstance) WaitReady(context.Context) error             { return nil }
 func (i *syntheticRuntimeInstance) Session(context.Context) (plugin.GuestSession, error) {
-	return nil, errors.New("not implemented")
+	return &syntheticGuestSession{p: i.p}, nil
 }
 func (i *syntheticRuntimeInstance) Stop(ctx context.Context) error {
 	return i.p.StopInstance(ctx, i.spec.InstanceName)
@@ -173,6 +214,42 @@ func (i *syntheticRuntimeInstance) Endpoint(context.Context) (string, error) {
 }
 func (i *syntheticRuntimeInstance) Status(context.Context) (string, error) {
 	return i.p.statusText, nil
+}
+
+type syntheticGuestSession struct {
+	p *syntheticRuntimePlugin
+}
+
+func (s *syntheticGuestSession) WorkspacePath() string { return "/workspace" }
+func (s *syntheticGuestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
+	return plugin.ExecResult{ExitCode: 0}, nil
+}
+func (s *syntheticGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+	if strings.Contains(script, "project-skills.json") {
+		return plugin.ExecResult{ExitCode: 0, Stdout: `{"schemaVersion":1,"skills":[]}` + "\n"}, nil
+	}
+	if strings.Contains(script, "rev-parse") {
+		return plugin.ExecResult{ExitCode: 0, Stdout: "0123456789abcdef0123456789abcdef01234567\n"}, nil
+	}
+	return plugin.ExecResult{ExitCode: 0}, nil
+}
+func (s *syntheticGuestSession) ExecShellStdin(context.Context, string, []byte) (plugin.ExecResult, error) {
+	return plugin.ExecResult{ExitCode: 0}, nil
+}
+func (s *syntheticGuestSession) ExecInteractive(_ context.Context, _ string, _ map[string]string, cmd string, _ ...string) error {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	s.p.interactiveCmds = append(s.p.interactiveCmds, cmd)
+	return nil
+}
+func (s *syntheticGuestSession) CopyFile(context.Context, string, string, os.FileMode) error {
+	return nil
+}
+func (s *syntheticGuestSession) WriteBytes(context.Context, []byte, string, os.FileMode) error {
+	return nil
+}
+func (s *syntheticGuestSession) ExecStream(context.Context, string, string, ...string) (plugin.BidirectionalStream, error) {
+	return newFakeACPStream(), nil
 }
 
 func buildSyntheticRegistry(t *testing.T, rts ...plugin.RuntimePlugin) *plugin.Registry {
@@ -464,4 +541,232 @@ func TestAuthRemoveRoutesThroughCoreRevokerWithCustomRuntimePlugins(t *testing.T
 	if _, gerr := fsStore.Get(context.Background(), codebox.CredentialOpenAICompatible); !codebox.IsCredentialNotFound(gerr) {
 		t.Fatalf("credential should be deleted from host store after successful revocation, got err=%v", gerr)
 	}
+}
+
+// TestCmdCodeboxUsesZeroLegacyDispatcherConstructors enforces via Go AST
+// inspection that no non-test file in cmd/codebox references legacy
+// internal/codebox dispatcher or runtime constructors/types.
+func TestCmdCodeboxUsesZeroLegacyDispatcherConstructors(t *testing.T) {
+	forbidden := map[string]bool{
+		"NewDispatcher":                     true,
+		"NewDispatcherForInstance":          true,
+		"NewDispatcherWith":                 true,
+		"NewMicrosandboxRuntime":            true,
+		"NewMicrosandboxRuntimeForInstance": true,
+		"NewAgentVM":                        true,
+		"NewAgentVMForInstance":             true,
+		"Dispatcher":                        true,
+		"MicrosandboxRuntime":               true,
+		"AgentVM":                           true,
+		"Backend":                           true,
+	}
+
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir(.): %v", err)
+	}
+	fset := token.NewFileSet()
+	parsedFiles := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("ParseFile(%s): %v", name, err)
+		}
+		parsedFiles++
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if !ok || ident.Name != "codebox" {
+				return true
+			}
+			if forbidden[sel.Sel.Name] {
+				pos := fset.Position(sel.Pos())
+				t.Errorf("%s:%d references forbidden legacy symbol codebox.%s", pos.Filename, pos.Line, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if parsedFiles == 0 {
+		t.Fatal("expected at least one non-test .go file in cmd/codebox")
+	}
+}
+
+func TestRunLaunchCommandsWorkWithSyntheticRuntimePluginViaCoreDispatcher(t *testing.T) {
+	setupTestEnv(t)
+
+	// Stub host/network/TTY seams so launch tests stay strictly hermetic.
+	origKeyCheck := launchProviderKeyCheckFn
+	origConfirmRecreate := confirmRecreateFn
+	origExitTTY := exitIsTTYFn
+	origAttachTTY := attachIsTTYFn
+	t.Cleanup(func() {
+		launchProviderKeyCheckFn = origKeyCheck
+		confirmRecreateFn = origConfirmRecreate
+		exitIsTTYFn = origExitTTY
+		attachIsTTYFn = origAttachTTY
+	})
+	launchProviderKeyCheckFn = func(context.Context, codebox.Config, string) error { return nil }
+	confirmRecreateFn = func(codebox.Runtime) (int, error) { return 0, nil }
+	exitIsTTYFn = func() bool { return false }
+	attachIsTTYFn = func() bool { return false }
+
+	projectDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("# demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectDir), codebox.ProjectManifest{
+		SchemaVersion: 9,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(projectDir)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "synthetic-test-key")
+
+	// Register a synthetic third-party runtime plugin with a custom ID unknown
+	// to any legacy enum, exercising start, restart, recreate, attach, acp,
+	// and workspace recover end-to-end through core.Dispatcher.
+	synthRT := newSyntheticRuntimePlugin("custom-launch-vm", plugin.SecretTransportProxy)
+	reg := buildSyntheticRegistry(t, synthRT)
+	inv := InvocationContext{Registry: reg}
+
+	if code, err := runWithInvocation(inv, []string{"start", "--runtime", "custom-launch-vm"}); err != nil || code != 0 {
+		t.Fatalf("run(start --runtime custom-launch-vm) = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(synthRT.started) != 1 {
+		t.Fatalf("expected 1 Start call on synthetic runtime, got %v", synthRT.started)
+	}
+
+	if code, err := runWithInvocation(inv, []string{"restart", "--runtime", "custom-launch-vm"}); err != nil || code != 0 {
+		t.Fatalf("run(restart --runtime custom-launch-vm) = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(synthRT.restarted) != 1 {
+		t.Fatalf("expected 1 Restart call on synthetic runtime, got %v", synthRT.restarted)
+	}
+
+	if code, err := runWithInvocation(inv, []string{"recreate", "--runtime", "custom-launch-vm"}); err != nil || code != 0 {
+		t.Fatalf("run(recreate --runtime custom-launch-vm) = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(synthRT.recreated) != 1 {
+		t.Fatalf("expected 1 Recreate call on synthetic runtime, got %v", synthRT.recreated)
+	}
+
+	if code, err := runWithInvocation(inv, []string{"--runtime", "custom-launch-vm"}); err != nil || code != 0 {
+		t.Fatalf("run(--runtime custom-launch-vm) = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(synthRT.interactiveCmds) != 1 {
+		t.Fatalf("expected 1 interactive launch call on synthetic runtime, got %v", synthRT.interactiveCmds)
+	}
+
+	if code, err := runWithInvocation(inv, []string{"--runtime", "custom-launch-vm", "workspace", "recover"}); err != nil || code != 0 {
+		t.Fatalf("run(--runtime custom-launch-vm workspace recover) = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(synthRT.recovered) != 1 {
+		t.Fatalf("expected 1 Recover call on synthetic runtime, got %v", synthRT.recovered)
+	}
+
+	// Verify ACP through buildCoreLaunchDispatcher + acpCmdWithInvocation using the synthetic runtime.
+	cfg := codebox.Config{
+		Harness:      codebox.HarnessOpenCode,
+		Isolation:    codebox.IsolationFull,
+		WorkspaceDir: projectDir,
+	}
+	dACP, _, err := buildCoreLaunchDispatcher(context.Background(), inv, cfg, "custom-launch-vm", "acp", "cb-synth-acp", "synth", projectDir, false, codebox.ManagedOverlay{}, nil, false)
+	if err != nil {
+		t.Fatalf("buildCoreLaunchDispatcher(acp): %v", err)
+	}
+	var acpOut, acpDiag strings.Builder
+	acpIn := io.NopCloser(strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n"))
+	if code, err := acpCmdWithInvocation(inv, dACP, cfg, "custom-launch-vm", nil, codebox.ManagedOverlay{}, acpIn, &acpOut, &acpDiag); err != nil || code != 0 {
+		t.Fatalf("acpCmdWithInvocation(custom-launch-vm) = (%d, %v), want (0, nil)", code, err)
+	}
+	if !strings.Contains(acpOut.String(), `"method":"initialize"`) {
+		t.Fatalf("ACP stream output = %q, want mediated initialize request", acpOut.String())
+	}
+}
+
+func TestAttachOverlayModelsToEndpoints(t *testing.T) {
+	endpoints := []plugin.InferenceEndpoint{
+		{
+			InstanceID:  "openai-compatible",
+			Kind:        "openai-compatible",
+			DisplayName: "OpenAI Compatible",
+			Protocol:    plugin.ProtocolOpenAICompletions,
+		},
+		{
+			InstanceID:  "mistral",
+			Kind:        "mistral",
+			DisplayName: "Mistral AI",
+			Protocol:    plugin.ProtocolOpenAICompletions,
+		},
+	}
+
+	t.Run("drops-disconnected-default-oai-when-other-provider-active", func(t *testing.T) {
+		overlay := codebox.ManagedOverlay{
+			Model:                   "mistral/devstral-latest",
+			OpenAICompatibleEnabled: false,
+			Providers: []codebox.ProviderOverlay{{
+				Kind: "mistral",
+				Name: "Mistral AI",
+				Models: []codebox.ProviderModelConfig{{
+					ID:   "devstral-latest",
+					Name: "Devstral",
+				}},
+			}},
+		}
+		got := attachOverlayModelsToEndpoints(endpoints, overlay)
+		if len(got) != 1 || got[0].InstanceID != "mistral" {
+			t.Fatalf("endpoints = %+v, want only mistral", got)
+		}
+		if len(got[0].Models) != 1 || got[0].Models[0].EffectiveID() != "devstral-latest" {
+			t.Fatalf("mistral models = %+v, want devstral-latest", got[0].Models)
+		}
+	})
+
+	t.Run("preserves-curated-capabilities-and-flags-streaming-quirk-for-pi", func(t *testing.T) {
+		overlay := codebox.ManagedOverlay{
+			Model:                   "openai-compatible/qwen3-coder",
+			OpenAICompatibleEnabled: true,
+			Models: []codebox.OpenAICompatibleModelConfig{
+				{ID: "gpt-4.1", ModelID: "gpt-4.1", Name: "GPT-4.1"},
+				{ID: "qwen3-coder", ModelID: "Qwen/Qwen3-Coder-30B-A3B-Instruct", Name: "Qwen3 Coder"},
+			},
+		}
+		got := attachOverlayModelsToEndpoints(endpoints[:1], overlay)
+		if len(got) != 1 || len(got[0].Models) != 2 {
+			t.Fatalf("endpoints = %+v, want 1 endpoint with 2 models", got)
+		}
+		if !got[0].Models[0].Capabilities.Vision {
+			t.Fatalf("expected curated Vision=true on gpt-4.1, got %+v", got[0].Models[0].Capabilities)
+		}
+		qwenCaps := got[0].Models[1].Capabilities
+		if !qwenCaps.StreamingToolCallsUnreliable || qwenCaps.StreamingToolCallsNote == "" {
+			t.Fatalf("expected StreamingToolCallsUnreliable=true with note on qwen3-coder, got %+v", qwenCaps)
+		}
+	})
+
+	t.Run("injects-selected-model-when-absent-from-list", func(t *testing.T) {
+		overlay := codebox.ManagedOverlay{
+			Model:                   "mistral/custom-model",
+			OpenAICompatibleEnabled: false,
+			Providers: []codebox.ProviderOverlay{{
+				Kind:   "mistral",
+				Name:   "Mistral AI",
+				Models: []codebox.ProviderModelConfig{{ID: "devstral-latest", Name: "Devstral"}},
+			}},
+		}
+		got := attachOverlayModelsToEndpoints(endpoints, overlay)
+		if len(got) != 1 {
+			t.Fatalf("endpoints len = %d, want 1", len(got))
+		}
+		if _, found := got[0].FindModel("custom-model"); !found {
+			t.Fatalf("expected selected custom-model injected into endpoint models: %+v", got[0].Models)
+		}
+	})
 }

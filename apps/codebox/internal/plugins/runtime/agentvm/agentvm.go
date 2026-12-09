@@ -8,6 +8,7 @@
 package agentvm
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -55,6 +56,7 @@ var (
 	_ plugin.PortInspector         = (*Instance)(nil)
 	_ plugin.DesiredPortReporter   = (*Instance)(nil)
 	_ plugin.GuestSession          = (*limaSession)(nil)
+	_ plugin.StdinExecutor         = (*limaSession)(nil)
 
 	basePrepScript = mustAsset("assets/agentvm-base-prep.sh")
 )
@@ -617,6 +619,9 @@ func (i *Instance) validateStartConfig() error {
 }
 
 func (i *Instance) runPreflights(ctx context.Context) error {
+	if i.spec.BindingsUnresolvedError != nil {
+		return i.spec.BindingsUnresolvedError
+	}
 	if err := i.validateStartConfig(); err != nil {
 		return err
 	}
@@ -1331,6 +1336,10 @@ func (s *limaSession) Exec(ctx context.Context, cmd string, args ...string) (plu
 func (s *limaSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
 	fullScript := fmt.Sprintf("set -a; [ -f %s ] && . %s; set +a\n%s", guestSecretsEnvPath, guestSecretsEnvPath, script)
 	return s.inst.plugin.runner.RunStdin(ctx, strings.NewReader(fullScript), "limactl", "shell", s.inst.vmName, "sh", "-s")
+}
+
+func (s *limaSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+	return s.inst.plugin.runner.RunStdin(ctx, bytes.NewReader(stdin), "limactl", "shell", s.inst.vmName, "sh", "-c", sourcedCommand(script))
 }
 
 func (s *limaSession) ExecInteractive(ctx context.Context, cwd string, env map[string]string, cmd string, args ...string) error {

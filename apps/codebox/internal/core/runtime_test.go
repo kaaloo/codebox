@@ -1275,3 +1275,196 @@ func TestDispatcherDoctorRetainsAgentVMTemplateAndImageConfig(t *testing.T) {
 		t.Fatalf("Doctor() output should report custom image, got: %q", out.String())
 	}
 }
+
+type hookableTestRuntime struct {
+	*fakeProxyRuntime
+	reconcileErr   error
+	restartCalled  int
+	recreateCalled int
+	recoverCalled  int
+	recoveryRefs   []plugin.PersistedSecretRef
+}
+
+func (r *hookableTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+	base, err := r.fakeProxyRuntime.Open(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &hookableTestInstance{
+		fakeProxyInstance: base.(*fakeProxyInstance),
+		rt:                r,
+	}, nil
+}
+
+type hookableTestInstance struct {
+	*fakeProxyInstance
+	rt *hookableTestRuntime
+}
+
+func (i *hookableTestInstance) Reconcile(ctx context.Context) error {
+	if i.rt.reconcileErr != nil {
+		return i.rt.reconcileErr
+	}
+	return i.fakeProxyInstance.Reconcile(ctx)
+}
+
+func (i *hookableTestInstance) Restart(ctx context.Context) error {
+	i.rt.restartCalled++
+	return i.fakeProxyInstance.Restart(ctx)
+}
+
+func (i *hookableTestInstance) Recreate(ctx context.Context) error {
+	i.rt.recreateCalled++
+	return i.fakeProxyInstance.Recreate(ctx)
+}
+
+func (i *hookableTestInstance) Recover(ctx context.Context) error {
+	i.rt.recoverCalled++
+	if i.spec.ResolveRecoveryBindings != nil {
+		if _, err := i.spec.ResolveRecoveryBindings(ctx, i.rt.recoveryRefs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	newRegistryWith := func(rt plugin.RuntimePlugin) *plugin.Registry {
+		reg := plugin.NewRegistry(plugin.WithDefaults(plugin.BuildDefaults{
+			Runtime: rt.Meta().ID,
+			Agent:   "opencode",
+		}))
+		if err := reg.RegisterRuntime(rt); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.RegisterAgent(opencode.New()); err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	launchBase := core.ProjectLaunchContext{
+		RuntimeID:    "hook-vm",
+		AgentID:      "opencode",
+		InstanceName: "cb-hook-proj",
+		ProjectRoot:  t.TempDir(),
+		StateDir:     t.TempDir(),
+		Isolation:    plugin.IsolationFull,
+		Endpoints: []plugin.InferenceEndpoint{{
+			InstanceID:     "openai-compatible",
+			Kind:           "openai-compatible",
+			DisplayName:    "OpenAI Compatible",
+			Protocol:       plugin.ProtocolOpenAICompletions,
+			HostBaseURL:    "https://api.openai.com/v1",
+			GuestBaseURL:   "https://api.openai.com/v1",
+			AllowHosts:     []string{"api.openai.com"},
+			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
+			RequiresKey:    true,
+			Models:         []plugin.ModelSpec{{Alias: "gpt-4.1", APIModelID: "gpt-4.1", Name: "GPT-4.1", Default: true}},
+		}},
+		SelectedModel: "openai-compatible/gpt-4.1",
+	}
+
+	t.Run("BeforeRestart-aborts-before-stopping-or-restarting", func(t *testing.T) {
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm")}
+		wantErr := errors.New("invalid pinned skill")
+		afterCalls := 0
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithBeforeRestart(func(context.Context, plugin.RuntimeInstance) error { return wantErr }),
+			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Restart(ctx, "hook-vm"); !errors.Is(err, wantErr) {
+			t.Fatalf("Restart() error = %v, want %v", err, wantErr)
+		}
+		if rt.restartCalled != 0 || afterCalls != 0 {
+			t.Fatalf("Restart/AfterStart must not run when BeforeRestart fails: restart=%d after=%d", rt.restartCalled, afterCalls)
+		}
+	})
+
+	t.Run("Restart-and-Recreate-invoke-AfterStart", func(t *testing.T) {
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm")}
+		afterCalls := 0
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Restart(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Restart(): %v", err)
+		}
+		if _, err := d.Recreate(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Recreate(): %v", err)
+		}
+		if rt.restartCalled != 1 || rt.recreateCalled != 1 || afterCalls != 2 {
+			t.Fatalf("restart=%d recreate=%d after=%d, want 1/1/2", rt.restartCalled, rt.recreateCalled, afterCalls)
+		}
+	})
+
+	t.Run("OnRecreateNeeded-runs-before-returning-ErrRecreateNeeded", func(t *testing.T) {
+		recreateErr := &plugin.ErrRecreateNeeded{RuntimeID: "hook-vm", Instance: "cb-hook-proj", Reason: "cpus changed"}
+		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm"), reconcileErr: recreateErr}
+		hookCalled := false
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithOnRecreateNeeded(func(_ context.Context, _ plugin.RuntimeInstance, got *plugin.ErrRecreateNeeded) error {
+				hookCalled = true
+				if got != recreateErr {
+					t.Errorf("OnRecreateNeeded received %v, want %v", got, recreateErr)
+				}
+				return nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.StartOrReconcile(ctx, "hook-vm")
+		if !errors.Is(err, recreateErr) {
+			t.Fatalf("StartOrReconcile() error = %v, want %v", err, recreateErr)
+		}
+		if !hookCalled {
+			t.Fatal("expected OnRecreateNeeded hook to fire before surfacing ErrRecreateNeeded")
+		}
+	})
+
+	t.Run("Recover-wires-ResolveRecoveryBindings-and-rejects-non-recoverable-runtime", func(t *testing.T) {
+		placeholder := "$MSB_OPENAI_COMPATIBLE_API_KEY"
+		rt := &hookableTestRuntime{
+			fakeProxyRuntime: newFakeProxyRuntime("hook-vm"),
+			recoveryRefs:     []plugin.PersistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", Placeholder: &placeholder}},
+		}
+		var observedRefs []plugin.PersistedSecretRef
+		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
+			core.WithResolveRecoveryBindings(func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
+				observedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
+				return nil, nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Recover(ctx, "hook-vm"); err != nil {
+			t.Fatalf("Recover(): %v", err)
+		}
+		if rt.recoverCalled != 1 || len(observedRefs) != 1 || observedRefs[0].HostEnv != "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY" {
+			t.Fatalf("recoverCalled=%d observedRefs=%+v", rt.recoverCalled, observedRefs)
+		}
+
+		// Plain fakeProxyRuntime does not implement RecoverableInstance and must fail closed.
+		nonRecRT := newFakeProxyRuntime("plain-vm")
+		nonRecLaunch := launchBase
+		nonRecLaunch.RuntimeID = "plain-vm"
+		dNonRec, err := core.NewDispatcher(newRegistryWith(nonRecRT), nonRecLaunch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dNonRec.Recover(ctx, "plain-vm"); err == nil || !strings.Contains(err.Error(), "récupération") {
+			t.Fatalf("Recover(non-recoverable) = %v, want unsupported recovery error", err)
+		}
+	})
+}

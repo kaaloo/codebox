@@ -82,6 +82,7 @@ type InstanceState struct {
 	NetworkMode                string                  `json:"networkMode,omitempty"`
 	NetworkAllowedDestinations []string                `json:"networkAllowedDestinations,omitempty"`
 	ConfigRevision             string                  `json:"configRevision"`
+	GitHubOrigin               string                  `json:"githubOrigin,omitempty"`
 	CredentialRev              string                  `json:"credentialRev,omitempty"`
 	CredentialGen              CredentialGenJSON       `json:"credentialGen,omitempty"`
 	BoundCredentials           []string                `json:"boundCredentials,omitempty"`

@@ -76,11 +76,7 @@ type SecretBindingSpec struct {
 
 // PersistedSecretRef represents one env-reference secret registration read back
 // from a sandbox's persisted configuration document.
-type PersistedSecretRef struct {
-	HostEnv      string
-	AllowedHosts []string
-	Placeholder  *string
-}
+type PersistedSecretRef = plugin.PersistedSecretRef
 
 // SandboxSpec is the non-secret creation specification passed to Client.Create.
 type SandboxSpec struct {
@@ -143,6 +139,7 @@ type Client interface {
 	StartScript(ctx context.Context, name string) (string, error)
 	Env(ctx context.Context, name string) (map[string]string, error)
 	PersistedSecretEnvs(ctx context.Context, name string) ([]string, error)
+	PersistedSecretRefs(ctx context.Context, name string) ([]plugin.PersistedSecretRef, error)
 	Exec(ctx context.Context, name, command string) (plugin.ExecResult, error)
 	ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugin.ExecResult, error)
 	WriteFile(ctx context.Context, name, guestPath string, data []byte) error
@@ -156,6 +153,9 @@ type Client interface {
 // HostEnvForBinding returns the namespaced transient host transport variable
 // read by Microsandbox's env-reference secret proxy.
 func HostEnvForBinding(b plugin.SecretBinding) string {
+	if hostEnv := strings.TrimSpace(b.HostEnv); hostEnv != "" {
+		return hostEnv
+	}
 	return HostEnvPrefix + b.GuestEnv
 }
 

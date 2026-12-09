@@ -3,6 +3,7 @@ package codebox
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -33,9 +34,17 @@ func (m *MicrosandboxRuntime) validateStoredGitHubOrigin(bindings []resolvedBind
 	if !hasResolvedGitHubBinding(bindings) {
 		return nil
 	}
-	applied, err := ReadInstanceState(DefaultFS, instanceStatePath(m.stateDirOrDefault(), m.InstanceName()))
+	stateDir := m.stateDirOrDefault()
+	pluginPath := filepath.Join(InstanceStateDir(stateDir, m.InstanceName()), string(RuntimeMicrosandbox)+".json")
+	applied, err := ReadInstanceState(DefaultFS, pluginPath)
 	if err != nil {
 		return err
+	}
+	if applied == nil {
+		applied, err = ReadInstanceState(DefaultFS, instanceStatePath(stateDir, m.InstanceName()))
+		if err != nil {
+			return err
+		}
 	}
 	return m.validateAppliedGitHubOrigin(bindings, applied)
 }

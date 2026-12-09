@@ -32,6 +32,7 @@ type fakeMSBClient struct {
 	startScriptErr      map[string]error
 	persistedEnv        map[string]map[string]string
 	persistedSecrets    map[string][]string
+	persistedSecretRefs map[string][]plugin.PersistedSecretRef
 	persistedSecretsErr map[string]error
 	appliedPorts        map[string][]plugin.PortMapping
 	writtenFiles        map[string][]byte
@@ -45,6 +46,7 @@ type fakeMSBClient struct {
 	startCalls          int
 	stopCalls           int
 	execHandler         func(name, cmd string) (plugin.ExecResult, error)
+	execStdinHandler    func(name, cmd string, stdin []byte) (plugin.ExecResult, error)
 	onModify            func(name string)
 	rotateErr           error
 	modifyErr           error
@@ -85,6 +87,7 @@ func newFakeMSBClient() *fakeMSBClient {
 		startScriptErr:      map[string]error{},
 		persistedEnv:        map[string]map[string]string{},
 		persistedSecrets:    map[string][]string{},
+		persistedSecretRefs: map[string][]plugin.PersistedSecretRef{},
 		persistedSecretsErr: map[string]error{},
 		appliedPorts:        map[string][]plugin.PortMapping{},
 		writtenFiles:        map[string][]byte{},
@@ -285,6 +288,15 @@ func (f *fakeMSBClient) PersistedSecretEnvs(_ context.Context, name string) ([]s
 	return out, nil
 }
 
+func (f *fakeMSBClient) PersistedSecretRefs(_ context.Context, name string) ([]plugin.PersistedSecretRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.persistedSecretsErr[name]; err != nil {
+		return nil, err
+	}
+	return append([]plugin.PersistedSecretRef(nil), f.persistedSecretRefs[name]...), nil
+}
+
 func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (plugin.ExecResult, error) {
 	f.mu.Lock()
 	h := f.execHandler
@@ -295,7 +307,13 @@ func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (plugin.Ex
 	return plugin.ExecResult{ExitCode: 0}, nil
 }
 
-func (f *fakeMSBClient) ExecStdin(ctx context.Context, name, command string, _ []byte) (plugin.ExecResult, error) {
+func (f *fakeMSBClient) ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugin.ExecResult, error) {
+	f.mu.Lock()
+	h := f.execStdinHandler
+	f.mu.Unlock()
+	if h != nil {
+		return h(name, command, stdin)
+	}
 	return f.Exec(ctx, name, command)
 }
 
@@ -2699,4 +2717,415 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 			t.Fatalf("expected zero removals after adoption completes cleanly, got %+v", client.removedSecrets)
 		}
 	})
+}
+
+func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("VerifySealedWorkspace-enforces-guest-owned-workspace", func(t *testing.T) {
+		client := newFakeMSBClient()
+		client.sandboxes["proj-seal"] = microsandbox.SandboxInfo{Name: "proj-seal", Status: "running"}
+		client.workspaceOwned["proj-seal"] = true
+		p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+		inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-seal", StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checker := inst.(plugin.SealedWorkspaceChecker)
+		if err := checker.VerifySealedWorkspace(ctx); err != nil {
+			t.Fatalf("VerifySealedWorkspace(owned) = %v, want nil", err)
+		}
+		client.workspaceMount["proj-seal"] = "/host/project"
+		if err := checker.VerifySealedWorkspace(ctx); err == nil || !strings.Contains(err.Error(), "/host/project") {
+			t.Fatalf("VerifySealedWorkspace(host-mounted) = %v, want bind-mount refusal", err)
+		}
+		delete(client.workspaceMount, "proj-seal")
+		client.workspaceOwned["proj-seal"] = false
+		if err := checker.VerifySealedWorkspace(ctx); err == nil {
+			t.Fatal("VerifySealedWorkspace(unowned) = nil, want error")
+		}
+	})
+
+	t.Run("Recover-boots-stopped-sandbox-with-persisted-refs-and-never-mutates-config", func(t *testing.T) {
+		client := newFakeMSBClient()
+		client.sandboxes["proj-rec"] = microsandbox.SandboxInfo{Name: "proj-rec", Status: "stopped"}
+		client.workspaceOwned["proj-rec"] = true
+		client.persistedEnv["proj-rec"] = map[string]string{
+			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+		}
+		placeholder := "$MSB_DB_URL"
+		client.persistedSecretRefs["proj-rec"] = []plugin.PersistedSecretRef{{
+			HostEnv:      "CODEBOX_PROJECT_SECRET_DB_URL",
+			AllowedHosts: []string{"db.example.com"},
+			Placeholder:  &placeholder,
+		}}
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+		)
+		var receivedRefs []plugin.PersistedSecretRef
+		client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
+			return plugin.ExecResult{ExitCode: 0}, nil
+		}
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName: "proj-rec",
+			StateDir:     t.TempDir(),
+			ResolveRecoveryBindings: func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
+				receivedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
+				return []plugin.ResolvedSecretBinding{{
+					Binding: plugin.SecretBinding{
+						GuestEnv:    "DB_URL",
+						HostEnv:     "CODEBOX_PROJECT_SECRET_DB_URL",
+						Placeholder: "$MSB_DB_URL",
+						AllowHosts:  []string{"db.example.com"},
+					},
+					Value: "recovered-secret-value",
+				}}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Check HostEnvForBinding honors custom HostEnv override.
+		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{
+			GuestEnv: "DB_URL",
+			HostEnv:  "CODEBOX_PROJECT_SECRET_DB_URL",
+		}); got != "CODEBOX_PROJECT_SECRET_DB_URL" {
+			t.Fatalf("HostEnvForBinding(override) = %q, want CODEBOX_PROJECT_SECRET_DB_URL", got)
+		}
+
+		if err := inst.(plugin.RecoverableInstance).Recover(ctx); err != nil {
+			t.Fatalf("Recover(): %v", err)
+		}
+		if len(receivedRefs) != 1 || receivedRefs[0].HostEnv != "CODEBOX_PROJECT_SECRET_DB_URL" {
+			t.Fatalf("ResolveRecoveryBindings received %+v", receivedRefs)
+		}
+		if len(client.modifiedCalls) != 0 {
+			t.Fatalf("Recover must never call ModifyNextStart, got %+v", client.modifiedCalls)
+		}
+		if client.sandboxes["proj-rec"].Status != "running" {
+			t.Fatalf("Recover left sandbox status %q, want running", client.sandboxes["proj-rec"].Status)
+		}
+	})
+
+	t.Run("Recover-fails-closed-on-missing-unsealed-or-legacy-raw-key", func(t *testing.T) {
+		client := newFakeMSBClient()
+		p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+		inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-missing", StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inst.(plugin.RecoverableInstance).Recover(ctx); err == nil {
+			t.Fatal("Recover(missing) = nil, want error")
+		}
+
+		// Legacy raw MISTRAL_API_KEY in persisted env must be refused even when ResolvedBindings is empty.
+		client.sandboxes["proj-raw"] = microsandbox.SandboxInfo{Name: "proj-raw", Status: "stopped"}
+		client.workspaceOwned["proj-raw"] = true
+		client.persistedEnv["proj-raw"] = map[string]string{
+			"MISTRAL_API_KEY": "sk-plaintext-leak",
+		}
+		instRaw, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-raw", StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instRaw.(plugin.RecoverableInstance).Recover(ctx); err == nil || !strings.Contains(err.Error(), "en clair") {
+			t.Fatalf("Recover(raw MISTRAL_API_KEY) = %v, want plaintext refusal", err)
+		}
+	})
+}
+
+func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	providerBinding := []plugin.ResolvedSecretBinding{{
+		Binding: plugin.SecretBinding{
+			Kind:        "openai-compatible",
+			GuestEnv:    "OPENAI_COMPATIBLE_API_KEY",
+			Placeholder: "$MSB_OPENAI_COMPATIBLE_API_KEY",
+			AllowHosts:  []string{"api.openai.com"},
+			Provider:    true,
+		},
+		Value:  "sk-test",
+		Source: "store",
+		Store:  "file",
+	}}
+	withGitHub := append(append([]plugin.ResolvedSecretBinding(nil), providerBinding...), plugin.ResolvedSecretBinding{
+		Binding: plugin.SecretBinding{
+			Kind:        "github",
+			GuestEnv:    "GITHUB_TOKEN",
+			Placeholder: "$MSB_GITHUB_TOKEN",
+			AllowHosts:  []string{"api.github.com", "github.com"},
+		},
+		Value:  "ghp-test",
+		Source: "store",
+		Store:  "file",
+	})
+
+	t.Run("BeforeCreate-blocks-create-and-protects-existing-sandbox-on-Recreate", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+		)
+
+		gateErr := errors.New("approbation requise")
+		beforeCreateCalls := 0
+		inst, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-gate",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerBinding,
+			BeforeCreate: func(context.Context) error {
+				beforeCreateCalls++
+				return gateErr
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, gateErr) {
+			t.Fatalf("Reconcile(OpCreate with failing BeforeCreate) = %v, want %v", err, gateErr)
+		}
+		if len(client.createdSpecs) != 0 {
+			t.Fatal("Create must not run when BeforeCreate fails")
+		}
+		if st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gate"); err != nil || st != nil {
+			t.Fatalf("journal state must not be written before BeforeCreate succeeds: st=%+v err=%v", st, err)
+		}
+
+		// Create the instance cleanly first, then verify Recreate runs BeforeCreate
+		// BEFORE removing the existing sandbox (never destroying on approval failure).
+		instOK, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-gate",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			ResolvedBindings: providerBinding,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instOK.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(create): %v", err)
+		}
+		beforeCreateCalls = 0
+		if err := inst.Recreate(ctx); !errors.Is(err, gateErr) {
+			t.Fatalf("Recreate(failing BeforeCreate) = %v, want %v", err, gateErr)
+		}
+		if beforeCreateCalls != 1 || len(client.removedNames) != 0 {
+			t.Fatalf("BeforeCreate must run once before cleanLocked: calls=%d removed=%v", beforeCreateCalls, client.removedNames)
+		}
+
+		// Existing instance Reconcile must bypass BeforeCreate.
+		beforeCreateCalls = 0
+		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(existing no-op) = %v, want nil", err)
+		}
+		if beforeCreateCalls != 0 {
+			t.Fatalf("BeforeCreate must not run for existing instance, got %d calls", beforeCreateCalls)
+		}
+	})
+
+	t.Run("BindingsUnresolvedError-tolerates-strict-running-noop-and-fails-closed-otherwise", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+		)
+
+		// Create a strict-network sandbox with GitHub + OpenAI bindings.
+		instCreate, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-transient",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			NetworkMode:      plugin.NetworkModeStrict,
+			GitHubOrigin:     "https://github.com/owner/repo.git",
+			ResolvedBindings: withGitHub,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instCreate.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(create): %v", err)
+		}
+
+		// Simulate transient keychain lock on an already-running strict sandbox:
+		// Reconcile must succeed as a no-op without triggering ErrRecreateNeeded
+		// or calling ModifyNextStart / RemoveSecrets.
+		transientErr := errors.New("trousseau verrouillé")
+		instTransient, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:            "proj-transient",
+			StateDir:                stateDir,
+			Isolation:               plugin.IsolationFull,
+			NetworkMode:             plugin.NetworkModeStrict,
+			GitHubOrigin:            "https://github.com/owner/repo.git",
+			BindingsUnresolvedError: transientErr,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instTransient.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(running no-op under transient store fault) = %v, want nil", err)
+		}
+		if len(client.modifiedCalls) != 0 || len(client.removedSecrets) != 0 {
+			t.Fatalf("transient fault no-op must not mutate secrets: modified=%v removed=%v", client.modifiedCalls, client.removedSecrets)
+		}
+
+		// Start, Restart, and Recreate must fail closed immediately with transientErr.
+		if err := instTransient.Start(ctx); !errors.Is(err, transientErr) {
+			t.Fatalf("Start(unresolved) = %v, want %v", err, transientErr)
+		}
+		if err := instTransient.Restart(ctx); !errors.Is(err, transientErr) {
+			t.Fatalf("Restart(unresolved) = %v, want %v", err, transientErr)
+		}
+		if err := instTransient.Recreate(ctx); !errors.Is(err, transientErr) {
+			t.Fatalf("Recreate(unresolved) = %v, want %v", err, transientErr)
+		}
+
+		// Stopped instance Reconcile must also fail closed (OpStartVM needs credentials).
+		client.sandboxes["proj-transient"] = microsandbox.SandboxInfo{Name: "proj-transient", Status: "stopped"}
+		if err := instTransient.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, transientErr) {
+			t.Fatalf("Reconcile(stopped under transient fault) = %v, want %v", err, transientErr)
+		}
+	})
+
+	t.Run("GitHubOrigin-recorded-only-when-bound-and-retained-across-revocation", func(t *testing.T) {
+		stateDir := t.TempDir()
+		client := newFakeMSBClient()
+		p := microsandbox.New(
+			microsandbox.WithClient(client),
+			microsandbox.WithOutput(io.Discard, io.Discard),
+			microsandbox.WithTimings(0, 0, time.Second, 1),
+		)
+
+		// 1. Without GitHub binding, GitHubOrigin is NOT recorded even if GitHubOrigin is present in spec.
+		instNoGH, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-gh-origin",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			NetworkMode:      plugin.NetworkModeOpen,
+			GitHubOrigin:     "https://github.com/owner/one.git",
+			ResolvedBindings: providerBinding,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instNoGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(no github): %v", err)
+		}
+		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
+		if err != nil || st == nil {
+			t.Fatalf("ReadRuntimeInstanceState: st=%+v err=%v", st, err)
+		}
+		if st.GitHubOrigin != "" {
+			t.Fatalf("GitHubOrigin without GitHub binding = %q, want empty", st.GitHubOrigin)
+		}
+
+		// 2. Approving GitHub records GitHubOrigin.
+		instGH, err := p.Open(plugin.RuntimeOpenSpec{
+			InstanceName:     "proj-gh-origin",
+			StateDir:         stateDir,
+			Isolation:        plugin.IsolationFull,
+			NetworkMode:      plugin.NetworkModeOpen,
+			GitHubOrigin:     "https://github.com/owner/one.git",
+			ResolvedBindings: withGitHub,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(with github): %v", err)
+		}
+		st, err = rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
+		if err != nil || st == nil || st.GitHubOrigin != "https://github.com/owner/one.git" {
+			t.Fatalf("GitHubOrigin after approval = %+v (err=%v)", st, err)
+		}
+
+		// 3. Revoking GitHub removes GITHUB_TOKEN binding while RETAINING recorded GitHubOrigin.
+		if err := instNoGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile(after github revoke): %v", err)
+		}
+		st, err = rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
+		if err != nil || st == nil || st.GitHubOrigin != "https://github.com/owner/one.git" {
+			t.Fatalf("GitHubOrigin must be retained across GitHub revocation, got %+v (err=%v)", st, err)
+		}
+	})
+}
+
+func TestMicrosandboxExecShellStdinAndParsePersistedSecretRefs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	client := newFakeMSBClient()
+	client.sandboxes["proj-stdin"] = microsandbox.SandboxInfo{Name: "proj-stdin", Status: "running"}
+	var capturedScript string
+	var capturedStdin string
+	client.execStdinHandler = func(_, script string, stdin []byte) (plugin.ExecResult, error) {
+		capturedScript = script
+		capturedStdin = string(stdin)
+		return plugin.ExecResult{Stdout: "verified", ExitCode: 0}, nil
+	}
+	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
+	inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-stdin", StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := inst.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	se, ok := sess.(plugin.StdinExecutor)
+	if !ok {
+		t.Fatal("msbSession must implement plugin.StdinExecutor")
+	}
+	res, err := se.ExecShellStdin(ctx, "sha256sum -c", []byte("deadbeef  /workspace/.env\n"))
+	if err != nil || res.Stdout != "verified" || capturedScript != "sha256sum -c" || capturedStdin != "deadbeef  /workspace/.env\n" {
+		t.Fatalf("ExecShellStdin = (%+v, %v) script=%q stdin=%q", res, err, capturedScript, capturedStdin)
+	}
+
+	// ParsePersistedSecretRefs covers exact, wildcard, "any" -> "*", skips non-env sources,
+	// and fails closed on unrecognized host pattern variants or redacted/remote configs.
+	refs, err := microsandbox.ParsePersistedSecretRefs(`{
+		"network": {
+			"secrets": {
+				"secrets": [
+					{
+						"env_var": "OPENAI_COMPATIBLE_API_KEY",
+						"source": {"kind": "env", "var": "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"},
+						"placeholder": "$MSB_OPENAI_COMPATIBLE_API_KEY",
+						"allowed_hosts": [
+							{"exact": "api.openai.com"},
+							{"wildcard": "*.openai.com"},
+							"any"
+						]
+					},
+					{
+						"env_var": "IGNORED_INLINE",
+						"source": {"kind": "inline", "var": "IGNORED"},
+						"placeholder": "$MSB_IGNORED",
+						"allowed_hosts": [{"exact": "example.com"}]
+					}
+				]
+			}
+		}
+	}`)
+	if err != nil {
+		t.Fatalf("ParsePersistedSecretRefs(valid): %v", err)
+	}
+	if len(refs) != 1 || refs[0].HostEnv != "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY" || refs[0].Placeholder == nil || *refs[0].Placeholder != "$MSB_OPENAI_COMPATIBLE_API_KEY" || !reflect.DeepEqual(refs[0].AllowedHosts, []string{"api.openai.com", "*.openai.com", "*"}) {
+		t.Fatalf("ParsePersistedSecretRefs = %+v", refs)
+	}
+	if _, err := microsandbox.ParsePersistedSecretRefs(`{"network":{"secrets":{"secrets":[{"env_var":"FOO","source":{"kind":"env","var":"H"},"placeholder":"$MSB_FOO","allowed_hosts":["bogus-variant"]}]}}}`); err == nil {
+		t.Fatal("ParsePersistedSecretRefs(unknown host pattern variant) = nil, want error")
+	}
+	if _, err := microsandbox.ParsePersistedSecretRefs(`{"kind":"redacted","spec":{}}`); err == nil {
+		t.Fatal("ParsePersistedSecretRefs(redacted) = nil, want error")
+	}
 }
