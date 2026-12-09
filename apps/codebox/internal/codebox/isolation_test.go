@@ -54,7 +54,7 @@ func TestLoadConfigIsolation(t *testing.T) {
 	if got := LoadConfig(lookupFrom(nil)).Isolation; got != IsolationFull {
 		t.Errorf("default Isolation = %q, want full", got)
 	}
-	cfg := LoadConfig(lookupFrom(map[string]string{"ISOLATION": "backend"}))
+	cfg := LoadConfig(lookupFrom(map[string]string{"CODEBOX_ISOLATION": "backend"}))
 	if cfg.Isolation != IsolationBackend {
 		t.Errorf("Isolation = %q, want backend (the explicit escape still works)", cfg.Isolation)
 	}
@@ -64,10 +64,11 @@ func TestLoadConfigIsolation(t *testing.T) {
 }
 
 // TestResolveIsolationLevelPrecedence pins the flag-over-environment
-// contract: an explicit flag always wins, including over an invalid ISOLATION
-// value, and an invalid preference is surfaced only when no flag was given.
+// contract: an explicit flag always wins, including over an invalid
+// CODEBOX_ISOLATION value, and an invalid preference is surfaced only when no
+// flag was given.
 func TestResolveIsolationLevelPrecedence(t *testing.T) {
-	badEnv := fmt.Errorf("ISOLATION must be backend or full, got \"sometimes\"")
+	badEnv := fmt.Errorf("CODEBOX_ISOLATION must be backend or full, got \"sometimes\"")
 
 	got, err := ResolveIsolationLevel("", IsolationBackend, nil)
 	if err != nil || got != IsolationBackend {
@@ -77,7 +78,7 @@ func TestResolveIsolationLevelPrecedence(t *testing.T) {
 	if err != nil || got != IsolationFull {
 		t.Fatalf("flag over env preference: got (%q, %v)", got, err)
 	}
-	// The recovery path: a typo in .env must not block an explicit flag.
+	// The recovery path: an invalid environment value must not block an explicit flag.
 	got, err = ResolveIsolationLevel("backend", "", badEnv)
 	if err != nil || got != IsolationBackend {
 		t.Fatalf("explicit flag must beat an invalid environment value: got (%q, %v)", got, err)
@@ -88,7 +89,7 @@ func TestResolveIsolationLevelPrecedence(t *testing.T) {
 	}
 	// Without a flag, the invalid preference is reported rather than ignored.
 	if _, err := ResolveIsolationLevel("", "", badEnv); err == nil {
-		t.Fatal("an invalid ISOLATION must be surfaced when no flag is given")
+		t.Fatal("an invalid CODEBOX_ISOLATION must be surfaced when no flag is given")
 	}
 	// An invalid flag value is always an error, even with a valid preference.
 	if _, err := ResolveIsolationLevel("sometimes", IsolationFull, nil); err == nil {
@@ -97,9 +98,9 @@ func TestResolveIsolationLevelPrecedence(t *testing.T) {
 }
 
 // TestLoadConfigInvalidIsolationIsNotFatal records the deferred-validation
-// contract: an invalid ISOLATION must not break commands that never read it.
+// contract: an invalid CODEBOX_ISOLATION must not break commands that never read it.
 func TestLoadConfigInvalidIsolationIsNotFatal(t *testing.T) {
-	cfg := LoadConfig(lookupFrom(map[string]string{"ISOLATION": "sometimes"}))
+	cfg := LoadConfig(lookupFrom(map[string]string{"CODEBOX_ISOLATION": "sometimes"}))
 	if cfg.IsolationErr == nil {
 		t.Fatal("expected IsolationErr for an invalid value")
 	}

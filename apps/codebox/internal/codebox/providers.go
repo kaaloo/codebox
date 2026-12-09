@@ -18,10 +18,8 @@ import (
 )
 
 // This file implements the inference-platform model introduced by issue #180:
-// a setup run can connect Albert API, Mistral AI and one OpenAI-compatible
-// platform, each with its own credential and model list. Albert keeps its
-// fixed endpoint and curated catalogue; the other platforms are described by
-// a base URL and read their raw model listing at runtime.
+// a setup run can connect an OpenAI-compatible platform, Mistral AI, and a
+// host-local server, each with its own credential and model list.
 //
 // A platform's base URL is security-relevant: it decides the only host that
 // may ever receive the platform's credential through the secret proxy. The
@@ -32,22 +30,28 @@ import (
 type ProviderKind string
 
 const (
-	// ProviderAlbert is the Albert API, the sovereign platform.
-	ProviderAlbert ProviderKind = "albert"
+	// ProviderOpenAICompatible is an OpenAI-compatible platform (e.g. OpenAI,
+	// Scaleway, OpenRouter, or any custom HTTPS OpenAI-compatible endpoint).
+	ProviderOpenAICompatible ProviderKind = "openai-compatible"
 	// ProviderMistral is Mistral AI's hosted API.
 	ProviderMistral ProviderKind = "mistral"
-	// ProviderOpenAICompatible is a user-named OpenAI-compatible platform.
-	ProviderOpenAICompatible ProviderKind = "openai-compatible"
 	// ProviderLocal is a host-local OpenAI-compatible model server (Ollama,
-	// LM Studio, llama.cpp) used as a small model on Microsandbox only (#447).
+	// LM Studio, llama.cpp) used on Microsandbox only (#447).
 	ProviderLocal ProviderKind = "local"
 )
 
 const (
-	// albertBaseURL is the Albert API base URL. It is fixed: a configurable
-	// Albert endpoint would let a typo send the Albert key to another host.
-	albertBaseURL = "https://albert.api.etalab.gouv.fr/v1"
-	// mistralBaseURL is Mistral AI's API base URL, fixed for the same reason.
+	// DefaultOpenAICompatibleName is the display name for the default
+	// OpenAI-compatible platform when no custom name is configured.
+	DefaultOpenAICompatibleName = "OpenAI Compatible"
+	// DefaultOpenAICompatibleBaseURL is the fallback base URL when no provider
+	// settings have been configured yet.
+	DefaultOpenAICompatibleBaseURL = "https://api.openai.com/v1"
+	// DefaultOpenAICompatibleHost is the canonical host of
+	// DefaultOpenAICompatibleBaseURL.
+	DefaultOpenAICompatibleHost = "api.openai.com"
+	// mistralBaseURL is Mistral AI's API base URL, fixed so a typo cannot send
+	// the Mistral key to another host.
 	mistralBaseURL = "https://api.mistral.ai/v1"
 	// LocalModelHost is the guest-side hostname Microsandbox routes to the
 	// host loopback interface (#447).
@@ -81,31 +85,87 @@ const (
 	OpenAICompatibleAPIKeyEnv = "OPENAI_COMPATIBLE_API_KEY"
 )
 
-// AllProviderAPIKeyEnvs lists every managed platform credential variable, for
-// stale-registration cleanup: a platform removed from the settings must have
-// its proxy registration dropped even though it is no longer configured.
+// AllProviderAPIKeyEnvs lists every default managed platform credential
+// variable, for stale-registration cleanup and reserved-name protection.
 func AllProviderAPIKeyEnvs() []string {
-	return []string{msbAPISecretEnv, MistralAPIKeyEnv, OpenAICompatibleAPIKeyEnv}
+	return []string{OpenAICompatibleAPIKeyEnv, MistralAPIKeyEnv}
+}
+
+// ProviderGuestAPIKeyEnv returns the deterministic guest environment variable
+// holding the API key for a provider instance. Default singletons keep their
+// standard names; custom instances derive CODEBOX_PROVIDER_<ID>_API_KEY
+// matching internal/plugins/provider/internal/openaihttp.GuestEnvForInstance.
+func ProviderGuestAPIKeyEnv(kind ProviderKind, instanceID string) string {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		id = string(kind)
+	}
+	switch {
+	case kind == ProviderMistral && id == string(ProviderMistral):
+		return MistralAPIKeyEnv
+	case kind == ProviderOpenAICompatible && id == string(ProviderOpenAICompatible):
+		return OpenAICompatibleAPIKeyEnv
+	case kind == ProviderLocal:
+		return ""
+	default:
+		var b strings.Builder
+		b.WriteString("CODEBOX_PROVIDER_")
+		for i := 0; i < len(id); i++ {
+			c := id[i]
+			switch {
+			case c >= 'a' && c <= 'z':
+				b.WriteByte(c - ('a' - 'A'))
+			case c >= 'A' && c <= 'Z':
+				b.WriteByte(c)
+			case c >= '0' && c <= '9':
+				b.WriteByte(c)
+			default:
+				b.WriteByte('_')
+			}
+		}
+		b.WriteString("_API_KEY")
+		return b.String()
+	}
+}
+
+// IsProviderAPIKeyEnv reports whether env is a reserved managed inference
+// provider credential variable (default or multi-instance).
+func IsProviderAPIKeyEnv(env string) bool {
+	for _, fixed := range AllProviderAPIKeyEnvs() {
+		if env == fixed {
+			return true
+		}
+	}
+	return strings.HasPrefix(env, "CODEBOX_PROVIDER_") && strings.HasSuffix(env, "_API_KEY") && len(env) > len("CODEBOX_PROVIDER__API_KEY")
 }
 
 // ProviderSettings is the persisted, non-secret description of one connected
 // platform. Credentials live in the credential store, never here.
 type ProviderSettings struct {
+	// ID is the unique provider instance identifier (e.g. "openai-compatible",
+	// "openrouter"). Empty defaults to string(Kind).
+	ID   string       `json:"id,omitempty"`
 	Kind ProviderKind `json:"kind"`
 	// Name is the display name. Required for an OpenAI-compatible platform
 	// (the user names it); the built-in names apply to the other kinds.
 	Name string `json:"name,omitempty"`
 	// BaseURL is the OpenAI-compatible or local platform's base URL. Empty for
-	// Albert and Mistral, whose endpoints are fixed.
+	// Mistral, whose endpoint is fixed.
 	BaseURL string `json:"baseURL,omitempty"`
 	// CredentialRef names a machine-store entry, never a credential value.
-	// Non-Albert references are bound to the resolved provider host.
+	// Provider references are bound to the resolved provider host.
 	CredentialRef string `json:"credentialRef,omitempty"`
+	// Config holds optional plugin-owned non-secret JSON configuration.
+	Config json.RawMessage `json:"config,omitempty"`
 }
 
-// InferenceProvider is a resolved platform: its endpoint, its credential
-// binding and the only host that may receive that credential.
+// InferenceProvider is a resolved platform: its instance identity, its
+// endpoint, its credential binding and the only host that may receive that
+// credential.
 type InferenceProvider struct {
+	// ID is the unique instance identifier (e.g. "openai-compatible",
+	// "openrouter"). Empty defaults to string(Kind) via InstanceID().
+	ID      string
 	Kind    ProviderKind
 	Name    string
 	BaseURL string
@@ -126,41 +186,66 @@ type InferenceProvider struct {
 	LocalPort int
 	// NoKey is true for providers that require no API key (ProviderLocal).
 	NoKey bool
+	// Config preserves optional plugin-owned non-secret JSON configuration
+	// (e.g. {"protocol":"openai-responses"}) for plugin resolution and
+	// capability validation.
+	Config json.RawMessage
 }
 
-// DefaultProviderSettings is the historical single-platform configuration:
-// Albert API. An empty settings.Providers means exactly this, so settings
-// written before #180 keep working unchanged.
+// InstanceID returns the canonical instance identifier for p, falling back to
+// string(p.Kind) when ID is empty.
+func (p InferenceProvider) InstanceID() string {
+	if id := strings.TrimSpace(p.ID); id != "" {
+		return id
+	}
+	return string(p.Kind)
+}
+
+// DefaultProviderSettings is the default single-platform configuration used
+// when settings.Providers is empty.
 func DefaultProviderSettings() []ProviderSettings {
-	return []ProviderSettings{{Kind: ProviderAlbert}}
+	return []ProviderSettings{{
+		ID:      string(ProviderOpenAICompatible),
+		Kind:    ProviderOpenAICompatible,
+		Name:    DefaultOpenAICompatibleName,
+		BaseURL: DefaultOpenAICompatibleBaseURL,
+	}}
 }
 
 // ResolveProviders validates the configured platforms and applies their
-// built-in defaults. At least one platform (remote or local) is required.
+// built-in defaults. Multiple instances of the same provider kind (for example
+// two openai-compatible endpoints) are supported when they carry distinct
+// instance IDs, distinct guest env variables, and disjoint endpoint hosts.
 func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) {
 	if len(settings) == 0 {
 		settings = DefaultProviderSettings()
 	}
-	seen := map[ProviderKind]bool{}
-	hosts := map[string]ProviderKind{}
+	seenIDs := map[string]bool{}
+	hosts := map[string]string{}
+	guestEnvs := map[string]string{}
 	out := make([]InferenceProvider, 0, len(settings))
 	for _, s := range settings {
-		if seen[s.Kind] {
-			return nil, fmt.Errorf("la plateforme %s est configurée plusieurs fois", s.Kind)
-		}
-		seen[s.Kind] = true
 		p, err := ResolveProvider(s)
 		if err != nil {
 			return nil, err
 		}
+		id := p.InstanceID()
+		if seenIDs[id] {
+			return nil, fmt.Errorf("la plateforme %s est configurée plusieurs fois", id)
+		}
+		seenIDs[id] = true
 		if err := ValidateProviderCredentialRef(p, p.CredentialRef); err != nil {
 			return nil, err
 		}
 		if !p.NoKey {
 			if prev, dup := hosts[p.Host]; dup {
-				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, p.Kind, p.Host)
+				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, id, p.Host)
 			}
-			hosts[p.Host] = p.Kind
+			hosts[p.Host] = id
+			if prev, dup := guestEnvs[p.APIKeyEnv]; dup {
+				return nil, fmt.Errorf("les plateformes %s et %s partagent la variable d'environnement %s", prev, id, p.APIKeyEnv)
+			}
+			guestEnvs[p.APIKeyEnv] = id
 		}
 		out = append(out, p)
 	}
@@ -172,16 +257,11 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 
 // ResolveProvider validates one platform definition.
 func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
+	id := strings.TrimSpace(s.ID)
+	if id == "" {
+		id = string(s.Kind)
+	}
 	switch s.Kind {
-	case ProviderAlbert:
-		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != albertBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Albert API utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
-		}
-		return InferenceProvider{
-			Kind: ProviderAlbert, Name: "Albert API (État)", BaseURL: albertBaseURL,
-			CatalogueURL: albertCatalogueURL, CredentialKind: CredentialAlbert, CredentialRef: s.CredentialRef,
-			APIKeyEnv: msbAPISecretEnv, Host: msbAllowHost,
-		}, nil
 	case ProviderMistral:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != mistralBaseURL {
 			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
@@ -190,10 +270,14 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		if err != nil {
 			return InferenceProvider{}, err
 		}
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			name = "Mistral AI"
+		}
 		return InferenceProvider{
-			Kind: ProviderMistral, Name: "Mistral AI", BaseURL: mistralBaseURL,
+			ID: id, Kind: ProviderMistral, Name: name, BaseURL: mistralBaseURL,
 			CatalogueURL: mistralBaseURL + "/models", CredentialKind: CredentialMistral, CredentialRef: s.CredentialRef,
-			APIKeyEnv: MistralAPIKeyEnv, Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderMistral, id), Host: host, Config: cloneRawJSON(s.Config),
 		}, nil
 	case ProviderOpenAICompatible:
 		name := strings.TrimSpace(s.Name)
@@ -209,9 +293,9 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 			return InferenceProvider{}, err
 		}
 		return InferenceProvider{
-			Kind: ProviderOpenAICompatible, Name: name, BaseURL: base,
+			ID: id, Kind: ProviderOpenAICompatible, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialKind: CredentialOpenAICompatible, CredentialRef: s.CredentialRef,
-			APIKeyEnv: OpenAICompatibleAPIKeyEnv, Host: host,
+			APIKeyEnv: ProviderGuestAPIKeyEnv(ProviderOpenAICompatible, id), Host: host, Config: cloneRawJSON(s.Config),
 		}, nil
 	case ProviderLocal:
 		name := strings.TrimSpace(s.Name)
@@ -223,9 +307,9 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 			return InferenceProvider{}, err
 		}
 		return InferenceProvider{
-			Kind: ProviderLocal, Name: name, BaseURL: base,
+			ID: id, Kind: ProviderLocal, Name: name, BaseURL: base,
 			CatalogueURL: base + "/models", CredentialRef: s.CredentialRef,
-			Host: LocalModelHost, LocalPort: port, NoKey: true,
+			Host: LocalModelHost, LocalPort: port, NoKey: true, Config: cloneRawJSON(s.Config),
 		}, nil
 	default:
 		return InferenceProvider{}, fmt.Errorf("type de plateforme d'inférence inconnu %q", s.Kind)
@@ -342,19 +426,14 @@ func providerHost(base string) (string, error) {
 }
 
 // ProviderCredentialRef returns the default machine-store reference for a
-// resolved provider. Albert keeps its historical `albert` entry; other
-// providers derive a host-bound reference, so the same key can be reused by
-// projects without making it eligible for a different destination.
+// resolved provider: a host-bound <kind>:<host> reference so the same key can
+// be reused by projects without making it eligible for a different destination.
 func ProviderCredentialRef(provider InferenceProvider) string {
-	if provider.Kind == ProviderAlbert {
-		return string(CredentialAlbert)
-	}
 	return string(provider.CredentialKind) + ":" + provider.Host
 }
 
 // ValidateProviderCredentialRef rejects a reference whose provider or host
-// does not match the destination being configured. Albert's historical custom
-// references remain valid because Albert has one fixed, code-owned host.
+// does not match the destination being configured.
 func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error {
 	ref = strings.TrimSpace(ref)
 	if provider.Kind == ProviderLocal {
@@ -363,7 +442,7 @@ func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error
 		}
 		return nil
 	}
-	if ref == "" || provider.Kind == ProviderAlbert {
+	if ref == "" {
 		return nil
 	}
 	expected := ProviderCredentialRef(provider)
@@ -374,15 +453,17 @@ func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error
 }
 
 // ValidateProjectProviders ensures a repository-controlled project manifest
-// cannot redirect a host-owned legacy OpenAI-compatible credential
-// (OPENAI_COMPATIBLE_API_KEY or the fixed "openai-compatible" store entry) to
-// an endpoint the host never configured.
+// cannot redirect a host-owned OpenAI-compatible credential (either the
+// default OPENAI_COMPATIBLE_API_KEY / fixed "openai-compatible" store entry or
+// a custom instance's CODEBOX_PROVIDER_<ID>_API_KEY) to an endpoint the host
+// never configured for that instance.
 //
-// Albert and Mistral have fixed, code-owned hosts. A project OpenAI-compatible
-// provider with an explicit host-bound credentialRef resolves only the store
-// entry bound to that exact host. Without a credentialRef, a project-defined
+// Mistral has a fixed, code-owned host. A project OpenAI-compatible provider
+// with an explicit host-bound credentialRef resolves only the store entry
+// bound to that exact host. Without a credentialRef, a project-defined
 // OpenAI-compatible provider is accepted only when the host's own user
-// settings already configure the legacy credential path for the same canonical
+// settings already configure that same credential-bearing instance (same
+// instance ID and API-key env) without a credentialRef for the same canonical
 // host.
 func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings) error {
 	if len(projectProviders) == 0 {
@@ -392,9 +473,18 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 	if err != nil {
 		return err
 	}
-	legacyUserHosts := map[string]bool{}
+	effectiveUserProviders := userProviders
+	if len(effectiveUserProviders) == 0 {
+		effectiveUserProviders = DefaultProviderSettings()
+	}
+	type instanceHostKey struct {
+		instanceID string
+		apiKeyEnv  string
+		host       string
+	}
+	approvedUserInstances := map[instanceHostKey]bool{}
 	approvedLocalPorts := map[int]bool{}
-	for _, us := range userProviders {
+	for _, us := range effectiveUserProviders {
 		if us.Kind == ProviderLocal {
 			if p, rerr := ResolveProvider(us); rerr == nil && p.LocalPort > 0 {
 				approvedLocalPorts[p.LocalPort] = true
@@ -405,7 +495,11 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 			continue
 		}
 		if p, rerr := ResolveProvider(us); rerr == nil {
-			legacyUserHosts[p.Host] = true
+			approvedUserInstances[instanceHostKey{
+				instanceID: p.InstanceID(),
+				apiKeyEnv:  p.APIKeyEnv,
+				host:       p.Host,
+			}] = true
 		}
 	}
 	for _, p := range resolvedProject {
@@ -421,7 +515,12 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if p.Kind != ProviderOpenAICompatible || strings.TrimSpace(p.CredentialRef) != "" {
 			continue
 		}
-		if !legacyUserHosts[p.Host] {
+		key := instanceHostKey{
+			instanceID: p.InstanceID(),
+			apiKeyEnv:  p.APIKeyEnv,
+			host:       p.Host,
+		}
+		if !approvedUserInstances[key] {
 			ref := ProviderCredentialRef(p)
 			return fmt.Errorf(
 				"la plateforme compatible OpenAI du projet (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux pour un identifiant hérité ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",
@@ -432,10 +531,10 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 	return nil
 }
 
-// IsProviderCredentialRef reports whether ref is the canonical non-Albert
-// <kind>:<host> form accepted by auth add/remove for rotation and revocation.
-// It validates syntax only; runtime delivery still validates the destination
-// against the resolved provider.
+// IsProviderCredentialRef reports whether ref is the canonical <kind>:<host>
+// form accepted by auth add/remove for rotation and revocation. It validates
+// syntax only; runtime delivery still validates the destination against the
+// resolved provider.
 func IsProviderCredentialRef(ref string) bool {
 	kind, host, found := strings.Cut(strings.TrimSpace(ref), ":")
 	if !found || (kind != string(ProviderMistral) && kind != string(ProviderOpenAICompatible)) {
@@ -450,40 +549,46 @@ func IsProviderCredentialRef(ref string) bool {
 
 // ProviderForKind resolves a single platform kind with built-in defaults.
 func ProviderForKind(kind ProviderKind) (InferenceProvider, error) {
+	if kind == ProviderOpenAICompatible {
+		return ResolveProvider(ProviderSettings{
+			Kind:    ProviderOpenAICompatible,
+			Name:    DefaultOpenAICompatibleName,
+			BaseURL: DefaultOpenAICompatibleBaseURL,
+		})
+	}
 	return ResolveProvider(ProviderSettings{Kind: kind})
 }
 
 // ProviderModelRef is the settings/OpenCode reference for a model on a
-// platform ("mistral/mistral-large-latest"). Albert keeps its historical
-// provider prefix.
+// platform ("mistral/mistral-large-latest").
 func ProviderModelRef(kind ProviderKind, id string) string {
 	return string(kind) + "/" + strings.TrimPrefix(id, string(kind)+"/")
 }
 
 // SplitModelRef splits "provider/model". A value without a slash is treated
-// as an Albert model, the historical settings format.
+// as an OpenAI-compatible model.
 func SplitModelRef(ref string) (ProviderKind, string) {
 	if i := strings.Index(ref, "/"); i > 0 {
 		return ProviderKind(ref[:i]), ref[i+1:]
 	}
-	return ProviderAlbert, ref
+	return ProviderOpenAICompatible, ref
 }
 
 // ModelRefProvider returns the platform a settings reference belongs to. Only
-// the known provider prefixes denote another platform; a bare value is an
-// Albert model, even when its API ID contains a slash (openai/gpt-oss-120b,
-// Qwen/Qwen3-Coder-…).
+// the known provider prefixes denote another platform; a bare value belongs to
+// the OpenAI-compatible provider, even when its API ID contains a slash
+// (openai/gpt-oss-120b, Qwen/Qwen3-Coder-…).
 func ModelRefProvider(ref string) ProviderKind {
 	kind, _ := SplitModelRef(ref)
 	switch kind {
-	case ProviderAlbert, ProviderMistral, ProviderOpenAICompatible, ProviderLocal:
+	case ProviderOpenAICompatible, ProviderMistral, ProviderLocal:
 		return kind
 	}
-	return ProviderAlbert
+	return ProviderOpenAICompatible
 }
 
 // ProviderModelIDs returns the checked model IDs of one platform from a
-// mixed settings list. Bare IDs are Albert IDs.
+// mixed settings list. Bare IDs belong to the OpenAI-compatible provider.
 func ProviderModelIDs(refs []string, kind ProviderKind) []string {
 	var out []string
 	for _, ref := range refs {
@@ -501,8 +606,34 @@ func ProviderModelIDs(refs []string, kind ProviderKind) []string {
 	return out
 }
 
+// ProviderInstanceModelIDs returns the checked model IDs belonging to one
+// specific provider instance from a canonical v3/v9 model reference list
+// ("<instanceID>/<modelID>"). It matches strictly by "<instanceID>/" prefix
+// (including for the default "openai-compatible" instance) so models belonging
+// to sibling instances such as "openrouter" never leak into the default
+// instance.
+func ProviderInstanceModelIDs(refs []string, instanceID string, kind ProviderKind) []string {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		id = string(kind)
+	}
+	if id == "" {
+		return nil
+	}
+	prefix := id + "/"
+	var out []string
+	for _, ref := range refs {
+		if strings.HasPrefix(ref, prefix) {
+			if modelID := strings.TrimPrefix(ref, prefix); modelID != "" {
+				out = append(out, modelID)
+			}
+		}
+	}
+	return out
+}
+
 // hasKnownProviderPrefix reports whether ref starts with a managed platform
-// prefix. It is what separates "mistral/mistral-large" from an Albert API ID
+// prefix. It is what separates "mistral/mistral-large" from an API model ID
 // such as "Qwen/Qwen3-Coder-30B-A3B-Instruct".
 func hasKnownProviderPrefix(ref string) bool {
 	i := strings.Index(ref, "/")
@@ -510,29 +641,26 @@ func hasKnownProviderPrefix(ref string) bool {
 		return false
 	}
 	switch ProviderKind(ref[:i]) {
-	case ProviderAlbert, ProviderMistral, ProviderOpenAICompatible, ProviderLocal:
+	case ProviderOpenAICompatible, ProviderMistral, ProviderLocal:
 		return true
 	}
 	return false
 }
 
 // ProviderModelID splits a settings reference into its platform and model ID.
-// A bare value without a managed prefix is an Albert model ID kept verbatim,
-// so slash-containing Albert API IDs survive.
+// A bare value without a managed prefix is kept verbatim under the
+// OpenAI-compatible provider, so slash-containing API IDs survive.
 func ProviderModelID(ref string) (ProviderKind, string) {
 	if hasKnownProviderPrefix(ref) {
 		return SplitModelRef(ref)
 	}
-	return ProviderAlbert, ref
+	return ProviderOpenAICompatible, ref
 }
 
 // ValidateProviderKey probes a platform's models endpoint with a candidate
 // key. It never performs inference and never follows a redirect, so the
 // Authorization header cannot be replayed to another host.
 func ValidateProviderKey(ctx context.Context, client *http.Client, p InferenceProvider, key string) CredentialProbe {
-	if p.Kind == ProviderAlbert {
-		return validateAlbertKeyAt(ctx, client, key, p.CatalogueURL)
-	}
 	probe := validateModelsEndpointKey(ctx, client, key, p.CatalogueURL)
 	if p.Kind != ProviderOpenAICompatible && probe.Incompatible {
 		// A fixed-endpoint provider cannot correct its URL in the wizard. Keep
@@ -594,16 +722,12 @@ func validateModelsEndpointKey(ctx context.Context, client *http.Client, key, en
 	}
 }
 
-// FetchProviderModels reads a platform's raw model listing. Albert keeps its
-// curated text-generation filter; the other platforms expose exactly the
-// models they report, sorted by ID.
+// FetchProviderModels reads a platform's raw model listing, returning unique
+// models sorted by ID.
 func FetchProviderModels(ctx context.Context, client *http.Client, p InferenceProvider, key string) ([]CatalogueModel, error) {
 	catalogue, err := FetchCatalogue(ctx, client, key, p.CatalogueURL)
 	if err != nil {
 		return nil, err
-	}
-	if p.Kind == ProviderAlbert {
-		return catalogue.TextGenerationModels(), nil
 	}
 	models := make([]CatalogueModel, 0, len(catalogue.Models))
 	seen := map[string]bool{}

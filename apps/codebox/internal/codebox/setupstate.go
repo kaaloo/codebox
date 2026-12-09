@@ -2,16 +2,18 @@ package codebox
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // This file implements the P11 setup journal: the persisted progress record
 // that makes an interrupted setup resumable. The wizard runs ordered stages
 // (preflight, credential, identity, apply); each stage's inputs and outcome
 // are journaled to host state, so a retry starts where it stopped instead of
-// re-asking for the Albert key it already holds. The journal carries no
+// re-asking for credentials it already holds. The journal carries no
 // secret values — a stored credential lives in the P08 store, referenced by
 // kind only.
 
@@ -21,7 +23,7 @@ type SetupStage string
 const (
 	// StagePreflight checks platform, virtualization and disk. Read-only.
 	StagePreflight SetupStage = "preflight"
-	// StageCredential stores the Albert credential (and optionally GitHub).
+	// StageCredential stores the inference provider credentials (and optionally GitHub).
 	StageCredential SetupStage = "credential"
 	// The remaining stages of the plan (identity, settings, runtime, done)
 	// are not journaled as Stage values: the flow is field-driven (a stage
@@ -43,9 +45,10 @@ type SetupJournal struct {
 	// order. It carries no secret: each platform's key lives in the store and
 	// is referenced by kind only.
 	Platforms []SetupPlatform `json:"platforms,omitempty"`
-	// AlbertVerified records whether the stored Albert key passed endpoint
-	// validation. Nil means an older journal did not record the outcome.
-	AlbertVerified *bool `json:"albertVerified,omitempty"`
+	// OpenAICompatibleVerified records whether the stored OpenAI-compatible
+	// key passed endpoint validation. Nil means an older journal did not record
+	// the outcome.
+	OpenAICompatibleVerified *bool `json:"openAICompatibleVerified,omitempty"`
 	// GitHubLogin is the account returned by GitHub when its token was checked.
 	GitHubLogin string `json:"githubLogin,omitempty"`
 	// GitHubVerified records whether the stored token passed API validation.
@@ -66,7 +69,7 @@ type SetupJournal struct {
 	GitEmail string `json:"gitEmail,omitempty"`
 	// DefaultModel is the resolved model selection, when one was chosen.
 	DefaultModel string `json:"defaultModel,omitempty"`
-	// Models is the set of Albert models enabled in the setup run.
+	// Models is the set of models enabled in the setup run.
 	Models []string `json:"models,omitempty"`
 	// ModelChosen records that the model prompt was answered. Without it, a
 	// resume could confuse an interruption with an explicit choice and restore
@@ -80,47 +83,85 @@ type SetupJournal struct {
 
 // SetupPlatform is the journal form of one chosen inference platform.
 type SetupPlatform struct {
+	ID      string `json:"id,omitempty"`
 	Kind    string `json:"kind"`
 	Name    string `json:"name,omitempty"`
 	BaseURL string `json:"baseURL,omitempty"`
 	// CredentialRef is the non-secret machine-store reference selected for this
 	// platform. Empty preserves the legacy fixed store entry.
 	CredentialRef string `json:"credentialRef,omitempty"`
+	// Config preserves plugin-owned non-secret provider configuration across
+	// setup journal round-trips and reconfigurations.
+	Config json.RawMessage `json:"config,omitempty"`
 	// Verified records whether the stored key passed the endpoint check. Nil
 	// means an older journal did not record the outcome.
 	Verified *bool `json:"verified,omitempty"`
+}
+
+// InstanceID returns the canonical instance identifier for p, falling back to
+// p.Kind when ID is empty.
+func (p SetupPlatform) InstanceID() string {
+	if id := strings.TrimSpace(p.ID); id != "" {
+		return id
+	}
+	return p.Kind
 }
 
 // PlatformSettings converts the journal platforms to the engine form.
 func (j SetupJournal) PlatformSettings() []ProviderSettings {
 	out := make([]ProviderSettings, 0, len(j.Platforms))
 	for _, p := range j.Platforms {
-		out = append(out, ProviderSettings{Kind: ProviderKind(p.Kind), Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
+		out = append(out, ProviderSettings{
+			ID:            p.InstanceID(),
+			Kind:          ProviderKind(p.Kind),
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cloneRawJSON(p.Config),
+		})
 	}
 	return out
 }
 
 // SetPlatforms stores the resolved platform set in the journal, keeping any
-// verification outcome already recorded for an unchanged platform.
+// verification outcome already recorded for an unchanged platform instance.
 func (j *SetupJournal) SetPlatforms(providers []InferenceProvider) {
 	previous := map[string]SetupPlatform{}
 	for _, p := range j.Platforms {
-		previous[p.Kind] = p
+		previous[p.InstanceID()] = p
 	}
 	j.Platforms = make([]SetupPlatform, 0, len(providers))
 	for _, p := range providers {
-		entry := SetupPlatform{Kind: string(p.Kind), Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef}
-		if old, ok := previous[string(p.Kind)]; ok && old.BaseURL == entry.BaseURL && old.CredentialRef == entry.CredentialRef {
+		entry := SetupPlatform{
+			ID:            p.InstanceID(),
+			Kind:          string(p.Kind),
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cloneRawJSON(p.Config),
+		}
+		if old, ok := previous[entry.ID]; ok && old.BaseURL == entry.BaseURL && old.CredentialRef == entry.CredentialRef {
 			entry.Verified = old.Verified
 		}
 		j.Platforms = append(j.Platforms, entry)
 	}
 }
 
-// Platform returns the journal entry for one kind.
+// Platform returns the first journal entry for one kind.
 func (j SetupJournal) Platform(kind ProviderKind) (SetupPlatform, bool) {
 	for _, p := range j.Platforms {
 		if p.Kind == string(kind) {
+			return p, true
+		}
+	}
+	return SetupPlatform{}, false
+}
+
+// PlatformByID returns the journal entry matching a specific provider instance ID.
+func (j SetupJournal) PlatformByID(id string) (SetupPlatform, bool) {
+	id = strings.TrimSpace(id)
+	for _, p := range j.Platforms {
+		if p.InstanceID() == id {
 			return p, true
 		}
 	}
@@ -220,11 +261,14 @@ func HasCompletedSetup(fs FS, stateDir, settingsPath string) (bool, error) {
 	}
 	us, err := ReadUserSettings(fs, settingsPath)
 	if err != nil {
+		if errors.Is(err, ErrLegacySchema) {
+			return false, nil
+		}
 		return false, err
 	}
-	return len(us.Providers) > 0 || us.DefaultRuntime != "" || us.DefaultIsolation != "" ||
-		us.DefaultModel != "" || len(us.Models) > 0 || us.GitName != "" || us.GitEmail != "" ||
-		us.CredentialRef != "", nil
+	return len(us.Providers) > 0 || us.CredentialStore != "" || us.DefaultRuntime != "" || us.DefaultAgent != "" ||
+		us.DefaultIsolation != "" || us.DefaultModel != "" || len(us.Models) > 0 ||
+		us.GitName != "" || us.GitEmail != "" || us.CredentialRef != "", nil
 }
 
 // ContainsCredentialKind reports whether the journal has stored the kind.

@@ -15,54 +15,105 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"golang.org/x/term"
 )
 
 // setupCmd implements `codebox setup` (P11): the global setup wizard.
 // Stages: preflight (read-only, fatal blockers first — no credential prompt
-// before a fatal virtualization failure) -> Albert credential (masked,
+// before a fatal virtualization failure) -> provider credentials (masked,
 // validated; rejection vs network failure distinguished) -> optional GitHub
 // credential -> editable git identity -> model selection -> review ->
 // apply (settings; the managed runtime downloads later at project launch).
 // An interrupted setup resumes at the unfinished stage via the host journal.
 //
-//	setup              # interactive wizard
-//	setup doctor       # read-only diagnosis, no prompts, no writes
-//	setup doctor --json # machine-readable read-only diagnosis
-//	setup --fallback   # use the consented file credential store
-//	setup --no-color   # plain terminal output
+//	setup                          # interactive wizard
+//	setup doctor                   # read-only diagnosis, no prompts, no writes
+//	setup doctor --json            # machine-readable read-only diagnosis
+//	setup --credential-store <id>  # select a registered credential store plugin
+//	setup --fallback               # use the consented file credential store
+//	setup --no-color               # plain terminal output
 //
 // The setup wizard retains its line-based rendering for pasted and non-TTY
 // input. The read-only doctor report uses the installed TUI table library
 // only when stdout is a styled terminal; both renderers consume engine data.
 func setupCmd(args []string) (int, error) {
+	return setupCmdWithStore(args, "")
+}
+
+func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	sub := ""
 	fallback, noColor, jsonOutput := false, false, false
 	checkComplete := false
-	for _, a := range args {
-		switch a {
-		case "doctor":
+	storeID := strings.TrimSpace(globalStore)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "doctor":
 			sub = "doctor"
-		case "--fallback":
+		case a == "--fallback":
 			fallback = true
-		case "--no-color":
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			val := ""
+			if a == "--credential-store" {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				}
+				i++
+				val = args[i]
+			} else {
+				val = strings.TrimPrefix(a, "--credential-store=")
+			}
+			val = strings.TrimSpace(val)
+			if val == "" {
+				return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+			}
+			if storeID != "" && storeID != val {
+				return 2, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			}
+			storeID = val
+		case a == "--no-color":
 			noColor = true
-		case "--json":
+		case a == "--json":
 			jsonOutput = true
-		case "--check-complete":
+		case a == "--check-complete":
 			checkComplete = true
 		default:
-			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --fallback, --no-color, --json ou --check-complete)", a)
+			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --credential-store, --fallback, --no-color, --json ou --check-complete)", a)
 		}
 	}
 	if checkComplete {
-		if len(args) != 1 {
+		if len(args) != 1 || storeID != "" {
 			return 2, fmt.Errorf("--check-complete ne prend pas d'autre argument")
 		}
 		return setupCheckComplete()
 	}
 	if jsonOutput && sub != "doctor" {
 		return 2, fmt.Errorf("--json n'est valable qu'avec 'codebox setup doctor'")
+	}
+	if fallback && storeID != "" && storeID != "file" {
+		return 2, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", storeID)
+	}
+	explicitStoreID := storeID
+	if fallback && explicitStoreID == "" {
+		explicitStoreID = "file"
+	}
+	if storeID == "" && !fallback {
+		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
+			storeID = envStore
+		}
+	}
+	if storeID != "" {
+		reg, err := newPluginRegistry()
+		if err != nil {
+			return 1, err
+		}
+		if _, err := reg.CredentialStore(storeID); err != nil {
+			return 2, err
+		}
+		if storeID == "file" {
+			fallback = true
+		}
 	}
 	if noColor {
 		// --no-color promises plain terminal output; the line renderer
@@ -77,7 +128,7 @@ func setupCmd(args []string) (int, error) {
 	if isTTY() && !stdoutIsTTY() {
 		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
 	}
-	return setupRunCmd(fallback)
+	return setupRunCmdWithStore(explicitStoreID, fallback)
 }
 
 // setupDoctorCmd prints the read-only diagnosis. Its probes are injectable so
@@ -191,7 +242,11 @@ func setupCheckComplete() (int, error) {
 // empty + Ctrl-D (EOF) cancels the current stage, and "cancel" at the first
 // prompt of the flow exits with the journal preserved for a later resume.
 func setupRunCmd(fallback bool) (int, error) {
-	return setupWizardRun(fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
+	return setupRunCmdWithStore("", fallback)
+}
+
+func setupRunCmdWithStore(storeID string, fallback bool) (int, error) {
+	return setupWizardRunWithStore(storeID, fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
 }
 
 // setupIntroScreen is the first thing a fresh `codebox setup` shows. It is
@@ -204,13 +259,13 @@ const setupIntroScreen = "               _      _\n" +
 	"| (_| (_) | (_| |  __/ |_) | (_) >  <\n" +
 	" \\___\\___/ \\__,_|\\___|_.__/ \\___/_/\\_\\\n" +
 	`
-codebox : coder avec l'IA souveraine de l'État, dans une sandbox.
+codebox : coder avec l'IA dans une sandbox isolée.
 
 Cette configuration se fait une seule fois sur ce poste.
 Durée : quelques minutes pour répondre aux questions. Espace disque : au moins 1 Go libre pour la sandbox.
 
 3 étapes :
-  1. Plateformes d'inférence (au moins une) : Albert API, Mistral AI ou une plateforme compatible OpenAI.
+  1. Plateformes d'inférence (au moins une) : Compatible OpenAI, Mistral AI ou serveur local.
   2. Sélection des modèles à utiliser.
   3. GitHub (facultatif) : pour push les modifications sur GitHub en pull request.
 
@@ -235,7 +290,7 @@ var waitForEnterFn = waitForEnter
 //
 //   - a buffered reader would pull in whatever the user pasted after the
 //     newline, and that typed-ahead text belongs to the next prompt — the
-//     Albert key, which readPassword reads straight from the terminal and
+//     API key, which readPassword reads straight from the terminal and
 //     would never see;
 //   - with echo on, a key pasted together with Enter is printed and stays in
 //     the scrollback before the password prompt can hide it.
@@ -284,6 +339,10 @@ func printSetupIntro() bool {
 // ensure argument remains available to the engine's runtime-install primitive,
 // but setup completion itself never downloads a runtime (#461).
 func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
+	return setupWizardRunWithStore("", fallback, in, validate, ensure, catalogue)
+}
+
+func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
 	ctx := context.Background()
 	stateDir := codebox.DefaultStateDir()
 	fs := codebox.DefaultFS
@@ -293,10 +352,17 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		return 1, err
 	}
 	// A resumed run reuses the store the interrupted run used (journal
-	// StoreKind), so credentials never split across two stores. An
-	// explicit --fallback flag still wins.
-	if !fallback && j.StoreKind == "file" {
+	// StoreKind), so credentials never split across two stores. An explicit
+	// --credential-store or --fallback flag still wins.
+	if storeID == "" && !fallback && j.StoreKind == "file" {
 		fallback = true
+	}
+	if storeID != "" || fallback {
+		if scope := codebox.NormalizeCredentialStoreScope(storeID); fallback {
+			ctx = withCredentialStoreScope(ctx, "file")
+		} else if scope != "" {
+			ctx = withCredentialStoreScope(ctx, scope)
+		}
 	}
 	if j.Stage == codebox.StagePreflight && len(j.CredentialKinds) == 0 && j.GitName == "" {
 		// Fresh start: preflight first, so a fatal blocker surfaces before
@@ -308,6 +374,11 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			printPreflight(res)
 			_ = codebox.WriteSetupJournal(fs, stateDir, j)
 			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox setup'")
+		}
+		if path, perr := codebox.UserSettingsPath(); perr == nil {
+			if _, rerr := codebox.ReadUserSettings(fs, path); errors.Is(rerr, codebox.ErrLegacySchema) {
+				fmt.Println("Ancienne configuration utilisateur détectée ; 'codebox setup' va la régénérer au format v3.")
+			}
 		}
 		// A completed installation being reconfigured is not a fresh start and
 		// must not announce a one-time setup. It still runs the same preflight,
@@ -334,7 +405,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		fmt.Println("Reprise de la configuration là où elle s'était arrêtée (les clés déjà enregistrées sont conservées).")
 	}
 
-	w := newSetupWizard(fs, stateDir, fallback, validate, ensure)
+	w := newSetupWizardWithStore(fs, stateDir, storeID, fallback, validate, ensure)
 
 	// Stage: inference platforms and their keys.
 	providers, err := setupPlatformStage(ctx, w, in, fallback, &j, fs, stateDir)
@@ -343,7 +414,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	}
 
 	// Stage: model selection (catalogue-validated when reachable). It runs
-	// right after the Albert key because the catalogue check needs that key,
+	// right after the provider keys because the catalogue check needs them,
 	// and because the announced flow is key -> models -> GitHub.
 	// A journal has the run's own working value; without one (a completed
 	// install being reconfigured) the saved user setting is the current value,
@@ -357,11 +428,11 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			models = append([]string(nil), settings.Models...)
 		}
 	}
-	if len(models) == 0 {
+	if len(models) == 0 && hasDefaultOpenAICompatibleProvider(providers) {
 		models = setupModelIDsWithLegacyDefault(model)
 	}
 	if model == "" {
-		if providersContain(providers, codebox.ProviderAlbert) {
+		if hasDefaultOpenAICompatibleProvider(providers) {
 			model = defaultSetupModel()
 		}
 	} else {
@@ -383,7 +454,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			models, model, modelAnswered = selected, defaultModel, true
 		}
 	} else {
-		fmt.Println("Modèles (références séparées par des virgules, par exemple albert/Qwen3-Coder-30B-A3B-Instruct ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :")
+		fmt.Println("Modèles (références séparées par des virgules, par exemple openai-compatible/gpt-4.1 ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :")
 		for {
 			chosen, answered := promptLine(in, "Modèles : ")
 			if !answered {
@@ -406,7 +477,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 					fmt.Println("Aucun modèle valide n'est actuellement sélectionné. Saisissez au moins un identifiant de modèle.")
 					continue
 				}
-				model = setupModelRefForSelected(models[0])
+				model = setupModelRefForSelectedWithProviders(providers, models[0])
 			}
 			modelAnswered = true
 			break
@@ -416,16 +487,19 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	// unreachable catalogue (first run offline, or the endpoint down) is a
 	// warning, not a blocker — the key itself was already validated above.
 	if model != "" {
-		validateModel := validateModelAgainstCatalogue
-		if catalogue != nil {
-			validateModel = catalogue
-		}
 		for _, id := range models {
-			if kind, _ := codebox.ProviderModelID(id); kind != codebox.ProviderAlbert {
+			target, lookupID, ok := resolveCatalogueProviderForModel(providers, id)
+			if !ok {
 				continue
 			}
-			ref := "albert/" + id
-			if warn := validateModel(ref); warn != "" {
+			var warn string
+			if catalogue != nil {
+				ref := providerInstanceModelRef(target, lookupID)
+				warn = catalogue(ref)
+			} else {
+				warn = validateModelAgainstProviderCatalogueWithContext(ctx, target, id)
+			}
+			if warn != "" {
 				fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
 			}
 		}
@@ -616,37 +690,33 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	// was written, not a gate before the write.
 	fmt.Println()
 	fmt.Println("Récapitulatif")
-	albertStore := "le trousseau"
+	keyStore := "le trousseau"
 	if fallback {
-		albertStore = "un fichier protégé"
-	}
-	keyStatus := "état inconnu (journal historique)"
-	if j.AlbertVerified != nil && !*j.AlbertVerified {
-		keyStatus = "non vérifiée"
-	} else if j.AlbertVerified != nil {
-		keyStatus = "vérifiée"
+		keyStore = "un fichier protégé"
 	}
 	var platformNames []string
 	for _, provider := range providers {
 		platformNames = append(platformNames, provider.Name)
 	}
 	fmt.Printf("  Plateformes         %s\n", strings.Join(platformNames, ", "))
-	if providersContain(providers, codebox.ProviderAlbert) {
-		fmt.Printf("  Clé Albert API      enregistrée dans %s (%s)\n", albertStore, keyStatus)
-	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
-			continue
-		}
 		if provider.NoKey {
 			fmt.Printf("  %-19s %s (sans clé)\n", provider.Name, provider.BaseURL)
 			continue
 		}
 		status := "vérifiée"
-		if entry, ok := j.Platform(provider.Kind); ok && entry.Verified != nil && !*entry.Verified {
-			status = "non vérifiée"
+		if entry, ok := j.Platform(provider.Kind); ok && entry.Verified != nil {
+			if !*entry.Verified {
+				status = "non vérifiée"
+			}
+		} else if provider.Kind == codebox.ProviderOpenAICompatible {
+			if j.OpenAICompatibleVerified == nil {
+				status = "état inconnu (journal historique)"
+			} else if !*j.OpenAICompatibleVerified {
+				status = "non vérifiée"
+			}
 		}
-		fmt.Printf("  Clé %-16s enregistrée dans %s (%s)\n", provider.Name, albertStore, status)
+		fmt.Printf("  Clé %-16s enregistrée dans %s (%s)\n", provider.Name, keyStore, status)
 	}
 	if j.Preflight.DiskFreeBytes > 0 {
 		fmt.Printf("  Espace disque       %s disponibles\n", humanBytes(j.Preflight.DiskFreeBytes))
@@ -707,16 +777,20 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 // newSetupWizard builds the shared credential-stage engine used by both the
 // standalone machine setup and the combined machine-and-project first run.
 func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
-	validateAlbertKey := func(ctx context.Context, key string) error {
+	return newSetupWizardWithStore(fs, stateDir, "", fallback, validate, ensure)
+}
+
+func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback bool, validate func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
+	validateOpenAICompatibleKey := func(ctx context.Context, key string) error {
 		if validate != nil {
 			return validate(ctx, key)
 		}
-		probe := codebox.ValidateAlbertKey(ctx, nil, key)
+		probe := codebox.ValidateOpenAICompatibleKey(ctx, nil, key)
 		switch {
 		case probe.Rejected:
 			return codebox.RejectedCredentialError{Detail: probe.Detail}
 		case probe.Unreachable:
-			return fmt.Errorf("impossible de joindre l'endpoint Albert : %s", probe.Detail)
+			return fmt.Errorf("impossible de joindre l'endpoint compatible OpenAI : %s", probe.Detail)
 		}
 		return nil
 	}
@@ -724,12 +798,13 @@ func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func
 		FS:       fs,
 		StateDir: stateDir,
 		Store: func(ctx context.Context) (codebox.SetupStore, error) {
-			return authStore(fallback)
+			store, _, err := authStoreFor(storeID, fallback)
+			return store, err
 		},
-		ValidateAlbert: validateAlbertKey,
+		ValidateOpenAICompatible: validateOpenAICompatibleKey,
 		ValidateProvider: func(ctx context.Context, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {
-			if provider.Kind == codebox.ProviderAlbert {
-				if err := validateAlbertKey(ctx, key); err != nil {
+			if validate != nil && isDefaultOpenAICompatibleProvider(provider) {
+				if err := validate(ctx, key); err != nil {
 					var rejected codebox.RejectedCredentialError
 					if errors.As(err, &rejected) {
 						return codebox.CredentialProbe{Rejected: true, Detail: rejected.Detail}
@@ -751,6 +826,10 @@ func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func
 // setupCredentialPresentFn reports whether a platform's credential actually
 // exists in the store. It is a seam so tests do not read the host keychain.
 var setupCredentialPresentFn = func(ctx context.Context, kind codebox.CredentialKind) bool {
+	if scope, ok := credentialStoreScopeFromContext(ctx); ok && scope != "" {
+		_, err := codebox.ReadStoredCredentialFrom(ctx, kind, scope)
+		return err == nil
+	}
 	_, err := codebox.ReadStoredCredential(ctx, kind)
 	return err == nil
 }
@@ -759,20 +838,56 @@ var setupChoosePlatformsFn = chooseSetupPlatforms
 
 var setupResumePlatformsFn = confirmResumePlatforms
 
-// providerSettingsOf converts resolved providers back to the settings form.
+// providerSettingsOf converts resolved providers back to the settings form,
+// preserving instance IDs and plugin-owned configuration for multi-instance setups.
 func providerSettingsOf(providers []codebox.InferenceProvider) []codebox.ProviderSettings {
 	out := make([]codebox.ProviderSettings, 0, len(providers))
 	for _, p := range providers {
-		out = append(out, codebox.ProviderSettings{Kind: p.Kind, Name: p.Name, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef})
+		var cfg json.RawMessage
+		if len(p.Config) > 0 {
+			cfg = append(json.RawMessage(nil), p.Config...)
+		}
+		out = append(out, codebox.ProviderSettings{
+			ID:            p.InstanceID(),
+			Kind:          p.Kind,
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: p.CredentialRef,
+			Config:        cfg,
+		})
 	}
 	return out
 }
 
+// setupPlatformOf converts a resolved provider into its journal representation,
+// preserving instance ID and plugin-owned configuration.
+func setupPlatformOf(provider codebox.InferenceProvider) codebox.SetupPlatform {
+	var cfg json.RawMessage
+	if len(provider.Config) > 0 {
+		cfg = append(json.RawMessage(nil), provider.Config...)
+	}
+	return codebox.SetupPlatform{
+		ID:            provider.InstanceID(),
+		Kind:          string(provider.Kind),
+		Name:          provider.Name,
+		BaseURL:       provider.BaseURL,
+		CredentialRef: provider.CredentialRef,
+		Config:        cfg,
+	}
+}
+
 // setupProviderStoreKind returns the actual store reference used for this
-// provider. Empty CredentialRef deliberately means the legacy fixed entry.
+// provider. Empty CredentialRef preserves the legacy fixed entry for default
+// singleton instances and uses the host-bound <kind>:<host> entry for named
+// custom instances.
 func setupProviderStoreKind(provider codebox.InferenceProvider) codebox.CredentialKind {
 	if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
 		return codebox.CredentialKind(ref)
+	}
+	if provider.InstanceID() != string(provider.Kind) {
+		if hostRef := codebox.ProviderCredentialRef(provider); codebox.ValidateProviderCredentialRef(provider, hostRef) == nil {
+			return codebox.CredentialKind(hostRef)
+		}
 	}
 	return provider.CredentialKind
 }
@@ -790,9 +905,7 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 				if err != nil {
 					continue
 				}
-				platforms = append(platforms, codebox.SetupPlatform{
-					Kind: string(provider.Kind), Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef,
-				})
+				platforms = append(platforms, setupPlatformOf(provider))
 				// Only mark a credential as already stored when it actually
 				// exists: a removed key (or an import that never stored one)
 				// must be asked again, not skipped as "already recorded".
@@ -810,9 +923,14 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 		// A journal written before #180 carries credential kinds but no
 		// platform list: infer the platforms it already connected instead of
 		// asking again on resume.
-		for _, kind := range []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible} {
+		for _, kind := range []codebox.ProviderKind{codebox.ProviderOpenAICompatible, codebox.ProviderMistral} {
 			if codebox.ContainsCredentialKind(j.CredentialKinds, string(kind)) {
-				platforms = append(platforms, codebox.SetupPlatform{Kind: string(kind)})
+				entry := codebox.SetupPlatform{Kind: string(kind)}
+				if kind == codebox.ProviderOpenAICompatible {
+					entry.Name = codebox.DefaultOpenAICompatibleName
+					entry.BaseURL = codebox.DefaultOpenAICompatibleBaseURL
+				}
+				platforms = append(platforms, entry)
 			}
 		}
 	}
@@ -860,11 +978,16 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 				continue
 			}
 			resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
-				Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
+				ID:      platforms[i].ID,
+				Kind:    codebox.ProviderOpenAICompatible,
+				Name:    platforms[i].Name,
+				BaseURL: platforms[i].BaseURL,
+				Config:  append(json.RawMessage(nil), platforms[i].Config...),
 			})
 			if err != nil {
 				return nil, false, err
 			}
+			platforms[i].ID = resolved.InstanceID()
 			platforms[i].Name = resolved.Name
 			platforms[i].BaseURL = resolved.BaseURL
 		case string(codebox.ProviderLocal):
@@ -895,7 +1018,8 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		if provider.NoKey {
 			continue
 		}
-		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
+		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider))) ||
+			codebox.ContainsCredentialKind(j.CredentialKinds, codebox.ProviderCredentialRef(provider))
 		if stored {
 			if !quietStatus {
 				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
@@ -911,7 +1035,7 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		// incompatible response; persist the corrected endpoint, not the one
 		// the user started with.
 		provider = updatedProvider
-		if provider.Kind != codebox.ProviderAlbert && strings.TrimSpace(provider.CredentialRef) == "" {
+		if strings.TrimSpace(provider.CredentialRef) == "" {
 			provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 		}
 		providers[index] = provider
@@ -921,18 +1045,22 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			return nil, anyKeyAdded, err
 		}
 		j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
-		if provider.Kind == codebox.ProviderAlbert {
+		if provider.Kind == codebox.ProviderOpenAICompatible {
 			value := verified
-			j.AlbertVerified = &value
+			j.OpenAICompatibleVerified = &value
 		}
-		if entry, ok := j.Platform(provider.Kind); ok {
+		if entry, ok := j.PlatformByID(provider.InstanceID()); ok {
 			value := verified
 			entry.Verified = &value
+			entry.ID = provider.InstanceID()
 			entry.Name = provider.Name
 			entry.BaseURL = provider.BaseURL
 			entry.CredentialRef = provider.CredentialRef
+			if len(provider.Config) > 0 {
+				entry.Config = append(json.RawMessage(nil), provider.Config...)
+			}
 			for i := range j.Platforms {
-				if j.Platforms[i].Kind == entry.Kind {
+				if j.Platforms[i].InstanceID() == entry.InstanceID() {
 					j.Platforms[i] = entry
 				}
 			}
@@ -1064,8 +1192,8 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 	}
 }
 
-// chooseSetupPlatforms renders the platform selection. Albert API is listed
-// first and pre-checked but can be unchecked; at least one platform is
+// chooseSetupPlatforms renders the platform selection. OpenAI-compatible is
+// listed first and pre-checked but can be unchecked; at least one platform is
 // required.
 func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]codebox.SetupPlatform, error) {
 	return chooseSetupPlatformsWithTitle(current, in, "[1/3] Plateformes d'inférence")
@@ -1073,21 +1201,22 @@ func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]
 
 func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
 	detectedLocal := detectSetupLocalServers(context.Background())
-	order := []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal}
+	order := []codebox.ProviderKind{codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal}
 	labels := map[codebox.ProviderKind]string{
-		codebox.ProviderAlbert:           "Albert API                 l'IA souveraine de l'État (recommandé)",
-		codebox.ProviderMistral:          "Mistral AI                 modèles de Mistral AI, hors infrastructure de l'État",
-		codebox.ProviderOpenAICompatible: "Compatible OpenAI          toute plateforme compatible OpenAI (Scaleway, OpenRouter…)",
+		codebox.ProviderOpenAICompatible: "Compatible OpenAI          toute plateforme compatible OpenAI (OpenAI, Scaleway, OpenRouter…)",
+		codebox.ProviderMistral:          "Mistral AI                 modèles de Mistral AI",
 		codebox.ProviderLocal:            formatSetupLocalPlatformLabel(detectedLocal),
 	}
-	defaultKinds := []string{string(codebox.ProviderAlbert)}
+	defaultKinds := []string{string(codebox.ProviderOpenAICompatible)}
 	if len(current) > 0 {
 		defaultKinds = defaultKinds[:0]
 		for _, p := range current {
-			defaultKinds = append(defaultKinds, p.Kind)
+			if !slices.Contains(defaultKinds, p.Kind) {
+				defaultKinds = append(defaultKinds, p.Kind)
+			}
 		}
 	}
-	selected := defaultKinds
+	selected := append([]string(nil), defaultKinds...)
 	if !wizardHuhFn() {
 		fmt.Println(title)
 		fmt.Println()
@@ -1157,24 +1286,34 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 				continue
 			}
 			seen[chosen] = true
-			entry := codebox.SetupPlatform{Kind: string(kind)}
+			matched := false
 			for _, old := range current {
-				if old.Kind == string(kind) {
-					entry.Name = old.Name
-					entry.BaseURL = old.BaseURL
-					entry.CredentialRef = old.CredentialRef
-					entry.Verified = old.Verified
+				if old.Kind != string(kind) {
+					continue
 				}
+				matched = true
+				entry := old
+				if len(old.Config) > 0 {
+					entry.Config = append(json.RawMessage(nil), old.Config...)
+				}
+				if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
+					entry.Name = detectedLocal[0].Name
+					entry.BaseURL = detectedLocal[0].BaseURL
+				}
+				out = append(out, entry)
 			}
-			if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
-				entry.Name = detectedLocal[0].Name
-				entry.BaseURL = detectedLocal[0].BaseURL
+			if !matched {
+				entry := codebox.SetupPlatform{Kind: string(kind)}
+				if kind == codebox.ProviderLocal && len(detectedLocal) == 1 {
+					entry.Name = detectedLocal[0].Name
+					entry.BaseURL = detectedLocal[0].BaseURL
+				}
+				out = append(out, entry)
 			}
-			out = append(out, entry)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("plateforme inconnue ; choisissez albert, mistral, openai-compatible ou local")
+		return nil, fmt.Errorf("plateforme inconnue ; choisissez openai-compatible, mistral ou local")
 	}
 	return out, nil
 }
@@ -1184,8 +1323,6 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 // stays truthful.
 func setupPlatformDisplayName(kind string) string {
 	switch codebox.ProviderKind(kind) {
-	case codebox.ProviderAlbert:
-		return "Albert API"
 	case codebox.ProviderMistral:
 		return "Mistral AI"
 	case codebox.ProviderOpenAICompatible:
@@ -1250,15 +1387,21 @@ func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader,
 }
 
 // promptProviderEndpoint collects the name and base URL of the
-// OpenAI-compatible platform, which cannot be defaulted.
+// OpenAI-compatible platform, proposing the built-in defaults when blank.
 func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider) (codebox.InferenceProvider, error) {
-	name := provider.Name
-	baseURL := provider.BaseURL
+	name := strings.TrimSpace(provider.Name)
+	if name == "" {
+		name = codebox.DefaultOpenAICompatibleName
+	}
+	baseURL := strings.TrimSpace(provider.BaseURL)
+	if baseURL == "" {
+		baseURL = codebox.DefaultOpenAICompatibleBaseURL
+	}
 	for {
 		if wizardHuhFn() {
 			if err := huhRun(huh.NewForm(huh.NewGroup(
-				huh.NewInput().Title("Nom de la plateforme (ex. Scaleway)").Value(&name),
-				huh.NewInput().Title("URL de base (ex. https://api.scaleway.ai/v1)").Value(&baseURL),
+				huh.NewInput().Title("Nom de la plateforme (ex. OpenAI Compatible, Scaleway)").Value(&name),
+				huh.NewInput().Title("URL de base (ex. https://api.openai.com/v1)").Value(&baseURL),
 			))); err != nil {
 				if errors.Is(err, huh.ErrUserAborted) {
 					return provider, errSetupCancelled
@@ -1266,14 +1409,14 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 				return provider, err
 			}
 		} else {
-			answer, ok := promptLine(in, "Nom de la plateforme (ex. Scaleway) : ")
+			answer, ok := promptLine(in, fmt.Sprintf("Nom de la plateforme [%s] : ", name))
 			if !ok {
 				return provider, errSetupCancelled
 			}
 			if strings.TrimSpace(answer) != "" {
 				name = strings.TrimSpace(answer)
 			}
-			answer, ok = promptLine(in, "URL de base (ex. https://api.scaleway.ai/v1) : ")
+			answer, ok = promptLine(in, fmt.Sprintf("URL de base [%s] : ", baseURL))
 			if !ok {
 				return provider, errSetupCancelled
 			}
@@ -1281,8 +1424,12 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 				baseURL = strings.TrimSpace(answer)
 			}
 		}
+		var cfg json.RawMessage
+		if len(provider.Config) > 0 {
+			cfg = append(json.RawMessage(nil), provider.Config...)
+		}
 		resolved, err := codebox.ResolveProvider(codebox.ProviderSettings{
-			Kind: codebox.ProviderOpenAICompatible, Name: name, BaseURL: baseURL,
+			ID: provider.ID, Kind: codebox.ProviderOpenAICompatible, Name: name, BaseURL: baseURL, Config: cfg,
 		})
 		if err == nil {
 			return resolved, nil
@@ -1294,7 +1441,7 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 	}
 }
 
-// providerStoreLine mirrors the Albert screen's store wording.
+// providerStoreLine describes where the API key is saved.
 func providerStoreLine(fallback bool) string {
 	if fallback {
 		return "La clé est enregistrée dans un fichier de ce poste, lisible par votre seul compte, jamais dans vos projets."
@@ -1302,14 +1449,7 @@ func providerStoreLine(fallback bool) string {
 	return "La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets."
 }
 
-// offStateWarning is the required notice for every platform other than
-// Albert API.
-func offStateWarning(name string) string {
-	return fmt.Sprintf("Vos demandes et les extraits de code envoyés à l'agent partent vers %s,\nhors de l'infrastructure de l'État.", name)
-}
-
-// providerKeyScreenHeader is the [1/3] screen for one platform. Albert keeps
-// its unchanged copy; the other platforms carry the off-State warning.
+// providerKeyScreenHeader is the [1/3] screen for one platform.
 func providerKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
 	switch provider.Kind {
 	case codebox.ProviderMistral:
@@ -1319,29 +1459,25 @@ L'agent peut utiliser les modèles de Mistral AI.
 %s
 Vous n'avez pas encore de clé ?
   Créez-la ici : https://console.mistral.ai
-
-%s
-`, providerStoreLine(fallback), offStateWarning(provider.Name))
+`, providerStoreLine(fallback))
 	case codebox.ProviderOpenAICompatible:
 		return fmt.Sprintf(`[1/3] Clé %s
 
 Plateforme : %s
 URL de base : %s
 %s
-Mistral AI et les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécution.
+Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécution.
+`, provider.Name, provider.Name, provider.BaseURL, providerStoreLine(fallback))
+	default:
+		return fmt.Sprintf(`[1/3] Clé %s
 
 %s
-`, provider.Name, provider.Name, provider.BaseURL, providerStoreLine(fallback), offStateWarning(provider.Name))
-	default:
-		return albertKeyScreenHeader(fallback)
+`, provider.Name, providerStoreLine(fallback))
 	}
 }
 
-// providerKeyPrompt labels the masked input.
-func providerKeyPrompt(provider codebox.InferenceProvider) string {
-	if provider.Kind == codebox.ProviderAlbert {
-		return albertKeyPrompt
-	}
+// providerKeyPrompt labels the masked input; the typed value is never echoed.
+func providerKeyPrompt(_ codebox.InferenceProvider) string {
 	return "Collez votre clé (elle ne s'affiche pas) : "
 }
 
@@ -1350,46 +1486,39 @@ func providerRejectedMessage(provider codebox.InferenceProvider, detail string) 
 	switch provider.Kind {
 	case codebox.ProviderMistral:
 		return fmt.Sprintf("Mistral AI a refusé cette clé (%s). Vérifiez qu'elle est complète, sans espace, ou créez-en une nouvelle : https://console.mistral.ai", detail)
-	case codebox.ProviderOpenAICompatible:
-		return fmt.Sprintf("%s a refusé cette clé (%s). Vérifiez qu'elle est complète et active.", provider.Name, detail)
 	default:
-		return albertRejectedMessage(detail)
+		return fmt.Sprintf("%s a refusé cette clé (%s). Vérifiez qu'elle est complète et active.", provider.Name, detail)
 	}
 }
 
 // providerUnreachableMessage distinguishes a network or proxy failure from a
 // refusal.
 func providerUnreachableMessage(provider codebox.InferenceProvider) string {
-	switch provider.Kind {
-	case codebox.ProviderAlbert:
-		return albertUnreachableMessage
-	default:
-		return fmt.Sprintf("%s ne répond pas. Vérifiez votre connexion, le proxy de votre administration ou l'URL de base.", provider.Name)
-	}
+	return fmt.Sprintf("%s ne répond pas. Vérifiez votre connexion, votre proxy ou l'URL de base.", provider.Name)
 }
 
-// albertEnvKeyStage proposes the Albert key found in ALBERT_API_KEY (#308).
-// Priority: a key already recorded in the setup journal wins without any
-// proposal (providerKeyStage is not called then); the environment is only
-// consulted when a key must be entered. The variable's value is NEVER
-// printed. The key is validated through the same probe as a typed key, and
-// nothing is stored before an explicit storage agreement. handled=false
-// means the manual key loop must run (no variable, or the user prefers
-// another key). A piped run skips the proposal entirely: its next input line
-// belongs to the key prompt and no agreement may be assumed.
-func albertEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (handled, verified bool, err error) {
-	return albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, false)
+// providerEnvKeyStage proposes a provider key found in its environment variable
+// (e.g. OPENAI_COMPATIBLE_API_KEY) (#308). Priority: a key already recorded in
+// the setup journal wins without any proposal (providerKeyStage is not called
+// then); the environment is only consulted when a key must be entered. The
+// variable's value is NEVER printed. The key is validated through the same
+// probe as a typed key, and nothing is stored before an explicit storage
+// agreement. handled=false means the manual key loop must run (no variable, or
+// the user prefers another key). A piped run skips the proposal entirely: its
+// next input line belongs to the key prompt and no agreement may be assumed.
+func providerEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (handled, verified bool, err error) {
+	return providerEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, false)
 }
 
-func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, quietStatus bool) (handled, verified bool, err error) {
-	if !stdinIsTTYFn() {
+func providerEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, quietStatus bool) (handled, verified bool, err error) {
+	if !stdinIsTTYFn() || strings.TrimSpace(provider.APIKeyEnv) == "" {
 		return false, false, nil
 	}
-	key := strings.TrimSpace(os.Getenv("ALBERT_API_KEY"))
+	key := strings.TrimSpace(os.Getenv(provider.APIKeyEnv))
 	if key == "" {
 		return false, false, nil
 	}
-	use, err := albertEnvKeyChoice(in)
+	use, err := providerEnvKeyChoice(in, provider)
 	if err != nil {
 		return true, false, err
 	}
@@ -1407,7 +1536,7 @@ func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in
 			return false, false, nil
 		}
 		if probe.Incompatible {
-			fmt.Printf("La réponse d'Albert API n'est pas un catalogue de modèles compatible OpenAI. (%s)\n\n", probe.Detail)
+			fmt.Printf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. (%s)\n\n", provider.Name, probe.Detail)
 			return false, false, nil
 		}
 		if !probe.Unreachable {
@@ -1430,7 +1559,7 @@ func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in
 	if _, err := w.ResolveStore(ctx); err != nil {
 		return true, false, err
 	}
-	store, err := confirmAlbertEnvKeyStorage(in, fallback)
+	store, err := confirmProviderEnvKeyStorage(in, fallback)
 	if err != nil {
 		return true, false, err
 	}
@@ -1450,15 +1579,15 @@ func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in
 	return true, verified, nil
 }
 
-// albertEnvKeyChoice asks whether to use the ALBERT_API_KEY value or type
-// another key. Only the variable's NAME is shown, never its value.
-func albertEnvKeyChoice(in *bufio.Reader) (bool, error) {
+// providerEnvKeyChoice asks whether to use the environment variable's value or
+// type another key. Only the variable's NAME is shown, never its value.
+func providerEnvKeyChoice(in *bufio.Reader, provider codebox.InferenceProvider) (bool, error) {
 	if wizardHuhFn() {
 		use := true
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewSelect[bool]().
-				Title("Clé Albert API trouvée").
-				Description("Une clé est disponible dans la variable d'environnement ALBERT_API_KEY. Elle ne sera jamais affichée.").
+				Title(fmt.Sprintf("Clé %s trouvée", provider.Name)).
+				Description(fmt.Sprintf("Une clé est disponible dans la variable d'environnement %s. Elle ne sera jamais affichée.", provider.APIKeyEnv)).
 				Options(
 					huh.NewOption("Utiliser cette clé", true),
 					huh.NewOption("Saisir une autre clé", false),
@@ -1470,7 +1599,7 @@ func albertEnvKeyChoice(in *bufio.Reader) (bool, error) {
 		}
 		return use, err
 	}
-	fmt.Println("Une clé Albert API est disponible dans la variable d'environnement ALBERT_API_KEY (sa valeur n'est pas affichée).")
+	fmt.Printf("Une clé %s est disponible dans la variable d'environnement %s (sa valeur n'est pas affichée).\n", provider.Name, provider.APIKeyEnv)
 	for {
 		answer, ok := promptLine(in, "[U]tiliser cette clé  [S]aisir une autre clé : ")
 		if !ok {
@@ -1487,10 +1616,10 @@ func albertEnvKeyChoice(in *bufio.Reader) (bool, error) {
 	}
 }
 
-// confirmAlbertEnvKeyStorage asks the explicit agreement required before an
+// confirmProviderEnvKeyStorage asks the explicit agreement required before an
 // environment-provided key is persisted (#308). Enter means yes; EOF or a
 // refusal falls back to typing another key, never to a silent storage.
-func confirmAlbertEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error) {
+func confirmProviderEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error) {
 	question := "Enregistrer cette clé dans le trousseau de ce poste ?"
 	if fallback {
 		question = "Enregistrer cette clé dans un fichier de ce poste, lisible par votre seul compte ?"
@@ -1539,14 +1668,12 @@ func splitKeyScreenHeader(raw string) (string, string) {
 }
 
 func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, header func(codebox.InferenceProvider, bool) string, quietStatus bool) (codebox.InferenceProvider, bool, error) {
-	if provider.Kind != codebox.ProviderAlbert && strings.TrimSpace(provider.CredentialRef) == "" {
+	if strings.TrimSpace(provider.CredentialRef) == "" {
 		provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 	}
-	if provider.Kind == codebox.ProviderAlbert {
-		handled, verified, err := albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, quietStatus)
-		if handled {
-			return provider, verified, err
-		}
+	handled, verified, err := providerEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, quietStatus)
+	if handled {
+		return provider, verified, err
 	}
 	if !wizardHuhFn() {
 		fmt.Println(header(provider, fallback))
@@ -1712,11 +1839,12 @@ var hostGitIdentityFn = hostGitIdentity
 
 func setupModelLabel(ref string) string {
 	kind, id := codebox.ProviderModelID(ref)
-	if kind != codebox.ProviderAlbert {
+	if kind != codebox.ProviderOpenAICompatible {
 		return id
 	}
-	for _, model := range codebox.CuratedAlbertModels() {
-		if id == model.ID || id == model.OpenCodeID || ref == model.Ref() || ref == "albert/"+model.ID {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, model := range codebox.DefaultOpenAICompatibleModels() {
+		if id == model.ID || id == model.OpenCodeID || ref == model.Ref() || ref == prefix+model.ID {
 			return model.Name
 		}
 	}
@@ -1737,9 +1865,9 @@ func currentUserSettings() (codebox.UserSettings, bool) {
 
 func defaultSetupModelIDs() []string {
 	var ids []string
-	for _, model := range codebox.CuratedAlbertModels() {
+	for _, model := range codebox.DefaultOpenAICompatibleModels() {
 		if model.Default {
-			ids = append(ids, model.ID)
+			ids = append(ids, model.Ref())
 		}
 	}
 	return ids
@@ -1748,15 +1876,15 @@ func defaultSetupModelIDs() []string {
 func setupModelIDsWithLegacyDefault(model string) []string {
 	ids := defaultSetupModelIDs()
 	model = canonicalSetupModelRef(model)
-	if model == "" || !strings.HasPrefix(model, "albert/") || setupModelEnabled(model, ids) {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	if model == "" || !strings.HasPrefix(model, prefix) || setupModelEnabled(model, ids) {
 		return ids
 	}
-	id := strings.TrimPrefix(model, "albert/")
-	return append(ids, id)
+	return append(ids, model)
 }
 
 func defaultSetupModel() string {
-	for _, model := range codebox.CuratedAlbertModels() {
+	for _, model := range codebox.DefaultOpenAICompatibleModels() {
 		if model.Default {
 			return model.Ref()
 		}
@@ -1767,90 +1895,161 @@ func defaultSetupModel() string {
 // reconcileSetupModelsForProviders drops selections whose platform was removed
 // and replaces defaults belonging to removed managed platforms. An unmanaged
 // default remains valid outside the managed selection. An empty result requires
-// an explicit model answer; it must never be persisted as an Albert-only
-// configuration alongside non-Albert providers (#305).
+// an explicit model answer; it must never be persisted as a stale provider
+// configuration alongside other providers (#305).
+func providerInstanceModelRef(provider codebox.InferenceProvider, modelID string) string {
+	id := provider.InstanceID()
+	return id + "/" + strings.TrimPrefix(modelID, id+"/")
+}
+
+// providerInstanceModelID extracts the model ID from raw when raw belongs to
+// provider. Custom instances match strictly on "<instanceID>/"; the default
+// "openai-compatible" instance matches "<instanceID>/" plus bare legacy IDs
+// that do not start with any other configured instance's prefix.
+func providerInstanceModelID(raw string, provider codebox.InferenceProvider, allProviders []codebox.InferenceProvider) (string, bool) {
+	instID := provider.InstanceID()
+	prefix := instID + "/"
+	if strings.HasPrefix(raw, prefix) {
+		modelID := strings.TrimPrefix(raw, prefix)
+		return modelID, modelID != ""
+	}
+	if provider.Kind == codebox.ProviderOpenAICompatible && instID == string(codebox.ProviderOpenAICompatible) {
+		for _, other := range allProviders {
+			if otherID := other.InstanceID(); otherID != "" && otherID != instID && strings.HasPrefix(raw, otherID+"/") {
+				return "", false
+			}
+		}
+		if kind, id := codebox.ProviderModelID(raw); kind == codebox.ProviderOpenAICompatible && id != "" {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+func setupModelRefManagedForProviders(model string, providers []codebox.InferenceProvider) bool {
+	if setupModelRefManaged(model) {
+		return true
+	}
+	for _, p := range providers {
+		if id := p.InstanceID(); id != "" && strings.HasPrefix(model, id+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string) {
 	models := make([]string, 0, len(current))
 	for _, ref := range current {
-		kind, _ := codebox.ProviderModelID(ref)
-		if providersContain(providers, kind) {
-			models = append(models, ref)
+		for _, provider := range providers {
+			if _, ok := providerInstanceModelID(ref, provider, providers); ok {
+				models = append(models, ref)
+				break
+			}
 		}
 	}
 	if len(models) == 0 {
 		return nil, ""
 	}
-	model := canonicalSetupModelRef(currentDefault)
-	if model == "" || (setupModelRefManaged(model) && !setupModelEnabled(model, models)) {
-		model = setupModelRefForSelected(models[0])
+	useDefaultOpenAI := hasDefaultOpenAICompatibleProvider(providers)
+	model := currentDefault
+	if useDefaultOpenAI {
+		for _, p := range providers {
+			if isDefaultOpenAICompatibleProvider(p) {
+				if _, ok := providerInstanceModelID(currentDefault, p, providers); ok {
+					model = canonicalSetupModelRef(currentDefault)
+				}
+				break
+			}
+		}
+	}
+	if model == "" || (setupModelRefManagedForProviders(model, providers) && !setupModelEnabled(model, models)) {
+		model = setupModelRefForSelectedWithProviders(providers, models[0])
 	}
 	return models, model
 }
 
 func setupModelRefManaged(model string) bool {
-	return strings.HasPrefix(model, "albert/") ||
+	return strings.HasPrefix(model, "openai-compatible/") ||
 		strings.HasPrefix(model, "mistral/") ||
-		strings.HasPrefix(model, "openai-compatible/") ||
 		strings.HasPrefix(model, "local/")
 }
 
 func setupModelEnabled(model string, ids []string) bool {
+	if containsString(ids, model) {
+		return true
+	}
 	model = canonicalSetupModelRef(model)
 	kind, id := codebox.ProviderModelID(model)
-	if kind != codebox.ProviderAlbert {
+	if kind != codebox.ProviderOpenAICompatible {
 		return containsString(ids, model) || containsString(ids, id)
 	}
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if choice.Ref() == model && containsString(ids, choice.ID) {
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if choice.Ref() == model && (containsString(ids, choice.Ref()) || containsString(ids, choice.ID)) {
 			return true
 		}
 	}
-	return containsString(ids, id) || containsString(ids, "albert/"+id)
+	return containsString(ids, id) || containsString(ids, string(codebox.ProviderOpenAICompatible)+"/"+id)
 }
 
 func canonicalSetupModelRef(model string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if model == choice.ID || model == choice.OpenCodeID || model == "albert/"+choice.ID || model == choice.Ref() {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if model == choice.ID || model == choice.OpenCodeID || model == prefix+choice.ID || model == choice.Ref() {
 			return choice.Ref()
 		}
 	}
 	if model == "" || strings.Contains(model, "/") {
 		return model
 	}
-	return "albert/" + model
+	return prefix + model
 }
 
 func canonicalSetupModelID(id string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == "albert/"+choice.ID {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == prefix+choice.ID {
 			return choice.ID
 		}
 	}
-	return strings.TrimPrefix(id, "albert/")
+	return strings.TrimPrefix(id, prefix)
 }
 
 func setupModelRef(id string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 		if choice.ID == id {
 			return choice.Ref()
 		}
 	}
-	return "albert/" + id
+	return string(codebox.ProviderOpenAICompatible) + "/" + id
 }
 
-// setupModelRefForSelected returns the reference to store as default for a
-// selected settings entry: a provider reference stays as-is, a bare value is
-// an Albert model ID.
-func setupModelRefForSelected(id string) string {
+// setupModelRefForSelectedWithProviders returns the reference to store as
+// default for a selected settings entry, preserving configured provider
+// instance prefixes (e.g. "openrouter/gpt-4.1") while canonicalizing bare
+// entries for the default OpenAI-compatible provider.
+func setupModelRefForSelectedWithProviders(providers []codebox.InferenceProvider, id string) string {
+	for _, provider := range providers {
+		if modelID, ok := providerInstanceModelID(id, provider, providers); ok {
+			ref := providerInstanceModelRef(provider, modelID)
+			if isDefaultOpenAICompatibleProvider(provider) {
+				return canonicalSetupModelRef(ref)
+			}
+			return ref
+		}
+	}
 	if kind, _ := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
 		return canonicalSetupModelRef(id)
 	}
-	return setupModelRef(id)
+	if hasDefaultOpenAICompatibleProvider(providers) {
+		return setupModelRef(id)
+	}
+	return string(codebox.ProviderOpenAICompatible) + "/" + id
 }
 
 func isSetupProviderKind(kind codebox.ProviderKind) bool {
 	switch kind {
-	case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
+	case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
 		return true
 	}
 	return false
@@ -1861,12 +2060,17 @@ func parseSetupModelIDs(input string) []string {
 	seen := map[string]bool{}
 	for _, raw := range strings.Split(input, ",") {
 		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
 		if kind, rest := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
-			if kind == codebox.ProviderAlbert {
-				id = canonicalSetupModelID("albert/" + rest)
+			if kind == codebox.ProviderOpenAICompatible {
+				id = canonicalSetupModelRef(string(codebox.ProviderOpenAICompatible) + "/" + rest)
 			} else {
 				id = string(kind) + "/" + rest
 			}
+		} else {
+			id = canonicalSetupModelRef(id)
 		}
 		if id != "" && !seen[id] {
 			ids = append(ids, id)
@@ -1886,27 +2090,47 @@ func providersContain(providers []codebox.InferenceProvider, kind codebox.Provid
 }
 
 // resolveSetupCatalogueCredentialRef keeps an explicit custom reference
-// authoritative, but uses a newly stored Albert credential before final apply.
-// Without this setup-scoped fallback, a declined ALBERT_API_KEY would still be
-// used for catalogue discovery until SaveSettings ran (#308).
+// authoritative, but uses a newly stored OpenAI-compatible credential before
+// final apply. Without this setup-scoped fallback, a declined
+// OPENAI_COMPATIBLE_API_KEY would still be used for catalogue discovery until
+// SaveSettings ran (#308).
 func resolveSetupCatalogueCredentialRef() string {
 	return resolveSetupCatalogueCredentialRefAt(resolveProjectRootForAux())
 }
 
 func resolveSetupCatalogueCredentialRefAt(projectRoot string) string {
-	ref := resolveCredentialRef(projectRoot)
-	if strings.TrimSpace(ref) != "" {
-		return ref
+	defaultProvider := defaultOpenAICompatibleProvider()
+	ref := strings.TrimSpace(resolveCredentialRef(projectRoot))
+	if ref != "" {
+		// Honor an explicit CODEBOX_CREDENTIAL_REF override (validated downstream
+		// so a mismatched host fails closed) and any saved ref that targets the
+		// default host; ignore stale refs belonging to a different custom host.
+		if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" || codebox.ValidateProviderCredentialRef(defaultProvider, ref) == nil {
+			return ref
+		}
+		ref = ""
 	}
 	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, codebox.DefaultStateDir())
-	if err == nil && codebox.ContainsCredentialKind(j.CredentialKinds, string(codebox.CredentialAlbert)) {
-		return string(codebox.CredentialAlbert)
+	if err == nil {
+		if entry, ok := j.Platform(codebox.ProviderOpenAICompatible); ok {
+			entryRef := strings.TrimSpace(entry.CredentialRef)
+			if entryRef != "" && codebox.ValidateProviderCredentialRef(defaultProvider, entryRef) == nil && codebox.ContainsCredentialKind(j.CredentialKinds, entryRef) {
+				return entryRef
+			}
+		}
+		defaultRef := string(codebox.CredentialOpenAICompatible) + ":" + codebox.DefaultOpenAICompatibleHost
+		if codebox.ContainsCredentialKind(j.CredentialKinds, defaultRef) {
+			return defaultRef
+		}
+		if codebox.ContainsCredentialKind(j.CredentialKinds, string(codebox.CredentialOpenAICompatible)) {
+			return string(codebox.CredentialOpenAICompatible)
+		}
 	}
 	return ref
 }
 
 var setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
-	apiKey, err := resolveAlbertKeyForCredentialRef(resolveSetupCatalogueCredentialRef())
+	apiKey, err := resolveOpenAICompatibleKeyForCredentialRef(resolveSetupCatalogueCredentialRef())
 	if err != nil {
 		return codebox.Catalogue{}, false, err
 	}
@@ -1914,7 +2138,7 @@ var setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		FS:  codebox.DefaultFS,
 		Dir: codebox.DefaultStateDir(),
 		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return codebox.FetchCatalogue(ctx, nil, apiKey, codebox.AlbertCatalogueURL())
+			return catalogueModelFetchFn(ctx, nil, apiKey, codebox.DefaultOpenAICompatibleCatalogueURL())
 		},
 	}
 	return cache.Load(context.Background())
@@ -1923,33 +2147,43 @@ var setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 // setupModelChoice is one selectable model, from any configured platform.
 type setupModelChoice struct {
 	Provider    codebox.ProviderKind
+	InstanceID  string
 	ID          string
 	RefID       string
 	Name        string
 	Description string
 	Default     bool
+	Curated     bool
 	Group       string
 }
 
-// Ref is the OpenCode model reference and the picker's identity.
-func (c setupModelChoice) Ref() string {
-	return string(c.Provider) + "/" + c.RefID
+func (c setupModelChoice) providerPrefix() string {
+	if id := strings.TrimSpace(c.InstanceID); id != "" {
+		return id
+	}
+	return string(c.Provider)
 }
 
-// albertSetupChoices converts the curated Albert set.
-func albertSetupChoices() []setupModelChoice {
-	curated := codebox.CuratedAlbertModels()
+// Ref is the OpenCode/v3 model reference and the picker's identity.
+func (c setupModelChoice) Ref() string {
+	return c.providerPrefix() + "/" + c.RefID
+}
+
+// openAICompatibleSetupChoices converts the default curated OpenAI-compatible set.
+func openAICompatibleSetupChoices() []setupModelChoice {
+	curated := codebox.DefaultOpenAICompatibleModels()
 	out := make([]setupModelChoice, 0, len(curated))
 	for _, choice := range curated {
 		out = append(out, setupModelChoice{
-			Provider: codebox.ProviderAlbert, ID: choice.ID, RefID: choice.OpenCodeID,
-			Name: choice.Name, Description: choice.Description, Default: choice.Default,
+			Provider: codebox.ProviderOpenAICompatible, InstanceID: string(codebox.ProviderOpenAICompatible),
+			ID: choice.ID, RefID: choice.OpenCodeID,
+			Name: choice.Name, Description: choice.Description, Default: choice.Default, Curated: true,
 		})
 	}
 	return out
 }
 
-// setupModelCatalogueFor loads the catalogue of one non-Albert platform.
+// setupProviderCatalogueFn loads the catalogue of one explicit platform.
 // Tests inject their own loader.
 var setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
 	if provider.NoKey {
@@ -2071,8 +2305,7 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 		}
 	}
 	description := "Choisissez les modèles que l'agent pourra utiliser. Vous pourrez passer de l'un à l'autre pendant une session avec /models.\n" +
-		"Espace ou x pour cocher/décocher ; Entrée pour valider la liste.\n" +
-		"Détails : https://guides.ia.numerique.gouv.fr/albert-api/modeles/available-models"
+		"Espace ou x pour cocher/décocher ; Entrée pour valider la liste."
 	if picker.externalDefault && picker.defaultModel != "" {
 		description += "\nModèle actuel hors catalogue : " + picker.defaultModel + " (conservé si vous ne choisissez pas d'autre défaut)."
 	}
@@ -2138,21 +2371,27 @@ func promptSetupModels(providers []codebox.InferenceProvider, current []string, 
 	return promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/3]", false)
 }
 
-func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current []string, currentDefault, stepPrefix string, selectAllAlbertByDefault bool) ([]string, string, bool, error) {
+func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current []string, currentDefault, stepPrefix string, selectAllDefaultByDefault bool) ([]string, string, bool, error) {
 	var choices []setupModelChoice
 	unavailable := map[string]bool{}
-	albertConfigured := false
+	var defaultOpenAIProvider codebox.InferenceProvider
+	defaultOpenAICompatConfigured := false
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
-			albertConfigured = true
+		if isDefaultOpenAICompatibleProvider(provider) {
+			defaultOpenAIProvider = provider
+			defaultOpenAICompatConfigured = true
 		}
 	}
-	if albertConfigured {
+	if defaultOpenAICompatConfigured {
 		catalogue, fresh, catalogueErr := setupModelCatalogueFn()
 		catalogueUsable := catalogueErr == nil && fresh
-		curated := albertSetupChoices()
+		curated := openAICompatibleSetupChoices()
+		seenOpenAI := map[string]bool{}
 		for _, choice := range curated {
-			choice.Group = "Albert API"
+			choice.Group = codebox.DefaultOpenAICompatibleName
+			choice.InstanceID = defaultOpenAIProvider.InstanceID()
+			seenOpenAI[choice.ID] = true
+			seenOpenAI[choice.RefID] = true
 			if catalogueUsable {
 				if _, ok := catalogue.Find(choice.ID); !ok {
 					unavailable[choice.Ref()] = true
@@ -2160,48 +2399,69 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 			choices = append(choices, choice)
 		}
-		albertSaved := append([]string(nil), current...)
-		if canonicalDefault := canonicalSetupModelRef(currentDefault); strings.HasPrefix(canonicalDefault, "albert/") {
-			albertSaved = append(albertSaved, canonicalDefault)
-		}
-		seenAlbert := map[string]bool{}
-		for _, raw := range albertSaved {
-			kind, id := codebox.ProviderModelID(raw)
-			if kind != codebox.ProviderAlbert || id == "" {
-				continue
-			}
-			known := false
-			for _, choice := range curated {
-				if choice.ID == id || choice.RefID == id {
-					known = true
+		if catalogueUsable {
+			for _, model := range catalogue.Models {
+				if model.ID == "" || seenOpenAI[model.ID] {
+					continue
 				}
-			}
-			if !known && !seenAlbert[id] {
-				seenAlbert[id] = true
+				if model.Type != "" && model.Type != "text-generation" {
+					continue
+				}
+				seenOpenAI[model.ID] = true
 				choices = append(choices, setupModelChoice{
-					Provider: codebox.ProviderAlbert, ID: id, RefID: id, Name: "Modèle actuel",
-					Description: id + " (conservé depuis les réglages existants)", Group: "Albert API",
+					Provider:   codebox.ProviderOpenAICompatible,
+					InstanceID: defaultOpenAIProvider.InstanceID(),
+					ID:         model.ID,
+					RefID:      model.ID,
+					Name:       model.ID,
+					Group:      codebox.DefaultOpenAICompatibleName,
 				})
 			}
 		}
+		saved := append([]string(nil), current...)
+		if _, ok := providerInstanceModelID(currentDefault, defaultOpenAIProvider, providers); ok {
+			saved = append(saved, canonicalSetupModelRef(currentDefault))
+		}
+		for _, raw := range saved {
+			id, ok := providerInstanceModelID(raw, defaultOpenAIProvider, providers)
+			if !ok || id == "" || seenOpenAI[id] {
+				continue
+			}
+			seenOpenAI[id] = true
+			choices = append(choices, setupModelChoice{
+				Provider: codebox.ProviderOpenAICompatible, InstanceID: defaultOpenAIProvider.InstanceID(),
+				ID: id, RefID: id, Name: "Modèle actuel",
+				Description: id + " (conservé depuis les réglages existants)", Group: codebox.DefaultOpenAICompatibleName,
+			})
+		}
 		if !catalogueUsable {
-			fmt.Println("Catalogue Albert API indisponible : sélection par défaut conservée.")
+			fmt.Printf("Catalogue %s indisponible : sélection par défaut conservée.\n", codebox.DefaultOpenAICompatibleName)
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
+		}
+		instID := provider.InstanceID()
+		savedIDsForProvider := func() []string {
+			var ids []string
+			for _, raw := range current {
+				if id, ok := providerInstanceModelID(raw, provider, providers); ok && !containsString(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			return ids
 		}
 		models, err := setupProviderCatalogueFn(provider)
 		if err != nil {
 			fmt.Printf("Catalogue %s indisponible : sélection actuelle conservée.\n", provider.Name)
-			ids := codebox.ProviderModelIDs(current, provider.Kind)
-			if defKind, defID := codebox.ProviderModelID(currentDefault); defKind == provider.Kind && defID != "" && !containsString(ids, defID) {
+			ids := savedIDsForProvider()
+			if defID, ok := providerInstanceModelID(currentDefault, provider, providers); ok && !containsString(ids, defID) {
 				ids = append(ids, defID)
 			}
 			for _, id := range ids {
 				choices = append(choices, setupModelChoice{
-					Provider: provider.Kind, ID: id, RefID: id, Name: id,
+					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: id,
 					Description: "conservé depuis les réglages existants", Group: provider.Name,
 				})
 			}
@@ -2214,17 +2474,18 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 			}
 			known[model.ID] = true
 			choices = append(choices, setupModelChoice{
-				Provider: provider.Kind, ID: model.ID, RefID: model.ID,
+				Provider: provider.Kind, InstanceID: instID, ID: model.ID, RefID: model.ID,
 				Name: model.ID, Group: provider.Name,
 			})
 		}
-		for _, id := range codebox.ProviderModelIDs(current, provider.Kind) {
+		for _, id := range savedIDsForProvider() {
 			if !known[id] {
-				choices = append(choices, setupModelChoice{
-					Provider: provider.Kind, ID: id, RefID: id, Name: "Modèle actuel",
+				choice := setupModelChoice{
+					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: "Modèle actuel",
 					Description: id + " (conservé depuis les réglages existants)", Group: provider.Name,
-				})
-				unavailable[string(provider.Kind)+"/"+id] = true
+				}
+				choices = append(choices, choice)
+				unavailable[choice.Ref()] = true
 			}
 		}
 	}
@@ -2235,13 +2496,13 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	selected := map[string]bool{}
 	for _, choice := range choices {
 		matches := false
-		if choice.Provider == codebox.ProviderAlbert {
-			for _, id := range current {
-				kind, raw := codebox.ProviderModelID(id)
-				if kind != codebox.ProviderAlbert {
+		if defaultOpenAICompatConfigured && choice.providerPrefix() == defaultOpenAIProvider.InstanceID() {
+			for _, raw := range current {
+				id, ok := providerInstanceModelID(raw, defaultOpenAIProvider, providers)
+				if !ok {
 					continue
 				}
-				if raw == choice.ID || codebox.ProviderModelRef(kind, raw) == choice.Ref() {
+				if id == choice.ID || providerInstanceModelRef(defaultOpenAIProvider, id) == choice.Ref() {
 					matches = true
 				}
 			}
@@ -2253,25 +2514,44 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		}
 	}
 	if len(current) == 0 {
-		// Fresh selection: the curated Albert models when Albert is connected,
-		// otherwise the preferred default or first available model.
+		// Fresh selection: the curated default OpenAI-compatible models when
+		// connected, otherwise the preferred default or first available model.
 		for _, choice := range choices {
-			if choice.Provider == codebox.ProviderAlbert && (selectAllAlbertByDefault || choice.Default) && !unavailable[choice.Ref()] {
+			if defaultOpenAICompatConfigured && choice.providerPrefix() == defaultOpenAIProvider.InstanceID() && ((selectAllDefaultByDefault && choice.Curated) || choice.Default) && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
 	}
-	if len(codebox.ProviderModelIDs(current, codebox.ProviderLocal)) == 0 {
+	for _, provider := range providers {
+		if provider.Kind != codebox.ProviderLocal {
+			continue
+		}
+		hasSavedLocal := false
+		for _, raw := range current {
+			if _, ok := providerInstanceModelID(raw, provider, providers); ok {
+				hasSavedLocal = true
+				break
+			}
+		}
+		if hasSavedLocal {
+			continue
+		}
 		// Local server models were explicitly installed on this machine; pre-select
-		// them when no prior local selection exists so confirming exposes them in
-		// OpenCode /models and Pi /model alongside any remote providers.
+		// them when no prior local selection exists for that instance so confirming
+		// exposes them in OpenCode /models and Pi /model alongside any remote providers.
+		instID := provider.InstanceID()
 		for _, choice := range choices {
-			if choice.Provider == codebox.ProviderLocal && !unavailable[choice.Ref()] {
+			if choice.providerPrefix() == instID && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
 	}
-	defaultModel := canonicalSetupModelRef(currentDefault)
+	defaultModel := currentDefault
+	if defaultOpenAICompatConfigured {
+		if _, ok := providerInstanceModelID(currentDefault, defaultOpenAIProvider, providers); ok {
+			defaultModel = canonicalSetupModelRef(currentDefault)
+		}
+	}
 	if defaultModel != "" && setupModelRefKnown(defaultModel, choices) && !unavailable[defaultModel] {
 		selected[defaultModel] = true
 	}
@@ -2289,10 +2569,10 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	// A default belonging to a managed platform that is no longer connected
 	// must be replaced: keeping it would save an unusable model. Only a
 	// genuinely unmanaged reference (e.g. a custom provider) is preserved.
-	managedDefault := setupModelRefManaged(defaultModel)
+	managedDefault := setupModelRefManagedForProviders(defaultModel, providers)
 	externalDefault := defaultModel != "" && !setupModelRefKnown(defaultModel, choices) && !managedDefault
 	if !selected[defaultModel] && !externalDefault {
-		defaultModel = firstSelectedChoiceRef(choices, selected)
+		defaultModel = preferredSelectedChoiceRef(choices, selected)
 	}
 	initial := setupModelPicker{
 		choices:         choices,
@@ -2312,11 +2592,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 	var modelIDs []string
 	for _, choice := range choices {
 		if picked.selected[choice.Ref()] && picked.isAvailable(choice.Ref()) {
-			if choice.Provider == codebox.ProviderAlbert {
-				modelIDs = append(modelIDs, choice.ID)
-			} else {
-				modelIDs = append(modelIDs, choice.Ref())
-			}
+			modelIDs = append(modelIDs, choice.Ref())
 		}
 	}
 	return modelIDs, picked.defaultModel, true, nil
@@ -2329,6 +2605,15 @@ func setupModelRefKnown(ref string, choices []setupModelChoice) bool {
 		}
 	}
 	return false
+}
+
+func preferredSelectedChoiceRef(choices []setupModelChoice, selected map[string]bool) string {
+	for _, choice := range choices {
+		if choice.Default && selected[choice.Ref()] {
+			return choice.Ref()
+		}
+	}
+	return firstSelectedChoiceRef(choices, selected)
 }
 
 func firstSelectedChoiceRef(choices []setupModelChoice, selected map[string]bool) string {
@@ -2349,27 +2634,55 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-// validateModelAgainstCatalogue checks the chosen model against the P10
-// catalogue (cache-first, network when reachable). It returns a warning
-// string; catalogue unavailability is NOT a warning (the model is still
-// written, and 'codebox models' re-checks later).
+// validateModelAgainstCatalogue checks the chosen model against the effective
+// OpenAI-compatible provider's catalogue (validating the credential against
+// that provider's host). It returns a warning string; catalogue unavailability
+// is NOT a warning (the model is still written, and 'codebox models' re-checks
+// later).
 func validateModelAgainstCatalogue(model string) string {
-	apiKey, err := resolveAlbertKeyForCatalogue()
+	var resolved []codebox.InferenceProvider
+	if settings, err := resolveProviderSettingsAt(resolveProjectRootForAux()); err == nil {
+		if providers, rerr := codebox.ResolveProviders(settings); rerr == nil {
+			resolved = providers
+		}
+	}
+	provider, _, ok := resolveCatalogueProviderForModel(resolved, model)
+	if !ok {
+		return ""
+	}
+	return validateModelAgainstProviderCatalogue(provider, model)
+}
+
+func validateModelAgainstProviderCatalogue(provider codebox.InferenceProvider, model string) string {
+	return validateModelAgainstProviderCatalogueWithContext(context.Background(), provider, model)
+}
+
+func validateModelAgainstProviderCatalogueWithContext(ctx context.Context, provider codebox.InferenceProvider, model string) string {
+	apiKey, err := resolveModelsProviderKey(ctx, provider)
 	if err != nil {
 		return "" // no key resolvable yet: nothing to validate against
 	}
-	cache := codebox.CatalogueCache{
-		FS:  codebox.DefaultFS,
-		Dir: codebox.DefaultStateDir(),
-		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return codebox.FetchCatalogue(ctx, nil, apiKey, codebox.AlbertCatalogueURL())
-		},
+	var catalogue codebox.Catalogue
+	if isDefaultOpenAICompatibleProvider(provider) {
+		cache := codebox.CatalogueCache{
+			FS:  codebox.DefaultFS,
+			Dir: codebox.DefaultStateDir(),
+			Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
+				return catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
+			},
+		}
+		catalogue, _, err = cache.Load(ctx)
+	} else {
+		catalogue, err = catalogueModelFetchFn(ctx, nil, apiKey, provider.CatalogueURL)
 	}
-	catalogue, _, err := cache.Load(context.Background())
 	if err != nil {
 		return "" // catalogue unreachable and no cache: not a validation failure
 	}
-	if _, ok := catalogue.Find(model); !ok {
+	lookupID := strings.TrimPrefix(model, provider.InstanceID()+"/")
+	if isDefaultOpenAICompatibleProvider(provider) {
+		lookupID = canonicalOpenAICompatibleModelID(lookupID)
+	}
+	if _, ok := catalogue.Find(lookupID); !ok {
 		return fmt.Sprintf("le modèle %q n'est pas dans le catalogue ; il a peut-être été retiré. 'codebox models' liste les identifiants valides.", model)
 	}
 	return ""
@@ -2407,55 +2720,10 @@ func setupStatsProviders(providers []codebox.InferenceProvider) []string {
 	return platforms
 }
 
-// Albert API links shown on the key screen: where to create a key, and the
-// getting-started guide. The tests pin both.
-const (
-	albertCreateKeyURL  = "https://albert.playground.etalab.gouv.fr/"
-	albertQuickstartURL = "https://guides.ia.numerique.gouv.fr/albert-api/prise-en-main/quickstart"
-)
-
-// albertKeyScreenHeader introduces the first of the three steps and says where
-// a key comes from. fallback selects the file-store wording: the native
-// keychain and the consented file store are not the same guarantee, so the
-// screen must not promise a keychain when --fallback is in use.
-func albertKeyScreenHeader(fallback bool) string {
-	storeLine := "La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets."
-	if fallback {
-		storeLine = "La clé est enregistrée dans un fichier de ce poste, lisible par votre seul compte, jamais dans vos projets."
-	}
-	return fmt.Sprintf(`[1/3] Clé Albert API
-
-L'agent utilise Albert API, l'API d'IA générative de l'État.
-%s
-Vous n'avez pas encore de clé ?
-  Créez-la ici : %s
-  Guide de prise en main : %s
-`, storeLine, albertCreateKeyURL, albertQuickstartURL)
-}
-
-// albertKeyPrompt is the input label; the typed value is never echoed.
-const albertKeyPrompt = "Collez votre clé (elle ne s'affiche pas) : "
-
-// albertRejectedMessage explains a refused key and points at the key page
-// again, so the user can fix or replace it without leaving the wizard.
-func albertRejectedMessage(detail string) string {
-	return fmt.Sprintf("Albert API a refusé cette clé (%s). Vérifiez qu'elle est complète, sans espace, ou créez-en une nouvelle : %s",
-		detail, albertCreateKeyURL)
-}
-
-// albertUnreachableMessage distinguishes a network or proxy failure from a
-// refusal: the key may well be valid, so the user chooses whether to continue.
-const albertUnreachableMessage = "Albert API ne répond pas. Vérifiez votre connexion ou le proxy de votre administration."
-
-// albertRetryPrompt offers the two answers to an unreachable endpoint. The key
-// is NOT stored yet at this point: [R] re-enters it, [C] stores it unvalidated,
-// and any other outcome (abort, end of input) stores nothing.
-const albertRetryPrompt = "[R] Réessayer  [C] Continuer sans vérifier"
-
-// albertRetryChoice asks whether to retry Albert key validation.
-func albertRetryChoice(in *bufio.Reader) (retry, abort bool) {
-	return credentialRetryChoice(in, albertUnreachableMessage)
-}
+// credentialRetryPrompt offers the two answers to an unreachable endpoint. The
+// key is NOT stored yet at this point: [R] re-enters it, [C] stores it
+// unvalidated, and any other outcome (abort, end of input) stores nothing.
+const credentialRetryPrompt = "[R] Réessayer  [C] Continuer sans vérifier"
 
 // credentialRetryChoice asks whether to retry validation. It returns
 // retry=true to re-enter the credential, abort=true to stop, and neither for
@@ -2489,7 +2757,7 @@ func credentialRetryChoice(in *bufio.Reader, unreachableMessage string) (retry, 
 			return false, false
 		}
 	}
-	fmt.Println(albertRetryPrompt)
+	fmt.Println(credentialRetryPrompt)
 	for {
 		answer, ok := promptLine(in, "> ")
 		if !ok {
@@ -2502,7 +2770,7 @@ func credentialRetryChoice(in *bufio.Reader, unreachableMessage string) (retry, 
 		case "c", "continuer":
 			return false, false
 		}
-		fmt.Printf("Réponse non reconnue. %s\n", albertRetryPrompt)
+		fmt.Printf("Réponse non reconnue. %s\n", credentialRetryPrompt)
 	}
 }
 
@@ -2518,7 +2786,7 @@ const githubTokenURL = "https://github.com/settings/personal-access-tokens/new"
 
 // githubScreenText is the [3/3] screen: what GitHub is for, what to do
 // without it, which token to create and with what rights. fallback selects
-// the file-store wording, as on the Albert key screen: the screen must not
+// the file-store wording, as on the provider key screen: the screen must not
 // promise a keychain when --fallback is in use.
 func githubScreenText(fallback bool) string {
 	storeLine := "Le token est enregistré dans le trousseau de ce poste."
@@ -2575,7 +2843,7 @@ const (
 	githubRefusedMessage = "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau."
 	// githubUnreachableMessage distinguishes a network or proxy failure from
 	// a refusal: the token may well be valid, so the user chooses.
-	githubUnreachableMessage = "GitHub ne répond pas. Vérifiez votre connexion ou le proxy de votre administration."
+	githubUnreachableMessage = "GitHub ne répond pas. Vérifiez votre connexion ou votre proxy."
 	// githubClassicMessage warns about a broad-scope token and offers to
 	// replace it. The [C]/[R] hint is part of the line-renderer message; the
 	// huh renderer shows its own options with the warning as the title.
@@ -2591,7 +2859,7 @@ const (
 func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader) (bool, string, bool, error) {
 	// Resolve and verify the store BEFORE prompting: a locked or
 	// unavailable store must fail before the user types a secret (the same
-	// contract the Albert stage keeps).
+	// contract the provider key stage keeps).
 	if _, err := w.ResolveStore(ctx); err != nil {
 		return false, "", false, err
 	}

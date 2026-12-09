@@ -38,8 +38,8 @@ func main() {
 	}
 
 	defaultOverlay := codebox.ManagedOverlay{
-		AlbertEnabled: true,
-		MCPConnectors: []string{"data-gouv"},
+		OpenAICompatibleEnabled: true,
+		MCPConnectors:           []string{"data-gouv"},
 	}
 	piModels, err := codebox.ComposePiModelsConfig(defaultOverlay)
 	if err != nil {

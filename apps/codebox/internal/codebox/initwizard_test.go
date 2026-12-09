@@ -3,6 +3,7 @@ package codebox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -39,7 +40,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 			return errors.New("simulated offline endpoint")
 		},
 	}).Plan(InitAnswers{
-		Root: root, Model: "albert/qwen3-coder", GitHubWorkflow: true,
+		Root: root, Model: "openai-compatible/gpt-4o", GitHubWorkflow: true,
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
 		Skills:       []string{"official/securite-developpement", "official/rgaa"}, SkillsSet: true,
 		MCPConnectors: []string{"data-gouv", "chrome-devtools"}, MCPsSet: true,
@@ -56,7 +57,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
 		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
 		"L'initialisation ne démarre ni ne redémarre de sandbox.",
-		"Agent        OpenCode, modèle Qwen3 Coder",
+		"Agent        OpenCode, modèle GPT-4o",
 		"+ .codebox/project.json",
 		"+ .codebox/lock.json",
 		"~ AGENTS.md",
@@ -98,7 +99,7 @@ func TestInteractiveInitReviewMarksAnExistingEmptyInstructionsFileAsModified(t *
 
 func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *testing.T) {
 	root := initTestRoot(t)
-	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{Model: "albert/original", CPUs: 8}); err != nil {
+	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{Model: "openai-compatible/original", CPUs: 8}); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root})
@@ -106,7 +107,7 @@ func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *t
 		t.Fatal(err)
 	}
 	review := FormatInteractiveInitReview(plan)
-	if !strings.Contains(review, "albert/original") || !strings.Contains(review, "processeurs") || !strings.Contains(review, "8") {
+	if !strings.Contains(review, "openai-compatible/original") || !strings.Contains(review, "processeurs") || !strings.Contains(review, "8") {
 		t.Fatalf("replacement recap hides the old configuration:\n%s", review)
 	}
 
@@ -330,7 +331,7 @@ func TestInitPlanValidatesTheModel(t *testing.T) {
 	rejected := InitWizard{ValidateModel: func(string) (string, error) {
 		return "", errors.New("the model is not in the catalogue")
 	}}
-	if _, err := rejected.Plan(InitAnswers{Root: root, Model: "albert/gone"}); err == nil {
+	if _, err := rejected.Plan(InitAnswers{Root: root, Model: "openai-compatible/gone"}); err == nil {
 		t.Fatal("a rejected model must stop the setup: the answer has to change")
 	}
 
@@ -339,7 +340,7 @@ func TestInitPlanValidatesTheModel(t *testing.T) {
 	warned := InitWizard{ValidateModel: func(string) (string, error) {
 		return "the catalogue could not be reached; the model was recorded unverified", nil
 	}}
-	plan, err := warned.Plan(InitAnswers{Root: root, Model: "albert/deepseek-v4-flash"})
+	plan, err := warned.Plan(InitAnswers{Root: root, Model: "openai-compatible/deepseek-v4-flash"})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -362,7 +363,7 @@ func TestInitPlanValidatesTheModel(t *testing.T) {
 func TestInitApplyWritesManifestAndLock(t *testing.T) {
 	root := initTestRoot(t)
 	plan, err := (InitWizard{}).Plan(InitAnswers{
-		Root: root, Model: "albert/deepseek-v4-flash",
+		Root: root, Model: "openai-compatible/deepseek-v4-flash",
 		CPUs: 4, MemoryMB: 8192, CredentialRef: "work",
 	})
 	if err != nil {
@@ -376,7 +377,7 @@ func TestInitApplyWritesManifestAndLock(t *testing.T) {
 		t.Fatalf("the manifest must be readable by the normal reader: %v", err)
 	}
 	if pm.Runtime != string(RuntimeMicrosandbox) || pm.Isolation != string(IsolationFull) ||
-		pm.Model != "albert/deepseek-v4-flash" || pm.CPUs != 4 || pm.MemoryMB != 8192 ||
+		pm.Model != "openai-compatible/deepseek-v4-flash" || pm.CPUs != 4 || pm.MemoryMB != 8192 ||
 		pm.CredentialRef != "work" {
 		t.Fatalf("manifest = %+v", pm)
 	}
@@ -410,12 +411,12 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ProjectManifestPath(root)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	original := ProjectManifest{SchemaVersion: 1, Project: "kept", Model: "albert/original"}
+	original := ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Model: "openai-compatible/original"}
 	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), original); err != nil {
 		t.Fatal(err)
 	}
 
-	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "albert/new"})
+	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "openai-compatible/new"})
 	if err != nil {
 		t.Fatalf("Plan on an existing manifest must still work: %v", err)
 	}
@@ -424,7 +425,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	}
 	// The review shows what would be replaced, not just that something exists.
 	review := FormatInitReview(plan)
-	if !strings.Contains(review, "REMPLACÉ") || !strings.Contains(review, "albert/original") {
+	if !strings.Contains(review, "REMPLACÉ") || !strings.Contains(review, "openai-compatible/original") {
 		t.Fatalf("the review must show what would be lost: %q", review)
 	}
 
@@ -435,7 +436,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept.Project != "kept" || kept.Model != "albert/original" {
+	if kept.Runtime != "agent-vm" || kept.Model != "openai-compatible/original" {
 		t.Fatalf("the existing manifest must be untouched: %+v", kept)
 	}
 
@@ -446,7 +447,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replaced.Model != "albert/new" {
+	if replaced.Model != "openai-compatible/new" {
 		t.Fatalf("manifest = %+v", replaced)
 	}
 }
@@ -517,7 +518,7 @@ func TestInitApplyKeepsExistingPins(t *testing.T) {
 	if err := WriteLockfile(DefaultFS, ProjectLockPath(root), Lockfile{Entries: map[string]string{"skill": "rev-1"}}); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "albert/x"})
+	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "openai-compatible/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +610,7 @@ func TestInitApplyRefusesToDiscardAnUnreadableLock(t *testing.T) {
 	if err := os.WriteFile(ProjectLockPath(root), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "albert/x"})
+	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root, Model: "openai-compatible/x"})
 	if err != nil {
 		t.Fatalf("Plan (a corrupt lock is not the manifest's problem): %v", err)
 	}
@@ -1699,17 +1700,17 @@ func TestInitPlanRecordsTheHarnessAndRefusesPiWithPartialIsolation(t *testing.T)
 // described could not start (#347 review). Init records the model it showed.
 func TestInitPlanRecordsThePiModelItShows(t *testing.T) {
 	root := initTestRoot(t)
-	wizard := InitWizard{ResolveDefaultModel: func() string { return "albert/qwen3-coder" }}
+	wizard := InitWizard{ResolveDefaultModel: func() string { return "openai-compatible/qwen3-coder" }}
 	plan, err := wizard.Plan(InitAnswers{Root: root, Harness: string(HarnessPi)})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	if plan.Answers.Model != "albert/deepseek-v4-flash" {
+	if plan.Answers.Model != "openai-compatible/gpt-4.1" {
 		t.Fatalf("plan model = %q, want the curated default Pi can run", plan.Answers.Model)
 	}
 	// The recap is unchanged by the recording: it shows the same model it
 	// always did, and now the manifest agrees with it.
-	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle DeepSeek V4 Flash") {
+	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle GPT-4.1") {
 		t.Fatalf("the recap does not name the recorded model:\n%s", review)
 	}
 	if err := wizard.Apply(plan, false); err != nil {
@@ -1746,14 +1747,14 @@ func TestInitReviewWarnsHonestRecreateForCreationFixedChanges(t *testing.T) {
 			Isolation:     IsolationFull,
 			MCPConnectors: []string{"data-gouv"},
 			Providers: []ProviderSettings{
-				{Kind: ProviderAlbert},
+				{Kind: ProviderOpenAICompatible},
 				{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		},
 		ExistingManifest: &ProjectManifest{
 			Runtime:   "microsandbox",
 			Isolation: "full",
-			Providers: []ProviderSettings{{Kind: ProviderAlbert}},
+			Providers: []ProviderSettings{{Kind: ProviderOpenAICompatible}},
 		},
 	}
 	for name, out := range map[string]string{
@@ -1808,7 +1809,7 @@ func TestInitPlanReplacesCreationFixed(t *testing.T) {
 	base := &ProjectManifest{
 		Runtime:   "microsandbox",
 		Isolation: "full",
-		Model:     "albert/deepseek-v4-flash",
+		Model:     "openai-compatible/deepseek-v4-flash",
 	}
 	tests := []struct {
 		name string
@@ -1832,7 +1833,7 @@ func TestInitPlanReplacesCreationFixed(t *testing.T) {
 		},
 		{
 			name: "model-only change does not require recreate",
-			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Model: "albert/mistral-medium"}},
+			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Model: "openai-compatible/mistral-medium"}},
 			want: false,
 		},
 		{
@@ -1848,4 +1849,207 @@ func TestInitPlanReplacesCreationFixed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInitWizardReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
+	root := initTestRoot(t)
+	if err := os.MkdirAll(ProjectStateDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := ProjectManifestPath(root)
+	legacyV8 := []byte(`{"schemaVersion":8,"runtime":"microsandbox","harness":"opencode","isolation":"full"}`)
+	if err := os.WriteFile(manifestPath, legacyV8, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+	// Without Replace, planning must fail closed with ErrLegacySchema.
+	if _, err := w.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, Isolation: IsolationFull}); !errors.Is(err, ErrLegacySchema) {
+		t.Fatalf("Plan without Replace = %v, want ErrLegacySchema", err)
+	}
+
+	// With Replace=true, planning succeeds, flags ReplacingLegacyManifest, and
+	// Apply(plan, false) still refuses while Apply(plan, true) writes v9.
+	plan, err := w.Plan(InitAnswers{
+		Root:      root,
+		Runtime:   RuntimeMicrosandbox,
+		Isolation: IsolationFull,
+		Harness:   string(HarnessOpenCode),
+		Replace:   true,
+	})
+	if err != nil {
+		t.Fatalf("Plan with Replace=true on legacy v8 failed: %v", err)
+	}
+	if !plan.ReplacingLegacyManifest {
+		t.Fatal("expected plan.ReplacingLegacyManifest = true")
+	}
+	if review := FormatInitReview(plan); !strings.Contains(review, "v9") {
+		t.Fatalf("FormatInitReview missing legacy v9 replacement notice:\n%s", review)
+	}
+	if err := w.Apply(plan, false); !errors.Is(err, ErrLegacySchema) {
+		t.Fatalf("Apply(plan, false) on legacy v8 = %v, want ErrLegacySchema", err)
+	}
+	if err := w.Apply(plan, true); err != nil {
+		t.Fatalf("Apply(plan, true) on legacy v8 failed: %v", err)
+	}
+	pm, err := ReadProjectManifest(DefaultFS, manifestPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest after regeneration failed: %v", err)
+	}
+	if pm.SchemaVersion != projectManifestSchemaVersion || pm.Runtime != string(RuntimeMicrosandbox) {
+		t.Fatalf("unexpected regenerated manifest: %+v", pm)
+	}
+
+	// Future schemas, malformed JSON, and secret fields must still fail closed even with Replace=true.
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{name: "future v10", body: `{"schemaVersion":10}`},
+		{name: "malformed json", body: `{`},
+		{name: "legacy with secret field", body: `{"schemaVersion":8,"apiKey":"never"}`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if err := os.WriteFile(manifestPath, []byte(bad.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Replace: true}); err == nil {
+				t.Fatalf("Plan(Replace=true) must still reject %s", bad.name)
+			}
+		})
+	}
+}
+
+func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
+	t.Run("microsandbox", func(t *testing.T) {
+		root := t.TempDir()
+		manifestPath := ProjectManifestPath(root)
+		if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Runtime:       string(RuntimeMicrosandbox),
+			RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryMB":8192,"customPluginOption":"keep-me"}`),
+			Isolation:     string(IsolationFull),
+			Harness:       string(HarnessOpenCode),
+			AgentConfig:   json.RawMessage(`{"customFlag":true}`),
+			Secrets:       &ProjectSecretsManifest{Source: "local"},
+		}); err != nil {
+			t.Fatalf("WriteProjectManifest: %v", err)
+		}
+
+		w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+		plan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeMicrosandbox,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			Model:     "openai-compatible/gpt-4.1",
+			CPUs:      2,
+			MemoryMB:  4096,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(microsandbox): %v", err)
+		}
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply(microsandbox): %v", err)
+		}
+		got, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest: %v", err)
+		}
+		var rtCfg map[string]any
+		if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
+			t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
+		}
+		if rtCfg["customPluginOption"] != "keep-me" || rtCfg["cpus"] != float64(2) || rtCfg["memoryMB"] != float64(4096) {
+			t.Fatalf("init --replace mishandled microsandbox runtime.config fields: %+v", rtCfg)
+		}
+		var agCfg map[string]any
+		if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
+			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
+		}
+		if got.Secrets == nil || got.Secrets.Source != "local" {
+			t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
+		}
+	})
+
+	t.Run("agent-vm", func(t *testing.T) {
+		if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+			t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
+		}
+		root := t.TempDir()
+		manifestPath := ProjectManifestPath(root)
+		if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Runtime:       string(RuntimeAgentVM),
+			RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryGB":12,"diskGB":40}`),
+			Isolation:     string(IsolationFull),
+			Harness:       string(HarnessOpenCode),
+			AgentConfig:   json.RawMessage(`{"customFlag":true}`),
+			Secrets:       &ProjectSecretsManifest{Source: "local"},
+		}); err != nil {
+			t.Fatalf("WriteProjectManifest: %v", err)
+		}
+
+		w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
+		// Reconfiguring an unrelated field (Model) while keeping agent-vm must preserve
+		// memoryGB, diskGB, AgentConfig, and Secrets.
+		plan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeAgentVM,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			Model:     "openai-compatible/gpt-4.1",
+			CPUs:      4,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(same runtime): %v", err)
+		}
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply(same runtime): %v", err)
+		}
+		got, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest: %v", err)
+		}
+		var rtCfg map[string]any
+		if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
+			t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
+		}
+		if rtCfg["memoryGB"] != float64(12) || rtCfg["diskGB"] != float64(40) || rtCfg["cpus"] != float64(4) {
+			t.Fatalf("init --replace dropped agent-vm runtime.config fields: %+v", rtCfg)
+		}
+		var agCfg map[string]any
+		if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
+			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
+		}
+		if got.Secrets == nil || got.Secrets.Source != "local" {
+			t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
+		}
+
+		// Switching runtimes (agent-vm -> microsandbox) must NOT carry agent-vm fields across.
+		switchPlan, err := w.Plan(InitAnswers{
+			Root:      root,
+			Runtime:   RuntimeMicrosandbox,
+			Isolation: IsolationFull,
+			Harness:   string(HarnessOpenCode),
+			CPUs:      2,
+			MemoryMB:  4096,
+			Replace:   true,
+		})
+		if err != nil {
+			t.Fatalf("Plan(switch runtime): %v", err)
+		}
+		if err := w.Apply(switchPlan, true); err != nil {
+			t.Fatalf("Apply(switch runtime): %v", err)
+		}
+		switched, err := ReadProjectManifest(DefaultFS, manifestPath)
+		if err != nil {
+			t.Fatalf("ReadProjectManifest(switched): %v", err)
+		}
+		if strings.Contains(string(switched.RuntimeConfig), "memoryGB") || strings.Contains(string(switched.RuntimeConfig), "diskGB") {
+			t.Fatalf("switching runtime leaked agent-vm config into microsandbox: %s", string(switched.RuntimeConfig))
+		}
+	})
 }

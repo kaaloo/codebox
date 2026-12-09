@@ -136,7 +136,7 @@ func TestAgentVMCreateVMRollsBackOnEditFailure(t *testing.T) {
 
 func TestAgentVMCleanRemovesStagingWithoutVM(t *testing.T) {
 	// The VM was deleted manually: clean must still remove the staged
-	// secrets env (Albert API key, HTTP password) from the host.
+	// secrets env (OpenAI-compatible API key, HTTP password) from the host.
 	runner := &fakeRunner{onRun: func(name string, args []string) ExecResult {
 		if name == "limactl" && args[0] == "list" {
 			return ExecResult{ExitCode: 0, Stdout: ""}
@@ -144,7 +144,7 @@ func TestAgentVMCleanRemovesStagingWithoutVM(t *testing.T) {
 		return ExecResult{ExitCode: 0}
 	}}
 	a := newTestAgentVM(t, runner)
-	stage := AgentVMStageDir(a.StateDir)
+	stage := a.StageDir()
 	if err := os.MkdirAll(stage, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestAgentVMDoctorKeepsUserTemplateFailClosed(t *testing.T) {
 func TestAgentVMWriteSecretsEnv(t *testing.T) {
 	a := newTestAgentVM(t, &fakeRunner{})
 	dir := t.TempDir()
-	path, err := a.writeSecretsEnv(dir, map[string]string{"ALBERT_API_KEY": "key"})
+	path, err := a.writeSecretsEnv(dir, map[string]string{"OPENAI_COMPATIBLE_API_KEY": "key"})
 	if err != nil {
 		t.Fatalf("writeSecretsEnv: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestAgentVMWriteSecretsEnv(t *testing.T) {
 	if !strings.Contains(content, "OPENCODE_SERVER_PASSWORD='pw'") {
 		t.Errorf("env file must carry the quoted password: %q", content)
 	}
-	if !strings.Contains(content, "ALBERT_API_KEY='key'") {
+	if !strings.Contains(content, "OPENAI_COMPATIBLE_API_KEY='key'") {
 		t.Errorf("env file must carry the quoted API key: %q", content)
 	}
 	// The TUI needs the provider definition too; in full mode this file is the
@@ -350,7 +350,7 @@ func TestAgentVMWriteSecretsEnv(t *testing.T) {
 	if !strings.Contains(content, "OPENCODE_CONFIG_CONTENT='") {
 		t.Errorf("env file must carry the OpenCode provider config: %q", content)
 	}
-	if !strings.Contains(content, "albert.api.etalab.gouv.fr") {
+	if !strings.Contains(content, "api.openai.com") {
 		t.Errorf("env file must carry the real provider config content: %q", content)
 	}
 	// Issue #178: agent-vm runs the OpenCode its template provides. The inline
@@ -393,7 +393,7 @@ func TestAgentVMWriteSecretsEnvShellSafe(t *testing.T) {
 	a := newTestAgentVM(t, &fakeRunner{})
 	a.Config.Password = "two words$(dangerous)"
 	dir := t.TempDir()
-	path, err := a.writeSecretsEnv(dir, map[string]string{"ALBERT_API_KEY": "key"})
+	path, err := a.writeSecretsEnv(dir, map[string]string{"OPENAI_COMPATIBLE_API_KEY": "key"})
 	if err != nil {
 		t.Fatalf("writeSecretsEnv: %v", err)
 	}
@@ -419,8 +419,11 @@ func TestAgentVMEndpoint(t *testing.T) {
 }
 
 func TestAgentVMLogPath(t *testing.T) {
-	if got := AgentVMLogPath("/state"); got != filepath.Join("/state", "agent-vm.log") {
-		t.Errorf("AgentVMLogPath = %q", got)
+	a := NewAgentVMForInstance(Config{}, "cb-proj-12345")
+	a.StateDir = "/state"
+	want := filepath.Join("/state", "instances", "cb-proj-12345", "agent-vm.log")
+	if got := a.LogPath(); got != want {
+		t.Errorf("LogPath = %q, want %q", got, want)
 	}
 }
 

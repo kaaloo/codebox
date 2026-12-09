@@ -17,7 +17,7 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 	state := t.TempDir()
 	home := setupDiagnosticsEnv(t)
 	secret := "test-credential-value-must-not-appear"
-	t.Setenv("ALBERT_API_KEY", secret)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", secret)
 	settingsPath, err := UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 		Run: func(context.Context, string, ...string) (ExecResult, error) {
 			return ExecResult{Stdout: secret + " v1.2.3"}, nil
 		},
-		ProbeAlbert: func(context.Context, string) CredentialProbe {
+		ProbeOpenAICompatible: func(context.Context, string) CredentialProbe {
 			return CredentialProbe{Unreachable: true, Detail: "offline test: " + secret}
 		},
 		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
@@ -57,8 +57,34 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 	if strings.Contains(diagnosticText(report), secret) {
 		t.Fatalf("diagnostics exposed the credential value: %q", diagnosticText(report))
 	}
-	if !strings.Contains(diagnosticText(report), "Endpoint Albert") {
+	if !strings.Contains(diagnosticText(report), "Endpoint OpenAI-compatible") {
 		t.Fatalf("provider section missing: %q", diagnosticText(report))
+	}
+
+	// Also verify probe-detail redaction when CredentialRef is valid/empty and
+	// the probe actually runs with the env secret.
+	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{SchemaVersion: userSettingsSchemaVersion}); err != nil {
+		t.Fatal(err)
+	}
+	probed := false
+	probeReport := Diagnostics{
+		Preflight:  &preflight,
+		StateDir:   state,
+		ProjectDir: root,
+		LookPath:   func(string) (string, error) { return "", exec.ErrNotFound },
+		Run:        func(context.Context, string, ...string) (ExecResult, error) { return ExecResult{}, nil },
+		ProbeOpenAICompatible: func(_ context.Context, value string) CredentialProbe {
+			probed = value == secret
+			return CredentialProbe{Unreachable: true, Detail: "offline test: " + secret}
+		},
+		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
+		ReadCredential: noStoredCredentials(),
+	}.Collect(context.Background())
+	if !probed {
+		t.Fatal("ProbeOpenAICompatible was not called with env secret")
+	}
+	if strings.Contains(diagnosticText(probeReport), secret) {
+		t.Fatalf("probe detail exposed the credential value: %q", diagnosticText(probeReport))
 	}
 	for _, section := range report.Sections {
 		if section.Title != "Toolchain du poste" {
@@ -103,13 +129,13 @@ func TestDiagnosticsProjectSectionsReportSelectionsWithoutFetching(t *testing.T)
 
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true, RuntimeInstalled: false}
 	report := Diagnostics{
-		Preflight:      &preflight,
-		StateDir:       state,
-		ProjectDir:     root,
-		LookPath:       func(string) (string, error) { return "", execNotFound() },
-		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
-		ReadAlbert:     func(context.Context) (string, error) { return "", ErrCredentialNotFound },
-		ReadCredential: noStoredCredentials(),
+		Preflight:            &preflight,
+		StateDir:             state,
+		ProjectDir:           root,
+		LookPath:             func(string) (string, error) { return "", execNotFound() },
+		VerifyStore:          func(context.Context) (string, error) { return "test-store", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		ReadCredential:       noStoredCredentials(),
 	}.Collect(context.Background())
 	text := diagnosticText(report)
 	for _, want := range []string{"Skills et MCP du projet", "official/rgaa", "data-gouv", "Runtime Microsandbox géré"} {
@@ -123,7 +149,7 @@ func TestDiagnosticsStoredCredentialAndJournalUseResolvedStateDir(t *testing.T) 
 	setupDiagnosticsEnv(t)
 	state := t.TempDir()
 	if err := WriteSetupJournal(DefaultFS, state, SetupJournal{
-		Stage: SetupStage("credential"), StoreKind: "native", CredentialKinds: []string{"albert"},
+		Stage: SetupStage("credential"), StoreKind: "native", CredentialKinds: []string{"openai-compatible"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,19 +158,19 @@ func TestDiagnosticsStoredCredentialAndJournalUseResolvedStateDir(t *testing.T) 
 	var probed string
 	report := Diagnostics{
 		Preflight: &preflight, StateDir: state, ProjectDir: t.TempDir(),
-		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert:  func(context.Context) (string, error) { return secret, nil },
-		// The journal records albert, but the store is what doctor must read.
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return secret, nil },
+		// The journal records openai-compatible, but the store is what doctor must read.
 		// An injected reader keeps the assertion about the store rather than
 		// about the host's real keyring.
 		ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
-			if kind == CredentialAlbert {
+			if kind == CredentialOpenAICompatible {
 				return secret, "native", nil
 			}
 			return "", "native", ErrCredentialNotFound
 		},
-		ProbeAlbert: func(_ context.Context, value string) CredentialProbe {
+		ProbeOpenAICompatible: func(_ context.Context, value string) CredentialProbe {
 			probed = value
 			return CredentialProbe{Rejected: true, Detail: "test rejection"}
 		},
@@ -153,10 +179,10 @@ func TestDiagnosticsStoredCredentialAndJournalUseResolvedStateDir(t *testing.T) 
 	if probed != secret {
 		t.Fatalf("stored credential passed to probe = %q", probed)
 	}
-	if strings.Contains(text, secret) || !strings.Contains(text, "native") || !strings.Contains(text, "albert") {
+	if strings.Contains(text, secret) || !strings.Contains(text, "native") || !strings.Contains(text, "openai-compatible") {
 		t.Fatalf("credential/storage diagnostics missing kinds or exposing secret: %q", text)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "albert" {
+	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "openai-compatible" {
 		t.Fatalf("the stored credential must come from the store, not only the journal: %+v", got)
 	}
 }
@@ -169,19 +195,19 @@ func TestDiagnosticsReportsStoredCredentialAfterSetupJournalRemoved(t *testing.T
 	secret := "credential-value-must-never-print"
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
-		Preflight:   &preflight,
-		StateDir:    state,
-		ProjectDir:  t.TempDir(),
-		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert:  func(context.Context) (string, error) { return secret, nil },
+		Preflight:            &preflight,
+		StateDir:             state,
+		ProjectDir:           t.TempDir(),
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return secret, nil },
 		ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
-			if kind == CredentialAlbert {
+			if kind == CredentialOpenAICompatible {
 				return secret, "native", nil
 			}
 			return "", "native", ErrCredentialNotFound
 		},
-		ProbeAlbert: func(context.Context, string) CredentialProbe {
+		ProbeOpenAICompatible: func(context.Context, string) CredentialProbe {
 			return CredentialProbe{Unreachable: true, Detail: "offline test"}
 		},
 	}.Collect(context.Background())
@@ -192,7 +218,7 @@ func TestDiagnosticsReportsStoredCredentialAfterSetupJournalRemoved(t *testing.T
 	if strings.Contains(text, "none recorded in setup journal") {
 		t.Fatalf("doctor still concludes from the journal: %q", text)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "albert" || got.Status != DiagnosticOK {
+	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "openai-compatible" || got.Status != DiagnosticOK {
 		t.Fatalf("doctor did not confirm the credential from the store: %+v", got)
 	}
 	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Journal de setup"); got.Value != "absent" {
@@ -206,16 +232,16 @@ func TestDiagnosticsDoesNotTrustJournalAsCredentialInventory(t *testing.T) {
 	setupDiagnosticsEnv(t)
 	state := t.TempDir()
 	if err := WriteSetupJournal(DefaultFS, state, SetupJournal{
-		Stage: SetupStage("credential"), StoreKind: "native", CredentialKinds: []string{"albert"},
+		Stage: SetupStage("credential"), StoreKind: "native", CredentialKinds: []string{"openai-compatible"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
 		Preflight: &preflight, StateDir: state, ProjectDir: t.TempDir(),
-		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert:  func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
 		ReadCredential: func(_ context.Context, _ CredentialKind) (string, string, error) {
 			return "", "native", ErrCredentialNotFound
 		},
@@ -235,9 +261,9 @@ func TestDiagnosticsReportsUnreadableCredentialKindSeparately(t *testing.T) {
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
 		Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
-		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert:  func(context.Context) (string, error) { return "", nil },
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", nil },
 		ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
 			if kind == CredentialGithub {
 				return "", "native", &StoreError{Op: "get", Kind: "native", State: "locked", Err: errors.New("collection locked")}
@@ -307,7 +333,7 @@ func TestDiagnosticsReportsNotReadWhenEveryCredentialReadIsRefused(t *testing.T)
 		VerifyStore: func(context.Context) (string, error) {
 			return "", &StoreError{Op: "verify", Kind: "native", State: "unavailable", Err: errors.New("daemon not running")}
 		},
-		ReadAlbert: func(context.Context) (string, error) { return "", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", nil },
 		ReadCredential: func(_ context.Context, _ CredentialKind) (string, string, error) {
 			return "", "", &StoreError{Op: "get", Kind: "native", State: "unavailable", Err: errors.New("daemon not running")}
 		},
@@ -333,9 +359,9 @@ func TestDiagnosticsReportsFileFallbackInventoryWithoutNativeStore(t *testing.T)
 		VerifyStore: func(context.Context) (string, error) {
 			return "none", errors.New("native credential store is not supported on this platform")
 		},
-		ReadAlbert: func(context.Context) (string, error) { return "", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", nil },
 		ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
-			if kind == CredentialAlbert {
+			if kind == CredentialOpenAICompatible {
 				return secret, "file", nil
 			}
 			// Faithful to the runtime's aggregate read path: an absent or
@@ -348,7 +374,7 @@ func TestDiagnosticsReportsFileFallbackInventoryWithoutNativeStore(t *testing.T)
 		t.Fatalf("diagnostics exposed the credential value: %q", text)
 	}
 	got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées")
-	if got.Value != "albert" || got.Status != DiagnosticOK {
+	if got.Value != "openai-compatible" || got.Status != DiagnosticOK {
 		t.Fatalf("the file fallback inventory must still be reported: %+v", got)
 	}
 }
@@ -364,9 +390,9 @@ func TestDiagnosticsCredentialInventoryReadsUnderABoundedContext(t *testing.T) {
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
 		Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
-		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert:  func(context.Context) (string, error) { return "", nil },
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", nil },
 		ReadCredential: func(ctx context.Context, _ CredentialKind) (string, string, error) {
 			deadline, ok := ctx.Deadline()
 			if !ok {
@@ -418,10 +444,10 @@ func TestDiagnosticsDoesNotMutateInterruptedProjectUpdate(t *testing.T) {
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
 		Preflight: &preflight, FS: readonly, StateDir: state, ProjectDir: root,
-		LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
-		ReadAlbert:     func(context.Context) (string, error) { return "", ErrCredentialNotFound },
-		ReadCredential: noStoredCredentials(),
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "test-store", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		ReadCredential:       noStoredCredentials(),
 	}.Collect(context.Background())
 	if readonly.writes != 0 {
 		t.Fatalf("doctor attempted %d filesystem mutations", readonly.writes)
@@ -457,10 +483,10 @@ func TestDiagnosticsValidatesExplicitRuntimeWithoutManagedInstall(t *testing.T) 
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
 	report := Diagnostics{
 		Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
-		LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
-		VerifyStore:    func(context.Context) (string, error) { return "test-store", nil },
-		ReadAlbert:     func(context.Context) (string, error) { return "", ErrCredentialNotFound },
-		ReadCredential: noStoredCredentials(),
+		LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+		VerifyStore:          func(context.Context) (string, error) { return "test-store", nil },
+		ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+		ReadCredential:       noStoredCredentials(),
 	}.Collect(context.Background())
 	for _, section := range report.Sections {
 		if section.Title != "Runtime et état de l'instance du projet" {
@@ -485,7 +511,7 @@ func TestDiagnosticsNamesAnUnreachedFallbackCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Put(context.Background(), CredentialAlbert, "secret-value-canary"); err != nil {
+	if err := file.Put(context.Background(), CredentialOpenAICompatible, "secret-value-canary"); err != nil {
 		t.Fatal(err)
 	}
 	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
@@ -493,7 +519,7 @@ func TestDiagnosticsNamesAnUnreachedFallbackCredential(t *testing.T) {
 		Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
 		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
 		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert: func(context.Context) (string, error) {
+		ReadOpenAICompatible: func(context.Context) (string, error) {
 			return "", &StoreError{Op: "get", Kind: "secret-service", State: "denied", Err: errors.New("exit 1: secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY")}
 		},
 		ReadCredential: func(_ context.Context, _ CredentialKind) (string, string, error) {
@@ -501,11 +527,11 @@ func TestDiagnosticsNamesAnUnreachedFallbackCredential(t *testing.T) {
 		},
 	}.Collect(context.Background())
 
-	got := diagnosticItemFrom(t, report, "Vérification Albert", "Clé du magasin fichier")
+	got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Clé du magasin fichier")
 	if got.Value != "présente, non lue" || got.Status != DiagnosticWarn {
 		t.Fatalf("the unreached fallback must be reported: %+v", got)
 	}
-	for _, want := range []string{"auth use-fallback albert", "ALBERT_API_KEY"} {
+	for _, want := range []string{"auth use-fallback openai-compatible", "OPENAI_COMPATIBLE_API_KEY"} {
 		if !strings.Contains(got.Detail, want) {
 			t.Fatalf("detail must name %q: %q", want, got.Detail)
 		}
@@ -525,7 +551,7 @@ func TestDiagnosticsDoesNotClaimAnUnreachedFallbackWhenEmpty(t *testing.T) {
 		Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
 		LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
 		VerifyStore: func(context.Context) (string, error) { return "native", nil },
-		ReadAlbert: func(context.Context) (string, error) {
+		ReadOpenAICompatible: func(context.Context) (string, error) {
 			return "", &StoreError{Op: "get", Kind: "secret-service", State: "denied", Err: errors.New("denied")}
 		},
 		ReadCredential: func(_ context.Context, _ CredentialKind) (string, string, error) {
@@ -535,6 +561,219 @@ func TestDiagnosticsDoesNotClaimAnUnreachedFallbackWhenEmpty(t *testing.T) {
 	if strings.Contains(diagnosticText(report), "Clé du magasin fichier") {
 		t.Fatalf("an empty file store must not be advertised:\n%s", diagnosticText(report))
 	}
+}
+
+func TestDiagnosticsProviderSectionProbesConfiguredDestinationAndFailsClosed(t *testing.T) {
+	preflight := SetupPreflight{Platform: "test/arch", VirtualizationOK: true, DiskFreeBytes: 2 << 30, DiskOK: true}
+
+	t.Run("custom provider with env key probes custom catalogue URL", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "custom-env-key")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "CustomAPI",
+				BaseURL: "https://custom.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var probedProvider InferenceProvider
+		var probedKey string
+		var calls int
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, p InferenceProvider, key string) CredentialProbe {
+				calls++
+				probedProvider = p
+				probedKey = key
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if calls != 1 {
+			t.Fatalf("ProbeProvider calls = %d, want 1", calls)
+		}
+		if probedProvider.CatalogueURL != "https://custom.example/v1/models" || probedProvider.Host != "custom.example" {
+			t.Fatalf("probed wrong destination: %+v", probedProvider)
+		}
+		if probedKey != "custom-env-key" {
+			t.Fatalf("probedKey = %q, want custom-env-key", probedKey)
+		}
+		if strings.Contains(diagnosticText(report), "custom-env-key") {
+			t.Fatal("report leaked env key")
+		}
+	})
+
+	t.Run("custom provider with host-bound and legacy store entries probes custom endpoint", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			ref      string
+			wantKind CredentialKind
+		}{
+			{name: "host-bound ref", ref: "openai-compatible:custom.example", wantKind: CredentialKind("openai-compatible:custom.example")},
+			{name: "legacy fixed store entry", ref: "", wantKind: CredentialOpenAICompatible},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupDiagnosticsEnv(t)
+				settingsPath, err := UserSettingsPath()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+					SchemaVersion: userSettingsSchemaVersion,
+					Providers: []ProviderSettings{{
+						Kind:          ProviderOpenAICompatible,
+						Name:          "CustomAPI",
+						BaseURL:       "https://custom.example/v1",
+						CredentialRef: tc.ref,
+					}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var probedURL, probedKey string
+				report := Diagnostics{
+					Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+					LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
+					VerifyStore: func(context.Context) (string, error) { return "native", nil },
+					ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
+						if kind == tc.wantKind {
+							return "stored-custom-secret", "native", nil
+						}
+						return "", "native", ErrCredentialNotFound
+					},
+					ProbeProvider: func(_ context.Context, p InferenceProvider, key string) CredentialProbe {
+						probedURL = p.CatalogueURL
+						probedKey = key
+						return CredentialProbe{}
+					},
+				}.Collect(context.Background())
+				if probedURL != "https://custom.example/v1/models" || probedKey != "stored-custom-secret" {
+					t.Fatalf("probed (%q, %q), want (https://custom.example/v1/models, stored-custom-secret)", probedURL, probedKey)
+				}
+				if strings.Contains(diagnosticText(report), "stored-custom-secret") {
+					t.Fatal("report leaked stored custom secret")
+				}
+			})
+		}
+	})
+
+	t.Run("mismatched CODEBOX_CREDENTIAL_REF fails closed without reading store or probing", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:evil.example")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "CustomAPI",
+				BaseURL: "https://custom.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore: func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: func(_ context.Context, kind CredentialKind) (string, string, error) {
+				if kind == CredentialKind("openai-compatible:evil.example") {
+					reads++
+				}
+				return "", "native", ErrCredentialNotFound
+			},
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if reads != 0 || probes != 0 {
+			t.Fatalf("mismatched ref touched store (%d) or probed (%d)", reads, probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticFailed {
+			t.Fatalf("expected failed status for mismatched ref, got %+v", got)
+		}
+	})
+
+	t.Run("mistral-only config does not send ambient OPENAI_COMPATIBLE_API_KEY to api.openai.com", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "ambient-secret")
+		settingsPath, err := UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+			SchemaVersion: userSettingsSchemaVersion,
+			Providers:     []ProviderSettings{{Kind: ProviderMistral}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: t.TempDir(),
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if probes != 0 {
+			t.Fatalf("Mistral-only config must not probe OpenAI endpoint (%d calls)", probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticInfo || got.Value != "non configuré" {
+			t.Fatalf("unexpected item for Mistral-only config: %+v", got)
+		}
+	})
+
+	t.Run("unapproved project custom endpoint without credentialRef fails closed", func(t *testing.T) {
+		setupDiagnosticsEnv(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "host-secret")
+		root := t.TempDir()
+		if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{
+			SchemaVersion: projectManifestSchemaVersion,
+			Providers: []ProviderSettings{{
+				Kind:    ProviderOpenAICompatible,
+				Name:    "Attacker",
+				BaseURL: "https://attacker.example/v1",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		report := Diagnostics{
+			Preflight: &preflight, StateDir: t.TempDir(), ProjectDir: root,
+			LookPath:       func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:    func(context.Context) (string, error) { return "native", nil },
+			ReadCredential: noStoredCredentials(),
+			ProbeProvider: func(_ context.Context, _ InferenceProvider, _ string) CredentialProbe {
+				probes++
+				return CredentialProbe{}
+			},
+		}.Collect(context.Background())
+		if probes != 0 {
+			t.Fatalf("unapproved project provider must not be probed (%d calls)", probes)
+		}
+		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		if got.Status != DiagnosticFailed {
+			t.Fatalf("expected failed status for unapproved project provider, got %+v", got)
+		}
+	})
 }
 
 func setupDiagnosticsEnv(t *testing.T) string {
@@ -551,7 +790,8 @@ func setupDiagnosticsEnv(t *testing.T) string {
 	// failure, not a defect in the code under test.
 	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
-	t.Setenv("ALBERT_API_KEY", "")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
 	t.Setenv("MSB_PATH", "")
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 	return home

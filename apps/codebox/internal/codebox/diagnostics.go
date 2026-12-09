@@ -53,15 +53,19 @@ type DiagnosticsReport struct {
 // Diagnostics collects the report. Network-facing and host-command probes
 // are injectable; the production defaults never send a credential value.
 type Diagnostics struct {
-	Preflight   *SetupPreflight
-	FS          FS
-	StateDir    string
-	ProjectDir  string
-	LookPath    func(string) (string, error)
-	Run         func(context.Context, string, ...string) (ExecResult, error)
-	ProbeAlbert func(context.Context, string) CredentialProbe
-	VerifyStore func(context.Context) (string, error)
-	ReadAlbert  func(context.Context) (string, error)
+	Preflight             *SetupPreflight
+	FS                    FS
+	StateDir              string
+	ProjectDir            string
+	LookPath              func(string) (string, error)
+	Run                   func(context.Context, string, ...string) (ExecResult, error)
+	ProbeOpenAICompatible func(context.Context, string) CredentialProbe
+	// ProbeProvider probes a resolved inference provider's own catalogue URL
+	// with its validated credential. Tests inject a fake to verify both the
+	// destination URL and key without network traffic.
+	ProbeProvider        func(context.Context, InferenceProvider, string) CredentialProbe
+	VerifyStore          func(context.Context) (string, error)
+	ReadOpenAICompatible func(context.Context) (string, error)
 	// ReadCredential probes one credential kind in the store chain (native
 	// then the consented file fallback) and reports which store answered.
 	// The value is discarded by the caller and never reaches the report.
@@ -102,7 +106,7 @@ func (d Diagnostics) Collect(ctx context.Context) DiagnosticsReport {
 		d.hostSection(ctx, fs, *preflight),
 		d.runtimeSection(ctx, fs, stateDir, projectDir, *preflight),
 		d.toolchainSection(ctx),
-		d.providerSection(ctx, fs),
+		d.providerSection(ctx, fs, projectDir),
 		d.projectSection(ctx, fs, stateDir, projectDir),
 		d.credentialSection(ctx, fs, stateDir),
 	)
@@ -370,68 +374,190 @@ func (d Diagnostics) unreachedFallbackItem(kind CredentialKind) (DiagnosticItem,
 		Name:  "Clé du magasin fichier",
 		Value: "présente, non lue",
 		Detail: fmt.Sprintf("le magasin %s n'a pas pu être lu, donc le magasin fichier contenant %q n'a pas été consulté ; "+
-			"déclarez-le avec 'codebox auth use-fallback %s', exportez ALBERT_API_KEY ou ouvrez une session trousseau sur ce poste", kind, kind, kind),
+			"déclarez-le avec 'codebox auth use-fallback %s', exportez OPENAI_COMPATIBLE_API_KEY ou ouvrez une session trousseau sur ce poste", kind, kind, kind),
 		Status: DiagnosticWarn,
 	}, true
 }
 
-func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSection {
-	section := DiagnosticSection{Title: "Vérification Albert"}
-	key := strings.TrimSpace(os.Getenv("ALBERT_API_KEY"))
-	source := "variable d'environnement"
-	if key == "" {
-		read := d.ReadAlbert
-		if read == nil {
-			read = func(ctx context.Context) (string, error) { return ReadStoredCredential(ctx, CredentialAlbert) }
+// resolveDiagnosticOpenAICompatibleProvider resolves the effective
+// OpenAI-compatible provider and credential reference from user settings, the
+// project manifest (validated against user settings), and CODEBOX_CREDENTIAL_REF.
+// When the effective configuration connects only other platforms (e.g. Mistral
+// or Local), configured is false so doctor never probes api.openai.com.
+func (d Diagnostics) resolveDiagnosticOpenAICompatibleProvider(fs FS, projectDir string) (provider InferenceProvider, credRef string, configured bool, err error) {
+	us, err := d.userSettings(fs)
+	if err != nil {
+		return InferenceProvider{}, "", false, err
+	}
+	settings := append([]ProviderSettings(nil), us.Providers...)
+	credRef = strings.TrimSpace(us.CredentialRef)
+
+	if project, perr := DiscoverProject(projectDir); perr == nil {
+		manifest, merr := ReadProjectManifest(fs, ProjectManifestPath(project.Root))
+		if merr != nil && !os.IsNotExist(merr) {
+			return InferenceProvider{}, "", false, merr
 		}
-		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		stored, err := read(readCtx)
-		cancel()
-		if err == nil {
-			key = strings.TrimSpace(stored)
-			source = "trousseau"
-		} else if !errors.Is(err, ErrCredentialNotFound) && !errors.Is(err, ErrFileStoreAbsent) && !errors.Is(err, ErrFileStoreNotConsented) {
-			var storeErr *StoreError
-			if errors.As(err, &storeErr) {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
-			} else {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
+		if merr == nil {
+			if len(manifest.Providers) > 0 {
+				candidate := append([]ProviderSettings(nil), manifest.Providers...)
+				if mref := strings.TrimSpace(manifest.CredentialRef); mref != "" {
+					for i := range candidate {
+						if candidate[i].Kind == ProviderOpenAICompatible && strings.TrimSpace(candidate[i].CredentialRef) == "" {
+							candidate[i].CredentialRef = mref
+						}
+					}
+					credRef = mref
+				}
+				if verr := ValidateProjectProviders(candidate, us.Providers); verr != nil {
+					return InferenceProvider{}, "", false, verr
+				}
+				settings = candidate
+			} else if mref := strings.TrimSpace(manifest.CredentialRef); mref != "" {
+				if len(settings) == 0 {
+					settings = DefaultProviderSettings()
+				}
+				for i := range settings {
+					if settings[i].Kind == ProviderOpenAICompatible && strings.TrimSpace(settings[i].CredentialRef) == "" {
+						settings[i].CredentialRef = mref
+					}
+				}
+				credRef = mref
 			}
-			// The read failed before it could reach the consented file store.
-			// Saying whether that store actually holds the credential is the
-			// difference between "store one" and "it is already there; record
-			// it or open a keyring session" (#201).
-			if item, ok := d.unreachedFallbackItem(CredentialAlbert); ok {
+		}
+	}
+	if envRef := strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")); envRef != "" {
+		credRef = envRef
+	}
+
+	resolved, err := ResolveProviders(settings)
+	if err != nil {
+		return InferenceProvider{}, "", false, err
+	}
+	for _, p := range resolved {
+		if p.Kind == ProviderOpenAICompatible {
+			return p, credRef, true, nil
+		}
+	}
+	return InferenceProvider{}, "", false, nil
+}
+
+func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir string) DiagnosticSection {
+	section := DiagnosticSection{Title: "Vérification OpenAI-compatible"}
+	provider, credRef, configured, err := d.resolveDiagnosticOpenAICompatibleProvider(fs, projectDir)
+	if err != nil {
+		section.Items = append(section.Items, DiagnosticItem{
+			Name: "Endpoint OpenAI-compatible", Value: "invalide", Detail: "configuration de plateforme invalide ou non approuvée", Status: DiagnosticFailed,
+		})
+		return section
+	}
+	if !configured {
+		section.Items = append(section.Items, DiagnosticItem{
+			Name: "Endpoint OpenAI-compatible", Value: "non configuré", Detail: "aucune plateforme compatible OpenAI n'est active dans la configuration", Status: DiagnosticInfo,
+		})
+		return section
+	}
+
+	// Validate credential destination before reading from the store or sending
+	// any Bearer token. Redact credRef from errors so misconfigured settings
+	// never leak arbitrary strings into the report.
+	effectiveRef := strings.TrimSpace(provider.CredentialRef)
+	if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" && credRef != "" {
+		effectiveRef = credRef
+	} else if effectiveRef == "" {
+		effectiveRef = credRef
+	}
+	if effectiveRef != "" {
+		if verr := ValidateProviderCredentialRef(provider, effectiveRef); verr != nil {
+			section.Items = append(section.Items, DiagnosticItem{
+				Name:   "Endpoint OpenAI-compatible",
+				Value:  "invalide",
+				Detail: "la référence d'identifiant ne correspond pas à l'hôte configuré (" + provider.Host + ")",
+				Status: DiagnosticFailed,
+			})
+			return section
+		}
+	}
+
+	read := func(rctx context.Context, kind CredentialKind, from string) (string, string, error) {
+		if kind == CredentialOpenAICompatible && d.ReadOpenAICompatible != nil {
+			v, rerr := d.ReadOpenAICompatible(rctx)
+			return v, "trousseau", rerr
+		}
+		if d.ReadCredential != nil {
+			return d.ReadCredential(rctx, kind)
+		}
+		if d.ReadOpenAICompatible != nil {
+			// When a test injects only ReadOpenAICompatible, do not fall through
+			// to the real host keyring for host-bound references.
+			return "", "", ErrCredentialNotFound
+		}
+		return readStoredWith(rctx, kind, from)
+	}
+
+	cfg := Config{
+		CredentialRef: credRef,
+		APIKey:        strings.TrimSpace(os.Getenv(OpenAICompatibleAPIKeyEnv)),
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, 3*time.Second)
+	key, bindingSrc, _, _, resolveErr := resolveProviderWith(read, readCtx, cfg, provider, "")
+	cancelRead()
+	key = strings.TrimSpace(key)
+	source := "trousseau"
+	if bindingSrc == bindingSourceEnv {
+		source = "variable d'environnement"
+	}
+
+	if resolveErr != nil {
+		if !errors.Is(resolveErr, ErrCredentialNotFound) && !errors.Is(resolveErr, ErrFileStoreAbsent) && !errors.Is(resolveErr, ErrFileStoreNotConsented) {
+			var storeErr *StoreError
+			if errors.As(resolveErr, &storeErr) {
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
+			} else {
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
+			}
+			fallbackKind := CredentialOpenAICompatible
+			if effectiveRef != "" {
+				fallbackKind = CredentialKind(effectiveRef)
+			}
+			if item, ok := d.unreachedFallbackItem(fallbackKind); ok {
 				section.Items = append(section.Items, item)
 			}
 		}
 	}
 	if key == "" {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Clé Albert", Value: "non configurée", Detail: "définissez ALBERT_API_KEY, enregistrez une clé avec 'codebox auth add albert' ou lancez 'codebox setup'", Status: DiagnosticWarn,
+			Name: "Clé OpenAI-compatible", Value: "non configurée", Detail: "définissez OPENAI_COMPATIBLE_API_KEY, enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'", Status: DiagnosticWarn,
 		})
 		return section
 	}
 	section.Items = append(section.Items, DiagnosticItem{
-		Name: "Clé Albert", Value: "présente", Detail: source + " ; la valeur de la clé n'est jamais affichée", Status: DiagnosticOK,
+		Name: "Clé OpenAI-compatible", Value: "présente", Detail: source + " ; la valeur de la clé n'est jamais affichée", Status: DiagnosticOK,
 	})
-	probe := d.ProbeAlbert
+	probe := d.ProbeProvider
 	if probe == nil {
-		probe = func(ctx context.Context, value string) CredentialProbe {
-			return ValidateAlbertKey(ctx, nil, value)
+		if d.ProbeOpenAICompatible != nil {
+			probe = func(ctx context.Context, _ InferenceProvider, value string) CredentialProbe {
+				return d.ProbeOpenAICompatible(ctx, value)
+			}
+		} else {
+			probe = func(ctx context.Context, target InferenceProvider, value string) CredentialProbe {
+				return ValidateProviderKey(ctx, nil, target, value)
+			}
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	result := probe(probeCtx, key)
+	result := probe(probeCtx, provider, key)
 	probeDetail := strings.ReplaceAll(result.Detail, key, "[redacted]")
 	switch {
 	case result.Rejected:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
+	case result.Incompatible:
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "incompatible", Detail: probeDetail, Status: DiagnosticFailed})
 	case result.Unreachable:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
 	default:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "vérifié", Detail: "le catalogue de modèles a accepté la clé", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "vérifié", Detail: "le catalogue de modèles (" + provider.Host + ") a accepté la clé", Status: DiagnosticOK})
 	}
 	return section
 }
@@ -663,7 +789,7 @@ func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
 		status = DiagnosticOK
 	}
 	if len(stored) == 0 && len(unreadable) == 0 {
-		detail = "le magasin ne contient aucun des types connus ; enregistrez une clé avec 'codebox auth add albert' ou lancez 'codebox setup'"
+		detail = "le magasin ne contient aucun des types connus ; enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'"
 	}
 	if len(unreadable) > 0 {
 		if len(stored) == 0 {

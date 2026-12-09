@@ -146,7 +146,7 @@ func TestInitReplaceExplicitLocalServerReplacesUnapprovedInheritedPort(t *testin
 		SchemaVersion: 8,
 		Project:       "cloned",
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderLocal, Name: "Inherited", BaseURL: "http://localhost:2375/v1"},
 		},
 	}); err != nil {
@@ -229,7 +229,7 @@ func TestInitLocalServerNoneRemovesProjectAndHostApproval(t *testing.T) {
 }
 
 func TestInitLocalServerNoneReconcilesMachineLocalDefaultModel(t *testing.T) {
-	t.Run("albert remaining clears local machine default", func(t *testing.T) {
+	t.Run("openai-compatible remaining clears local machine default", func(t *testing.T) {
 		setupTestEnv(t)
 		root := t.TempDir()
 		settingsPath, err := codebox.UserSettingsPath()
@@ -241,7 +241,7 @@ func TestInitLocalServerNoneReconcilesMachineLocalDefaultModel(t *testing.T) {
 			DefaultModel:  "local/qwen2.5:3b",
 			Models:        []string{"local/qwen2.5:3b"},
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -252,7 +252,7 @@ func TestInitLocalServerNoneReconcilesMachineLocalDefaultModel(t *testing.T) {
 			Model:         "local/qwen2.5:3b",
 			Models:        []string{"local/qwen2.5:3b"},
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -473,7 +473,7 @@ func TestInitAdvancedConfiguresAndRemovesLocalModelServer(t *testing.T) {
 			}
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 4:
-			// Option 0: default, Options 1..5: 5 curated Albert models, Option 6: qwen2.5:3b (Ollama).
+			// Option 0: default, Options 1..5: 5 curated OpenAI-compatible models, Option 6: qwen2.5:3b (Ollama).
 			for i := 0; i < 6; i++ {
 				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			}
@@ -488,7 +488,7 @@ func TestInitAdvancedConfiguresAndRemovesLocalModelServer(t *testing.T) {
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	afterAdd, err := askInitAdvancedHuh(opts, codebox.InitAnswers{
 		Root:      "/tmp/example",
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Providers: []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 	})
 	if err != nil {
 		t.Fatalf("askInitAdvancedHuh add local server: %v", err)

@@ -46,16 +46,17 @@ func statusBarProjectName(workspaceDir string) string {
 
 func statusBarProviderNames(providers []InferenceProvider) map[string]string {
 	names := map[string]string{
-		string(ProviderAlbert):  "Albert API",
-		string(ProviderMistral): "Mistral AI",
-		string(ProviderLocal):   "Serveur local",
+		string(ProviderOpenAICompatible): DefaultOpenAICompatibleName,
+		string(ProviderMistral):          "Mistral AI",
+		string(ProviderLocal):            "Serveur local",
 	}
 	for _, p := range providers {
-		if p.Kind == "" || p.Kind == ProviderAlbert {
+		id := p.InstanceID()
+		if id == "" {
 			continue
 		}
 		if name := strings.TrimSpace(p.Name); name != "" {
-			names[string(p.Kind)] = name
+			names[id] = name
 		}
 	}
 	return names

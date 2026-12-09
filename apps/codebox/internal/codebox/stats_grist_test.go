@@ -22,7 +22,7 @@ func TestStatsGristRecordsURLRecognisesOnlyARecordsCollection(t *testing.T) {
 		want     bool
 	}{
 		{"records collection", "https://grist.example.fr" + gristTestPath, true},
-		{"org prefix", "https://grist.example.fr/o/albert" + gristTestPath, true},
+		{"org prefix", "https://grist.example.fr/o/codebox" + gristTestPath, true},
 		{"trailing slash", "https://grist.example.fr" + gristTestPath + "/", true},
 		{"plain endpoint", "https://stats.example.fr/v1/events", false},
 		{"grist table, not records", "https://grist.example.fr/api/docs/DOC123/tables/Events", false},
@@ -58,7 +58,7 @@ func TestStatsEndpointSecure(t *testing.T) {
 		endpoint string
 		want     bool
 	}{
-		{"https://grist.numerique.gouv.fr/o/albert/api/docs/D/tables/Events/records", true},
+		{"https://grist.numerique.gouv.fr/o/codebox/api/docs/D/tables/Events/records", true},
 		{"https://stats.example.fr/v1/events", true},
 		{"http://grist.example.fr/api/docs/D/tables/Events/records", false},
 		{"http://stats.example.fr/v1/events", false},

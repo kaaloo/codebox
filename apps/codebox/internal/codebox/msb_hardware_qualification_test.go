@@ -229,7 +229,7 @@ func initHardwareHostProject(t *testing.T, marker string) string {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("qualification-"+marker+"\n"), 0o644); err != nil {
 		t.Fatalf("write host README: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("ALBERT_API_KEY=host-canary-not-a-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("OPENAI_COMPATIBLE_API_KEY=host-canary-not-a-secret\n"), 0o600); err != nil {
 		t.Fatalf("write host .env canary: %v", err)
 	}
 	runGit := func(args ...string) {

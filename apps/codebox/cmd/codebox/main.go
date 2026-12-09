@@ -5,17 +5,21 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 func main() {
@@ -45,11 +49,9 @@ func run(args []string) (int, error) {
 		return 0, nil
 	}
 
-	// Parse arguments before the legacy dotenv load: `config explain`
-	// reports the new resolver's view (flags > CODEBOX_* env > project >
-	// user > default), and a legacy .env must not leak into that view as
-	// pseudo-env. The config command dispatches with the process
-	// environment exactly as the user set it.
+	// Parse arguments before any config load: `config explain` reports the
+	// resolver's view (flags > CODEBOX_* env > project > user > default) using
+	// the process environment exactly as the user set it.
 	parsed, err := parseArgs(args)
 	if err != nil {
 		return 2, err
@@ -73,23 +75,25 @@ func run(args []string) (int, error) {
 	if parsed.action == "secrets" {
 		return secretsCmd(parsed.secretsArgs)
 	}
-	if parsed.action == "import" {
-		return albertCodeImportCmd(parsed.importArgs)
-	}
 	// auth runs before any config load: credential operations must not
-	// depend on a workspace, a .env or a resolved runtime.
+	// depend on a workspace or a resolved runtime.
 	if parsed.action == "auth" {
-		return authCmd(parsed.authArgs)
+		return authCmdWithStore(parsed.authArgs, parsed.credentialStore)
 	}
 	// setup runs before any config load: a first-run wizard must not depend
-	// on a .env or a resolved runtime (P11).
+	// on a resolved runtime (P11).
 	if parsed.action == "setup" {
-		return setupCmd(parsed.setupArgs)
+		return setupCmdWithStore(parsed.setupArgs, parsed.credentialStore)
 	}
 	// stats manages the product-statistics consent and the local queue. It
 	// needs no project config and must work before any credential resolves.
 	if parsed.action == "stats" {
 		return statsCmd(parsed.statsArgs)
+	}
+	// plugins prints the compiled-in plugin inventory and defaults without
+	// requiring a project or credentials.
+	if parsed.action == "plugins" {
+		return pluginsCmd(parsed.pluginsArgs)
 	}
 
 	cfg := codebox.LoadConfigEnvQuiet()
@@ -175,16 +179,20 @@ func run(args []string) (int, error) {
 			cfg.GitHubRemote = remote
 		}
 	}
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return 1, err
+	}
 	// The project manifest's runtime and isolation choices (P12b). They are
 	// applied here, after discovery, because they are resolved from the
-	// discovered root; the flag and the exported variable still win, per the
-	// configuration contract (#29). Resolving them before any backend is
+	// discovered root; the flag and the exported CODEBOX_* variables still win,
+	// per the configuration contract (#29). Resolving them before any backend is
 	// constructed is what makes them effective rather than merely displayed.
 	manifestRuntime, manifestIsolation := projectRuntimeIsolation(projectRoot)
-	// The agent harness (#176). Like the runtime and isolation, it is resolved
+	// The coding agent (#176). Like the runtime and isolation, it is resolved
 	// after discovery and before any backend is constructed: the backends read
 	// cfg.Harness when they are built.
-	harness, harnessErr := resolveHarnessSelection(projectRoot)
+	harness, harnessErr := resolveHarnessSelection(reg, parsed.agent, projectRoot)
 	if harnessErr != nil {
 		if isLaunchAction(parsed.action) {
 			return 2, harnessErr
@@ -212,23 +220,36 @@ func run(args []string) (int, error) {
 			fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
 		}
 	}
-	// Guest sizing from the project manifest (P12b). A malformed value is
-	// fatal only where the guest would actually be created; read-only
-	// commands keep working, which is when the user needs them.
-	cfg, resErr := applyProjectSandboxResources(cfg, projectRoot)
+	// Guest sizing and plugin runtime config (user defaults.runtime.config ->
+	// project manifest -> CODEBOX_* env -> flags). A malformed value is fatal
+	// only where the guest would actually be created; read-only commands keep
+	// working, which is when the user needs them.
+	effectiveRuntime := codebox.RuntimeMicrosandbox
+	if rt, rerr := codebox.ResolveRuntime(parsed.runtime, runtimePreferenceFromSources(manifestRuntime)); rerr == nil && rt != "" {
+		effectiveRuntime = rt
+	}
+	cfg, resErr := applySandboxResourcesForRuntime(cfg, effectiveRuntime, projectRoot)
 	if resErr != nil {
 		if isLaunchAction(parsed.action) {
 			return 1, resErr
 		}
 		fmt.Fprintf(os.Stderr, "Attention : %v ; utilisation du dimensionnement de sandbox par défaut\n", resErr)
 	}
-	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
+	if isLaunchAction(parsed.action) && effectiveRuntime == codebox.RuntimeMicrosandbox {
 		cfg, resErr = enforceHostResourceLimits(cfg, projectRoot, launch)
 		if resErr != nil {
 			return 1, resErr
 		}
 	}
 	cfg.CredentialRef = resolveCredentialRef(projectRoot)
+	launchStore, storeErr := resolveLaunchCredentialStore(reg, parsed.credentialStore)
+	if storeErr != nil {
+		if parsed.credentialStore != "" || isLaunchAction(parsed.action) || parsed.action == "check" || parsed.action == "doctor" {
+			return 2, storeErr
+		}
+	} else {
+		cfg.CredentialStore = launchStore
+	}
 
 	// Managed OpenCode configuration (P10): the model selection from the
 	// typed resolver (CODEBOX_MODEL > manifest > user settings), the
@@ -250,7 +271,15 @@ func run(args []string) (int, error) {
 		}
 		fmt.Fprintf(os.Stderr, "Attention : les plateformes d'inférence ne peuvent pas être résolues (%v) ; poursuite sans elles\n", providerErr)
 	} else {
-		cfg.Providers, providerErr = codebox.ResolveProviders(providerSettings)
+		for _, ps := range providerSettings {
+			if _, perr := reg.Provider(string(ps.Kind)); perr != nil {
+				providerErr = perr
+				break
+			}
+		}
+		if providerErr == nil {
+			cfg.Providers, providerErr = codebox.ResolveProviders(providerSettings)
+		}
 		if providerErr != nil {
 			if isLaunchAction(parsed.action) {
 				return 1, fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", providerErr)
@@ -261,17 +290,17 @@ func run(args []string) (int, error) {
 	if isLaunchAction(parsed.action) {
 		warnIfLocalModelServerUnreachable(cfg.Providers, launch)
 	}
-	var albertModels []codebox.AlbertModelConfig
-	if providersContain(cfg.Providers, codebox.ProviderAlbert) {
-		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection)
+	var openAICompatModels []codebox.OpenAICompatibleModelConfig
+	if hasDefaultOpenAICompatibleProvider(cfg.Providers) {
+		openAICompatModels = resolveEnabledOpenAICompatibleModelsForProject(projectRoot, modelSelection)
 	}
 	overlay := codebox.ManagedOverlay{
-		Model:         modelSelection,
-		Models:        albertModels,
-		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
-		AlbertEnabled: providersContain(cfg.Providers, codebox.ProviderAlbert) && len(albertModels) > 0,
-		MCPConnectors: mcpSelection,
-		AllowWebTools: cfg.NetworkMode.Effective().AllowsWebTools(),
+		Model:                   modelSelection,
+		Models:                  openAICompatModels,
+		Providers:               resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
+		OpenAICompatibleEnabled: hasDefaultOpenAICompatibleProvider(cfg.Providers) && len(openAICompatModels) > 0,
+		MCPConnectors:           mcpSelection,
+		AllowWebTools:           cfg.NetworkMode.Effective().AllowsWebTools(),
 	}
 	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
 		switch cfg.NetworkMode.Effective() {
@@ -326,10 +355,10 @@ func run(args []string) (int, error) {
 		return bindingsCmd(parsed.bindingsArgs, instance)
 	}
 
-	// models shows the validated Albert catalogue (P10). It runs before
-	// any runtime is constructed and needs no project.
+	// models shows the validated provider model catalogues (P10). It runs
+	// before any runtime is constructed and needs no project.
 	if parsed.action == "models" {
-		return modelsCmd(parsed.modelsArgs)
+		return modelsCmdWithStore(parsed.modelsArgs, parsed.credentialStore)
 	}
 
 	// trust manages the host-local approval of execution-relevant project
@@ -345,7 +374,7 @@ func run(args []string) (int, error) {
 	// any runtime is constructed and needs only a directory, so a machine that
 	// cannot run a guest yet can still be configured.
 	if parsed.action == "init" {
-		return initCmd(parsed.initArgs)
+		return initCmd(forwardGlobalInitArgs(parsed))
 	}
 
 	// workspace manages the sealed guest workspace (P22): the transfer
@@ -362,8 +391,8 @@ func run(args []string) (int, error) {
 
 	// The dispatcher and its backends are built from the resolved config,
 	// bound to the project instance when discovery succeeded. Discovery
-	// failure falls back to the legacy singleton rather than blocking
-	// lifecycle commands on a non-Git directory.
+	// failure falls back to the singleton rather than blocking lifecycle
+	// commands on a non-Git directory.
 	var d *codebox.Dispatcher
 	if projErr == nil {
 		d = codebox.NewDispatcherForInstance(cfg, instance)
@@ -381,7 +410,7 @@ func run(args []string) (int, error) {
 		// unregistered even if the manifest still declares it.
 		root := projectRoot
 		d.SetProjectSecretApprovalGate(func() error { return ensureDeclaredBindingApprovals(root) })
-		if err := configureGatewayProjectSecrets(d, projectRoot); err != nil {
+		if err := configureGatewayProjectSecrets(d, reg, projectRoot); err != nil {
 			if isLaunchAction(parsed.action) {
 				return 1, err
 			}
@@ -392,7 +421,7 @@ func run(args []string) (int, error) {
 		d.SetLaunchUX(launch)
 		launch.RecordModel(modelSelection)
 		for _, model := range overlay.Models {
-			if modelSelection == "albert/"+model.ID {
+			if modelSelection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID {
 				launch.RecordModel(model.Name)
 			}
 		}
@@ -420,23 +449,37 @@ func run(args []string) (int, error) {
 		return 0, d.Check(context.Background(), nil)
 	}
 
-	// Precedence: an explicit flag, then an exported RUNTIME, then the project
-	// manifest's choice, then the built-in default (P12b).
-	runtimePreference := os.Getenv("RUNTIME")
-	if runtimePreference == "" {
-		runtimePreference = string(manifestRuntime)
+	// Precedence: --runtime flag > CODEBOX_RUNTIME > project manifest > user
+	// defaults > registry default.
+	runtimePreference := runtimePreferenceFromSources(manifestRuntime)
+	requestedRuntime := parsed.runtime
+	if requestedRuntime == "" {
+		requestedRuntime = runtimePreference
 	}
-	rt, err := codebox.ResolveRuntime(parsed.runtime, runtimePreference)
+	rtPlugin, err := reg.ResolveRuntime(requestedRuntime)
 	if err != nil {
 		return 2, err
 	}
-	if len(cfg.ProjectSkills) > 0 && rt != codebox.RuntimeMicrosandbox {
-		return 2, fmt.Errorf("les skills du projet exigent actuellement le runtime Microsandbox isolé ; aucune modification du runtime n'a été faite")
+	rt, err := codebox.ResolveRuntime(rtPlugin.Meta().ID, "")
+	if err != nil {
+		return 2, err
 	}
-	// A typo in ISOLATION must not block commands that never read it, so it is
-	// validated only here, where the level is actually consumed.
+	// A typo in CODEBOX_ISOLATION must not block commands that never read it,
+	// so it is validated only here, where the level is actually consumed.
 	if isoErr != nil {
 		return 2, isoErr
+	}
+	if isLaunchAction(parsed.action) {
+		agPlugin, agErr := reg.ResolveAgent(string(cfg.EffectiveHarness()))
+		if agErr != nil {
+			return 2, agErr
+		}
+		if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, cfg, parsed.action, mcpSelection); err != nil {
+			return 2, err
+		}
+	}
+	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugin.WorkspaceSealed {
+		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
 	}
 
 	switch parsed.action {
@@ -455,13 +498,141 @@ func run(args []string) (int, error) {
 	}
 }
 
-func runtimeUsesMicrosandbox(runtimeFlag string, manifestRuntime codebox.Runtime) bool {
-	preference := os.Getenv("RUNTIME")
-	if preference == "" {
-		preference = string(manifestRuntime)
+// forwardGlobalInitArgs prepends explicit global plugin/mode flags parsed
+// before the `init` subcommand (such as `codebox --agent pi --runtime agent-vm
+// init --root /repo --yes`) so flag order never silently changes the persisted
+// manifest.
+func forwardGlobalInitArgs(parsed parsedArgs) []string {
+	var out []string
+	if parsed.runtime != "" {
+		out = append(out, "--runtime", parsed.runtime)
 	}
-	runtime, err := codebox.ResolveRuntime(runtimeFlag, preference)
-	return err == nil && runtime == codebox.RuntimeMicrosandbox
+	if parsed.agent != "" {
+		out = append(out, "--agent", parsed.agent)
+	}
+	if parsed.isolation != "" {
+		out = append(out, "--isolation", parsed.isolation)
+	}
+	if parsed.credentialStore != "" {
+		out = append(out, "--credential-store", parsed.credentialStore)
+	}
+	return append(out, parsed.initArgs...)
+}
+
+// resolveLaunchCredentialStore resolves the effective host credential store for
+// launch and catalogue reads using the documented precedence:
+// --credential-store flag > CODEBOX_CREDENTIAL_STORE > v3 user settings
+// credentialStore > "" (default recorded / native-then-fallback chain).
+// Non-empty selections are validated against reg (including any configured
+// plugin config block) and normalized to the internal store scope ("native" or
+// "file").
+func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
+	selected := strings.TrimSpace(flagValue)
+	if selected == "" {
+		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
+			selected = envStore
+		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) != "" {
+			selected = strings.TrimSpace(us.CredentialStore)
+		}
+	}
+	if selected == "" {
+		return "", nil
+	}
+	if reg == nil {
+		var err error
+		reg, err = newPluginRegistry()
+		if err != nil {
+			return "", err
+		}
+	}
+	p, err := reg.CredentialStore(selected)
+	if err != nil {
+		return "", err
+	}
+	if storeCfg := configuredCredentialStoreConfig(selected); len(storeCfg) > 0 {
+		if _, oerr := p.Open(storeCfg); oerr != nil {
+			return "", oerr
+		}
+	}
+	if p.Capabilities().Native {
+		return "native", nil
+	}
+	return codebox.NormalizeCredentialStoreScope(selected), nil
+}
+
+// resolveProviderPluginEndpoints resolves each configured provider through its
+// registered ProviderPlugin (applying plugin-owned Config JSON such as
+// {"protocol":"openai-responses"}) so compatibility checks see the true
+// inference protocol, host-loopback requirements, and capabilities.
+func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, providers []codebox.InferenceProvider) ([]plugin.InferenceEndpoint, map[string]plugin.ProviderCapabilities, error) {
+	if len(providers) == 0 {
+		var err error
+		providers, err = codebox.ResolveProviders(nil)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	cfgs := make([]plugin.ProviderInstanceConfig, 0, len(providers))
+	caps := make(map[string]plugin.ProviderCapabilities, len(providers))
+	for _, p := range providers {
+		kind := string(p.Kind)
+		provPlugin, err := reg.Provider(kind)
+		if err != nil {
+			return nil, nil, err
+		}
+		caps[kind] = provPlugin.Capabilities()
+		cfgs = append(cfgs, plugin.ProviderInstanceConfig{
+			ID:            p.InstanceID(),
+			Kind:          kind,
+			Name:          p.Name,
+			BaseURL:       p.BaseURL,
+			CredentialRef: strings.TrimSpace(p.CredentialRef),
+			Config:        p.Config,
+		})
+	}
+	endpoints, err := core.ResolveProviderEndpoints(reg, rt, cfgs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return endpoints, caps, nil
+}
+
+func validateLaunchCompatibility(reg *plugin.Registry, rtPlugin plugin.RuntimePlugin, agPlugin plugin.AgentPlugin, cfg codebox.Config, action string, mcpSelection []string) error {
+	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
+	if err != nil {
+		return fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
+	}
+	return plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+		Runtime:                      rtPlugin,
+		Agent:                        agPlugin,
+		ProviderCaps:                 providerCaps,
+		Endpoints:                    endpoints,
+		Isolation:                    plugin.Isolation(cfg.Isolation),
+		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		UseACP:                       action == "acp",
+		UseRemoteMCP:                 len(mcpSelection) > 0,
+		HasPorts:                     len(cfg.Ports) > 0,
+		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
+	})
+}
+
+func runtimePreferenceFromSources(manifestRuntime codebox.Runtime) string {
+	if v := strings.TrimSpace(os.Getenv(core.EnvRuntime)); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(string(manifestRuntime)); v != "" {
+		return v
+	}
+	if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.DefaultRuntime) != "" {
+		return strings.TrimSpace(us.DefaultRuntime)
+	}
+	return ""
+}
+
+func runtimeUsesMicrosandbox(runtimeFlag string, manifestRuntime codebox.Runtime) bool {
+	preference := runtimePreferenceFromSources(manifestRuntime)
+	rt, err := codebox.ResolveRuntime(runtimeFlag, preference)
+	return err == nil && rt == codebox.RuntimeMicrosandbox
 }
 
 func resolveMCPSelection(projectRoot string) ([]string, error) {
@@ -486,8 +657,8 @@ func resolveMCPSelection(projectRoot string) ([]string, error) {
 // content is transferred into the guest. The historical default (./workspace,
 // an empty subdirectory) would provision a guest with nothing in it, and the
 // user would see a working agent and an empty project rather than an error.
-// An explicit WORKSPACE_DIR/PROJECT_DIR is always honoured as given, and a
-// discovery failure leaves the configured value alone.
+// An explicit WORKSPACE_DIR is always honoured as given, and a discovery
+// failure leaves the configured value alone.
 func withProjectRootAsWorkspaceSource(cfg codebox.Config, pc codebox.ProjectContext, projErr error) codebox.Config {
 	if cfg.WorkspaceDirSet || projErr != nil {
 		return cfg
@@ -497,8 +668,8 @@ func withProjectRootAsWorkspaceSource(cfg codebox.Config, pc codebox.ProjectCont
 }
 
 // workspaceDirOverrideWarning returns a prominent French warning when an
-// explicit WORKSPACE_DIR / PROJECT_DIR points at a different directory than
-// the discovered project root, and "" when there is no override or they match.
+// explicit WORKSPACE_DIR points at a different directory than the discovered
+// project root, and "" when there is no override or they match.
 func workspaceDirOverrideWarning(cfg codebox.Config, pc codebox.ProjectContext, projErr error) string {
 	if !cfg.WorkspaceDirSet || projErr != nil || strings.TrimSpace(pc.Root) == "" {
 		return ""
@@ -529,24 +700,60 @@ func sameWorkspacePath(a, b string) bool {
 	return ca == cb
 }
 
-// configureGatewayProjectSecrets reads the project's non-secret `secrets`
-// declaration and injects the remote value source into the Microsandbox
-// backend. A project without that declaration keeps the local OS-store
-// workflow; a declared project always requires a session and resolver so a
-// checkout cannot silently launch with stale local values.
-func configureGatewayProjectSecrets(d *codebox.Dispatcher, projectRoot string) error {
+// configureGatewayProjectSecrets resolves the effective project secret source
+// (CODEBOX_SECRET_SOURCE > project manifest secrets.source), verifies the
+// selected secret source plugin against reg (failing closed with
+// plugin.ErrSecretSourceUnconfigured if absent or excluded at compile time),
+// propagates any explicit override to the Microsandbox backend, and injects the
+// remote value source when the gateway source is selected.
+func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry, projectRoot string) error {
+	envSource := strings.TrimSpace(os.Getenv(core.EnvSecretSource))
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+		if !os.IsNotExist(err) {
+			return err
 		}
-		return err
+		manifest = codebox.ProjectManifest{}
 	}
-	if manifest.Secrets == nil {
+	if manifest.Secrets != nil {
+		if err := codebox.ValidateProjectSecretsManifest(manifest.Secrets); err != nil {
+			return err
+		}
+	}
+	effective := envSource
+	if effective == "" && manifest.Secrets != nil {
+		effective = strings.TrimSpace(manifest.Secrets.Source)
+		if effective == "" && strings.TrimSpace(manifest.Secrets.ProjectID) != "" {
+			effective = "gateway"
+		}
+	}
+	if effective == "" {
 		return nil
 	}
-	if err := codebox.ValidateProjectSecretsManifest(manifest.Secrets); err != nil {
-		return err
+	if reg == nil {
+		reg, err = newPluginRegistry()
+		if err != nil {
+			return err
+		}
+	}
+	srcPlugin, serr := reg.SecretSource(effective)
+	if serr != nil {
+		return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
+	}
+	if srcPlugin.Meta().ID == "local" {
+		if d != nil {
+			d.SetProjectSecretSourceOverride("local")
+		}
+		return nil
+	}
+	if srcPlugin.Meta().ID != "gateway" {
+		return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugin.ErrSecretSourceUnconfigured, effective)
+	}
+	if manifest.Secrets == nil || strings.TrimSpace(manifest.Secrets.ProjectID) == "" {
+		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugin.ErrSecretSourceUnconfigured, effective)
+	}
+	if d != nil && envSource != "" {
+		d.SetProjectSecretSourceOverride("gateway")
 	}
 	store := codebox.DefaultCredentialStore()
 	if store == nil {
@@ -556,27 +763,26 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, projectRoot string) e
 	if err != nil {
 		return err
 	}
-	d.SetGatewayProjectSecrets(source, manifest.Secrets)
+	if d != nil {
+		d.SetGatewayProjectSecrets(source, manifest.Secrets)
+	}
 	return nil
 }
 
 // applyIsolation resolves the effective isolation level: an explicit flag
-// wins, then an exported ISOLATION, then the project manifest's choice, then
-// the built-in default. A project value only decides when nothing higher does,
-// so a one-off `--isolation backend` still overrides what the project
-// recorded. It exists as a separate step because the backends read
-// cfg.Isolation when they are constructed: resolving the level after building
-// the dispatcher would leave them in the wrong mode.
+// wins, then an exported CODEBOX_ISOLATION, then the project manifest's choice,
+// then user defaults, then the built-in default. A project or user value only
+// decides when nothing higher does, so a one-off `--isolation backend` still
+// overrides what the project recorded. It exists as a separate step because the
+// backends read cfg.Isolation when they are constructed: resolving the level
+// after building the dispatcher would leave them in the wrong mode.
 func applyIsolation(cfg codebox.Config, flag string, project codebox.Isolation) (codebox.Config, error) {
 	preference, preferenceErr := cfg.Isolation, cfg.IsolationErr
-	if project != "" {
-		// An exported but EMPTY value is treated as "not set" for both
-		// ISOLATION and RUNTIME: an empty string selects nothing, so it must
-		// not silently suppress the project's choice.
-		if strings.TrimSpace(os.Getenv("ISOLATION")) == "" {
-			// The project choice replaces the built-in default, not an
-			// exported value: env beats project.
+	if strings.TrimSpace(os.Getenv(core.EnvIsolation)) == "" {
+		if project != "" {
 			preference, preferenceErr = project, nil
+		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.DefaultIsolation) != "" {
+			preference, preferenceErr = codebox.Isolation(strings.TrimSpace(us.DefaultIsolation)), nil
 		}
 	}
 	iso, err := codebox.ResolveIsolationLevel(flag, preference, preferenceErr)
@@ -601,13 +807,18 @@ func projectRuntimeIsolation(projectRoot string) (codebox.Runtime, codebox.Isola
 	return codebox.Runtime(pm.Runtime), codebox.Isolation(pm.Isolation)
 }
 
-// parsedArgs is the result of a single pass over argv. Commands, runtime flags,
-// the isolation flag, and the version flag may appear in any order.
+// parsedArgs is the result of a single pass over argv. Commands, plugin flags
+// (--runtime, --agent, --credential-store), isolation, network, and version
+// flags may appear in any order.
 type parsedArgs struct {
 	// action is "attach" (the default) or one of the named commands.
 	action string
-	// runtime is the raw --microsandbox/--agent-vm flag, or "".
+	// runtime is the raw --runtime <id> value, or "".
 	runtime string
+	// agent is the raw --agent <id> value, or "".
+	agent string
+	// credentialStore is the raw --credential-store <id> value, or "".
+	credentialStore string
 	// isolation is the raw --isolation value (backend or full), or "".
 	isolation string
 	// networkMode is the raw --network value (strict, registries, open), or "".
@@ -619,8 +830,7 @@ type parsedArgs struct {
 	// default so pipes and one-shot diagnostics always terminate.
 	follow bool
 	// ackGuestCreds records --acknowledge-guest-credentials (P09): required
-	// to start an agent-vm runtime, which transports the credential into
-	// the guest in plaintext.
+	// to start a plaintext-credential runtime such as agent-vm.
 	ackGuestCreds bool
 	version       bool
 	// configArgs holds the words after the config command.
@@ -637,8 +847,6 @@ type parsedArgs struct {
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
 	secretsArgs   []string
-	// importArgs holds the words after the import command.
-	importArgs []string
 	// mcpArgs holds the words belonging to the mcp command; global flags are
 	// still parsed around it by the shared argument pass.
 	mcpArgs []string
@@ -650,6 +858,8 @@ type parsedArgs struct {
 	statsArgs []string
 	// updateArgs holds the words after the update command.
 	updateArgs []string
+	// pluginsArgs holds the words after the plugins command.
+	pluginsArgs []string
 }
 
 // actionNames lists the commands that can be typed. It deliberately excludes
@@ -667,57 +877,77 @@ var actionNames = map[string]bool{
 	"update":    true,
 }
 
-func runtimeFlag(a string) bool {
-	return a == "--microsandbox" || a == "--agent-vm"
+func consumeFlagValue(args []string, i *int, flag, missingMsg string) (string, error) {
+	a := args[*i]
+	value := ""
+	if a == flag {
+		if *i+1 >= len(args) || strings.HasPrefix(args[*i+1], "-") {
+			return "", fmt.Errorf("%s", missingMsg)
+		}
+		*i++
+		value = args[*i]
+	} else {
+		value = strings.TrimPrefix(a, flag+"=")
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("%s", missingMsg)
+	}
+	return value, nil
 }
 
-// parseArgs mirrors the TypeScript CLI's parser: a single pass that accepts the
-// action and runtime flags in any order, and rejects anything unrecognised
-// rather than silently ignoring it. The isolation flag takes a value, either
-// as the next token (--isolation full) or inline (--isolation=full), so the
-// pass is index-based to consume the value.
+// parseArgs runs a single pass over argv accepting commands and plugin/mode
+// flags in any order, rejecting legacy boolean runtime flags and unknown
+// options rather than ignoring them.
 func parseArgs(args []string) (parsedArgs, error) {
 	var p parsedArgs
 	actionSet := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case runtimeFlag(a):
-			if p.runtime != "" && p.runtime != a {
+		case a == "--microsandbox" || a == "--agent-vm":
+			target := strings.TrimPrefix(a, "--")
+			return p, fmt.Errorf("l'option %s a été supprimée ; utilisez '--runtime %s'", a, target)
+		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
+			value, err := consumeFlagValue(args, &i, "--runtime", "--runtime exige un identifiant de runtime (ex. microsandbox ou agent-vm)")
+			if err != nil {
+				return p, err
+			}
+			if p.runtime != "" && p.runtime != value {
 				return p, fmt.Errorf("Sélectionnez exactement un runtime.")
 			}
-			p.runtime = a
-		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
-			value := ""
-			if a == "--isolation" {
-				if i+1 >= len(args) {
-					return p, fmt.Errorf("--isolation exige une valeur : backend ou full")
-				}
-				i++
-				value = args[i]
-			} else {
-				value = strings.TrimPrefix(a, "--isolation=")
+			p.runtime = value
+		case a == "--agent" || strings.HasPrefix(a, "--agent="):
+			value, err := consumeFlagValue(args, &i, "--agent", "--agent exige un identifiant d'agent (ex. opencode ou pi)")
+			if err != nil {
+				return p, err
 			}
-			if value == "" {
-				return p, fmt.Errorf("--isolation exige une valeur : backend ou full")
+			if p.agent != "" && p.agent != value {
+				return p, fmt.Errorf("Sélectionnez exactement un agent.")
+			}
+			p.agent = value
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			value, err := consumeFlagValue(args, &i, "--credential-store", "--credential-store exige un identifiant de trousseau")
+			if err != nil {
+				return p, err
+			}
+			if p.credentialStore != "" && p.credentialStore != value {
+				return p, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			}
+			p.credentialStore = value
+		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
+			value, err := consumeFlagValue(args, &i, "--isolation", "--isolation exige une valeur : backend ou full")
+			if err != nil {
+				return p, err
 			}
 			if p.isolation != "" && p.isolation != value {
 				return p, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
 			}
 			p.isolation = value
 		case a == "--network" || strings.HasPrefix(a, "--network="):
-			value := ""
-			if a == "--network" {
-				if i+1 >= len(args) {
-					return p, fmt.Errorf("--network exige une valeur : strict, registries ou open")
-				}
-				i++
-				value = args[i]
-			} else {
-				value = strings.TrimPrefix(a, "--network=")
-			}
-			if value == "" {
-				return p, fmt.Errorf("--network exige une valeur : strict, registries ou open")
+			value, err := consumeFlagValue(args, &i, "--network", "--network exige une valeur : strict, registries ou open")
+			if err != nil {
+				return p, err
 			}
 			if p.networkMode != "" && p.networkMode != value {
 				return p, fmt.Errorf("Sélectionnez exactement un mode réseau.")
@@ -774,11 +1004,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			// Everything after the workspace command belongs to it.
 			p.workspaceArgs = args[i+1:]
 			return p, nil
-		case a == "import" && !actionSet:
-			p.action = "import"
-			actionSet = true
-			p.importArgs = args[i+1:]
-			return p, nil
 		case a == "init" && !actionSet:
 			p.action = "init"
 			actionSet = true
@@ -813,6 +1038,11 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the update command belongs to it.
 			p.updateArgs = args[i+1:]
+			return p, nil
+		case a == "plugins" && !actionSet:
+			p.action = "plugins"
+			actionSet = true
+			p.pluginsArgs = args[i+1:]
 			return p, nil
 		case a == "mcp" && !actionSet:
 			p.action = "mcp"
@@ -864,40 +1094,77 @@ func resolveUserCredentialRef() string {
 	return ""
 }
 
+// usesDefaultOpenAICompatibleProviderAt reports whether projectRoot uses the
+// default OpenAI-compatible endpoint (as opposed to a custom endpoint or other
+// providers). Curated alias conversion applies only to the default provider so
+// custom endpoints keep their raw API model IDs intact.
+func usesDefaultOpenAICompatibleProviderAt(projectRoot string) bool {
+	settings, err := resolveProviderSettingsAt(projectRoot)
+	if err != nil {
+		return true
+	}
+	providers, err := codebox.ResolveProviders(settings)
+	if err != nil {
+		return true
+	}
+	return hasDefaultOpenAICompatibleProvider(providers)
+}
+
 // resolveModelSelection applies the model precedence (P10):
 // CODEBOX_MODEL > project manifest > user settings. Empty means the
 // embedded default, which the overlay applies itself.
 func resolveModelSelection(projectRoot string) string {
+	normalize := func(model string) string {
+		if usesDefaultOpenAICompatibleProviderAt(projectRoot) {
+			return canonicalOpenAICompatibleModelRef(model)
+		}
+		return model
+	}
 	if v := strings.TrimSpace(os.Getenv("CODEBOX_MODEL")); v != "" {
-		return canonicalAlbertModelRef(v)
+		return normalize(v)
 	}
 	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.Model != "" {
-		return canonicalAlbertModelRef(pm.Model)
+		return normalize(pm.Model)
 	}
 	if path, err := codebox.UserSettingsPath(); err == nil {
 		if us, err := codebox.ReadUserSettings(codebox.DefaultFS, path); err == nil && us.DefaultModel != "" {
-			return canonicalAlbertModelRef(us.DefaultModel)
+			return normalize(us.DefaultModel)
 		}
 	}
 	return ""
 }
 
-// resolveHarnessSelection applies the harness precedence (#176):
-// CODEBOX_HARNESS > project manifest > default (OpenCode). An unrecognised
-// value is an error rather than a silent fallback: running a different agent
-// than the project asked for is exactly what this setting exists to prevent.
-func resolveHarnessSelection(projectRoot string) (codebox.Harness, error) {
-	if v := strings.TrimSpace(os.Getenv("CODEBOX_HARNESS")); v != "" {
-		return codebox.ResolveHarness(v)
+// resolveHarnessSelection applies the coding agent precedence:
+// --agent flag > CODEBOX_AGENT > project manifest > user defaults > registry
+// default. An unknown or excluded agent plugin fails closed rather than
+// falling back silently.
+func resolveHarnessSelection(reg *plugin.Registry, flagAgent, projectRoot string) (codebox.Harness, error) {
+	selected := strings.TrimSpace(flagAgent)
+	if selected == "" {
+		selected = strings.TrimSpace(os.Getenv(core.EnvAgent))
 	}
-	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.Harness != "" {
-		return codebox.ResolveHarness(pm.Harness)
+	if selected == "" {
+		if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && strings.TrimSpace(pm.Harness) != "" {
+			selected = strings.TrimSpace(pm.Harness)
+		}
 	}
-	return codebox.ResolveHarness("")
+	if selected == "" {
+		if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.DefaultAgent) != "" {
+			selected = strings.TrimSpace(us.DefaultAgent)
+		}
+	}
+	if reg != nil {
+		ag, err := reg.ResolveAgent(selected)
+		if err != nil {
+			return "", err
+		}
+		return codebox.ResolveHarness(ag.Meta().ID)
+	}
+	return codebox.ResolveHarness(selected)
 }
 
 // resolveProviderSettings reads the connected platforms from the user
-// settings. An empty list means the historical Albert-only configuration,
+// settings. An empty list means the default OpenAI-compatible configuration,
 // which the engine applies as its default.
 func resolveProviderSettings() ([]codebox.ProviderSettings, error) {
 	path, err := codebox.UserSettingsPath()
@@ -913,8 +1180,8 @@ func resolveProviderSettings() ([]codebox.ProviderSettings, error) {
 
 // resolveProviderSettingsAt applies the project's provider contract when one is
 // recorded, falling back to machine settings for existing projects. The legacy
-// project credentialRef remains an Albert-only default; an explicit per-provider
-// reference takes precedence over it.
+// project credentialRef remains an OpenAI-compatible default; an explicit
+// per-provider reference takes precedence over it.
 func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, error) {
 	settings, err := resolveProviderSettings()
 	if err != nil {
@@ -928,22 +1195,52 @@ func resolveProviderSettingsAt(projectRoot string) ([]codebox.ProviderSettings, 
 		return nil, err
 	}
 	if len(manifest.Providers) > 0 {
-		if err := codebox.ValidateProjectProviders(manifest.Providers, settings); err != nil {
+		candidate := append([]codebox.ProviderSettings(nil), manifest.Providers...)
+		if ref := strings.TrimSpace(manifest.CredentialRef); ref != "" {
+			for i := range candidate {
+				id := strings.TrimSpace(candidate[i].ID)
+				if candidate[i].Kind == codebox.ProviderOpenAICompatible && (id == "" || id == string(codebox.ProviderOpenAICompatible)) && strings.TrimSpace(candidate[i].CredentialRef) == "" {
+					candidate[i].CredentialRef = ref
+				}
+			}
+		}
+		if err := codebox.ValidateProjectProviders(candidate, settings); err != nil {
 			return nil, err
 		}
-		settings = append([]codebox.ProviderSettings(nil), manifest.Providers...)
+		return candidate, nil
 	}
 	if ref := strings.TrimSpace(manifest.CredentialRef); ref != "" {
 		if len(settings) == 0 {
 			settings = codebox.DefaultProviderSettings()
 		}
 		for i := range settings {
-			if settings[i].Kind == codebox.ProviderAlbert && strings.TrimSpace(settings[i].CredentialRef) == "" {
+			id := strings.TrimSpace(settings[i].ID)
+			if settings[i].Kind == codebox.ProviderOpenAICompatible && (id == "" || id == string(codebox.ProviderOpenAICompatible)) && strings.TrimSpace(settings[i].CredentialRef) == "" {
 				settings[i].CredentialRef = ref
 			}
 		}
 	}
 	return settings, nil
+}
+
+func isDefaultOpenAICompatibleProvider(p codebox.InferenceProvider) bool {
+	return p.InstanceID() == string(codebox.ProviderOpenAICompatible) &&
+		p.Kind == codebox.ProviderOpenAICompatible &&
+		p.BaseURL == codebox.DefaultOpenAICompatibleBaseURL &&
+		p.Name == codebox.DefaultOpenAICompatibleName
+}
+
+func hasDefaultOpenAICompatibleProvider(providers []codebox.InferenceProvider) bool {
+	for _, p := range providers {
+		if isDefaultOpenAICompatibleProvider(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameStrings(a, b []string) bool {
+	return slices.Equal(a, b)
 }
 
 // probeLocalModelServerFn is the launch-time probe seam for configured
@@ -1004,9 +1301,11 @@ func projectManifestModels(projectRoot string) []string {
 	return manifest.Models
 }
 
-// resolveProviderOverlays turns the configured platforms into the non-Albert
-// provider blocks of the managed OpenCode config. Albert keeps its curated
-// model definitions in ManagedOverlay.Models.
+// resolveProviderOverlays turns the configured platforms into explicit
+// provider blocks of the managed OpenCode config. The default OpenAI-compatible
+// endpoint keeps its curated model definitions in ManagedOverlay.Models, while
+// custom OpenAI-compatible endpoints (including multi-instance IDs), Mistral
+// AI, and local servers are rendered as explicit ProviderOverlay entries.
 func resolveProviderOverlays(providers []codebox.InferenceProvider, activeModels ...string) []codebox.ProviderOverlay {
 	return resolveProviderOverlaysForProject("", providers, activeModels...)
 }
@@ -1022,18 +1321,27 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 	hasProjectModels := len(projectModels) > 0
 	var out []codebox.ProviderOverlay
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
+		instID := provider.InstanceID()
 		var ids []string
 		if hasProjectModels {
-			ids = codebox.ProviderModelIDs(projectModels, provider.Kind)
+			ids = codebox.ProviderInstanceModelIDs(projectModels, instID, provider.Kind)
 		} else {
-			ids = codebox.ProviderModelIDs(us.Models, provider.Kind)
+			ids = codebox.ProviderInstanceModelIDs(us.Models, instID, provider.Kind)
 		}
 		for _, activeModel := range activeModels {
-			activeKind, activeID := codebox.ProviderModelID(activeModel)
-			if activeModel != "" && activeKind == provider.Kind && activeID != "" && !containsString(ids, activeID) {
+			if activeModel == "" {
+				continue
+			}
+			var activeID string
+			if prefix, rest, ok := strings.Cut(activeModel, "/"); ok && prefix == instID && rest != "" {
+				activeID = rest
+			} else if !strings.Contains(activeModel, "/") && instID == string(codebox.ProviderOpenAICompatible) {
+				activeID = activeModel
+			}
+			if activeID != "" && !containsString(ids, activeID) {
 				ids = append(ids, activeID)
 			}
 		}
@@ -1050,10 +1358,14 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 		}
 		models := make([]codebox.ProviderModelConfig, 0, len(ids))
 		for _, id := range ids {
-			ref := string(provider.Kind) + "/" + id
+			ref := instID + "/" + id
 			config := codebox.ProviderModelConfig{ID: id, Name: id}
 			if apiID := us.ProviderModelIDs[ref]; apiID != "" {
 				config.ModelID = apiID
+			} else if instID == string(provider.Kind) {
+				if apiID := us.ProviderModelIDs[string(provider.Kind)+"/"+id]; apiID != "" {
+					config.ModelID = apiID
+				}
 			}
 			models = append(models, config)
 		}
@@ -1062,45 +1374,48 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 			baseURL = codebox.LocalGuestBaseURL(provider.LocalPort)
 		}
 		out = append(out, codebox.ProviderOverlay{
-			Kind:      string(provider.Kind),
+			Kind:      instID,
 			Name:      provider.Name,
 			BaseURL:   baseURL,
 			APIKeyEnv: provider.APIKeyEnv,
+			NoKey:     provider.NoKey,
 			Models:    models,
 		})
 	}
 	return out
 }
 
-func canonicalAlbertModelRef(model string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if model == "albert/"+choice.ID || model == choice.ID || model == choice.OpenCodeID || model == choice.Ref() {
+func canonicalOpenAICompatibleModelRef(model string) string {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if model == prefix+choice.ID || model == choice.ID || model == choice.OpenCodeID || model == choice.Ref() {
 			return choice.Ref()
 		}
 	}
 	return model
 }
 
-func canonicalAlbertModelID(id string) string {
-	for _, choice := range codebox.CuratedAlbertModels() {
-		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == "albert/"+choice.ID {
+func canonicalOpenAICompatibleModelID(id string) string {
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
+		if id == choice.ID || id == choice.OpenCodeID || id == choice.Ref() || id == prefix+choice.ID {
 			return choice.ID
 		}
 	}
 	return id
 }
 
-func resolveEnabledAlbertModels(activeModels ...string) []codebox.AlbertModelConfig {
-	return resolveEnabledAlbertModelsForProject("", activeModels...)
+func resolveEnabledOpenAICompatibleModels(activeModels ...string) []codebox.OpenAICompatibleModelConfig {
+	return resolveEnabledOpenAICompatibleModelsForProject("", activeModels...)
 }
 
-func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...string) []codebox.AlbertModelConfig {
+func resolveEnabledOpenAICompatibleModelsForProject(projectRoot string, activeModels ...string) []codebox.OpenAICompatibleModelConfig {
 	for i, activeModel := range activeModels {
-		activeModels[i] = canonicalAlbertModelRef(activeModel)
+		activeModels[i] = canonicalOpenAICompatibleModelRef(activeModel)
 	}
 	var ids []string
 	addID := func(raw string) {
-		id := canonicalAlbertModelID(raw)
+		id := canonicalOpenAICompatibleModelID(raw)
 		if id != "" && !containsString(ids, id) {
 			ids = append(ids, id)
 		}
@@ -1108,7 +1423,7 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 	projectModels := projectManifestModels(projectRoot)
 	hasProjectModels := len(projectModels) > 0
 	if hasProjectModels {
-		for _, ref := range codebox.ProviderModelIDs(projectModels, codebox.ProviderAlbert) {
+		for _, ref := range codebox.ProviderInstanceModelIDs(projectModels, string(codebox.ProviderOpenAICompatible), codebox.ProviderOpenAICompatible) {
 			addID(ref)
 		}
 	} else {
@@ -1116,45 +1431,46 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 		if path, err := codebox.UserSettingsPath(); err == nil {
 			if settings, readErr := codebox.ReadUserSettings(codebox.DefaultFS, path); readErr == nil && len(settings.Models) > 0 {
 				hasUserModels = true
-				for _, ref := range codebox.ProviderModelIDs(settings.Models, codebox.ProviderAlbert) {
+				for _, ref := range codebox.ProviderInstanceModelIDs(settings.Models, string(codebox.ProviderOpenAICompatible), codebox.ProviderOpenAICompatible) {
 					addID(ref)
 				}
 			}
 		}
 		if !hasUserModels && len(ids) == 0 {
-			// Expose all curated Albert models by default so OpenCode's /models
-			// selector is not stuck on the two legacy embedded entries (#506).
-			for _, choice := range codebox.CuratedAlbertModels() {
+			// Expose all curated default OpenAI-compatible models by default so
+			// OpenCode's /models selector is not stuck on two entries (#506).
+			for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 				addID(choice.ID)
 			}
 		}
 	}
-	var configured []codebox.AlbertModelConfig
-	choices := codebox.CuratedAlbertModels()
+	var configured []codebox.OpenAICompatibleModelConfig
+	choices := codebox.DefaultOpenAICompatibleModels()
 	for _, id := range ids {
 		found := false
 		for _, choice := range choices {
 			if id == choice.ID {
-				configured = append(configured, choice.AlbertModelConfig())
+				configured = append(configured, choice.ModelConfig())
 				found = true
 				break
 			}
 		}
 		if !found {
-			configured = append(configured, codebox.AlbertModelConfig{ID: id, Name: id})
+			configured = append(configured, codebox.OpenAICompatibleModelConfig{ID: id, Name: id})
 		}
 	}
+	prefix := string(codebox.ProviderOpenAICompatible) + "/"
 	for _, activeModel := range activeModels {
-		if !strings.HasPrefix(activeModel, "albert/") {
+		if !strings.HasPrefix(activeModel, prefix) {
 			continue
 		}
-		activeID := strings.TrimPrefix(activeModel, "albert/")
+		activeID := strings.TrimPrefix(activeModel, prefix)
 		activeConfigured := false
 		for _, choice := range choices {
-			if choice.Ref() == activeModel || "albert/"+choice.ID == activeModel || activeID == choice.ID || activeID == choice.OpenCodeID {
+			if choice.Ref() == activeModel || prefix+choice.ID == activeModel || activeID == choice.ID || activeID == choice.OpenCodeID {
 				activeConfigured = containsString(ids, choice.ID)
 				if !activeConfigured {
-					configured = append(configured, choice.AlbertModelConfig())
+					configured = append(configured, choice.ModelConfig())
 				}
 				break
 			}
@@ -1165,7 +1481,7 @@ func resolveEnabledAlbertModelsForProject(projectRoot string, activeModels ...st
 			}
 		}
 		if !activeConfigured {
-			configured = append(configured, codebox.AlbertModelConfig{ID: activeID, Name: activeID})
+			configured = append(configured, codebox.OpenAICompatibleModelConfig{ID: activeID, Name: activeID})
 		}
 	}
 	return configured
@@ -1218,109 +1534,73 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 // resolves and explains the effective configuration without mutating the
 // environment or writing any file. `explain` shows each managed field with
 // its winning source (flags > CODEBOX_* env > project > user > default),
-// secrets never included; `import-env` previews a bounded legacy .env import
-// without touching the original file.
+// secrets never included.
 func configCmd(parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox config explain | import-env <chemin>")
+		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
 		return 2, nil
 	}
 	switch args[0] {
 	case "explain":
 		return configExplainCmd(parsed)
-	case "import-env":
-		if len(args) < 2 {
-			return 2, fmt.Errorf("Usage : codebox config import-env <chemin-vers-.env>")
-		}
-		return configImportEnvCmd(args[1])
 	default:
-		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain ou import-env)", args[0])
+		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
 	}
 }
 
-// configExplainCmd resolves the managed fields and prints them with
-// provenance. The legacy environment variables (RUNTIME, ISOLATION, ...) are
-// NOT part of the new resolution: explain reports the new-path view only,
-// so the two paths cannot be confused during the deprecation interval.
-// Invocation flags are the highest-precedence source and are passed through
-// from parseArgs, so `codebox --agent-vm config explain` reports the flag.
+// configExplainCmd resolves all plugin axes, plugin-owned config fields, and
+// scalar settings through core.ConfigResolver and prints secret-free
+// provenance (flags > CODEBOX_* env > project > user > defaults).
 func configExplainCmd(parsed parsedArgs) (int, error) {
-	settingsPath, err := codebox.UserSettingsPath()
+	reg, err := newPluginRegistry()
 	if err != nil {
-		return 0, err
+		return 1, err
 	}
-	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	resolver, err := core.NewConfigResolver(reg)
 	if err != nil {
-		return 0, err
+		return 1, err
 	}
-	user := map[string]string{}
-	if us.DefaultRuntime != "" {
-		user["runtime"] = us.DefaultRuntime
+	settingsPath, err := core.UserSettingsPath()
+	if err != nil {
+		return 1, err
 	}
-	if us.DefaultIsolation != "" {
-		user["isolation"] = us.DefaultIsolation
+	us, err := core.ReadUserSettings(settingsPath)
+	if err != nil {
+		return 1, err
 	}
-	if us.DefaultModel != "" {
-		user["model"] = us.DefaultModel
+	projectRoot, _ := os.Getwd()
+	if pc, derr := codebox.DiscoverProject("."); derr == nil && strings.TrimSpace(pc.Root) != "" {
+		projectRoot = pc.Root
 	}
-	if us.CredentialRef != "" {
-		user["credential_ref"] = us.CredentialRef
-	}
-	flag := map[string]string{}
-	if parsed.runtime != "" {
-		flag["runtime"] = parsed.runtime
-	}
-	if parsed.isolation != "" {
-		flag["isolation"] = parsed.isolation
-	}
-	env := codebox.EnvSettings(os.LookupEnv)
-	cwd, _ := os.Getwd()
-	proj := map[string]string{}
-	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(cwd))
-	if err == nil {
-		// Field presence is preserved even for explicit empty strings: an
-		// empty project value means "turn this field off", which must win
-		// over a lower-precedence user value.
-		proj["runtime"] = pm.Runtime
-		proj["isolation"] = pm.Isolation
-		proj["model"] = pm.Model
-		proj["credential_ref"] = pm.CredentialRef
-		if pm.CPUs > 0 {
-			proj["cpus"] = fmt.Sprintf("%d", pm.CPUs)
-		}
-		if pm.MemoryMB > 0 {
-			proj["memory_mb"] = fmt.Sprintf("%d", pm.MemoryMB)
-		}
-	} else if !os.IsNotExist(err) {
+	var pmPtr *core.ProjectManifest
+	if pm, perr := core.ReadProjectManifest(core.ProjectManifestPath(projectRoot)); perr == nil {
+		pmPtr = &pm
+	} else if !os.IsNotExist(perr) {
 		// A present-but-invalid manifest is a configuration problem, not an
 		// absent one: report it rather than silently showing defaults.
-		return 0, err
+		return 1, perr
 	}
-	entries := codebox.Explain(codebox.Settings{
-		Flag:    flag,
-		Env:     env,
-		Project: proj,
-		User:    user,
+	resolved, err := resolver.Resolve(core.ResolveInput{
+		Flags: core.FlagOverrides{
+			Runtime:         parsed.runtime,
+			Agent:           parsed.agent,
+			CredentialStore: parsed.credentialStore,
+			Isolation:       parsed.isolation,
+			NetworkMode:     parsed.networkMode,
+		},
+		Env:     os.LookupEnv,
+		User:    &us,
+		Project: pmPtr,
 	})
-	fmt.Print(codebox.FormatExplain(entries))
-	return 0, nil
-}
-
-// configImportEnvCmd previews the bounded legacy .env import. It never writes
-// the original or any managed file; the user reviews the preview and applies
-// the result explicitly later (P11's wizard owns the apply step).
-func configImportEnvCmd(path string) (int, error) {
-	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, fmt.Errorf("lecture de %s : %w", path, err)
+		return 1, err
 	}
-	imp := codebox.ImportLegacyDotenv(string(data))
-	fmt.Print(imp.FormatLegacyImport())
+	fmt.Print(core.FormatExplain(resolved.Explain))
 	return 0, nil
 }
 
-var launchAlbertKeyCheckFn = codebox.CheckLaunchAlbertKey
+var launchProviderKeyCheckFn = codebox.CheckLaunchProviderKey
 
 func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance, projectRoot string, overlay codebox.ManagedOverlay) (int, error) {
 	b, err := d.Backend(rt)
@@ -1343,7 +1623,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	// Reconcile when the backend supports it (P07): an existing instance
 	// gets its configuration classified and an interrupted apply resumed,
 	// instead of a blind start. This must run before rejecting a revoked
-	// Albert key so any pending secret-approval revocation on an existing
+	// provider key so any pending secret-approval revocation on an existing
 	// sandbox is still applied (#520).
 	if err := startWithLaunchReport(ctx, d, b); err != nil {
 		var recreateErr *codebox.ErrRecreateNeeded
@@ -1355,7 +1635,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 			return 0, err
 		}
 	}
-	if err := launchAlbertKeyCheckFn(ctx, cfg, overlay.EffectiveOverlay().Model); err != nil {
+	if err := launchProviderKeyCheckFn(ctx, cfg, overlay.EffectiveOverlay().Model); err != nil {
 		return 1, err
 	}
 	if msb, ok := b.(*codebox.MicrosandboxRuntime); ok {
@@ -1391,7 +1671,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		health.Deadline = cfg.StartTimeout
 		health.Progress = os.Stderr
 		if err := codebox.WaitHealthy(ctx, endpoint, cfg.Username, cfg.Password, health, nil); err != nil {
-			return 0, fmt.Errorf("%w\n  Lancez 'codebox logs --%s' pour voir la cause, ou 'codebox restart --%s' pour la recréer.", err, rt, rt)
+			return 0, fmt.Errorf("%w\n  Lancez 'codebox logs --runtime %s' pour voir la cause, ou 'codebox restart --runtime %s' pour la recréer.", err, rt, rt)
 		}
 	}
 
@@ -1669,15 +1949,15 @@ var confirmRecreateFn = confirmDestructiveRecreate
 
 // confirmDestructiveRecreate asks the user to confirm what recreate destroys.
 // On a non-TTY (CI, scripts) it refuses rather than destroying silently: the
-// explicit replacement is `codebox clean --<runtime>` followed by start,
+// explicit replacement is `codebox clean --runtime <runtime>` followed by start,
 // which names the instance and the loss in its own output.
 func confirmDestructiveRecreate(rt codebox.Runtime) (int, error) {
-	fmt.Fprintf(os.Stderr, "Attention : recreate --%s reconstruit de zéro l'environnement %s et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", rt, rt)
+	fmt.Fprintf(os.Stderr, "Attention : recreate --runtime %s reconstruit de zéro l'environnement %s et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", rt, rt)
 	if rt == codebox.RuntimeMicrosandbox {
 		fmt.Fprintln(os.Stderr, "Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'.")
 	}
 	if !isTTY() {
-		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --%s' puis 'codebox start --%s' si vous voulez vraiment recréer", rt, rt)
+		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --runtime %s' puis 'codebox start --runtime %s' si vous voulez vraiment recréer", rt, rt)
 	}
 	if wizardHuhFn() {
 		confirmed, err := huhConfirm(fmt.Sprintf("Recréer la sandbox (%s) ?", rt), "Les sessions, outils installés et fichiers propres à la sandbox seront supprimés.", false)
@@ -1735,23 +2015,23 @@ func exitCodeOf(err error) int {
 }
 
 func usage() {
-	fmt.Println(`codebox — gérer la sandbox OpenCode
+	fmt.Println(`codebox — gérer la sandbox de codage isolée
 
 Usage :
-  codebox [commande] [--microsandbox | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
+  codebox [commande] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open]
 
 Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
-poste non configuré, la valeur par défaut est Microsandbox/full : l'agent et
-l'interface OpenCode native tournent dans la sandbox. L'isolation
-backend est une option explicite qui exécute le backend dans la sandbox
-et attache l'interface du poste.
+poste non configuré, la valeur par défaut est Microsandbox/full avec OpenCode :
+l'agent et l'interface tournent dans la sandbox. L'isolation backend est une
+option explicite qui exécute le backend dans la sandbox et attache l'interface
+du poste.
 
 Commandes :
   start      Démarrer un backend sans attacher l'interface
   acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
   stop       Arrêter l'instance du projet courant (stop --all pour toutes les
              instances codebox)
-  check      Vérifier le backend actif et le provider Albert
+  check      Vérifier le backend actif et la plateforme d'inférence
   restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
   recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
              demande confirmation)
@@ -1779,48 +2059,203 @@ Commandes :
              puis installer le runtime géré (setup doctor pour le diagnostic
              en lecture seule)
   stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
+  plugins    Afficher les plugins compilés, leurs capacités et les défauts
   update     Relire et appliquer les mises à jour de skills pinnées du projet
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 
-Sélection du runtime :
+Sélection des plugins (runtime, agent, trousseau) :
+  Lancez 'codebox plugins' pour lister les plugins compilés et leurs capacités.
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
-  la microVM et son workspace est isolé (aucun fichier du poste n'est
-  monté). Passez --microsandbox ou --agent-vm, ou définissez RUNTIME, pour la
-  remplacer ; un flag explicite l'emporte toujours. --isolation backend
-  sélectionne le mode historique où l'interface tourne sur le poste. agent-vm
-  monte le dossier, transmet l'identifiant à la sandbox en clair et exige
+  la microVM et son workspace est isolé (aucun fichier du poste n'est monté).
+  Passez --runtime <id> (ou CODEBOX_RUNTIME), --agent <id> (ou CODEBOX_AGENT)
+  et --credential-store <id> (ou CODEBOX_CREDENTIAL_STORE) pour remplacer les
+  défauts ; un flag explicite l'emporte toujours. agent-vm monte le dossier,
+  transmet l'identifiant à la sandbox en clair et exige
   --acknowledge-guest-credentials pour démarrer.
 
   Un .env du dossier de travail n'est pas chargé implicitement ; les variables
   exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox setup' ou 'codebox auth add albert'.
+  'codebox setup' ou 'codebox auth add openai-compatible'.
 
 Isolation :
   --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
   sandbox ; le poste n'est qu'un terminal de passage.
   --isolation backend : l'agent tourne comme serveur dans la sandbox et
-  l'interface s'y attache depuis le poste. ISOLATION est utilisée quand aucun
-  flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque runtime
-  gère l'identifiant dans chaque mode est décrite ci-dessus.`)
+  l'interface s'y attache depuis le poste. CODEBOX_ISOLATION est utilisée quand
+  aucun flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque
+  runtime gère l'identifiant dans chaque mode est décrite ci-dessus.`)
 }
 
-// applyProjectSandboxResources applies the project manifest's guest sizing.
+type runtimePluginResourceConfig struct {
+	CPUs         int                    `json:"cpus"`
+	MemoryMB     int                    `json:"memoryMB"`
+	Ports        *[]codebox.PortMapping `json:"ports"`
+	GuestImage   string                 `json:"guestImage"`
+	BrowserImage string                 `json:"browserImage"`
+	// agent-vm fields
+	Template string `json:"template"`
+	VM       string `json:"vm"`
+	Image    string `json:"image"`
+	MemoryGB int    `json:"memoryGB"`
+	DiskGB   int    `json:"diskGB"`
+}
+
+func envIsSetNonEmpty(name string) bool {
+	v, ok := os.LookupEnv(name)
+	return ok && strings.TrimSpace(v) != ""
+}
+
+func userDefaultRuntimeConfig(effectiveRuntime codebox.Runtime) (runtimePluginResourceConfig, bool, error) {
+	us, ok := currentUserSettings()
+	if !ok {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	if strings.TrimSpace(us.DefaultRuntime) != "" && strings.TrimSpace(us.DefaultRuntime) != string(effectiveRuntime) {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	raw := strings.TrimSpace(string(us.DefaultRuntimeConfig))
+	if raw == "" || raw == "null" {
+		return runtimePluginResourceConfig{}, false, nil
+	}
+	var rc runtimePluginResourceConfig
+	if err := json.Unmarshal([]byte(raw), &rc); err != nil {
+		return runtimePluginResourceConfig{}, false, fmt.Errorf("configuration defaults.runtime.config invalide : %w", err)
+	}
+	return rc, true, nil
+}
+
+// applyRuntimePluginConfigLayer merges a user-level or project-level
+// runtime.config block into cfg without overriding explicit environment
+// variables. Security-sensitive host fields (guestImage, browserImage,
+// agent-vm template/image/vm) are accepted only from host-owned user settings
+// (allowHostOwned=true), never from a repository-controlled project manifest.
+// Network egress mode remains strictly transient (--network / CODEBOX_NETWORK).
+func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.Runtime, rc runtimePluginResourceConfig, sourceLabel string, allowHostOwned bool) (codebox.Config, error) {
+	switch effectiveRuntime {
+	case codebox.RuntimeAgentVM:
+		if allowHostOwned {
+			if !envIsSetNonEmpty("AGENT_VM_TEMPLATE") && strings.TrimSpace(rc.Template) != "" {
+				cfg.AgentVMTemplate = strings.TrimSpace(rc.Template)
+			}
+			if !envIsSetNonEmpty("AGENT_VM_VM") && strings.TrimSpace(rc.VM) != "" {
+				cfg.AgentVMVM = strings.TrimSpace(rc.VM)
+			}
+			if !envIsSetNonEmpty("AGENT_VM_IMAGE") && strings.TrimSpace(rc.Image) != "" {
+				cfg.AgentVMImage = strings.TrimSpace(rc.Image)
+			}
+		}
+		if !envIsSetNonEmpty("AGENT_VM_CPUS") && rc.CPUs != 0 {
+			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
+				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime agent-vm accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+			}
+			cfg.AgentVMCPUs = rc.CPUs
+		}
+		if !envIsSetNonEmpty("AGENT_VM_MEMORY_GB") && rc.MemoryGB != 0 {
+			if rc.MemoryGB < 0 {
+				return cfg, fmt.Errorf("%s demandent une mémoire négative (%d Go)", sourceLabel, rc.MemoryGB)
+			}
+			cfg.AgentVMMemoryGB = rc.MemoryGB
+		}
+		if !envIsSetNonEmpty("AGENT_VM_DISK_GB") && rc.DiskGB != 0 {
+			if rc.DiskGB < 0 {
+				return cfg, fmt.Errorf("%s demandent un disque négatif (%d Go)", sourceLabel, rc.DiskGB)
+			}
+			cfg.AgentVMDiskGB = rc.DiskGB
+		}
+		return cfg, nil
+	default:
+		if rc.Ports != nil {
+			if err := codebox.ValidatePortMappings(*rc.Ports); err != nil {
+				return cfg, fmt.Errorf("correspondance de ports (%s) invalide : %w", sourceLabel, err)
+			}
+			if len(*rc.Ports) == 0 {
+				cfg.Ports = nil
+			} else {
+				cfg.Ports = append([]codebox.PortMapping(nil), (*rc.Ports)...)
+			}
+			cfg.PortsConfigured = true
+		}
+		if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
+			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
+				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+			}
+			cfg.CPUs = rc.CPUs
+		}
+		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") && rc.MemoryMB != 0 {
+			if rc.MemoryMB < 0 || rc.MemoryMB > codebox.MaxSandboxMemoryMB {
+				return cfg, fmt.Errorf("%s demandent %d MiB ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.MemoryMB, codebox.MaxSandboxMemoryMB)
+			}
+			cfg.MemoryMB = rc.MemoryMB
+		}
+		if allowHostOwned {
+			if !envIsSetNonEmpty("CODEBOX_GUEST_IMAGE") && strings.TrimSpace(rc.GuestImage) != "" {
+				img := strings.TrimSpace(rc.GuestImage)
+				if !strings.Contains(img, "@sha256:") {
+					return cfg, fmt.Errorf("image invitée utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+				}
+				cfg.GuestImage = img
+			}
+			if !envIsSetNonEmpty("CODEBOX_BROWSER_IMAGE") && strings.TrimSpace(rc.BrowserImage) != "" {
+				img := strings.TrimSpace(rc.BrowserImage)
+				if !strings.Contains(img, "@sha256:") {
+					return cfg, fmt.Errorf("image navigateur utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+				}
+				cfg.BrowserImage = img
+			}
+		}
+		return cfg, nil
+	}
+}
+
+// applyProjectSandboxResources applies the user defaults.runtime.config and
+// project manifest's guest sizing and ports.
 //
-// Precedence follows the configuration contract (#29): an exported variable
-// beats the project manifest, which beats the built-in default. The manifest
-// is where the project setup records the answer to "how much machine does this
-// project get", so a value written there must actually size the guest — a
-// recorded setting nothing reads is worse than not asking.
+// Precedence follows the configuration contract: flag > exported CODEBOX_*
+// variable > project manifest > user defaults.runtime.config > built-in default.
 func applyProjectSandboxResources(cfg codebox.Config, projectRoot string) (codebox.Config, error) {
+	return applySandboxResourcesForRuntime(cfg, codebox.RuntimeMicrosandbox, projectRoot)
+}
+
+func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebox.Runtime, projectRoot string) (codebox.Config, error) {
+	if userRC, hasUserRC, err := userDefaultRuntimeConfig(effectiveRuntime); err != nil {
+		return cfg, err
+	} else if hasUserRC {
+		cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, userRC, "les réglages utilisateur", true)
+		if err != nil {
+			return cfg, err
+		}
+	}
+
 	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
 		// A missing manifest is the normal zero-flag state. A present but
 		// unreadable one is reported by the paths that own that decision.
 		return cfg, nil
 	}
-	cfg.Ports = append([]codebox.PortMapping(nil), pm.Ports...)
-	cfg.PortsConfigured = pm.PortsConfigured || pm.Ports != nil
+	// Apply project runtime.config plugin fields when the manifest targets this
+	// runtime (or omits runtime ID, defaulting to microsandbox).
+	if pm.Runtime == "" || pm.Runtime == string(effectiveRuntime) {
+		raw := strings.TrimSpace(string(pm.RuntimeConfig))
+		if raw != "" && raw != "null" {
+			var projRC runtimePluginResourceConfig
+			if uerr := json.Unmarshal([]byte(raw), &projRC); uerr != nil {
+				return cfg, fmt.Errorf("configuration runtime.config du projet invalide : %w", uerr)
+			}
+			cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, projRC, "le manifeste du projet", false)
+			if err != nil {
+				return cfg, err
+			}
+		}
+	}
+	if pm.Ports != nil || pm.PortsConfigured {
+		if len(pm.Ports) == 0 {
+			cfg.Ports = nil
+		} else {
+			cfg.Ports = append([]codebox.PortMapping(nil), pm.Ports...)
+		}
+		cfg.PortsConfigured = true
+	}
 	if cfg.PortsConfigured {
 		if err := codebox.ValidatePortMappings(cfg.Ports); err != nil {
 			return cfg, fmt.Errorf("correspondance de ports du projet invalide : %w", err)
@@ -1830,31 +2265,34 @@ func applyProjectSandboxResources(cfg codebox.Config, projectRoot string) (codeb
 	// other out-of-range value — negative, or above what the runtime can
 	// carry — is reported rather than ignored: a hand-edited manifest should
 	// fail loudly on both sides of the range, not just above it.
-	if value, set := os.LookupEnv("CODEBOX_CPUS"); !set || value == "" {
-		switch {
-		case pm.CPUs == 0:
-		case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
-			return cfg, fmt.Errorf("le manifeste du projet demande %d processeurs ; le runtime de la sandbox accepte 1 à %d", pm.CPUs, codebox.MaxSandboxCPUs)
-		default:
-			cfg.CPUs = pm.CPUs
+	if effectiveRuntime != codebox.RuntimeAgentVM {
+		if !envIsSetNonEmpty("CODEBOX_CPUS") {
+			switch {
+			case pm.CPUs == 0:
+			case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
+				return cfg, fmt.Errorf("le manifeste du projet demande %d processeurs ; le runtime de la sandbox accepte 1 à %d", pm.CPUs, codebox.MaxSandboxCPUs)
+			default:
+				cfg.CPUs = pm.CPUs
+			}
 		}
-	}
-	if value, set := os.LookupEnv("CODEBOX_MEMORY_MB"); !set || value == "" {
-		switch {
-		case pm.MemoryMB == 0:
-		case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
-			return cfg, fmt.Errorf("le manifeste du projet demande %d MiB ; le runtime de la sandbox accepte 1 à %d", pm.MemoryMB, codebox.MaxSandboxMemoryMB)
-		default:
-			cfg.MemoryMB = pm.MemoryMB
+		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") {
+			switch {
+			case pm.MemoryMB == 0:
+			case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
+				return cfg, fmt.Errorf("le manifeste du projet demande %d MiB ; le runtime de la sandbox accepte 1 à %d", pm.MemoryMB, codebox.MaxSandboxMemoryMB)
+			default:
+				cfg.MemoryMB = pm.MemoryMB
+			}
 		}
 	}
 	return cfg, nil
 }
 
-// enforceHostResourceLimits ensures the effective guest request, after env
-// and manifest precedence have been applied, stays within detected host
-// capacity. Only implicit built-in defaults are reduced automatically;
-// explicit project or environment choices fail above the hard ceiling.
+// enforceHostResourceLimits ensures the effective guest request, after env,
+// manifest, and user defaults.runtime.config precedence have been applied,
+// stays within detected host capacity. Only implicit built-in defaults are
+// reduced automatically; explicit user, project, or environment choices fail
+// above the hard ceiling.
 func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports ...*codebox.LaunchUX) (codebox.Config, error) {
 	host, err := detectHostResourcesFn()
 	if err != nil {
@@ -1868,16 +2306,21 @@ func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports .
 	if manifestErr != nil && !os.IsNotExist(manifestErr) {
 		return cfg, fmt.Errorf("impossible d'inspecter les réglages de ressources du projet : %w", manifestErr)
 	}
+	userRC, hasUserRC, _ := userDefaultRuntimeConfig(codebox.RuntimeMicrosandbox)
 	cpuExplicit := false
 	if value, ok := os.LookupEnv("CODEBOX_CPUS"); ok && value != "" {
 		cpuExplicit = true
 	} else if manifestPresent && pm.CPUs != 0 {
+		cpuExplicit = true
+	} else if hasUserRC && userRC.CPUs != 0 {
 		cpuExplicit = true
 	}
 	memoryExplicit := false
 	if value, ok := os.LookupEnv("CODEBOX_MEMORY_MB"); ok && value != "" {
 		memoryExplicit = true
 	} else if manifestPresent && pm.MemoryMB != 0 {
+		memoryExplicit = true
+	} else if hasUserRC && userRC.MemoryMB != 0 {
 		memoryExplicit = true
 	}
 	maxCPUs := codebox.MaxGuestCPUs(host.CPUs)

@@ -39,9 +39,9 @@ func TestSetupJournalRoundTrip(t *testing.T) {
 		t.Fatalf("fresh journal: %+v, %v", j, err)
 	}
 	j.Stage = StageCredential
-	j.CredentialKinds = []string{"albert"}
+	j.CredentialKinds = []string{"openai-compatible"}
 	verified := true
-	j.AlbertVerified = &verified
+	j.OpenAICompatibleVerified = &verified
 	j.GitHubLogin = "kaaloo"
 	j.GitHubVerified = &verified
 	j.GitName = "N"
@@ -50,7 +50,7 @@ func TestSetupJournalRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadSetupJournal(DefaultFS, dir)
-	if err != nil || got.Stage != StageCredential || len(got.CredentialKinds) != 1 || got.GitName != "N" || got.AlbertVerified == nil || !*got.AlbertVerified || got.GitHubLogin != "kaaloo" || got.GitHubVerified == nil || !*got.GitHubVerified {
+	if err != nil || got.Stage != StageCredential || len(got.CredentialKinds) != 1 || got.GitName != "N" || got.OpenAICompatibleVerified == nil || !*got.OpenAICompatibleVerified || got.GitHubLogin != "kaaloo" || got.GitHubVerified == nil || !*got.GitHubVerified {
 		t.Fatalf("round trip: %+v, %v", got, err)
 	}
 	if err := RemoveSetupJournal(DefaultFS, dir); err != nil {
@@ -82,7 +82,7 @@ func TestHasCompletedSetup(t *testing.T) {
 	}
 	assertComplete(false) // A stats-only decision is not a completed setup.
 
-	settings.Providers = []ProviderSettings{{Kind: ProviderAlbert}}
+	settings.Providers = []ProviderSettings{{Kind: ProviderOpenAICompatible}}
 	if err := WriteUserSettings(DefaultFS, settingsPath, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestHasCompletedSetup(t *testing.T) {
 	}
 
 	settings.Providers = nil
-	settings.CredentialRef = string(CredentialAlbert)
+	settings.CredentialRef = string(CredentialOpenAICompatible)
 	if err := WriteUserSettings(DefaultFS, settingsPath, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestHasCompletedSetup(t *testing.T) {
 
 func TestLegacySetupJournalCredentialStatusIsUnknown(t *testing.T) {
 	dir := t.TempDir()
-	raw := []byte(`{"schemaVersion":1,"stage":"credential","credentialKinds":["albert","github"]}`)
+	raw := []byte(`{"schemaVersion":1,"stage":"credential","credentialKinds":["openai-compatible","github"]}`)
 	if err := os.WriteFile(SetupJournalPath(dir), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestLegacySetupJournalCredentialStatusIsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.AlbertVerified != nil || got.GitHubVerified != nil || got.GitHubLogin != "" {
+	if got.OpenAICompatibleVerified != nil || got.GitHubVerified != nil || got.GitHubLogin != "" {
 		t.Fatalf("legacy journal should preserve unknown credential state, got %+v", got)
 	}
 }
@@ -139,7 +139,7 @@ func TestStoreCredentialJournalsKindNeverValue(t *testing.T) {
 	w := SetupWizard{FS: DefaultFS, StateDir: dir, Store: func(context.Context) (SetupStore, error) {
 		return store, nil
 	}}
-	probe, err := w.StoreCredential(context.Background(), CredentialAlbert, "the-secret-value")
+	probe, err := w.StoreCredential(context.Background(), CredentialOpenAICompatible, "the-secret-value")
 	if err != nil || probe.Rejected || probe.Unreachable {
 		t.Fatalf("store: %+v, %v", probe, err)
 	}
@@ -149,7 +149,7 @@ func TestStoreCredentialJournalsKindNeverValue(t *testing.T) {
 			t.Fatal("the journal must never contain the credential value")
 		}
 	}
-	if len(got.CredentialKinds) != 1 || got.CredentialKinds[0] != "albert" {
+	if len(got.CredentialKinds) != 1 || got.CredentialKinds[0] != "openai-compatible" {
 		t.Fatalf("the kind must be journaled: %+v", got.CredentialKinds)
 	}
 	// Structural check too: the raw file must not embed the value anywhere
@@ -178,7 +178,7 @@ func TestStoreCredentialVerifyBeforePut(t *testing.T) {
 	w := SetupWizard{FS: DefaultFS, StateDir: dir, Store: func(context.Context) (SetupStore, error) {
 		return store, nil
 	}}
-	if _, err := w.StoreCredential(context.Background(), CredentialAlbert, "v"); err == nil {
+	if _, err := w.StoreCredential(context.Background(), CredentialOpenAICompatible, "v"); err == nil {
 		t.Fatal("a locked store must fail before the credential is typed and stored")
 	}
 	if len(store.put) != 0 {
@@ -193,11 +193,11 @@ func TestStoreCredentialDistinguishesRejectionFromNetwork(t *testing.T) {
 	w := SetupWizard{
 		FS: DefaultFS, StateDir: dir,
 		Store: func(context.Context) (SetupStore, error) { return &fakeSetupStore{}, nil },
-		ValidateAlbert: func(context.Context, string) error {
+		ValidateOpenAICompatible: func(context.Context, string) error {
 			return RejectedCredentialError{Detail: "HTTP 401"}
 		},
 	}
-	probe, err := w.StoreCredential(context.Background(), CredentialAlbert, "bad")
+	probe, err := w.StoreCredential(context.Background(), CredentialOpenAICompatible, "bad")
 	if err != nil {
 		t.Fatalf("rejection is a probe, not a hard error: %v", err)
 	}
@@ -206,10 +206,10 @@ func TestStoreCredentialDistinguishesRejectionFromNetwork(t *testing.T) {
 	}
 	// Unreachable: the credential is stored (the user decides), and the
 	// probe reports the network state.
-	w.ValidateAlbert = func(context.Context, string) error {
+	w.ValidateOpenAICompatible = func(context.Context, string) error {
 		return fmt.Errorf("dial tcp: connection refused")
 	}
-	probe, err = w.StoreCredential(context.Background(), CredentialAlbert, "good")
+	probe, err = w.StoreCredential(context.Background(), CredentialOpenAICompatible, "good")
 	if err != nil || probe.Rejected || !probe.Unreachable {
 		t.Fatalf("unreachable probe = %+v, %v", probe, err)
 	}
@@ -291,14 +291,14 @@ func TestStoreCredentialGitHubUsesTheGitHubProbe(t *testing.T) {
 	}
 }
 
-func TestValidateAlbertKeyRejectsRedirectsAndNonCatalogueBodies(t *testing.T) {
+func TestValidateOpenAICompatibleKeyRejectsRedirectsAndNonCatalogueBodies(t *testing.T) {
 	// A redirect must never be followed: the Authorization header would be
 	// replayed to another host. It reports unreachable, not valid.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://example.invalid/", http.StatusFound)
 	}))
 	defer srv.Close()
-	probe := validateAlbertKeyAt(context.Background(), srv.Client(), "k", srv.URL)
+	probe := validateOpenAICompatibleKeyAt(context.Background(), srv.Client(), "k", srv.URL)
 	if !probe.Unreachable || probe.Rejected {
 		t.Fatalf("redirect probe = %+v", probe)
 	}
@@ -308,7 +308,7 @@ func TestValidateAlbertKeyRejectsRedirectsAndNonCatalogueBodies(t *testing.T) {
 		fmt.Fprint(w, "<html>login</html>")
 	}))
 	defer srv2.Close()
-	probe = validateAlbertKeyAt(context.Background(), nil, "k", srv2.URL)
+	probe = validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srv2.URL)
 	if !probe.Unreachable || probe.Rejected {
 		t.Fatalf("non-catalogue probe = %+v", probe)
 	}
@@ -317,7 +317,7 @@ func TestValidateAlbertKeyRejectsRedirectsAndNonCatalogueBodies(t *testing.T) {
 		fmt.Fprint(w, `{"data":[{"id":"m"}]}`)
 	}))
 	defer srv3.Close()
-	probe = validateAlbertKeyAt(context.Background(), nil, "k", srv3.URL)
+	probe = validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srv3.URL)
 	if probe.Unreachable || probe.Rejected {
 		t.Fatalf("catalogue probe = %+v", probe)
 	}
@@ -372,7 +372,7 @@ func stringsContainsLower(s, sub string) bool {
 func TestInstallRuntimeCompletesAndClearsJournal(t *testing.T) {
 	dir := t.TempDir()
 	// Journal mid-flow: credential stored, identity saved.
-	j := SetupJournal{Stage: StageCredential, CredentialKinds: []string{"albert"}, GitName: "N", GitEmail: "e"}
+	j := SetupJournal{Stage: StageCredential, CredentialKinds: []string{"openai-compatible"}, GitName: "N", GitEmail: "e"}
 	if err := WriteSetupJournal(DefaultFS, dir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -402,12 +402,12 @@ func TestSetupSaveSettingsPersistsProviders(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 
-	providers, err := ResolveProviders([]ProviderSettings{{Kind: ProviderAlbert}, {Kind: ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}})
+	providers, err := ResolveProviders([]ProviderSettings{DefaultProviderSettings()[0], {Kind: ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: t.TempDir()}
-	models := []string{"Qwen/Qwen3-Coder-30B-A3B-Instruct", "mistral/mistral-large-latest"}
+	models := []string{"openai-compatible/Qwen/Qwen3-Coder-30B-A3B-Instruct", "mistral/mistral-large-latest"}
 	if err := w.SaveSettings("mistral/mistral-large-latest", models, true, providers, false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -425,24 +425,25 @@ func TestSetupSaveSettingsPersistsProviders(t *testing.T) {
 	if us.DefaultModel != "mistral/mistral-large-latest" || len(us.Models) != 2 {
 		t.Fatalf("model settings = %q %v", us.DefaultModel, us.Models)
 	}
-	if us.Providers[0].BaseURL != albertBaseURL {
+	if us.Providers[0].BaseURL != DefaultOpenAICompatibleBaseURL {
 		t.Fatalf("resolved platform endpoints must be persisted: %+v", us.Providers[0])
 	}
 }
 
-func TestSetupSaveSettingsUsesStoredAlbertBeforeEnvironment(t *testing.T) {
+func TestSetupSaveSettingsUsesStoredOpenAICompatibleBeforeEnvironment(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AppData", filepath.Join(home, "AppData"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-	providers, err := ResolveProviders([]ProviderSettings{{Kind: ProviderAlbert}})
+	providers, err := ResolveProviders(DefaultProviderSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialAlbert)}}
+	hostRef := ProviderCredentialRef(providers[0])
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{hostRef}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -458,14 +459,63 @@ func TestSetupSaveSettingsUsesStoredAlbertBeforeEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.CredentialRef != string(CredentialAlbert) {
-		t.Fatalf("credentialRef = %q, want albert", us.CredentialRef)
+	if us.CredentialRef != hostRef {
+		t.Fatalf("credentialRef = %q, want %q", us.CredentialRef, hostRef)
 	}
-	value, source, _, _, err := resolveAlbertWith(func(context.Context, CredentialKind, string) (string, string, error) {
+	value, source, _, _, err := resolveProviderWith(func(context.Context, CredentialKind, string) (string, string, error) {
 		return "stored-secret", "file", nil
-	}, context.Background(), Config{APIKey: "environment-secret", CredentialRef: us.CredentialRef}, "")
+	}, context.Background(), Config{APIKey: "environment-secret", CredentialRef: us.CredentialRef}, providers[0], "")
 	if err != nil || value != "stored-secret" || source != bindingSourceStore {
 		t.Fatalf("resolution = %q from %q, err %v; want the stored replacement", value, source, err)
+	}
+}
+
+func TestSetupSaveSettingsKeepsLegacyStoreEntryOutOfCredentialRef(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	providers, err := ResolveProviders([]ProviderSettings{{
+		Kind:    ProviderOpenAICompatible,
+		Name:    "CustomAPI",
+		BaseURL: "https://custom.example/v1",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	// Rerunning setup with an existing custom provider using the legacy fixed
+	// "openai-compatible" store entry records only that legacy kind in the journal.
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialOpenAICompatible)}}
+	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
+	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+		t.Fatal(err)
+	}
+	path, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := ReadUserSettings(DefaultFS, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if us.CredentialRef != "" {
+		t.Fatalf("legacy store entry was promoted to explicit credentialRef = %q, want empty", us.CredentialRef)
+	}
+	// Subsequent launches must still resolve the legacy store entry cleanly.
+	value, source, _, _, err := resolveProviderWith(func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		if kind == CredentialOpenAICompatible {
+			return "legacy-stored-secret", "file", nil
+		}
+		return "", "", ErrCredentialNotFound
+	}, context.Background(), Config{CredentialRef: us.CredentialRef}, providers[0], "")
+	if err != nil || value != "legacy-stored-secret" || source != bindingSourceStore {
+		t.Fatalf("legacy launch resolution failed: value=%q source=%q err=%v", value, source, err)
 	}
 }
 
@@ -483,12 +533,12 @@ func TestSetupSaveSettingsPreservesCustomCredentialRef(t *testing.T) {
 	if err := WriteUserSettings(DefaultFS, path, UserSettings{SchemaVersion: 1, CredentialRef: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	providers, err := ResolveProviders([]ProviderSettings{{Kind: ProviderAlbert}})
+	providers, err := ResolveProviders(DefaultProviderSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialAlbert)}}
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{ProviderCredentialRef(providers[0])}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -519,12 +569,13 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 	if err := WriteUserSettings(DefaultFS, path, UserSettings{SchemaVersion: 1, CredentialRef: " \t"}); err != nil {
 		t.Fatal(err)
 	}
-	providers, err := ResolveProviders([]ProviderSettings{{Kind: ProviderAlbert}})
+	providers, err := ResolveProviders(DefaultProviderSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{string(CredentialAlbert)}}
+	hostRef := ProviderCredentialRef(providers[0])
+	j := SetupJournal{SchemaVersion: 1, Stage: StageCredential, CredentialKinds: []string{hostRef}}
 	if err := WriteSetupJournal(DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +587,82 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.CredentialRef != string(CredentialAlbert) {
-		t.Fatalf("whitespace credentialRef = %q, want albert so runtime cannot fall back to the environment", us.CredentialRef)
+	if us.CredentialRef != hostRef {
+		t.Fatalf("whitespace credentialRef = %q, want %q so runtime cannot fall back to the environment", us.CredentialRef, hostRef)
+	}
+}
+
+func TestSetupWizardRegeneratesLegacyV2UserSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+
+	path, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy v2 settings.json must fail closed on normal ReadUserSettings, but
+	// report incomplete in HasCompletedSetup and regenerate cleanly via setup.
+	legacy := []byte(`{"schemaVersion":2,"defaultModel":"openai-compatible/gpt-4.1","gitName":"Legacy"}`)
+	if err := os.WriteFile(path, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUserSettings(DefaultFS, path); err == nil || !strings.Contains(err.Error(), "codebox setup") {
+		t.Fatalf("ReadUserSettings on legacy v2 = %v, want ErrLegacySchema guidance", err)
+	}
+	stateDir := t.TempDir()
+	done, err := HasCompletedSetup(DefaultFS, stateDir, path)
+	if err != nil || done {
+		t.Fatalf("HasCompletedSetup on legacy v2 = (%v, %v), want (false, nil)", done, err)
+	}
+	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
+	if err := w.SaveIdentity("Ada Lovelace", "ada@example.test"); err != nil {
+		t.Fatalf("SaveIdentity on legacy v2 failed: %v", err)
+	}
+	providers, err := ResolveProviders(DefaultProviderSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SaveSettings("openai-compatible/gpt-4.1", []string{"openai-compatible/gpt-4.1"}, true, providers, false, true); err != nil {
+		t.Fatalf("SaveSettings on legacy v2 failed: %v", err)
+	}
+	if err := w.CompleteSetup(); err != nil {
+		t.Fatalf("CompleteSetup failed: %v", err)
+	}
+	if done, err := HasCompletedSetup(DefaultFS, stateDir, path); err != nil || !done {
+		t.Fatalf("HasCompletedSetup after regeneration = (%v, %v), want (true, nil)", done, err)
+	}
+	us, err := ReadUserSettings(DefaultFS, path)
+	if err != nil {
+		t.Fatalf("regenerated v3 ReadUserSettings failed: %v", err)
+	}
+	if us.SchemaVersion != userSettingsSchemaVersion || us.GitName != "Ada Lovelace" || us.DefaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("unexpected regenerated settings: %+v", us)
+	}
+
+	// Future schema versions and secret-bearing files must still fail closed.
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{name: "future v4", body: `{"schemaVersion":4}`},
+		{name: "legacy with secret field", body: `{"schemaVersion":2,"apiKey":"never"}`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(bad.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := HasCompletedSetup(DefaultFS, stateDir, path); err == nil {
+				t.Fatalf("HasCompletedSetup must still fail closed on %s", bad.name)
+			}
+			if err := w.SaveSettings("openai-compatible/gpt-4.1", []string{"openai-compatible/gpt-4.1"}, true, providers, false, true); err == nil {
+				t.Fatalf("SaveSettings must still fail closed on %s", bad.name)
+			}
+		})
 	}
 }

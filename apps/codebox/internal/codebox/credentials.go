@@ -27,13 +27,10 @@ import (
 type CredentialKind string
 
 const (
-	// CredentialAlbert is the Albert API key.
-	CredentialAlbert CredentialKind = "albert"
+	// CredentialOpenAICompatible is the key of the OpenAI-compatible platform.
+	CredentialOpenAICompatible CredentialKind = "openai-compatible"
 	// CredentialMistral is the Mistral AI key.
 	CredentialMistral CredentialKind = "mistral"
-	// CredentialOpenAICompatible is the key of the user-named
-	// OpenAI-compatible platform (one platform of that kind per host).
-	CredentialOpenAICompatible CredentialKind = "openai-compatible"
 	// CredentialGithub is a GitHub token, bound into the guest only after
 	// explicit per-project approval (P09).
 	CredentialGithub CredentialKind = "github"
@@ -50,13 +47,13 @@ const (
 
 // KnownCredentialKinds lists the kinds the CLI manages, in display order.
 // The store itself accepts arbitrary service names so a credentialRef can
-// name a non-standard entry (e.g. a second Albert key).
+// name a host-bound or custom entry.
 //
 // The two codebox-server credentials are deliberately omitted from the `auth`
 // command's managed list: they are written and removed only by `secrets login`
 // and `secrets logout`, not by a human typing a value into generic auth.
 func KnownCredentialKinds() []CredentialKind {
-	return []CredentialKind{CredentialAlbert, CredentialMistral, CredentialOpenAICompatible, CredentialGithub, CredentialContext7}
+	return []CredentialKind{CredentialOpenAICompatible, CredentialMistral, CredentialGithub, CredentialContext7}
 }
 
 // IsKnownCredentialKind reports whether a kind is accepted by `codebox auth`;

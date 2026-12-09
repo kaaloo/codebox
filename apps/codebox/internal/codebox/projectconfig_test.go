@@ -15,7 +15,7 @@ func TestParseProjectOpenCodeConfigJSONC(t *testing.T) {
 	}
 	src := `{
   // model chosen by the team
-  "model": "albert/deepseek-v4-flash",
+  "model": "openai-compatible/deepseek-v4-flash",
   "mcp": {
     "docs": { "command": "npx", "args": ["-y", "docs-server"] } /* local */
   },
@@ -28,7 +28,7 @@ func TestParseProjectOpenCodeConfigJSONC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("JSONC must parse: %v", err)
 	}
-	if parsed["model"] != "albert/deepseek-v4-flash" {
+	if parsed["model"] != "openai-compatible/deepseek-v4-flash" {
 		t.Fatalf("model = %v", parsed["model"])
 	}
 	// Comment markers inside strings survive stripping.
@@ -53,7 +53,7 @@ func TestStripJSONCCommentsPreservesStringContents(t *testing.T) {
 }
 
 func TestParseProjectOpenCodeConfigRejectsUnterminatedBlockComment(t *testing.T) {
-	if _, err := parseProjectOpenCodeConfig([]byte(`{"model":"albert/model"} /* missing terminator`)); err == nil {
+	if _, err := parseProjectOpenCodeConfig([]byte(`{"model":"openai-compatible/model"} /* missing terminator`)); err == nil {
 		t.Fatal("unterminated JSONC block comment was silently stripped")
 	}
 }

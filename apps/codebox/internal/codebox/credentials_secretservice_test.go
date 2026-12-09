@@ -22,7 +22,7 @@ func TestSecretServicePutKeepsValueOutOfArgs(t *testing.T) {
 		return ExecResult{ExitCode: 0}, nil
 	}}
 	s := &SecretServiceStore{Runner: f}
-	if err := s.Put(context.Background(), CredentialAlbert, "secret-value-123"); err != nil {
+	if err := s.Put(context.Background(), CredentialOpenAICompatible, "secret-value-123"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	for _, c := range f.calls {
@@ -30,7 +30,7 @@ func TestSecretServicePutKeepsValueOutOfArgs(t *testing.T) {
 			t.Fatalf("secret leaked into argv: %s", c)
 		}
 	}
-	if !hasStoreCall(f, "secret-tool store --label codebox/albert service codebox/albert") {
+	if !hasStoreCall(f, "secret-tool store --label codebox/openai-compatible service codebox/openai-compatible") {
 		t.Fatalf("unexpected calls: %v", f.calls)
 	}
 }
@@ -42,7 +42,7 @@ func TestSecretServiceLockedCollectionIsLocked(t *testing.T) {
 		return ExecResult{ExitCode: 1, Stderr: "secret-tool: Failed to unlock the collection\n"}, nil
 	}}
 	s := &SecretServiceStore{Runner: f}
-	_, err := s.Get(context.Background(), CredentialAlbert)
+	_, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	var se *StoreError
 	if !errors.As(err, &se) || se.State != "locked" {
 		t.Fatalf("want locked, got %v", err)
@@ -56,7 +56,7 @@ func TestSecretServiceGetMapsNotFound(t *testing.T) {
 		return ExecResult{ExitCode: 1}, nil
 	}}
 	s := &SecretServiceStore{Runner: f}
-	if _, err := s.Get(context.Background(), CredentialAlbert); !errors.Is(err, ErrCredentialNotFound) {
+	if _, err := s.Get(context.Background(), CredentialOpenAICompatible); !errors.Is(err, ErrCredentialNotFound) {
 		t.Fatalf("Get error = %v, want ErrCredentialNotFound", err)
 	}
 }
@@ -69,7 +69,7 @@ func TestSecretServiceGetMapsDeniedToStoreError(t *testing.T) {
 		return ExecResult{ExitCode: 1, Stderr: "secret-tool: operation not permitted"}, nil
 	}}
 	s := &SecretServiceStore{Runner: f}
-	_, err := s.Get(context.Background(), CredentialAlbert)
+	_, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	var se *StoreError
 	if !errors.As(err, &se) || se.State != "denied" {
 		t.Fatalf("Get error = %v, want denied StoreError", err)
@@ -83,7 +83,7 @@ func TestSecretServiceMissingToolReportsUnavailable(t *testing.T) {
 		return ExecResult{}, errors.New("exec: not found")
 	}}
 	s := &SecretServiceStore{Runner: f}
-	_, err := s.Get(context.Background(), CredentialAlbert)
+	_, err := s.Get(context.Background(), CredentialOpenAICompatible)
 	var se *StoreError
 	if !errors.As(err, &se) || se.State != "unavailable" {
 		t.Fatalf("Get error = %v, want unavailable StoreError", err)

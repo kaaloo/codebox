@@ -192,9 +192,9 @@ case ":${PATH:-}:" in
 		# Printed literally to the user; the single quotes are intentional.
 		# shellcheck disable=SC2016
 		path_line='export PATH="$HOME/.local/bin:$PATH"'
-		# ~/.zshenv pour zsh (fichier lu par tous les shells zsh, comme le
-		# faisait Albert Code) ; repli POSIX pour les autres shells, y compris
-		# un SHELL vide (inconnu), qu'il ne faut pas traiter comme zsh.
+		# ~/.zshenv pour zsh (fichier lu par tous les shells zsh) ; repli POSIX
+		# pour les autres shells, y compris un SHELL vide (inconnu), qu'il ne
+		# faut pas traiter comme zsh.
 		# The tilde is displayed as-is and stripped by the ${path_file#\~/} below.
 		# shellcheck disable=SC2088
 		case "$shell_name" in

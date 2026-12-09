@@ -41,7 +41,7 @@ func TestComposePiMCPConfigRejectsUnknownServer(t *testing.T) {
 func TestPiMCPSelectionChangesDesiredFingerprint(t *testing.T) {
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	m.cfg.Harness = HarnessPi
-	m.OpenCodeOverlay = albertOverlay()
+	m.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	before := m.desiredState(true, nil, nil).PiConfigFingerprint
 	m.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
 	after := m.desiredState(true, nil, nil).PiConfigFingerprint
@@ -53,7 +53,7 @@ func TestPiMCPSelectionChangesDesiredFingerprint(t *testing.T) {
 func TestPiManagedConfigRejectsUnknownMCP(t *testing.T) {
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	m.cfg.Harness = HarnessPi
-	m.OpenCodeOverlay = albertOverlay()
+	m.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	m.OpenCodeOverlay.MCPConnectors = []string{"unknown"}
 	if err := m.piManagedConfigError(); err == nil || !strings.Contains(err.Error(), "MCP") {
 		t.Fatalf("Pi managed config error = %v, want the MCP selection failure", err)
@@ -64,7 +64,7 @@ func TestAgentVMPiLaunchWritesMCPConfig(t *testing.T) {
 	runner := &fakeRunner{}
 	backend := newTestAgentVM(t, runner)
 	backend.Config.Harness = HarnessPi
-	backend.OpenCodeOverlay = albertOverlay()
+	backend.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	backend.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
 	backend.Interactive = func(string, ...string) error { return nil }
 
@@ -80,7 +80,7 @@ func TestAgentVMPiLaunchWritesMCPConfig(t *testing.T) {
 func TestPiPrepScriptChangeRequiresGuestMigration(t *testing.T) {
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	m.cfg.Harness = HarnessPi
-	m.OpenCodeOverlay = albertOverlay()
+	m.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	m.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
 	desired := m.desiredState(true, nil, nil)
 	if desired.GuestProfile == "" {

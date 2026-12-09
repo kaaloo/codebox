@@ -56,7 +56,7 @@ func TestPiRejectIsolationMismatchAllowsPiStartScript(t *testing.T) {
 	piWrongScript := newTestMicrosandbox(t, openCodeScriptClient)
 	piWrongScript.cfg.Harness = HarnessPi
 	piWrongScript.cfg.Isolation = IsolationFull
-	if err := piWrongScript.rejectIsolationMismatch(ctx, sandbox); err == nil || !strings.Contains(err.Error(), "codebox recreate --microsandbox") {
+	if err := piWrongScript.rejectIsolationMismatch(ctx, sandbox); err == nil || !strings.Contains(err.Error(), "codebox recreate --runtime microsandbox") {
 		t.Fatalf("OpenCode script under Pi harness = %v, want recreate error", err)
 	}
 
@@ -83,7 +83,7 @@ func TestPiRejectIsolationMismatchAllowsPiStartScript(t *testing.T) {
 }
 
 func TestPiSandboxEnvCarriesVersionAndConfiguration(t *testing.T) {
-	overlay := albertOverlay()
+	overlay := defaultOpenAICompatibleOverlay()
 	env := piSandboxEnv(HarnessPi, overlay)
 	if env[PiVersionEnv] != PiVersion {
 		t.Fatalf("%s = %q, want the pinned version", PiVersionEnv, env[PiVersionEnv])
@@ -102,7 +102,7 @@ func TestPiSandboxEnvCarriesVersionAndConfiguration(t *testing.T) {
 	}
 	// The provider key must never be a value here: the environment carries the
 	// variable name only, exactly as the OpenCode overlay does.
-	if strings.Contains(env[PiModelsEnv], "ALBERT_API_KEY:") {
+	if strings.Contains(env[PiModelsEnv], "OPENAI_COMPATIBLE_API_KEY:") {
 		t.Fatalf("models.json embeds a literal key: %s", env[PiModelsEnv])
 	}
 	// The readiness probe compares the guest's marker against this value, so it
@@ -125,8 +125,8 @@ func TestMSBPiCompositionFailureIsRefusedBeforeTheGuestIsTouched(t *testing.T) {
 	client := &fakeMSBClient{exists: true, status: "running"}
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Harness = HarnessPi
-	overlay := albertOverlay()
-	overlay.Model = "albert/qwen3-coder"
+	overlay := defaultOpenAICompatibleOverlay()
+	overlay.Model = "openai-compatible/qwen3-coder"
 	m.OpenCodeOverlay = overlay
 
 	ctx := context.Background()
@@ -214,12 +214,12 @@ func TestProjectManifestHarnessRoundTrip(t *testing.T) {
 	if pm.Harness != string(HarnessPi) {
 		t.Fatalf("harness = %q after a round trip", pm.Harness)
 	}
-	if !strings.Contains(string(fs.files[path]), `"harness": "pi"`) {
-		t.Fatalf("harness is not written to the manifest: %s", fs.files[path])
+	if !strings.Contains(string(fs.files[path]), `"agent"`) || !strings.Contains(string(fs.files[path]), `"id": "pi"`) {
+		t.Fatalf("agent is not written to the v9 manifest: %s", fs.files[path])
 	}
 
 	legacy := filepath.Join("/legacy", ".codebox", "project.json")
-	if err := WriteProjectManifest(fs, legacy, ProjectManifest{Model: "albert/deepseek-v4-flash"}); err != nil {
+	if err := WriteProjectManifest(fs, legacy, ProjectManifest{Model: "openai-compatible/deepseek-v4-flash"}); err != nil {
 		t.Fatal(err)
 	}
 	pm, err = ReadProjectManifest(fs, legacy)
@@ -239,8 +239,8 @@ func TestProjectManifestHarnessRoundTrip(t *testing.T) {
 // something to resume, and keep every value quoted (workspace paths may
 // contain spaces).
 func TestPiAgentLaunch(t *testing.T) {
-	overlay := albertOverlay()
-	const ref = "albert/deepseek-ai/DeepSeek-V4-Flash-0731"
+	overlay := defaultOpenAICompatibleOverlay()
+	const ref = "openai-compatible/deepseek-ai/DeepSeek-V4-Flash-0731"
 
 	fresh := piAgentLaunch("/tmp/codebox-agent.env", "/Volumes/My Shared Files/workspace", piModelArgs(overlay))
 	if !strings.Contains(fresh, "exec pi"+` '--model' '`+ref+`'`) {
@@ -314,7 +314,7 @@ func TestPiGuestAppliesNoBrowserMCPProfile(t *testing.T) {
 func TestPiGuestAppliesRemoteMCPConfiguration(t *testing.T) {
 	pi := newTestMicrosandbox(t, &fakeMSBClient{})
 	pi.cfg.Harness = HarnessPi
-	pi.OpenCodeOverlay = albertOverlay()
+	pi.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	pi.OpenCodeOverlay.MCPConnectors = []string{"data-gouv", "chrome-devtools"}
 
 	if got := pi.msbApplicableMCPs(); !slices.Equal(got, []string{"data-gouv"}) {
@@ -389,7 +389,7 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
-		SchemaVersion: 1, GitName: "Albert Code Agent", GitEmail: "albert-code@noreply.etalab.gouv.fr",
+		SchemaVersion: 1, GitName: "Codebox Agent", GitEmail: "codebox@noreply.localhost",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 	r := &fakeRunner{onRun: func(string, []string) ExecResult { return ExecResult{ExitCode: 0} }}
 	avm := newTestAgentVM(t, r)
 	avm.Config.Harness = HarnessPi
-	avm.OpenCodeOverlay = albertOverlay()
+	avm.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 	avm.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
 	var interactiveArgs []string
 	avm.Interactive = func(name string, args ...string) error {
@@ -500,7 +500,7 @@ func TestPiConfigFingerprintTracksTheConfiguration(t *testing.T) {
 func TestDesiredStateCarriesTheComposedPiConfiguration(t *testing.T) {
 	isolateHostState(t)
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
-	m.OpenCodeOverlay = albertOverlay()
+	m.OpenCodeOverlay = defaultOpenAICompatibleOverlay()
 
 	// Another harness composes no Pi configuration, so an OpenCode project's
 	// revision does not move.
@@ -523,8 +523,8 @@ func TestDesiredStateCarriesTheComposedPiConfiguration(t *testing.T) {
 	// still running the previous document has to be refreshed and restarted.
 	applied := desired.toState()
 	changed := m.OpenCodeOverlay
-	changed.Models = append(append([]AlbertModelConfig(nil), changed.Models...),
-		AlbertModelConfig{ID: "gemma-3", ModelID: "google/gemma-3-27b-it", Name: "Gemma 3", Context: 131072})
+	changed.Models = append(append([]OpenAICompatibleModelConfig(nil), changed.Models...),
+		OpenAICompatibleModelConfig{ID: "gemma-3", ModelID: "google/gemma-3-27b-it", Name: "Gemma 3", Context: 131072})
 	m.OpenCodeOverlay = changed
 	plan := PlanReconcile(&applied, m.desiredState(true, nil, nil),
 		ReconcileFacts{Exists: true, Running: true, Healthy: true})

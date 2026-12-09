@@ -13,13 +13,13 @@
 ![statut](https://img.shields.io/badge/statut-exp%C3%A9rimental-orange)
 ![plateformes](https://img.shields.io/badge/plateformes-darwin%20%7C%20linux%20%7C%20windows-blue)
 
-⚠️ **PROJET EXPÉRIMENTAL : bac à sable de R&D pour évaluer l'exécution distante d'agents de code avec Albert API. Rien de stable, tout peut changer.** ⚠️
+⚠️ **PROJET EXPÉRIMENTAL : bac à sable de R&D pour évaluer l'exécution isolée d'agents de code. Rien de stable, tout peut changer.** ⚠️
 
 # codebox
 
 **Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans la sandbox par défaut ou par le TUI du poste en mode backend explicite.**
 
-Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr). Le mode backend et agent-vm restent des choix explicites.
+Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec une plateforme d'inférence compatible OpenAI (ou Mistral AI, ou un serveur local). Le mode backend et agent-vm restent des choix explicites.
 
 ```text
 full (défaut) : terminal du poste ──> TUI OpenCode dans la sandbox
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1
 
 L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare le hash avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
 
-Prérequis : au moins une **plateforme d'inférence** — Albert API par défaut, Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
+Prérequis : au moins une **plateforme d'inférence** — plateforme compatible OpenAI par défaut (OpenAI, Scaleway, OpenRouter ou tout endpoint `/v1`), Mistral AI, ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
 
 Binaires par plateforme, installation manuelle, vérification, compilation depuis les sources : [docs/installation.md](docs/installation.md).
 
@@ -75,7 +75,7 @@ Au premier lancement, un assistant court (accueil, provider et clé, agent, sand
 
 ### Plateforme et clé
 
-Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le trousseau du poste et liées à leur plateforme et leur hôte — jamais écrites dans le repo. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
+Choisis une plateforme **compatible OpenAI** (OpenAI, Scaleway, OpenRouter ou tout endpoint `/v1`), **Mistral AI**, ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le trousseau du poste et liées à leur plateforme et leur hôte — jamais écrites dans le repo. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
 
 ### Agent
 
@@ -102,7 +102,7 @@ Pour aller plus loin (prompts d'exemple, variables d'environnement, configuratio
 | [Installation](docs/installation.md) | Binaires, installateurs, vérification, dépendances du poste, compilation depuis les sources |
 | [Démarrage rapide](docs/quickstart.md) | Premier lancement et prompts d'exemple complets |
 | [Configuration](docs/config.md) | Assistant `setup`, variables d'environnement, fichiers gérés, redirections de ports par projet, skills, MCP, modèle OpenCode |
-| [Identifiants et secrets](docs/credentials.md) | Trousseau, résolution de la clé Albert, protection par runtime, GitHub dans la sandbox |
+| [Identifiants et secrets](docs/credentials.md) | Trousseau, résolution des clés API, protection par runtime, GitHub dans la sandbox |
 | [Statistiques d'usage](docs/stats.md) | Consentement, commandes `stats`, données partagées et jamais collectées, envoi non bloquant |
 | [Sécurité du workspace](docs/workspace-security.md) | Workspace isolé, filtre de transfert, export des changements |
 | [Utilisation](docs/usage.md) | Commandes, instances par projet, niveaux d'isolation, répertoire de travail |
@@ -110,7 +110,7 @@ Pour aller plus loin (prompts d'exemple, variables d'environnement, configuratio
 | [Runtime Microsandbox](docs/runtime-microsandbox.md) | Téléchargement vérifié, mode manuel (`MSB_PATH`), prérequis plateforme |
 | [Plateformes](docs/plateformes.md) | Plateformes prises en charge, trousseaux natifs, et ce qui est réellement qualifié |
 | [Runtime agent-vm](docs/runtime-agent-vm.md) | VM Lima persistante, template de base |
-| [Dépannage](docs/troubleshooting.md) | Backend jamais healthy, conteneur Docker hérité |
+| [Dépannage](docs/troubleshooting.md) | Backend jamais healthy et diagnostic Microsandbox |
 | [Choix de conception](docs/design.md) | Décisions structurantes et documents de décision |
 | [Développement](docs/development.md) | Architecture interne, hooks pre-commit, CI et publication |
 | [Playbook d'ingénierie](docs/engineering-playbook.md) | Qualité, tests, sécurité, revues et PR empilées |

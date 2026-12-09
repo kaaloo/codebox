@@ -1,7 +1,6 @@
 package codebox
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -31,15 +30,13 @@ type Config struct {
 	// WorkspaceDir is the host directory the project content comes from. Under
 	// the sealed model (P22) it is the transfer SOURCE, not a mounted
 	// directory: only filtered files ever cross into the guest. A zero-flag
-	// launch uses the discovered project root; WORKSPACE_DIR (or the legacy
-	// PROJECT_DIR) overrides it. It replaces the legacy PROJECT_DIR, which is
-	// still honoured.
+	// launch uses the discovered project root; WORKSPACE_DIR overrides it.
 	WorkspaceDir string
-	// WorkspaceDirSet records that WORKSPACE_DIR or PROJECT_DIR was explicitly
-	// configured, so the launch path knows not to substitute the project root.
+	// WorkspaceDirSet records that WORKSPACE_DIR was explicitly configured, so
+	// the launch path knows not to substitute the project root.
 	WorkspaceDirSet bool
 	// WorkspaceDirEnv records which environment variable set WorkspaceDir
-	// ("WORKSPACE_DIR" or "PROJECT_DIR") so override warnings name the source.
+	// ("WORKSPACE_DIR") so override warnings name the source.
 	WorkspaceDirEnv string
 	// CPUs and MemoryMB size the Microsandbox guest. They were fixed
 	// constants until P12b, which made the project's resource choice a
@@ -94,15 +91,21 @@ type Config struct {
 	// not read.
 	AgentVMResourcesErr error
 	APIKey              string
-	// CredentialRef names the stored credential that provides the Albert key
-	// (P08/P09): a reference, never a value. Precedence at resolution time is
-	// CODEBOX_CREDENTIAL_REF > project manifest credentialRef > user
-	// settings credentialRef; empty means the legacy chain (ALBERT_API_KEY
-	// environment, then the default stored albert credential).
+	// CredentialRef names the stored credential that provides the default
+	// OpenAI-compatible key (P08/P09): a reference, never a value. Precedence
+	// at resolution time is CODEBOX_CREDENTIAL_REF > project manifest
+	// credentialRef > user settings credentialRef; empty means the default
+	// chain (OPENAI_COMPATIBLE_API_KEY environment, then the stored
+	// openai-compatible credential).
 	CredentialRef string
+	// CredentialStore scopes launch-time credential reads to an explicit store
+	// ("native" for the platform keyring/secret-service/wincred adapter,
+	// "file" for the consented file fallback, or "" for the default recorded /
+	// native-then-fallback chain).
+	CredentialStore string
 	// Providers are the resolved inference platforms this run may use, in
-	// display order. Empty means the historical single-platform default
-	// (Albert API), resolved by the runtime.
+	// display order. Empty means the default single-platform OpenAI-compatible
+	// configuration, resolved by the runtime.
 	Providers []InferenceProvider
 	// GitHubRemote is a normalized, credential-free github.com origin used
 	// only when this project's host-local GitHub binding is approved (P13).
@@ -120,13 +123,13 @@ type Config struct {
 	StartTimeout    time.Duration
 	StartTimeoutErr error
 	// Isolation is the resolved execution model (see isolation.go). It
-	// defaults to full. IsolationErr records an invalid ISOLATION value
+	// defaults to full. IsolationErr records an invalid CODEBOX_ISOLATION value
 	// with the same deferred-validation contract as StartTimeoutErr.
 	Isolation    Isolation
 	IsolationErr error
-	// Harness is the agent harness the project runs (#176), resolved from
-	// CODEBOX_HARNESS, the project manifest, then the default. The backends
-	// read it when they are constructed, like Isolation.
+	// Harness is the agent plugin the project runs, resolved from --agent,
+	// CODEBOX_AGENT, the project manifest, user defaults, then the registry
+	// default. The backends read it when they are constructed, like Isolation.
 	Harness Harness
 }
 
@@ -135,7 +138,7 @@ type EnvLookup func(string) (string, bool)
 
 const (
 	DefaultUsername = "opencode"
-	DefaultPassword = "albert-dev-pass"
+	DefaultPassword = "codebox-dev-pass"
 	DefaultPort     = 4096
 	// DefaultAgentVMTemplate is the base template codebox builds and owns
 	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
@@ -215,9 +218,8 @@ func WarnIgnoredDotenv(w io.Writer) {
 			shown = abs
 		}
 		fmt.Fprintf(w, "Attention : %s n'a pas été lu : codebox ne charge plus .env automatiquement.\n"+
-			"      Les variables exportées restent prises en compte. Pour voir son contenu et où va\n"+
-			"      chaque valeur : 'codebox config import-env %s' (preview seulement ; la clé Albert\n"+
-			"      se range dans le trousseau : 'codebox auth add albert').\n", shown, shown)
+			"      Les variables exportées restent prises en compte. Les clés API se rangent\n"+
+			"      dans le trousseau ('codebox auth add openai-compatible') ou via 'codebox setup'.\n", shown)
 		break
 	}
 }
@@ -226,11 +228,6 @@ func WarnIgnoredDotenv(w io.Writer) {
 // without printing the ignored-.env notice. Like LoadConfigEnv, it never reads
 // a .env file implicitly.
 func LoadConfigEnvQuiet() Config {
-	if _, ok := os.LookupEnv("WORKSPACE_DIR"); !ok {
-		if _, legacy := os.LookupEnv("PROJECT_DIR"); legacy {
-			fmt.Fprintln(os.Stderr, "Attention : PROJECT_DIR est déprécié ; utilisez WORKSPACE_DIR à la place.")
-		}
-	}
 	return LoadConfig(os.LookupEnv)
 }
 
@@ -304,7 +301,7 @@ func LoadConfig(lookup EnvLookup) Config {
 	}
 	cfg := Config{
 		Username:     envDefault(lookup, "OPENCODE_SERVER_USERNAME", DefaultUsername),
-		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", envDefault(lookup, "PROJECT_DIR", "./workspace")),
+		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", "./workspace"),
 		StartTimeout: DefaultStartTimeout,
 	}
 	cfg.AgentVMTemplate = envDefault(lookup, "AGENT_VM_TEMPLATE", DefaultAgentVMTemplate)
@@ -403,14 +400,14 @@ func LoadConfig(lookup EnvLookup) Config {
 		*img.dst = trimmed
 	}
 	cfg.NetworkMode = NetworkModeStrict
-	if v, ok := lookup("CODEBOX_NETWORK_MODE"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := lookup("CODEBOX_NETWORK"); ok && strings.TrimSpace(v) != "" {
 		if mode, err := ParseNetworkMode(v); err != nil {
-			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK_MODE : %w", err)
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK : %w", err)
 		} else {
 			cfg.NetworkMode = mode
 		}
 	}
-	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {
+	if iso, err := ResolveIsolation("", envDefault(lookup, "CODEBOX_ISOLATION", string(IsolationFull))); err != nil {
 		// Keep a usable default so commands that never read Isolation
 		// still work; the error is surfaced where the value is consumed.
 		cfg.Isolation, cfg.IsolationErr = IsolationFull, err
@@ -423,7 +420,7 @@ func LoadConfig(lookup EnvLookup) Config {
 	} else {
 		cfg.Password = DefaultPassword
 	}
-	cfg.APIKey, _ = lookup("ALBERT_API_KEY")
+	cfg.APIKey, _ = lookup(OpenAICompatibleAPIKeyEnv)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	if abs, err := filepath.Abs(cfg.WorkspaceDir); err == nil {
 		cfg.WorkspaceDir = abs
@@ -435,9 +432,6 @@ func LoadConfig(lookup EnvLookup) Config {
 	if v, ok := lookup("WORKSPACE_DIR"); ok && strings.TrimSpace(v) != "" {
 		cfg.WorkspaceDirSet = true
 		cfg.WorkspaceDirEnv = "WORKSPACE_DIR"
-	} else if v, ok := lookup("PROJECT_DIR"); ok && strings.TrimSpace(v) != "" {
-		cfg.WorkspaceDirSet = true
-		cfg.WorkspaceDirEnv = "PROJECT_DIR"
 	}
 	return cfg
 }
@@ -450,50 +444,4 @@ func envDefault(lookup EnvLookup, key, def string) string {
 		return v
 	}
 	return def
-}
-
-// ApplyDotenv loads a .env file (when present) and exports its keys into the
-// process environment without overriding already-set variables. This mirrors
-// just's `set dotenv-load`.
-func ApplyDotenv(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	for k, v := range parseDotenv(string(data)) {
-		if _, ok := os.LookupEnv(k); !ok {
-			os.Setenv(k, v)
-		}
-	}
-	return nil
-}
-
-// parseDotenv parses simple KEY=VALUE lines, ignoring blanks, comments, and
-// optional `export ` prefixes. It does not expand variables.
-func parseDotenv(content string) map[string]string {
-	m := map[string]string{}
-	sc := bufio.NewScanner(strings.NewReader(content))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:eq])
-		val := strings.TrimSpace(line[eq+1:])
-		if len(val) >= 2 {
-			if (val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'') {
-				val = val[1 : len(val)-1]
-			}
-		}
-		m[key] = val
-	}
-	return m
 }

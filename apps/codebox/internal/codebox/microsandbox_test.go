@@ -53,14 +53,15 @@ type fakeMSBClient struct {
 	calls []string
 	// startHostEnv captures the CODEBOX_HOST_* transport variables that were
 	// published (via withHostSecrets) while Start ran, keyed by variable name.
-	startHostEnv     map[string]string
-	created          *msbSandboxSpec
-	modifiedEnv      map[string]string
-	modifiedBindings []msbSecretBinding
-	rotatedBindings  []msbSecretBinding
-	removedSecrets   []string
-	removedLive      bool
-	execResults      []fakeMSBExecResult
+	startHostEnv              map[string]string
+	created                   *msbSandboxSpec
+	modifiedEnv               map[string]string
+	modifiedBindings          []msbSecretBinding
+	modifiedPreviouslyApplied []string
+	rotatedBindings           []msbSecretBinding
+	removedSecrets            []string
+	removedLive               bool
+	execResults               []fakeMSBExecResult
 	// execDefault is returned once execResults is drained; nil means success,
 	// which preserves the fake's historical default.
 	execDefault *fakeMSBExecResult
@@ -160,6 +161,7 @@ func (f *fakeMSBClient) ModifyNextStart(_ context.Context, name string, env map[
 	f.record("modify " + name)
 	f.modifiedEnv = cloneStringMap(env)
 	f.modifiedBindings = append([]msbSecretBinding(nil), bindings...)
+	f.modifiedPreviouslyApplied = append([]string(nil), previouslyApplied...)
 	return f.modifyErr
 }
 
@@ -745,9 +747,9 @@ func newTestMicrosandbox(t *testing.T, client *fakeMSBClient) *MicrosandboxRunti
 }
 
 // testBindings builds the binding set the runtime resolves with a legacy
-// env-sourced Albert credential: the required albert binding only.
+// env-sourced OpenAI-compatible credential: the required openai-compatible binding only.
 func testBindings(value string) []resolvedBinding {
-	b, _ := bindingForKind(CredentialAlbert)
+	b, _ := bindingForKind(CredentialOpenAICompatible)
 	return []resolvedBinding{{msbSecretBinding: b, source: bindingSourceEnv, value: value}}
 }
 
@@ -828,7 +830,7 @@ func TestMicrosandboxStartRequiresAPIKey(t *testing.T) {
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
 	}
-	if err := m.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "ALBERT_API_KEY") {
+	if err := m.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "OPENAI_COMPATIBLE_API_KEY") {
 		t.Fatalf("expected API key error, got %v", err)
 	}
 	if len(client.calls) != 0 {
@@ -871,10 +873,10 @@ func TestMicrosandboxStartNew(t *testing.T) {
 	if spec.Env["OPENCODE_SERVER_PASSWORD"] != "pw" || spec.Env["OPENCODE_SERVER_USERNAME"] != "opencode" {
 		t.Fatalf("credentials missing from guest env: %v", spec.Env)
 	}
-	if _, exists := spec.Env["ALBERT_API_KEY"]; exists {
+	if _, exists := spec.Env["OPENAI_COMPATIBLE_API_KEY"]; exists {
 		t.Fatal("real API key must not be placed in the guest environment")
 	}
-	if !strings.Contains(spec.StartScript, "opencode serve") || !strings.Contains(spec.Env["OPENCODE_CONFIG_CONTENT"], "albert.api.etalab.gouv.fr") {
+	if !strings.Contains(spec.StartScript, "opencode serve") || !strings.Contains(spec.Env["OPENCODE_CONFIG_CONTENT"], "api.openai.com") {
 		t.Fatal("embedded guest assets are missing")
 	}
 	// Creation boots an idle VM (the Go SDK has no background launch intent),
@@ -956,7 +958,7 @@ func TestMicrosandboxStartStoppedRefreshesSecretAndRelaunches(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	if len(client.modifiedBindings) != 1 || client.modifiedBindings[0].GuestEnv != msbAPISecretEnv {
-		t.Fatalf("the albert binding was not refreshed for next start: %+v", client.modifiedBindings)
+		t.Fatalf("the openai-compatible binding was not refreshed for next start: %+v", client.modifiedBindings)
 	}
 	if client.modifiedBindings[0].HostEnv == "" {
 		t.Fatalf("the refresh must use the host env reference transport: %+v", client.modifiedBindings[0])
@@ -1083,7 +1085,7 @@ func TestMicrosandboxFullModeRejectsPersistedServerPortMapping(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
 	err := m.startInstance(context.Background(), nil)
-	if err == nil || !strings.Contains(err.Error(), "recreate --microsandbox") || !strings.Contains(err.Error(), "4096") {
+	if err == nil || !strings.Contains(err.Error(), "recreate --runtime microsandbox") || !strings.Contains(err.Error(), "4096") {
 		t.Fatalf("start error = %v, want an explicit recreation instruction for port 4096", err)
 	}
 	if hasCall(client, "start "+msbSandbox) || hasCall(client, "create") || hasCall(client, "modify "+msbSandbox) {
@@ -1157,7 +1159,7 @@ func TestMicrosandboxRestartRejectsServerPortBeforeStopping(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
 	err := m.Restart(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "recreate --microsandbox") {
+	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "recreate --runtime microsandbox") {
 		t.Fatalf("Restart error = %v, want an explicit recreation refusal for port 4096", err)
 	}
 	if hasCall(client, "stop "+msbSandbox) || hasCall(client, "start "+msbSandbox) {
@@ -1340,7 +1342,7 @@ func TestMicrosandboxRefusesLegacyBindMount(t *testing.T) {
 	if err == nil {
 		t.Fatal("Start must refuse an instance with a host bind mount at /workspace")
 	}
-	for _, want := range []string{"/somewhere/else", "clean --microsandbox", "jamais convertie sur place"} {
+	for _, want := range []string{"/somewhere/else", "clean --runtime microsandbox", "jamais convertie sur place"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal must mention %q: %v", want, err)
 		}
@@ -1745,8 +1747,8 @@ func TestMicrosandboxRestartRejectsBadConfigBeforeClean(t *testing.T) {
 		return "", "", ErrCredentialNotFound
 	}
 	if err := m.Restart(context.Background()); err == nil {
-		t.Fatal("Restart must refuse a missing ALBERT_API_KEY")
-	} else if !strings.Contains(err.Error(), "ALBERT_API_KEY") {
+		t.Fatal("Restart must refuse a missing OPENAI_COMPATIBLE_API_KEY")
+	} else if !strings.Contains(err.Error(), "OPENAI_COMPATIBLE_API_KEY") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(client.calls) != 0 {
@@ -1758,7 +1760,7 @@ func TestMicrosandboxRestartRejectsBadConfigBeforeClean(t *testing.T) {
 // isolation full: the TUI runs inside the microVM, but that must not move the
 // real key into the guest. The secret travels through the runtime's network
 // proxy, exactly as in backend mode, and the guest only ever sees the
-// placeholder Microsandbox exposes under ALBERT_API_KEY.
+// placeholder Microsandbox exposes under OPENAI_COMPATIBLE_API_KEY.
 func TestMicrosandboxFullModeSpecUsesProxySecret(t *testing.T) {
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	m.cfg.Isolation = IsolationFull
@@ -1767,7 +1769,7 @@ func TestMicrosandboxFullModeSpecUsesProxySecret(t *testing.T) {
 		t.Fatalf("full mode must configure the proxy binding: %+v", spec)
 	}
 	if !reflect.DeepEqual(spec.Bindings[0].AllowHosts, []string{msbAllowHost}) {
-		t.Fatalf("full mode must restrict proxy hosts to Albert: %v", spec.Bindings[0].AllowHosts)
+		t.Fatalf("full mode must restrict proxy hosts to OpenAI-compatible: %v", spec.Bindings[0].AllowHosts)
 	}
 	if got := spec.Env[msbAPISecretEnv]; got != "" {
 		t.Fatalf("full mode guest env must not carry the real key: %v", spec.Env)
@@ -1844,7 +1846,7 @@ func TestMicrosandboxBackendModeSpecUnchanged(t *testing.T) {
 
 // TestMicrosandboxFullModeNextStartUsesProxySecretAndScrubsRawEnv covers the
 // stopped-sandbox path. The proxy secret must be refreshed for the next boot
-// just as in backend mode, and any plaintext ALBERT_API_KEY persisted by an
+// just as in backend mode, and any plaintext OPENAI_COMPATIBLE_API_KEY persisted by an
 // earlier version must be removed from the guest environment in the same
 // modification.
 func TestMicrosandboxFullModeNextStartUsesProxySecretAndScrubsRawEnv(t *testing.T) {
@@ -1898,7 +1900,7 @@ func TestMicrosandboxFullModeRejectsLegacyRawKey(t *testing.T) {
 		exists:      true,
 		status:      "stopped",
 		startScript: msbStartScript(IsolationFull),
-		env:         map[string]string{"ALBERT_API_KEY": "real-persisted-key"},
+		env:         map[string]string{"OPENAI_COMPATIBLE_API_KEY": "real-persisted-key"},
 	}
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
@@ -1906,7 +1908,7 @@ func TestMicrosandboxFullModeRejectsLegacyRawKey(t *testing.T) {
 	if err == nil {
 		t.Fatal("a sandbox persisting a plaintext key must not boot")
 	}
-	if !strings.Contains(err.Error(), "restart --microsandbox") {
+	if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 		t.Fatalf("error must point at the recreate command: %v", err)
 	}
 	if hasCall(client, "start "+msbSandbox) {
@@ -1922,7 +1924,7 @@ func TestMicrosandboxFullModeAcceptsPlaceholderEnv(t *testing.T) {
 		exists:      true,
 		status:      "stopped",
 		startScript: msbStartScript(IsolationFull),
-		env:         map[string]string{"ALBERT_API_KEY": "$MSB_ALBERT_API_KEY"},
+		env:         map[string]string{"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY"},
 	}
 	m := newTestMicrosandbox(t, client)
 	m.cfg.Isolation = IsolationFull
@@ -1931,6 +1933,54 @@ func TestMicrosandboxFullModeAcceptsPlaceholderEnv(t *testing.T) {
 	}
 	if !hasCall(client, "start "+msbSandbox) {
 		t.Fatalf("a proxied sandbox must start: %v", client.calls)
+	}
+}
+
+// TestMicrosandboxFullModeRejectsLegacyPreRenameRawKey pins the migration guard
+// across the provider rename: an existing sandbox persisting a plaintext
+// ALBERT_API_KEY (without OPENAI_COMPATIBLE_API_KEY) must still be refused so
+// a guest-readable key cannot survive an upgrade.
+func TestMicrosandboxFullModeRejectsLegacyPreRenameRawKey(t *testing.T) {
+	client := &fakeMSBClient{
+		exists:      true,
+		status:      "stopped",
+		startScript: msbStartScript(IsolationFull),
+		env:         map[string]string{legacyPreProxyAPIKeyEnv: "real-persisted-legacy-key"},
+	}
+	m := newTestMicrosandbox(t, client)
+	m.cfg.Isolation = IsolationFull
+	err := m.Start(context.Background())
+	if err == nil {
+		t.Fatal("a sandbox persisting a plaintext legacy ALBERT_API_KEY must not boot")
+	}
+	if !errors.Is(err, errLegacyRawKeySandbox) {
+		t.Fatalf("error = %v, want errLegacyRawKeySandbox", err)
+	}
+	if !strings.Contains(err.Error(), legacyPreProxyAPIKeyEnv) || !strings.Contains(err.Error(), "restart --runtime microsandbox") {
+		t.Fatalf("error must name %s and the recreate command: %v", legacyPreProxyAPIKeyEnv, err)
+	}
+	if hasCall(client, "start "+msbSandbox) {
+		t.Fatalf("a legacy sandbox must not be started: %v", client.calls)
+	}
+}
+
+// TestMicrosandboxFullModeAcceptsLegacyPreRenamePlaceholder verifies that a
+// sandbox upgraded from an earlier proxy release holding only the old
+// placeholder is allowed to refresh (and next-start scrubs the old variable).
+func TestMicrosandboxFullModeAcceptsLegacyPreRenamePlaceholder(t *testing.T) {
+	client := &fakeMSBClient{
+		exists:      true,
+		status:      "stopped",
+		startScript: msbStartScript(IsolationFull),
+		env:         map[string]string{legacyPreProxyAPIKeyEnv: legacyPreProxyAPIKeyPlaceholder},
+	}
+	m := newTestMicrosandbox(t, client)
+	m.cfg.Isolation = IsolationFull
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start with legacy placeholder: %v", err)
+	}
+	if !hasCall(client, "start "+msbSandbox) {
+		t.Fatalf("a proxied legacy sandbox must start: %v", client.calls)
 	}
 }
 
@@ -1952,7 +2002,7 @@ func TestMicrosandboxStartFailsClosedOnUnreadableEnv(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unreadable guest environment must not boot")
 	}
-	if !strings.Contains(err.Error(), "restart --microsandbox") {
+	if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 		t.Fatalf("error must point at the recreate command: %v", err)
 	}
 	if !errors.Is(err, client.envErr) {
@@ -2002,7 +2052,7 @@ func TestMicrosandboxLegacyGuardReadsThePersistedConfig(t *testing.T) {
 	}{
 		{
 			name:    "pre-proxy sandbox holds the plaintext key",
-			entries: []string{`{"key":"OPENCODE_SERVER_USERNAME","value":"opencode"}`, `{"key":"` + msbAPISecretEnv + `","value":"albert-real-secret"}`},
+			entries: []string{`{"key":"OPENCODE_SERVER_USERNAME","value":"opencode"}`, `{"key":"` + msbAPISecretEnv + `","value":"provider-real-secret"}`},
 			wantErr: true,
 		},
 		{
@@ -2026,7 +2076,7 @@ func TestMicrosandboxLegacyGuardReadsThePersistedConfig(t *testing.T) {
 				if err == nil {
 					t.Fatal("a sandbox persisting a plaintext key must not boot")
 				}
-				if !strings.Contains(err.Error(), "restart --microsandbox") {
+				if !strings.Contains(err.Error(), "restart --runtime microsandbox") {
 					t.Fatalf("error must point at the recreate command: %v", err)
 				}
 				return
@@ -2047,13 +2097,13 @@ func TestMicrosandboxLegacyGuardReadsThePersistedConfig(t *testing.T) {
 func TestParseGuestEnvReadsThePersistedEnvShape(t *testing.T) {
 	config := persistedConfigWithGuestEnv(
 		`{"key":"OPENCODE_SERVER_USERNAME","value":"opencode"}`,
-		`{"key":"`+msbAPISecretEnv+`","value":"albert-real-secret"}`,
+		`{"key":"`+msbAPISecretEnv+`","value":"provider-real-secret"}`,
 	)
 	env, err := parseGuestEnv(config)
 	if err != nil {
 		t.Fatalf("parseGuestEnv: %v", err)
 	}
-	if got := env[msbAPISecretEnv]; got != "albert-real-secret" {
+	if got := env[msbAPISecretEnv]; got != "provider-real-secret" {
 		t.Fatalf("%s = %q, want the persisted value", msbAPISecretEnv, got)
 	}
 	if got := env["OPENCODE_SERVER_USERNAME"]; got != "opencode" {
@@ -2086,7 +2136,7 @@ func TestParseGuestEnvIgnoresAbsentAndSecretsSections(t *testing.T) {
 // parse can be revisited.
 func TestSDKSandboxConfigCannotSeeThePersistedGuestEnv(t *testing.T) {
 	config := persistedConfigWithGuestEnv(
-		`{"key":"` + msbAPISecretEnv + `","value":"albert-real-secret"}`,
+		`{"key":"` + msbAPISecretEnv + `","value":"provider-real-secret"}`,
 	)
 	var cfg msb.SandboxConfig
 	if err := json.Unmarshal([]byte(config), &cfg); err != nil {
@@ -2098,7 +2148,7 @@ func TestSDKSandboxConfigCannotSeeThePersistedGuestEnv(t *testing.T) {
 }
 
 // persistedConfigWithMounts reproduces the mounts section of a real persisted
-// config document (captured from a live albert-opencode-sandbox created by
+// config document (captured from a live codebox-sandbox created by
 // codebox 0.4.1, runtime v0.7.0). Keeping the full entry shape — options,
 // stat_virtualization, follow_root_symlinks — matters: a fixture trimmed to
 // what parseWorkspaceMount reads would not prove the parser accepts what the
@@ -2158,7 +2208,7 @@ func TestSDKSandboxConfigCannotSeeThePersistedMounts(t *testing.T) {
 // that starts with the runtime's placeholder prefix is still treated as a
 // credential the guest can read.
 func TestMicrosandboxFullModeRejectsEnvThatMerelyLooksLikeAPlaceholder(t *testing.T) {
-	for _, value := range []string{"$MSB_OTHER_VAR", "$MSB_", "$MSB_ALBERT_API_KEYx"} {
+	for _, value := range []string{"$MSB_OTHER_VAR", "$MSB_", "$MSB_OPENAI_COMPATIBLE_API_KEYx"} {
 		client := &fakeMSBClient{
 			exists:      true,
 			status:      "stopped",
@@ -2177,7 +2227,7 @@ func TestMicrosandboxFullModeRejectsEnvThatMerelyLooksLikeAPlaceholder(t *testin
 }
 
 // TestMicrosandboxFullModeStartsWithNoPersistedKey records that a sandbox whose
-// spec env carries no Albert entry at all is not a legacy sandbox: the guard
+// spec env carries no OpenAI-compatible entry at all is not a legacy sandbox: the guard
 // looks for a persisted value, not for the variable name.
 func TestMicrosandboxFullModeStartsWithNoPersistedKey(t *testing.T) {
 	client := &fakeMSBClient{
@@ -2215,13 +2265,13 @@ func wrapLocalConfigInspection(specJSON string) string {
 // ConfigJSON error propagation.
 func TestGuestEnvFromHandleReadsThePersistedDocument(t *testing.T) {
 	h := handledConfig{configJSON: wrapLocalConfigInspection(persistedConfigWithGuestEnv(
-		`{"key":"` + msbAPISecretEnv + `","value":"albert-real-secret"}`,
+		`{"key":"` + msbAPISecretEnv + `","value":"provider-real-secret"}`,
 	))}
 	env, err := guestEnvFromHandle(context.Background(), h)
 	if err != nil {
 		t.Fatalf("guestEnvFromHandle: %v", err)
 	}
-	if got := env[msbAPISecretEnv]; got != "albert-real-secret" {
+	if got := env[msbAPISecretEnv]; got != "provider-real-secret" {
 		t.Fatalf("%s = %q, want the value stored in the persisted document", msbAPISecretEnv, got)
 	}
 
@@ -2247,14 +2297,14 @@ func persistedConfigWithSecrets(secrets ...string) string {
 // envelope and lookup error propagation.
 func TestParsePersistedEnvRefSecretsReadsThePersistedDocument(t *testing.T) {
 	h := handledConfig{configJSON: wrapLocalConfigInspection(persistedConfigWithSecrets(
-		`{"name":"ALBERT_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_ALBERT_API_KEY"}}`,
+		`{"name":"OPENAI_COMPATIBLE_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"}}`,
 	))}
 	refs, err := persistedSecretRefsFromHandle(context.Background(), h)
 	if err != nil {
 		t.Fatalf("persistedSecretRefsFromHandle: %v", err)
 	}
-	if len(refs) != 1 || refs[0].HostEnv != "CODEBOX_HOST_ALBERT_API_KEY" {
-		t.Fatalf("persisted secret refs = %v, want [CODEBOX_HOST_ALBERT_API_KEY]", refs)
+	if len(refs) != 1 || refs[0].HostEnv != "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY" {
+		t.Fatalf("persisted secret refs = %v, want [CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY]", refs)
 	}
 
 	wantErr := errors.New("config lookup failed")
@@ -2392,15 +2442,15 @@ func TestStartScriptFromConfig(t *testing.T) {
 
 func TestParsePersistedEnvRefSecretsSkipsNonEnvAndDedupes(t *testing.T) {
 	config := persistedConfigWithSecrets(
-		`{"name":"ALBERT_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_ALBERT_API_KEY"}}`,
-		`{"name":"ALBERT_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_ALBERT_API_KEY"}}`,
+		`{"name":"OPENAI_COMPATIBLE_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"}}`,
+		`{"name":"OPENAI_COMPATIBLE_API_KEY","source":{"kind":"env","var":"CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"}}`,
 		`{"name":"INLINE","value":"not-a-source"}`,
 	)
 	refs, err := parsePersistedEnvRefSecrets(config)
 	if err != nil {
 		t.Fatalf("parsePersistedEnvRefSecrets: %v", err)
 	}
-	if len(refs) != 1 || refs[0].HostEnv != "CODEBOX_HOST_ALBERT_API_KEY" {
+	if len(refs) != 1 || refs[0].HostEnv != "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY" {
 		t.Fatalf("persisted secret refs = %v, want the env reference deduplicated once", refs)
 	}
 }
@@ -2796,7 +2846,7 @@ func TestMSBRestartRefusesRecordedSizingChange(t *testing.T) {
 	if err == nil {
 		t.Fatal("a recorded sizing change must refuse the restart")
 	}
-	for _, want := range []string{"8 CPU", "16384", "recreate --microsandbox"} {
+	for _, want := range []string{"8 CPU", "16384", "recreate --runtime microsandbox"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal must mention %q: %v", want, err)
 		}
@@ -2924,31 +2974,31 @@ func TestRecoverBootsStoppedSandboxWithHostSecrets(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = "" // force the stored-credential path
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
-		return "stored-albert-secret", "native", nil
+		return "stored-provider-secret", "native", nil
 	}
 
 	if err := m.Recover(context.Background()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	if got := client.startHostEnv["CODEBOX_HOST_ALBERT_API_KEY"]; got != "stored-albert-secret" {
+	if got := client.startHostEnv["CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"]; got != "stored-provider-secret" {
 		t.Fatalf("Recover boot must publish the persisted credential transport variable, got %q", got)
 	}
-	if got := os.Getenv("CODEBOX_HOST_ALBERT_API_KEY"); got != "" {
+	if got := os.Getenv("CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"); got != "" {
 		t.Fatalf("Recover must restore the host environment after boot, %q still set", got)
 	}
 }
 
 // Recover resolves the bindings actually persisted on the stopped sandbox, not
 // the bindings the current provider configuration selects. A sandbox created
-// with Albert but a configuration now using Mistral must boot with Albert's
+// with OpenAI-compatible but a configuration now using Mistral must boot with OpenAI-compatible's
 // transport variable published and must not require a Mistral credential.
 func TestRecoverUsesPersistedBindingsWhenProviderDiffers(t *testing.T) {
 	client := sealedFakeMSB()
-	client.persistedSecretRefs = []persistedSecretRef{{HostEnv: "CODEBOX_HOST_ALBERT_API_KEY"}}
+	client.persistedSecretRefs = []persistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"}}
 	m := newTestMicrosandbox(t, client)
 	// The current configuration selects Mistral only; the persisted sandbox
-	// was created with Albert, so only Albert must be republished.
+	// was created with OpenAI-compatible, so only OpenAI-compatible must be republished.
 	m.cfg.APIKey = ""
 	m.cfg.Providers = []InferenceProvider{{
 		Kind:           "mistral",
@@ -2958,20 +3008,20 @@ func TestRecoverUsesPersistedBindingsWhenProviderDiffers(t *testing.T) {
 		Host:           "api.mistral.ai",
 	}}
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
-		return "albert-persisted-secret", "native", nil
+		return "provider-persisted-secret", "native", nil
 	}
 
 	if err := m.Recover(context.Background()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	if got := client.startHostEnv["CODEBOX_HOST_ALBERT_API_KEY"]; got != "albert-persisted-secret" {
-		t.Fatalf("Recover must publish the persisted Albert transport variable even when Mistral is configured, got %q", got)
+	if got := client.startHostEnv["CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"]; got != "provider-persisted-secret" {
+		t.Fatalf("Recover must publish the persisted OpenAI-compatible transport variable even when Mistral is configured, got %q", got)
 	}
 	if got := client.startHostEnv["CODEBOX_HOST_MISTRAL_API_KEY"]; got != "" {
 		t.Fatalf("Recover must not publish a Mistral transport variable the persisted sandbox did not reference, got %q", got)
 	}
-	if got := os.Getenv("CODEBOX_HOST_ALBERT_API_KEY"); got != "" {
+	if got := os.Getenv("CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"); got != "" {
 		t.Fatalf("Recover must restore the host environment after boot, %q still set", got)
 	}
 }
@@ -2984,8 +3034,8 @@ func TestRecoverUsesPersistedHostBoundProviderReference(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = ""
 	m.cfg.Providers = []InferenceProvider{{
-		Kind: ProviderAlbert, Name: "Albert API (État)", CredentialKind: CredentialAlbert,
-		APIKeyEnv: "ALBERT_API_KEY", Host: "albert.api.etalab.gouv.fr",
+		Kind: ProviderOpenAICompatible, Name: "OpenAI Compatible", CredentialKind: CredentialOpenAICompatible,
+		APIKeyEnv: "OPENAI_COMPATIBLE_API_KEY", Host: "api.openai.com",
 	}}
 	m.credentialRead = func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
 		if kind != CredentialKind("mistral:api.mistral.ai") {
@@ -3016,8 +3066,8 @@ func TestRecoverRemovedProviderUsesLegacyFixedEntry(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = ""
 	m.cfg.Providers = []InferenceProvider{{
-		Kind: ProviderAlbert, Name: "Albert API (État)", CredentialKind: CredentialAlbert,
-		APIKeyEnv: "ALBERT_API_KEY", Host: "albert.api.etalab.gouv.fr",
+		Kind: ProviderOpenAICompatible, Name: "OpenAI Compatible", CredentialKind: CredentialOpenAICompatible,
+		APIKeyEnv: "OPENAI_COMPATIBLE_API_KEY", Host: "api.openai.com",
 	}}
 	m.credentialRead = func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
 		if kind != CredentialMistral {
@@ -3042,7 +3092,7 @@ func TestRecoverRemovedProviderUsesLegacyFixedEntry(t *testing.T) {
 
 // Recover resolves a persisted project-secret registration through the approved
 // project-secret metadata, not the current provider configuration. A sandbox
-// that persisted both a built-in Albert transport variable and a project-secret
+// that persisted both a built-in OpenAI-compatible transport variable and a project-secret
 // transport variable must boot with both published, even when the current
 // configuration selects a different provider, and the host environment must be
 // restored once recovery returns.
@@ -3050,7 +3100,7 @@ func TestRecoverPublishesPersistedProjectSecretBinding(t *testing.T) {
 	client := sealedFakeMSB()
 	m := newTestMicrosandbox(t, client)
 	// The current configuration selects Mistral only; the persisted sandbox
-	// was created with Albert plus an approved project secret, so both must be
+	// was created with OpenAI-compatible plus an approved project secret, so both must be
 	// republished from what the sandbox actually persisted.
 	m.cfg.APIKey = ""
 	m.cfg.Providers = []InferenceProvider{{
@@ -3061,7 +3111,7 @@ func TestRecoverPublishesPersistedProjectSecretBinding(t *testing.T) {
 		Host:           "api.mistral.ai",
 	}}
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
-		return "albert-persisted-secret", "native", nil
+		return "provider-persisted-secret", "native", nil
 	}
 	// Approved project-secret registration backing the persisted transport
 	// variable. The store value is what recovery must publish, independent of
@@ -3075,7 +3125,7 @@ func TestRecoverPublishesPersistedProjectSecretBinding(t *testing.T) {
 	// destination allowlist and marker the approval produced. Recovery proves
 	// these still match the current approval before publishing the value.
 	client.persistedSecretRefs = []persistedSecretRef{
-		{HostEnv: "CODEBOX_HOST_ALBERT_API_KEY"},
+		{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"},
 		{
 			HostEnv:      "CODEBOX_HOST_PROJECT_JC_API_KEY",
 			AllowedHosts: []string{"api.example.com"},
@@ -3087,8 +3137,8 @@ func TestRecoverPublishesPersistedProjectSecretBinding(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	if got := client.startHostEnv["CODEBOX_HOST_ALBERT_API_KEY"]; got != "albert-persisted-secret" {
-		t.Fatalf("Recover must publish the persisted Albert transport variable, got %q", got)
+	if got := client.startHostEnv["CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"]; got != "provider-persisted-secret" {
+		t.Fatalf("Recover must publish the persisted OpenAI-compatible transport variable, got %q", got)
 	}
 	if got := client.startHostEnv["CODEBOX_HOST_PROJECT_JC_API_KEY"]; got != "project-persisted-secret" {
 		t.Fatalf("Recover must publish the persisted project-secret transport variable, got %q", got)
@@ -3096,7 +3146,7 @@ func TestRecoverPublishesPersistedProjectSecretBinding(t *testing.T) {
 	if got := client.startHostEnv["CODEBOX_HOST_MISTRAL_API_KEY"]; got != "" {
 		t.Fatalf("Recover must not publish a Mistral transport variable the persisted sandbox did not reference, got %q", got)
 	}
-	for _, env := range []string{"CODEBOX_HOST_ALBERT_API_KEY", "CODEBOX_HOST_PROJECT_JC_API_KEY"} {
+	for _, env := range []string{"CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", "CODEBOX_HOST_PROJECT_JC_API_KEY"} {
 		if got := os.Getenv(env); got != "" {
 			t.Fatalf("Recover must restore the host environment after boot, %s still set", env)
 		}
@@ -3326,6 +3376,7 @@ func TestRecoverRefusesPersistedProviderWhoseEndpointChanged(t *testing.T) {
 func TestRecoverAcceptsPersistedProviderWhoseEndpointStillMatches(t *testing.T) {
 	client := sealedFakeMSB()
 	m := newTestMicrosandbox(t, client)
+	m.cfg.APIKey = ""
 	m.cfg.Providers = []InferenceProvider{{
 		Kind:           ProviderOpenAICompatible,
 		Name:           "Platform A",
@@ -3365,13 +3416,13 @@ func TestRecoverBootsWithInertValueForUnavailableOptionalBinding(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = ""
 	m.credentialRead = func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
-		if kind == CredentialAlbert {
-			return "stored-albert-secret", "native", nil
+		if kind == CredentialOpenAICompatible {
+			return "stored-provider-secret", "native", nil
 		}
 		return "", "", ErrCredentialNotFound
 	}
 	client.persistedSecretRefs = []persistedSecretRef{
-		{HostEnv: "CODEBOX_HOST_ALBERT_API_KEY"},
+		{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"},
 		{HostEnv: "CODEBOX_HOST_GITHUB_TOKEN"},
 	}
 
@@ -3382,7 +3433,7 @@ func TestRecoverBootsWithInertValueForUnavailableOptionalBinding(t *testing.T) {
 	if got := client.startHostEnv["CODEBOX_HOST_GITHUB_TOKEN"]; got != msbSecretBootstrapValue {
 		t.Fatalf("the unavailable optional registration must be booted with the inert sentinel, got %q", got)
 	}
-	if got := client.startHostEnv["CODEBOX_HOST_ALBERT_API_KEY"]; got != "stored-albert-secret" {
+	if got := client.startHostEnv["CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"]; got != "stored-provider-secret" {
 		t.Fatalf("the available provider credential must still be published, got %q", got)
 	}
 	if got := os.Getenv("CODEBOX_HOST_GITHUB_TOKEN"); got != "" {
@@ -3399,10 +3450,10 @@ func TestRecoverBootsWithInertValueForUnrecognizedRegistration(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = ""
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
-		return "stored-albert-secret", "native", nil
+		return "stored-provider-secret", "native", nil
 	}
 	client.persistedSecretRefs = []persistedSecretRef{
-		{HostEnv: "CODEBOX_HOST_ALBERT_API_KEY"},
+		{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"},
 		{HostEnv: "CODEBOX_HOST_SOMETHING_RETIRED"},
 	}
 
@@ -3454,11 +3505,11 @@ func TestRecoverTimesOutWhenGuestShellUnreachable(t *testing.T) {
 // cannot be allowed to block workspace export for an unrelated recovery.
 func TestRecoverSkipsProjectMetadataWithoutPersistedProjectRefs(t *testing.T) {
 	client := sealedFakeMSB()
-	client.persistedSecretRefs = []persistedSecretRef{{HostEnv: "CODEBOX_HOST_ALBERT_API_KEY"}}
+	client.persistedSecretRefs = []persistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"}}
 	m := newTestMicrosandbox(t, client)
 	m.cfg.APIKey = ""
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
-		return "stored-albert-secret", "native", nil
+		return "stored-provider-secret", "native", nil
 	}
 
 	// Make projectSecretDeliveries fail if recovery touches project metadata.
@@ -3477,7 +3528,7 @@ func TestRecoverSkipsProjectMetadataWithoutPersistedProjectRefs(t *testing.T) {
 	if err := m.Recover(context.Background()); err != nil {
 		t.Fatalf("Recover was blocked by unrelated project metadata: %v", err)
 	}
-	if got := client.startHostEnv["CODEBOX_HOST_ALBERT_API_KEY"]; got != "stored-albert-secret" {
+	if got := client.startHostEnv["CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY"]; got != "stored-provider-secret" {
 		t.Fatalf("Recover did not publish the built-in persisted transport variable, got %q", got)
 	}
 }

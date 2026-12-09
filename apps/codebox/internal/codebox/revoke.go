@@ -51,7 +51,7 @@ type ErrRevocationBlocked struct {
 	Kind      CredentialKind
 	Instances []string
 	// BoundVMs, when non-empty, names the running plaintext VMs whose
-	// persisted record shows the removed entry feeding their Albert
+	// persisted record shows the removed entry feeding their provider
 	// binding — the evidence for the refusal, beyond the general rule.
 	BoundVMs []string
 }
@@ -75,8 +75,8 @@ type Revoker struct {
 	// persisted binding names that store, so editing the fallback never
 	// revokes instances bound to the native entry and vice versa.
 	Store string
-	// Config supplies the resolution inputs (CredentialRef, legacy env) the
-	// fallback detection needs: an instance whose Albert credential did not
+	// Config supplies the resolution inputs (CredentialRef, env) the
+	// fallback detection needs: an instance whose provider credential did not
 	// resolve from a store at all must not be revoked by a store edit.
 	Config Config
 	// ReadCredential overrides the store reader (tests). Empty means
@@ -103,14 +103,13 @@ func (r Revoker) withDefaults() Revoker {
 
 // RevokeCredential revokes the guest bindings fed by a credential-store entry
 // everywhere codebox can reach, ahead of its removal from the store. entry
-// is the store entry being deleted (usually a credential kind, but an Albert
-// binding may resolve from a credentialRef naming something else); store names
-// the store being edited ("native", "file", or "" for the normal order).
-// Revocation targets only the instances bound to that entry in that store.
-// See the file header for the per-runtime semantics.
-// credentialRef supplies the project's explicit Albert credential reference
+// is the store entry being deleted (usually a credential kind, or a custom
+// credentialRef); store names the store being edited ("native", "file", or ""
+// for the normal order). Revocation targets only the instances bound to that
+// entry in that store. See the file header for the per-runtime semantics.
+// credentialRef supplies the project's explicit provider credential reference
 // when known: the plaintext-runtime guard must see that a differently-named
-// entry feeds the Albert binding, or removing it would look harmless while an
+// entry feeds a provider binding, or removing it would look harmless while an
 // agent-vm guest still holds the readable credential.
 func RevokeCredential(ctx context.Context, entry string, store, credentialRef string) (RevokeReport, error) {
 	return (Revoker{Store: store, Config: Config{CredentialRef: credentialRef}}).withDefaults().Revoke(ctx, entry)
@@ -159,7 +158,7 @@ func (r Revoker) Revoke(ctx context.Context, entry string) (RevokeReport, error)
 	// record (the VM name is the instance name, so the per-instance state
 	// file applies). The caller's project reference is one input, not the
 	// only one: removing a global entry from project A must still see that
-	// project B's VM resolved Albert from it.
+	// project B's VM resolved a provider key from it.
 	boundVMs := r.plaintextVMsFedBy(ctx, entry)
 	if len(boundVMs) > 0 || r.entryFeedsInference(entry, removals) {
 		var running []string
@@ -268,7 +267,7 @@ func (r Revoker) instanceEntryVerdict(ctx context.Context, entry, instance strin
 	if read == nil {
 		read = readStoredWith
 	}
-	_, _, _, resolvedEntry, rerr := resolveAlbertWith(read, ctx, r.Config, r.Store)
+	_, _, _, resolvedEntry, rerr := resolveOpenAICompatibleWith(read, ctx, r.Config, r.Store)
 	if rerr == nil && resolvedEntry != entry {
 		return bindingOther, nil
 	}
@@ -285,10 +284,10 @@ type pendingRemoval struct {
 
 // entryFeedsInference reports whether removing the entry threatens an
 // inference-platform credential: either the entry names a provider binding
-// itself, or a bound
-// instance's record shows the entry resolving into it (the credentialRef
-// case). Without the second test, removing a non-"albert" entry that feeds the
-// Albert binding would bypass the plaintext-runtime guard.
+// itself, or a bound instance's record shows the entry resolving into it (the
+// credentialRef case). Without the second test, removing a non-provider entry
+// that feeds the default provider binding would bypass the plaintext-runtime
+// guard.
 func (r Revoker) entryFeedsInference(entry string, removals []pendingRemoval) bool {
 	if b, ok := bindingForEntry(CredentialKind(entry)); ok && b.Provider {
 		return true
@@ -300,7 +299,7 @@ func (r Revoker) entryFeedsInference(entry string, removals []pendingRemoval) bo
 		return true
 	}
 	// The project's own credentialRef naming this entry is direct evidence
-	// that the entry feeds the Albert binding, even before any instance
+	// that the entry feeds the provider binding, even before any instance
 	// records it.
 	if ref := strings.TrimSpace(r.Config.CredentialRef); ref != "" && ref == entry {
 		return true
@@ -316,19 +315,14 @@ func (r Revoker) entryFeedsInference(entry string, removals []pendingRemoval) bo
 // isProviderGuestEnv reports whether a guest variable carries an inference
 // platform key.
 func isProviderGuestEnv(env string) bool {
-	for _, providerEnv := range AllProviderAPIKeyEnvs() {
-		if env == providerEnv {
-			return true
-		}
-	}
-	return false
+	return IsProviderAPIKeyEnv(env)
 }
 
 // plaintextVMsFedBy inspects every running agent-vm VM's persisted
 // binding record for the entry being removed. The VM name is the instance
 // name (ManagedVMName), so the per-instance state file applies to VMs the
 // same way it applies to Microsandbox sandboxes. A VM whose record shows the
-// entry feeding its Albert binding is named; a VM with no record at all is
+// entry feeding an inference binding is named; a VM with no record at all is
 // not (the general rule already refuses while any VM runs, so no record
 // means "evidence unknown", which the blanket refusal covers).
 func (r Revoker) plaintextVMsFedBy(ctx context.Context, entry string) []string {
@@ -361,6 +355,9 @@ func (r Revoker) plaintextVMsFedBy(ctx context.Context, entry string) []string {
 }
 
 func isProviderCredential(kind CredentialKind) bool {
+	if IsProviderAPIKeyEnv(string(kind)) {
+		return true
+	}
 	b, ok := bindingForKind(kind)
 	return ok && b.Provider
 }
@@ -379,10 +376,11 @@ func guestEnvForEntry(entry string) string {
 // guestEnvsForEntry is the multi-binding form of guestEnvForEntry: every
 // registered binding an entry could feed. With no persisted record the
 // evidence is the entry's own name only: the binding named by the entry, plus
-// the Albert binding when the entry names a registered optional kind — a
-// credentialRef could have fed Albert from it. An entry that names nothing
-// codebox proxies (no registered binding, not optional) feeds nothing, so
-// nothing is dropped: deleting it from the store is the whole revocation.
+// the default OpenAI-compatible binding when the entry names a registered
+// optional kind — a credentialRef could have fed it from that entry. An entry
+// that names nothing codebox proxies (no registered binding, not optional)
+// feeds nothing, so nothing is dropped: deleting it from the store is the
+// whole revocation.
 func guestEnvsForEntry(entry string) []string {
 	var envs []string
 	if env := guestEnvForEntry(entry); env != "" {
@@ -390,18 +388,22 @@ func guestEnvsForEntry(entry string) []string {
 	}
 	b, known := bindingForEntry(CredentialKind(entry))
 	if known && b.Optional {
-		// A credentialRef could have fed the Albert binding from this entry.
-		// An unproxied entry (nothing registered under this name) feeds
-		// nothing and must not inherit the Albert binding by guessing.
-		if env := guestEnvForBinding(CredentialAlbert); env != "" && !containsStr(envs, env) {
+		// A credentialRef could have fed the default provider binding from this
+		// entry. An unproxied entry (nothing registered under this name) feeds
+		// nothing and must not inherit a provider binding by guessing.
+		if env := guestEnvForBinding(CredentialOpenAICompatible); env != "" && !containsStr(envs, env) {
 			envs = append(envs, env)
 		}
 	}
 	return envs
 }
 
-// guestEnvForBinding returns the guest variable of a guest binding kind.
+// guestEnvForBinding returns the guest variable of a guest binding kind or
+// custom provider guest-env binding ID.
 func guestEnvForBinding(kind CredentialKind) string {
+	if IsProviderAPIKeyEnv(string(kind)) {
+		return string(kind)
+	}
 	b, ok := bindingForKind(kind)
 	if !ok {
 		return ""
@@ -410,7 +412,7 @@ func guestEnvForBinding(kind CredentialKind) string {
 }
 
 // bindingForEntry returns the binding a credential-store entry feeds when the
-// entry names a registered kind. A credentialRef can point the Albert binding
+// entry names a registered kind. A credentialRef can point a provider binding
 // at a differently-named entry, which this cannot see; the persisted record is
 // what carries that case.
 func bindingForEntry(kind CredentialKind) (msbSecretBinding, bool) {

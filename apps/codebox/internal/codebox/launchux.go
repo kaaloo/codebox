@@ -13,7 +13,7 @@ import (
 // LaunchUX is the state for the first-launch experience of issue #172.
 //
 // The contract is one sentence per phase, in French, with the technical detail
-// kept out of the terminal: someone who imported a project from Albert Code
+// kept out of the terminal: someone opening a project for the first time
 // needs to know that the machine is running and why it took a minute, not to
 // read a transfer log. Two things implement that split:
 //

@@ -19,7 +19,7 @@ func hostGitIdentity() (name, email string) {
 // guestGitIdentity resolves the git identity for guest commits: the
 // configured values, or the documented defaults when unset.
 func guestGitIdentity(gitName, gitEmail string) (name, email string) {
-	name, email = "Albert Code Agent", "albert-code@noreply.etalab.gouv.fr"
+	name, email = "Codebox Agent", "codebox@noreply.localhost"
 	if gitName != "" {
 		name = gitName
 	}

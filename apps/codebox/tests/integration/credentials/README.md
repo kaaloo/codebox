@@ -94,7 +94,7 @@ MSB_BIN=/path/to/msb-0.7.8 MSB_CLI_VERSION_OVERRIDE=0.7.8 \
 ## Cas non couverts par le harnais
 
 - Le test d'écriture Git HTTPS réel (clone + push sur dépôt privé jetable)
-  et les appels Albert réels ont été menés manuellement dans la session
+  et les appels d'inférence réels ont été menés manuellement dans la session
   P02 ; ils exigent des identifiants réels et ne sont pas rejouables en CI.
   Voir le décision record, section Méthode.
 - Le canal body (substitution désactivée par défaut) et le HTTP non-TLS ne

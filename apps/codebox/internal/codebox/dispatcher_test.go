@@ -366,7 +366,7 @@ func TestDispatcherCheckProbesOnlyAppliedPortMappings(t *testing.T) {
 	if got := "port " + strconv.Itoa(int(dead)) + " (sandbox 8082) : aucune réponse de la redirection du poste"; !strings.Contains(out, got) {
 		t.Fatalf("applied dead mapping was not probed: %q", out)
 	}
-	if got := "port " + strconv.Itoa(unrelatedPort) + " (sandbox 8081) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --microsandbox' pour l'appliquer."; !strings.Contains(out, got) {
+	if got := "port " + strconv.Itoa(unrelatedPort) + " (sandbox 8081) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --runtime microsandbox' pour l'appliquer."; !strings.Contains(out, got) {
 		t.Fatalf("pending mapping was not reported as pending: %q", out)
 	}
 	if strings.Contains(out, "port "+strconv.Itoa(unrelatedPort)+" (sandbox 8081) : joignable") {

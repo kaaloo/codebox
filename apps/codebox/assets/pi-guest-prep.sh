@@ -25,7 +25,7 @@ test "$(pi --version 2>&1)" = "${CODEBOX_PI_VERSION}"
 
 # The managed configuration is non-secret and travels through the sandbox
 # environment, which the runtime keeps separate from the provider key: the key
-# stays a network-proxy secret and only ever reaches the Albert host.
+# stays a network-proxy secret and only ever reaches its approved provider host.
 if [ -z "${HOME:-}" ]; then
   echo "pi-guest-prep : la variable HOME n'est pas définie dans la sandbox" >&2
   exit 1
@@ -56,6 +56,6 @@ mv "${pi_config_marker}.tmp" "$pi_config_marker"
 
 # The identity configured by the global setup (P11) reaches the guest through
 # the sandbox environment; these defaults keep an unconfigured machine usable.
-git config --global user.name "${CODEBOX_GIT_NAME:-Albert Code Agent}"
-git config --global user.email "${CODEBOX_GIT_EMAIL:-albert-code@noreply.etalab.gouv.fr}"
+git config --global user.name "${CODEBOX_GIT_NAME:-Codebox Agent}"
+git config --global user.email "${CODEBOX_GIT_EMAIL:-codebox@noreply.localhost}"
 git config --global --add safe.directory '*'

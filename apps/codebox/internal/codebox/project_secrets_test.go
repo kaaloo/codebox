@@ -122,7 +122,7 @@ func TestProjectSecretsIsolateProjectsProfilesAndComponents(t *testing.T) {
 	assertProjectSecret(t, a, "development", "apps/worker/.env", "API_KEY", "project-a-worker")
 	assertProjectSecret(t, a, "test", "apps/api/.env", "API_KEY", "project-a-test")
 	assertProjectSecret(t, b, "development", "apps/api/.env", "API_KEY", "project-b-api")
-	for _, id := range [][3]string{{"production", "apps/api/.env", "API_KEY"}, {"development", ".env", "API_KEY"}, {"development", "apps/api/.env", "ALBERT_API_KEY"}} {
+	for _, id := range [][3]string{{"production", "apps/api/.env", "API_KEY"}, {"development", ".env", "API_KEY"}, {"development", "apps/api/.env", "OPENAI_COMPATIBLE_API_KEY"}} {
 		store.values[CredentialKind(id[2])] = "global-value"
 		if _, err := a.Get(ctx, id[0], id[1], id[2]); !errors.Is(err, ErrCredentialNotFound) {
 			t.Fatalf("missing scoped entry must not fall back to global credentials: %v", err)

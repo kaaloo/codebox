@@ -147,7 +147,7 @@ func TestScanWorkspaceMissingDir(t *testing.T) {
 
 func TestCheckWorkspaceGateBlocksOnDotenv(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("ALBERT_API_KEY=x\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("OPENAI_COMPATIBLE_API_KEY=x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	err := CheckWorkspaceGate(context.Background(), dir)

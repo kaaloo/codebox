@@ -93,4 +93,11 @@ if ! command -v opencode > /dev/null 2>&1; then
   exit 1
 fi
 
+# Prepare codebox-owned guest directories and mark the Debian base toolchain
+# ready so agent guest-prep scripts skip Alpine apk installs and can write
+# managed agent installs/markers as the regular Lima user.
+$SUDO mkdir -p /var/lib/codebox /opt/codebox
+$SUDO chown "$(id -u):$(id -g)" /var/lib/codebox /opt/codebox
+touch /var/lib/codebox/toolchain-ready
+
 echo "codebox : provisioning du template de base terminé."

@@ -522,9 +522,9 @@ func initModelDisplayName(model string) string {
 	if model == "" {
 		return "modèle par défaut de setup"
 	}
-	id := canonicalAlbertModelRef(model)
-	short := strings.TrimPrefix(id, "albert/")
-	for _, choice := range codebox.CuratedAlbertModels() {
+	id := canonicalOpenAICompatibleModelRef(model)
+	short := strings.TrimPrefix(id, string(codebox.ProviderOpenAICompatible)+"/")
+	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 		if choice.OpenCodeID == short {
 			return choice.Name
 		}
@@ -645,7 +645,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				Description(fmt.Sprintf("Maximum sur ce poste : %s. 6 Go conseillés avec chrome-devtools. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", codebox.FormatMemorySize(opts.maxMemoryMB))).
 				Validate(func(s string) error { _, _, err := parseGuestMemoryInput(s, opts.maxMemoryMB); return err }).Value(&input)
 		case "model":
-			input = canonicalAlbertModelRef(answers.Model)
+			input = canonicalOpenAICompatibleModelRef(answers.Model)
 			field = newInitModelSelect(answers, &input)
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
@@ -677,7 +677,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
 				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
 				Validate(func(s string) error {
-					_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
+					_, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, s, initHarnessValue(answers))
 					return err
 				}).Value(&customInput)
 			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
@@ -729,7 +729,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				answers.MemoryMB = n
 			}
 		case "model":
-			warning, err := validateInitModelInput(answers.Root, input, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, input, initHarnessValue(answers))
 			if err != nil {
 				return answers, err
 			}
@@ -838,9 +838,20 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 		seen[ref] = true
 		options = append(options, huh.NewOption(label, ref))
 	}
-	albertSelected := len(answers.Providers) == 0 || initProviderKindSelected(answers.Providers, codebox.ProviderAlbert)
-	if albertSelected {
-		for _, choice := range codebox.CuratedAlbertModels() {
+	var resolvedProviders []codebox.InferenceProvider
+	if len(answers.Providers) > 0 {
+		if resolved, err := codebox.ResolveProviders(answers.Providers); err == nil {
+			resolvedProviders = resolved
+		}
+	}
+	openAICompatSelected := len(answers.Providers) == 0
+	if len(resolvedProviders) > 0 {
+		openAICompatSelected = hasDefaultOpenAICompatibleProvider(resolvedProviders)
+	} else if len(answers.Providers) > 0 {
+		openAICompatSelected = initProviderKindSelected(answers.Providers, codebox.ProviderOpenAICompatible)
+	}
+	if openAICompatSelected {
+		for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 			addOption(choice.Name+" — "+choice.Description, choice.Ref())
 		}
 	}
@@ -853,19 +864,33 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 			if name == "" {
 				name = "Serveur local"
 			}
+			localPrefix := strings.TrimSpace(localPS.ID)
+			if localPrefix == "" {
+				localPrefix = string(codebox.ProviderLocal)
+			}
 			for _, id := range models {
-				addOption(fmt.Sprintf("%s (%s)", id, name), "local/"+id)
+				addOption(fmt.Sprintf("%s (%s)", id, name), localPrefix+"/"+id)
 			}
 		}
 	}
 	for _, raw := range answers.Models {
-		ref := canonicalAlbertModelRef(raw)
-		if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
-			ref = codebox.ProviderModelRef(kind, id)
+		ref := canonicalOpenAICompatibleModelRef(raw)
+		matchedInstance := false
+		for _, p := range resolvedProviders {
+			if id, ok := providerInstanceModelID(ref, p, resolvedProviders); ok {
+				ref = providerInstanceModelRef(p, id)
+				matchedInstance = true
+				break
+			}
+		}
+		if !matchedInstance {
+			if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
+				ref = codebox.ProviderModelRef(kind, id)
+			}
 		}
 		addOption(initModelDisplayName(ref), ref)
 	}
-	if cur := canonicalAlbertModelRef(answers.Model); cur != "" {
+	if cur := canonicalOpenAICompatibleModelRef(answers.Model); cur != "" {
 		addOption(initModelDisplayName(cur)+" (actuel)", cur)
 	}
 	options = append(options, huh.NewOption("Saisir un identifiant personnalisé…", initCustomModelSentinel))
@@ -877,7 +902,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 			if s == initCustomModelSentinel {
 				return nil
 			}
-			_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
+			_, err := validateInitModelInputForProviders(context.Background(), answers.Root, answers.Providers, s, initHarnessValue(answers))
 			return err
 		}).
 		Value(value)
@@ -888,10 +913,14 @@ func normalizeInitModelInput(value string) string {
 	if strings.EqualFold(value, "default") || strings.EqualFold(value, "défaut") {
 		return ""
 	}
-	return canonicalAlbertModelRef(value)
+	return canonicalOpenAICompatibleModelRef(value)
 }
 
 func validateInitModelInput(root, value string, harness codebox.Harness) (string, error) {
+	return validateInitModelInputForProviders(context.Background(), root, nil, value, harness)
+}
+
+func validateInitModelInputForProviders(ctx context.Context, root string, providers []codebox.ProviderSettings, value string, harness codebox.Harness) (string, error) {
 	model := normalizeInitModelInput(value)
 	if model == "" {
 		return "", nil
@@ -904,7 +933,7 @@ func validateInitModelInput(root, value string, harness codebox.Harness) (string
 			return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
 		}
 	}
-	return catalogueModelWarningFn(root, model)
+	return validateCatalogueModelForInit(ctx, root, providers, model)
 }
 
 // The filter distinguishes Escape (back) from Ctrl+C (cancel init).
@@ -1162,7 +1191,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		// new project's manifest defaults.
 		var stepErr error
 		if opts.Set["harness"] {
-			// --harness answered the question: skip it so the counter and the
+			// --agent answered the question: skip it so the counter and the
 			// on-screen order match what the user still has to decide.
 			answers.Harness = opts.Harness
 		} else {
@@ -1195,7 +1224,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		skillsLocalOnly := answers.SkillsLocalOnly
 
 		if !answers.SkillsSet {
-			current, err := currentProjectSkillSelection(answers.Root)
+			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
 				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
 			}

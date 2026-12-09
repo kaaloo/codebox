@@ -1,13 +1,16 @@
 package codebox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // FileCredentialStore is the P08 explicit fallback for hosts without a
@@ -50,15 +53,71 @@ type FileCredentialStore struct {
 	CreateOnConsent bool
 }
 
-// NewFileCredentialStore returns the file fallback pointed at the default
-// path. The returned store never creates the file: use ConsentFileStore
-// first.
-func NewFileCredentialStore() (*FileCredentialStore, error) {
+// ParseFileCredentialStorePath strictly decodes the file credential-store
+// plugin's JSON config block and returns any configured custom path.
+func ParseFileCredentialStorePath(rawCfg json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(rawCfg)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	var cfg struct {
+		Path            string `json:"path"`
+		CreateOnConsent bool   `json:"createOnConsent"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return "", fmt.Errorf("configuration du trousseau fichier invalide : %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return "", fmt.Errorf("configuration du trousseau fichier invalide : contenu supplémentaire inattendu")
+	}
+	return strings.TrimSpace(cfg.Path), nil
+}
+
+// NewFileCredentialStoreAt returns the file fallback pointed at path (or the
+// default user-config credentials.json when path is empty). The returned store
+// never creates the file: use ConsentFileStoreAt first.
+func NewFileCredentialStoreAt(path string) (*FileCredentialStore, error) {
+	if trimmed := strings.TrimSpace(path); trimmed != "" {
+		return &FileCredentialStore{Path: trimmed}, nil
+	}
 	dir, err := UserConfigDir()
 	if err != nil {
 		return nil, err
 	}
 	return &FileCredentialStore{Path: filepath.Join(dir, "credentials.json")}, nil
+}
+
+// ConsentFileStoreAt returns a store at path (or the default path when empty)
+// allowed to create the file on first Put after explicit user consent.
+func ConsentFileStoreAt(path string) (*FileCredentialStore, error) {
+	s, err := NewFileCredentialStoreAt(path)
+	if err != nil {
+		return nil, err
+	}
+	s.CreateOnConsent = true
+	return s, nil
+}
+
+// NewFileCredentialStore returns the file fallback pointed at the configured
+// path from v3 user settings (credentialStore: {id: "file", config: {path}})
+// when present, or the default credentials.json in the user config directory.
+// The returned store never creates the file: use ConsentFileStore first.
+func NewFileCredentialStore() (*FileCredentialStore, error) {
+	if settingsPath, err := UserSettingsPath(); err == nil {
+		if us, readErr := ReadUserSettings(DefaultFS, settingsPath); readErr == nil && strings.TrimSpace(us.CredentialStore) == "file" {
+			customPath, perr := ParseFileCredentialStorePath(us.CredentialStoreConfig)
+			if perr != nil {
+				return nil, perr
+			}
+			if customPath != "" {
+				return &FileCredentialStore{Path: customPath}, nil
+			}
+		}
+	}
+	return NewFileCredentialStoreAt("")
 }
 
 // ConsentFileStore returns a store allowed to create the file on first

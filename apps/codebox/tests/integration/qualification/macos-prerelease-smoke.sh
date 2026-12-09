@@ -135,7 +135,7 @@ LOG_DIR="$WORK_ROOT/logs"
 mkdir -p "$LOG_DIR"
 : > "$RESULTS_FILE"
 
-SYNTHETIC_KEY="synthetic-macos-smoke-albert-key-not-a-secret"
+SYNTHETIC_KEY="synthetic-macos-smoke-openai-compat-key-not-a-secret"
 SYNTHETIC_DOTENV_CANARY="host-canary-not-a-secret"
 SMOKE_MARKER="smoke-marker-$$"
 SMOKE_PROJECT=""
@@ -219,7 +219,7 @@ run_go_isolated() {
 		export GOTMPDIR="$WORK_ROOT/go-tmp"
 		export GOTELEMETRY="off"
 		export PATH="$SMOKE_PATH"
-		unset MSB_PATH MSB_LIBKRUNFW_PATH ALBERT_API_KEY MISTRAL_API_KEY OPENAI_API_KEY GITHUB_TOKEN GH_TOKEN CONTEXT7_API_KEY WORKSPACE_DIR PROJECT_DIR RUNTIME ISOLATION
+		unset MSB_PATH MSB_LIBKRUNFW_PATH OPENAI_COMPATIBLE_API_KEY MISTRAL_API_KEY OPENAI_API_KEY GITHUB_TOKEN GH_TOKEN CONTEXT7_API_KEY WORKSPACE_DIR CODEBOX_RUNTIME CODEBOX_AGENT CODEBOX_ISOLATION CODEBOX_NETWORK CODEBOX_CREDENTIAL_STORE
 		"$@"
 	)
 }
@@ -231,7 +231,7 @@ cleanup() {
 			if [ -n "$proj" ] && [ -d "$proj" ] && [ -n "$CANDIDATE_BIN" ] && [ -x "$CANDIDATE_BIN" ]; then
 				(
 					cd "$proj"
-					run_isolated "$CANDIDATE_BIN" clean --microsandbox >/dev/null 2>&1 || true
+					run_isolated "$CANDIDATE_BIN" clean --runtime microsandbox >/dev/null 2>&1 || true
 				)
 			fi
 		done
@@ -314,7 +314,7 @@ try:
     # dès la sortie de l'enfant déclenche ttyclose()/ttyflush() et peut perdre
     # la sortie non lue ou renvoyer EOF avant que waitpid() ne récolte l'enfant.
     proc = subprocess.Popen(
-        [bin_path, "shell", "--microsandbox"],
+        [bin_path, "shell", "--runtime", "microsandbox"],
         stdin=slave,
         stdout=slave,
         stderr=slave,
@@ -397,13 +397,13 @@ try:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
-            sys.stderr.write("expiration du délai d'attente sur codebox shell --microsandbox\n")
+            sys.stderr.write("expiration du délai d'attente sur codebox shell --runtime microsandbox\n")
             sys.exit(1)
 
     output = b"".join(chunks).decode("utf-8", errors="replace")
     sys.stdout.write(output)
     if proc.returncode != 0:
-        sys.stderr.write(f"codebox shell --microsandbox a retourné le code {proc.returncode}\n")
+        sys.stderr.write(f"codebox shell --runtime microsandbox a retourné le code {proc.returncode}\n")
         sys.exit(proc.returncode or 1)
     if expect not in output:
         sys.stderr.write(f"marqueur attendu introuvable dans la sortie PTY : {expect!r}\n")
@@ -420,7 +420,7 @@ run_s5_microvm_lifecycle() {
 	s5_rc=0
 	(
 		cd "$SMOKE_PROJECT" && \
-		run_isolated "$CANDIDATE_BIN" start --microsandbox && \
+		run_isolated "$CANDIDATE_BIN" start --runtime microsandbox && \
 		run_isolated "$CANDIDATE_BIN" workspace status >"$WORK_ROOT/s5-ws-status.out" && \
 		grep -Fq ".env" "$WORK_ROOT/s5-ws-status.out" && \
 		run_pty_shell_probe "$SMOKE_PROJECT" \
@@ -428,8 +428,8 @@ run_s5_microvm_lifecycle() {
 			"SMOKE_PTY_OK:$SMOKE_MARKER" >"$WORK_ROOT/s5-pty-1.out" && \
 		grep -Fq "30 90" "$WORK_ROOT/s5-pty-1.out" && \
 		grep -Fq "smoke-readme" "$WORK_ROOT/s5-pty-1.out" && \
-		run_isolated "$CANDIDATE_BIN" stop --microsandbox && \
-		run_isolated "$CANDIDATE_BIN" restart --microsandbox && \
+		run_isolated "$CANDIDATE_BIN" stop --runtime microsandbox && \
+		run_isolated "$CANDIDATE_BIN" restart --runtime microsandbox && \
 		run_pty_shell_probe "$SMOKE_PROJECT" \
 			"cat /workspace/smoke-marker && test ! -e /workspace/.env && printf 'SMOKE_PERSIST_OK:%s\n' '$SMOKE_MARKER'" \
 			"SMOKE_PERSIST_OK:$SMOKE_MARKER" >"$WORK_ROOT/s5-pty-2.out" && \
@@ -441,7 +441,7 @@ run_s5_microvm_lifecycle() {
 	# Nettoyer la sandbox séparément sans jamais masquer un échec précédent.
 	clean_rc=0
 	(
-		cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --microsandbox
+		cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --runtime microsandbox
 	) || clean_rc=$?
 
 	if [ "$s5_rc" -ne 0 ]; then
@@ -464,8 +464,8 @@ run_s6_guest_agents() {
 	s6_rc=0
 	(
 		cd "$SMOKE_PI_PROJECT" && \
-		run_isolated "$CANDIDATE_BIN" init --root "$SMOKE_PI_PROJECT" --runtime microsandbox --isolation full --harness pi --yes && \
-		run_isolated "$CANDIDATE_BIN" start --microsandbox && \
+		run_isolated "$CANDIDATE_BIN" init --root "$SMOKE_PI_PROJECT" --runtime microsandbox --isolation full --agent pi --yes && \
+		run_isolated "$CANDIDATE_BIN" start --runtime microsandbox && \
 		run_pty_shell_probe "$SMOKE_PI_PROJECT" \
 			"pi --version && printf 'SMOKE_PI_%s\n' 'OK'" \
 			"SMOKE_PI_OK"
@@ -473,7 +473,7 @@ run_s6_guest_agents() {
 
 	clean_rc=0
 	(
-		cd "$SMOKE_PI_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --microsandbox
+		cd "$SMOKE_PI_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --runtime microsandbox
 	) || clean_rc=$?
 
 	if [ "$s6_rc" -ne 0 ]; then
@@ -570,27 +570,27 @@ else
 		cd "$SMOKE_PROJECT" && \
 		run_isolated git init -q && \
 		printf 'smoke-readme\n' > README.md && \
-		printf 'ALBERT_API_KEY=%s\nRUNTIME=dotenv-invalid-runtime\n' "$SYNTHETIC_DOTENV_CANARY" > .env && \
+		printf 'OPENAI_COMPATIBLE_API_KEY=%s\nCODEBOX_RUNTIME=dotenv-invalid-runtime\n' "$SYNTHETIC_DOTENV_CANARY" > .env && \
 		chmod 600 .env && \
 		run_isolated git add README.md && \
 		run_isolated git commit -q -m "init"
 	)
 
 	s4_ok=1
-	if (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" doctor --microsandbox) >"$LOG_DIR/s4-doctor.log" 2>&1; then
+	if (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" doctor --runtime microsandbox) >"$LOG_DIR/s4-doctor.log" 2>&1; then
 		s4_ok=0
-		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --microsandbox a réussi à tort sur un MSB_HOME vide"
+		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --runtime microsandbox a réussi à tort sur un MSB_HOME vide"
 		FAILURES=$((FAILURES + 1))
 	elif [ -n "$(ls -A "$SMOKE_MSB_HOME" 2>/dev/null || true)" ]; then
 		s4_ok=0
-		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --microsandbox a modifié un MSB_HOME vide"
+		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --runtime microsandbox a modifié un MSB_HOME vide"
 		FAILURES=$((FAILURES + 1))
 	fi
 
 	if [ "$s4_ok" -eq 1 ]; then
-		if ! (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" auth add albert --stdin --fallback) <<<"$SYNTHETIC_KEY" >"$LOG_DIR/s4-auth.log" 2>&1; then
+		if ! (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" auth add openai-compatible --stdin --fallback) <<<"$SYNTHETIC_KEY" >"$LOG_DIR/s4-auth.log" 2>&1; then
 			s4_ok=0
-			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Échec de auth add albert --stdin --fallback"
+			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Échec de auth add openai-compatible --stdin --fallback"
 			FAILURES=$((FAILURES + 1))
 		fi
 	fi
@@ -602,7 +602,7 @@ else
 		fi
 	fi
 	if [ "$s4_ok" -eq 1 ]; then
-		if grep -Fq "$SYNTHETIC_DOTENV_CANARY" "$LOG_DIR/s4-doctor.log" "$LOG_DIR/s4-init.log" 2>/dev/null || grep -Fq "RUNTIME doit valoir" "$LOG_DIR/s4-doctor.log" 2>/dev/null; then
+		if grep -Fq "$SYNTHETIC_DOTENV_CANARY" "$LOG_DIR/s4-doctor.log" "$LOG_DIR/s4-init.log" 2>/dev/null || grep -Fq "dotenv-invalid-runtime" "$LOG_DIR/s4-doctor.log" 2>/dev/null; then
 			s4_ok=0
 			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Le fichier .env a fuité ou a été chargé"
 			FAILURES=$((FAILURES + 1))
@@ -634,7 +634,7 @@ fi
 if [ "$WITH_GUEST_AGENTS" -eq 0 ]; then
 	record_result "S6" "Agents invités réseau (--with-guest-agents)" "IGNORÉ" "Optionnel via --with-guest-agents"
 elif [ "$DRY_RUN" -eq 1 ]; then
-	record_result "S6" "Agents invités réseau (--with-guest-agents)" "SIMULATION" "Exécuterait un projet isolé avec --harness pi (init, start, pi --version en PTY, clean)"
+	record_result "S6" "Agents invités réseau (--with-guest-agents)" "SIMULATION" "Exécuterait un projet isolé avec --agent pi (init, start, pi --version en PTY, clean)"
 elif [ -z "$CANDIDATE_BIN" ] || [ ! -x "$CANDIDATE_BIN" ]; then
 	record_result "S6" "Agents invités réseau (--with-guest-agents)" "ÉCHEC" "Binaire candidat indisponible pour le contrôle --with-guest-agents"
 	FAILURES=$((FAILURES + 1))

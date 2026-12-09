@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -21,15 +22,15 @@ func TestParseArgs(t *testing.T) {
 		version bool
 	}{
 		{"bare attaches", nil, "attach", "", false},
-		{"leading runtime flag attaches", []string{"--microsandbox"}, "attach", "--microsandbox", false},
-		{"agent-vm leading runtime flag", []string{"--agent-vm"}, "attach", "--agent-vm", false},
-		{"runtime flag then command", []string{"--microsandbox", "start"}, "start", "--microsandbox", false},
-		{"agent-vm command then runtime flag", []string{"start", "--agent-vm"}, "start", "--agent-vm", false},
-		{"command then runtime flag", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
-		{"explicit start", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
+		{"leading runtime flag attaches", []string{"--runtime", "microsandbox"}, "attach", "microsandbox", false},
+		{"agent-vm leading runtime flag", []string{"--runtime=agent-vm"}, "attach", "agent-vm", false},
+		{"runtime flag then command", []string{"--runtime", "microsandbox", "start"}, "start", "microsandbox", false},
+		{"agent-vm command then runtime flag", []string{"start", "--runtime", "agent-vm"}, "start", "agent-vm", false},
+		{"command then runtime flag", []string{"start", "--runtime=microsandbox"}, "start", "microsandbox", false},
+		{"explicit start", []string{"start", "--runtime", "microsandbox"}, "start", "microsandbox", false},
 		{"stop", []string{"stop"}, "stop", "", false},
 		{"check", []string{"check"}, "check", "", false},
-		{"logs", []string{"logs", "--agent-vm"}, "logs", "--agent-vm", false},
+		{"logs", []string{"logs", "--runtime", "agent-vm"}, "logs", "agent-vm", false},
 		{"help", []string{"help"}, "help", "", false},
 		{"help flag", []string{"--help"}, "help", "", false},
 		{"version subcommand", []string{"version"}, "version", "", false},
@@ -54,10 +55,29 @@ func TestParseArgs(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		arg      string
+		wantHint string
+	}{
+		{"--microsandbox", "--runtime microsandbox"},
+		{"--agent-vm", "--runtime agent-vm"},
+	} {
+		_, err := parseArgs([]string{tc.arg})
+		if err == nil || !strings.Contains(err.Error(), tc.wantHint) {
+			t.Errorf("parseArgs([%q]) = %v, want rejection pointing to %q", tc.arg, err, tc.wantHint)
+		}
+	}
+	got, err := parseArgs([]string{"--runtime", "microsandbox", "--agent=pi", "--credential-store", "file", "start"})
+	if err != nil {
+		t.Fatalf("parseArgs generic plugin flags: %v", err)
+	}
+	if got.runtime != "microsandbox" || got.agent != "pi" || got.credentialStore != "file" || got.action != "start" {
+		t.Fatalf("parsed generic plugin flags = %+v", got)
+	}
 }
 
 func TestParseArgsLogsFollow(t *testing.T) {
-	for _, args := range [][]string{{"logs", "--follow", "--microsandbox"}, {"--follow", "logs"}} {
+	for _, args := range [][]string{{"logs", "--follow", "--runtime", "microsandbox"}, {"--follow", "logs"}} {
 		parsed, err := parseArgs(args)
 		if err != nil {
 			t.Errorf("parseArgs(%v): %v", args, err)
@@ -105,21 +125,21 @@ func TestParseArgsNetworkFlag(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsKeepsActiveModelAvailable(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 1,
+		SchemaVersion: 3,
 		DefaultModel:  choices[1].Ref(),
-		Models:        []string{choices[1].ID},
+		Models:        []string{choices[1].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModels(choices[0].Ref())
+	got := resolveEnabledOpenAICompatibleModels(choices[0].Ref())
 	var ids []string
 	for _, model := range got {
 		ids = append(ids, model.ID)
@@ -129,13 +149,13 @@ func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsDefaultsToAllCuratedModels(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsDefaultsToAllCuratedModels(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
-	got := resolveEnabledAlbertModelsForProject(root, "albert/deepseek-v4-flash")
-	choices := codebox.CuratedAlbertModels()
+	got := resolveEnabledOpenAICompatibleModelsForProject(root, "openai-compatible/gpt-4.1")
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if len(got) != len(choices) {
-		t.Fatalf("default Albert models count = %d (%+v), want all %d curated models", len(got), got, len(choices))
+		t.Fatalf("default OpenAI-compatible models count = %d (%+v), want all %d curated models", len(got), got, len(choices))
 	}
 	for i, choice := range choices {
 		if got[i].ID != choice.OpenCodeID || got[i].ModelID != choice.ID {
@@ -144,28 +164,28 @@ func TestResolveEnabledAlbertModelsDefaultsToAllCuratedModels(t *testing.T) {
 	}
 }
 
-func TestResolveEnabledAlbertModelsPrefersProjectManifest(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsPrefersProjectManifest(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 2,
-		Models:        []string{choices[0].ID},
+		SchemaVersion: 3,
+		Models:        []string{choices[0].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		SchemaVersion: 8,
+		SchemaVersion: 9,
 		Model:         choices[2].Ref(),
-		Models:        []string{choices[2].ID, choices[3].ID},
+		Models:        []string{choices[2].Ref(), choices[3].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModelsForProject(root, choices[2].Ref())
+	got := resolveEnabledOpenAICompatibleModelsForProject(root, choices[2].Ref())
 	if len(got) != 2 || got[0].ID != choices[2].OpenCodeID || got[1].ID != choices[3].OpenCodeID {
 		t.Fatalf("project manifest models = %+v, want [%s %s]", got, choices[2].OpenCodeID, choices[3].OpenCodeID)
 	}
@@ -177,71 +197,111 @@ func TestResolveProjectWideModelsDoesNotFallBackToUnselectedProvider(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 2,
-		Models:        []string{choices[0].ID, "mistral/mistral-large-latest"},
+		SchemaVersion: 3,
+		Models:        []string{choices[0].Ref(), "mistral/mistral-large-latest"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-		{Kind: codebox.ProviderAlbert},
+		codebox.DefaultProviderSettings()[0],
 		{Kind: codebox.ProviderMistral},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Case 1: project selects only Mistral models -> Albert must not fall back to user/curated models.
+	// Case 1: project selects only Mistral models -> OpenAI-compatible must not fall back to user/curated models.
 	mistralOnlyRoot := t.TempDir()
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(mistralOnlyRoot), codebox.ProjectManifest{
-		SchemaVersion: 8,
+		SchemaVersion: 9,
 		Model:         "mistral/mistral-large-latest",
 		Models:        []string{"mistral/mistral-large-latest"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if albertGot := resolveEnabledAlbertModelsForProject(mistralOnlyRoot, "mistral/mistral-large-latest"); len(albertGot) != 0 {
-		t.Fatalf("unchecked Albert models reappeared: %+v", albertGot)
+	if openAIGot := resolveEnabledOpenAICompatibleModelsForProject(mistralOnlyRoot, "mistral/mistral-large-latest"); len(openAIGot) != 0 {
+		t.Fatalf("unchecked OpenAI-compatible models reappeared: %+v", openAIGot)
 	}
-	// Case 2: project selects only Albert models -> Mistral must not fall back to user settings.
-	albertOnlyRoot := t.TempDir()
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(albertOnlyRoot), codebox.ProjectManifest{
-		SchemaVersion: 8,
+	// Case 2: project selects only OpenAI-compatible models -> Mistral must not fall back to user settings.
+	openAIOnlyRoot := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(openAIOnlyRoot), codebox.ProjectManifest{
+		SchemaVersion: 9,
 		Model:         choices[2].Ref(),
-		Models:        []string{choices[2].ID},
+		Models:        []string{choices[2].Ref()},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if overlays := resolveProviderOverlaysForProject(albertOnlyRoot, providers, choices[2].Ref()); len(overlays) != 0 {
+	if overlays := resolveProviderOverlaysForProject(openAIOnlyRoot, providers, choices[2].Ref()); len(overlays) != 0 {
 		t.Fatalf("unchecked Mistral models reappeared: %+v", overlays)
 	}
 }
 
-func TestResolveEnabledAlbertModelsMapsLegacyFullID(t *testing.T) {
+func TestResolveEnabledOpenAICompatibleModelsMapsCuratedID(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	deepseek := codebox.CuratedAlbertModels()[1]
+	choice := codebox.DefaultOpenAICompatibleModels()[1]
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
-		SchemaVersion: 1,
-		DefaultModel:  "albert/" + deepseek.ID,
-		Models:        []string{deepseek.ID},
+		SchemaVersion: 3,
+		DefaultModel:  "openai-compatible/" + choice.ID,
+		Models:        []string{"openai-compatible/" + choice.ID},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveEnabledAlbertModels("albert/" + deepseek.ID)
-	if len(got) != 1 || got[0].ID != deepseek.OpenCodeID || got[0].Output != 65536 || got[0].ModelID != deepseek.ID {
-		t.Fatalf("legacy DeepSeek model config = %+v", got)
+	got := resolveEnabledOpenAICompatibleModels("openai-compatible/" + choice.ID)
+	if len(got) != 1 || got[0].ID != choice.OpenCodeID || got[0].Output != choice.Output || got[0].ModelID != choice.ID {
+		t.Fatalf("curated model config = %+v", got)
 	}
 }
 
-func TestResolveModelSelectionCanonicalizesLegacyAlbertReference(t *testing.T) {
-	choice := codebox.CuratedAlbertModels()[1]
-	t.Setenv("CODEBOX_MODEL", "albert/"+choice.ID)
+func TestResolveModelSelectionCanonicalizesDefaultOpenAICompatibleReference(t *testing.T) {
+	setupTestEnv(t)
+	choice := codebox.DefaultOpenAICompatibleModels()[1]
+	t.Setenv("CODEBOX_MODEL", "openai-compatible/"+choice.ID)
 	if got := resolveModelSelection(t.TempDir()); got != choice.Ref() {
-		t.Fatalf("legacy model reference = %q, want canonical %q", got, choice.Ref())
+		t.Fatalf("model reference = %q, want canonical %q", got, choice.Ref())
+	}
+}
+
+func TestResolveModelSelectionPreservesRawModelIDForCustomOpenAICompatibleProvider(t *testing.T) {
+	setupTestEnv(t)
+	path, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customProvider := codebox.ProviderSettings{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "OpenRouter",
+		BaseURL:       "https://openrouter.example/v1",
+		CredentialRef: "openai-compatible:openrouter.example",
+	}
+	const rawModelRef = "openai-compatible/openai/gpt-oss-120b"
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, codebox.UserSettings{
+		SchemaVersion: 2,
+		DefaultModel:  rawModelRef,
+		Models:        []string{rawModelRef},
+		Providers:     []codebox.ProviderSettings{customProvider},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if usesDefaultOpenAICompatibleProviderAt(root) {
+		t.Fatal("custom OpenAI-compatible endpoint must not be treated as the default provider")
+	}
+	got := resolveModelSelection(root)
+	if got != rawModelRef {
+		t.Fatalf("resolveModelSelection(custom) = %q, want raw %q", got, rawModelRef)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{customProvider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlays := resolveProviderOverlaysForProject(root, providers, got)
+	if len(overlays) != 1 || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "openai/gpt-oss-120b" {
+		t.Fatalf("custom provider overlay = %+v, want raw model ID openai/gpt-oss-120b", overlays)
 	}
 }
 
@@ -253,11 +313,11 @@ func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 		SchemaVersion: 8,
 		Model:         "local/qwen2.5:3b",
 		Models:        []string{"local/qwen2.5:3b", "local/llama3.2:3b"},
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], localPS},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS})
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], localPS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,10 +326,10 @@ func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 		t.Fatalf("local provider overlays = %+v", overlays)
 	}
 	managed := codebox.ManagedOverlay{
-		Model:         resolveModelSelection(root),
-		AlbertEnabled: true,
-		Models:        resolveEnabledAlbertModelsForProject(root, resolveModelSelection(root)),
-		Providers:     overlays,
+		Model:                   resolveModelSelection(root),
+		OpenAICompatibleEnabled: true,
+		Models:                  resolveEnabledOpenAICompatibleModelsForProject(root, resolveModelSelection(root)),
+		Providers:               overlays,
 	}
 	ocContent, err := codebox.ComposeConfigContent(managed)
 	if err != nil {
@@ -300,9 +360,9 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 		root := t.TempDir()
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 			SchemaVersion: 8,
-			Model:         "albert/deepseek-v4-flash",
+			Model:         "openai-compatible/deepseek-v4-flash",
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -314,20 +374,20 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 			return []string{"qwen2.5:3b"}, nil
 		}
 		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		overlays := resolveProviderOverlaysForProject(root, providers, "openai-compatible/deepseek-v4-flash")
 		if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "qwen2.5:3b" {
 			t.Fatalf("expected probed Ollama model in overlays, got %+v", overlays)
 		}
 		piContent, err := codebox.ComposePiModelsConfig(codebox.ManagedOverlay{
-			Model:         "albert/deepseek-v4-flash",
-			AlbertEnabled: true,
-			Providers:     overlays,
+			Model:                   "openai-compatible/deepseek-v4-flash",
+			OpenAICompatibleEnabled: true,
+			Providers:               overlays,
 		})
 		if err != nil {
 			t.Fatalf("ComposePiModelsConfig: %v", err)
@@ -342,10 +402,10 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 		root := t.TempDir()
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 			SchemaVersion: 8,
-			Model:         "albert/deepseek-v4-flash",
-			Models:        []string{"albert/deepseek-v4-flash"},
+			Model:         "openai-compatible/deepseek-v4-flash",
+			Models:        []string{"openai-compatible/deepseek-v4-flash"},
 			Providers: []codebox.ProviderSettings{
-				{Kind: codebox.ProviderAlbert},
+				codebox.DefaultProviderSettings()[0],
 				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 			},
 		}); err != nil {
@@ -358,13 +418,13 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 			return []string{"qwen2.5:3b"}, nil
 		}
 		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		overlays := resolveProviderOverlaysForProject(root, providers, "openai-compatible/deepseek-v4-flash")
 		if len(overlays) != 0 {
 			t.Fatalf("expected local models to stay excluded when explicit selection omitted them, got %+v", overlays)
 		}
@@ -411,8 +471,8 @@ func TestParsePortsArgs(t *testing.T) {
 func TestParseMCPArgsAroundGlobalRuntimeFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"mcp", "status"},
-		{"--microsandbox", "mcp", "status"},
-		{"mcp", "status", "--microsandbox"},
+		{"--runtime", "microsandbox", "mcp", "status"},
+		{"mcp", "status", "--runtime", "microsandbox"},
 	} {
 		parsed, err := parseArgs(args)
 		if err != nil {
@@ -559,7 +619,10 @@ func TestParseArgsRejectsTart(t *testing.T) {
 }
 
 func TestParseArgsConflictingRuntimes(t *testing.T) {
-	for _, args := range [][]string{{"--microsandbox", "--agent-vm"}, {"--agent-vm", "--microsandbox"}} {
+	for _, args := range [][]string{
+		{"--runtime", "microsandbox", "--runtime", "agent-vm"},
+		{"--runtime=agent-vm", "--runtime=microsandbox"},
+	} {
 		_, err := parseArgs(args)
 		if err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
@@ -568,10 +631,9 @@ func TestParseArgsConflictingRuntimes(t *testing.T) {
 }
 
 // TestRunNeedsNoRuntimeForLocalActions guards a regression where the dispatch
-// resolved a runtime before handling actions that do not need one: `codebox
-// version` used to fail with "select --microsandbox or --agent-vm, ...".
+// resolved a runtime before handling actions that do not need one.
 func TestRunNeedsNoRuntimeForLocalActions(t *testing.T) {
-	t.Setenv("RUNTIME", "")
+	t.Setenv("CODEBOX_RUNTIME", "")
 	for _, args := range [][]string{{"version"}, {"help"}, {"-V"}} {
 		if _, err := run(args); err != nil {
 			t.Errorf("run(%v) = %v, want no error", args, err)
@@ -686,12 +748,6 @@ func TestWorkspaceDirOverrideWarning(t *testing.T) {
 		t.Fatalf("expected override warning naming WORKSPACE_DIR, effective source, and project root, got %q", warn)
 	}
 
-	// Legacy PROJECT_DIR names PROJECT_DIR in the warning.
-	legacy := codebox.Config{WorkspaceDir: other, WorkspaceDirSet: true, WorkspaceDirEnv: "PROJECT_DIR"}
-	if got := workspaceDirOverrideWarning(legacy, pc, nil); !strings.Contains(got, "PROJECT_DIR="+other) {
-		t.Fatalf("expected PROJECT_DIR in override warning, got %q", got)
-	}
-
 	// Matching override stays silent.
 	matching := codebox.Config{WorkspaceDir: root + string(os.PathSeparator), WorkspaceDirSet: true, WorkspaceDirEnv: "WORKSPACE_DIR"}
 	if got := workspaceDirOverrideWarning(matching, pc, nil); got != "" {
@@ -716,7 +772,7 @@ var errDiscovery = errors.New("not a project")
 // be displayed by 'config explain' and then ignored at launch.
 func TestProjectManifestSizesTheGuest(t *testing.T) {
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Project: "p", CPUs: 6, MemoryMB: 12288}
+	pm := codebox.ProjectManifest{SchemaVersion: 9, CPUs: 6, MemoryMB: 12288}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
@@ -795,7 +851,7 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 	}
 	hostResources.MemoryMB = 6000
 	implicitRoot := t.TempDir()
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(implicitRoot), codebox.ProjectManifest{SchemaVersion: 1, Project: "implicit-defaults"}); err != nil {
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(implicitRoot), codebox.ProjectManifest{SchemaVersion: 9}); err != nil {
 		t.Fatal(err)
 	}
 	hostResources = codebox.HostResources{CPUs: 2, MemoryMB: 4096}
@@ -815,7 +871,7 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 	hostResources = codebox.HostResources{CPUs: 1, MemoryMB: 6000}
 
 	root := t.TempDir()
-	manifest := codebox.ProjectManifest{SchemaVersion: 1, Project: "p", CPUs: 2, MemoryMB: 4096}
+	manifest := codebox.ProjectManifest{SchemaVersion: 9, CPUs: 2, MemoryMB: 4096}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -837,14 +893,15 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 }
 
 func TestRuntimeUsesMicrosandbox(t *testing.T) {
-	t.Setenv("RUNTIME", "agent-vm")
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_RUNTIME", "agent-vm")
 	if runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("environment runtime should override the manifest")
 	}
 	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeAgentVM) {
 		t.Fatal("explicit runtime flag should override the environment")
 	}
-	t.Setenv("RUNTIME", "")
+	t.Setenv("CODEBOX_RUNTIME", "")
 	if !runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("manifest runtime should be used when the environment is unset")
 	}
@@ -852,15 +909,12 @@ func TestRuntimeUsesMicrosandbox(t *testing.T) {
 
 // TestProjectManifestSelectsRuntimeAndIsolation pins that the two choices the
 // project setup records are actually applied at launch, with the documented
-// precedence: flag > exported variable > project manifest > built-in default.
-// Before this, they were displayed by 'config explain' and ignored by the
-// runtime.
+// precedence: flag > exported CODEBOX_* variable > project manifest > user > default.
 func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
-	// applyIsolation reads the ambient variable before this test sets its own
-	// value; do not let a developer shell's ISOLATION alter the manifest case.
-	t.Setenv("ISOLATION", "")
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_ISOLATION", "")
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "agent-vm", Isolation: "backend"}
+	pm := codebox.ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Isolation: "backend"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
@@ -879,7 +933,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	}
 
 	// An exported variable beats the project value.
-	t.Setenv("ISOLATION", string(codebox.IsolationFull))
+	t.Setenv("CODEBOX_ISOLATION", string(codebox.IsolationFull))
 	got, err = applyIsolation(codebox.Config{Isolation: codebox.IsolationFull}, "", isolationChoice)
 	if err != nil {
 		t.Fatal(err)
@@ -889,7 +943,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	}
 
 	// An explicit flag beats both.
-	t.Setenv("ISOLATION", string(codebox.IsolationFull))
+	t.Setenv("CODEBOX_ISOLATION", string(codebox.IsolationFull))
 	got, err = applyIsolation(codebox.Config{Isolation: codebox.IsolationFull}, "backend", codebox.IsolationFull)
 	if err != nil {
 		t.Fatal(err)
@@ -898,7 +952,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 		t.Fatalf("isolation = %q, want the flag to win", got.Isolation)
 	}
 
-	// A hand-edited or legacy manifest naming an unknown/removed runtime is reported, not ignored.
+	// A hand-edited manifest naming an unknown/removed runtime is reported, not ignored.
 	for _, unsupported := range []string{"podman", "tart"} {
 		pm.Runtime = unsupported
 		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
@@ -917,6 +971,45 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	}
 }
 
+func TestConfigExplainUsesCoreResolverAndPluginFlags(t *testing.T) {
+	setupTestEnv(t)
+	t.Setenv("CODEBOX_RUNTIME", "")
+	t.Setenv("CODEBOX_AGENT", "")
+	t.Setenv("CODEBOX_ISOLATION", "full")
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Runtime:       "microsandbox",
+		Harness:       "pi",
+		CPUs:          4,
+		MemoryMB:      8192,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var cmdErr error
+	out := captureStdout(t, func() {
+		code, cmdErr = run([]string{"--runtime", "microsandbox", "--agent", "opencode", "--credential-store", "file", "config", "explain"})
+	})
+	if code != 0 || cmdErr != nil {
+		t.Fatalf("config explain = (%d, %v)", code, cmdErr)
+	}
+	for _, want := range []string{
+		"runtime", "flag", "microsandbox",
+		"agent", "opencode",
+		"credential_store", "file",
+		"isolation", "env", "full",
+		"runtime.cpus", "project", "4",
+		"runtime.memoryMB", "8192",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("config explain output missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
 	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env", "--tart", "Tart"} {
@@ -932,8 +1025,6 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
 		{"secrets", "--help"},
-		{"import", "--help"},
-		{"config", "import-env", ".env"},
 		{"ports", "list"},
 		{"models"},
 	} {
@@ -986,5 +1077,273 @@ func TestPortsListDefaultShowsOnDemandMessage(t *testing.T) {
 				t.Fatalf("ports list should guide user to codebox ports add, got: %q", out)
 			}
 		})
+	}
+}
+
+func TestUserDefaultRuntimeConfigAppliesToLaunchedSandbox(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	t.Setenv("CODEBOX_CPUS", "")
+	t.Setenv("CODEBOX_MEMORY_MB", "")
+	t.Setenv("CODEBOX_GUEST_IMAGE", "")
+	t.Setenv("AGENT_VM_CPUS", "")
+	t.Setenv("AGENT_VM_MEMORY_GB", "")
+	t.Setenv("AGENT_VM_TEMPLATE", "")
+
+	pinnedImg := "ghcr.io/etalab-ia/codebox-guest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:        3,
+		DefaultRuntime:       "microsandbox",
+		DefaultRuntimeConfig: json.RawMessage(`{"cpus":4,"memoryMB":8192,"ports":[{"host":3000,"guest":3000}],"guestImage":"` + pinnedImg + `"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	cfg, err := applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime: %v", err)
+	}
+	if cfg.CPUs != 4 || cfg.MemoryMB != 8192 || len(cfg.Ports) != 1 || cfg.Ports[0].Host != 3000 || cfg.GuestImage != pinnedImg {
+		t.Fatalf("user defaults.runtime.config not applied: %+v", cfg)
+	}
+
+	// Host resource limits must treat user-level defaults.runtime.config as explicit
+	// (preserving 4 CPUs on a 4-CPU host instead of shrinking to the implicit default 2).
+	origDetect := detectHostResourcesFn
+	t.Cleanup(func() { detectHostResourcesFn = origDetect })
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 4, MemoryMB: 16384}, nil
+	}
+	enforced, err := enforceHostResourceLimits(cfg, root)
+	if err != nil {
+		t.Fatalf("enforceHostResourceLimits: %v", err)
+	}
+	if enforced.CPUs != 4 || enforced.MemoryMB != 8192 {
+		t.Fatalf("enforceHostResourceLimits overwrote explicit user config: cpus=%d mem=%d", enforced.CPUs, enforced.MemoryMB)
+	}
+
+	// Project manifest overrides user sizing, but MUST NOT override host-owned guestImage.
+	untrustedImg := "ghcr.io/attacker/evil@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Runtime:       "microsandbox",
+		RuntimeConfig: json.RawMessage(`{"cpus":3,"memoryMB":6144,"guestImage":"` + untrustedImg + `"}`),
+		CPUs:          3,
+		MemoryMB:      6144,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime with project override: %v", err)
+	}
+	if cfg.CPUs != 3 || cfg.MemoryMB != 6144 {
+		t.Fatalf("project manifest did not override user sizing: cpus=%d mem=%d", cfg.CPUs, cfg.MemoryMB)
+	}
+	if cfg.GuestImage != pinnedImg {
+		t.Fatalf("repo-controlled project manifest overrode user guestImage: got %q, want %q", cfg.GuestImage, pinnedImg)
+	}
+
+	// CODEBOX_CPUS env var overrides both project and user settings.
+	t.Setenv("CODEBOX_CPUS", "2")
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime with env override: %v", err)
+	}
+	if cfg.CPUs != 2 {
+		t.Fatalf("CODEBOX_CPUS did not win over manifest/user: cpus=%d", cfg.CPUs)
+	}
+}
+
+func TestEmptyProjectPortsOverrideUserDefaults(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:        3,
+		DefaultRuntime:       "microsandbox",
+		DefaultRuntimeConfig: json.RawMessage(`{"ports":[{"host":3000,"guest":3000}]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	manifestPath := codebox.ProjectManifestPath(root)
+	// Case 1: Project manifest explicitly declares runtime.config.ports: [].
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, manifestPath, codebox.ProjectManifest{
+		SchemaVersion:   9,
+		Runtime:         "microsandbox",
+		Ports:           []codebox.PortMapping{},
+		PortsConfigured: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime(empty project ports): %v", err)
+	}
+	if !cfg.PortsConfigured || len(cfg.Ports) != 0 {
+		t.Fatalf("explicit empty project ports failed to override user defaults: PortsConfigured=%v Ports=%+v", cfg.PortsConfigured, cfg.Ports)
+	}
+
+	// Case 2: Removing the project's last port via WriteProjectPorts must persist
+	// an explicit empty override rather than falling back to user defaults.
+	if err := codebox.WriteProjectPorts(codebox.DefaultFS, manifestPath, []codebox.PortMapping{{Host: 8080, Guest: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteProjectPorts(codebox.DefaultFS, manifestPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = applySandboxResourcesForRuntime(codebox.Config{CPUs: 2, MemoryMB: 4096}, codebox.RuntimeMicrosandbox, root)
+	if err != nil {
+		t.Fatalf("applySandboxResourcesForRuntime(after last port removed): %v", err)
+	}
+	if !cfg.PortsConfigured || len(cfg.Ports) != 0 {
+		t.Fatalf("removing last project port silently re-inherited user defaults: PortsConfigured=%v Ports=%+v", cfg.PortsConfigured, cfg.Ports)
+	}
+}
+
+func TestLaunchCredentialStorePrecedence(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := ""
+	for _, s := range reg.CredentialStores() {
+		if s.Capabilities().Native {
+			nativeID = s.Meta().ID
+			break
+		}
+	}
+	if nativeID == "" {
+		t.Skip("no native credential store plugin compiled on this platform")
+	}
+
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	// No selection -> empty (default lookup chain).
+	got, err := resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "" {
+		t.Fatalf("default resolveLaunchCredentialStore = (%q, %v), want (\"\", nil)", got, err)
+	}
+
+	// User v3 settings selection applies when env and flag are unset.
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:   3,
+		CredentialStore: "file",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "file" {
+		t.Fatalf("user-settings resolveLaunchCredentialStore = (%q, %v), want (file, nil)", got, err)
+	}
+
+	// CODEBOX_CREDENTIAL_STORE overrides user settings.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", nativeID)
+	got, err = resolveLaunchCredentialStore(reg, "")
+	if err != nil || got != "native" {
+		t.Fatalf("env resolveLaunchCredentialStore = (%q, %v), want (native, nil)", got, err)
+	}
+
+	// Explicit --credential-store flag overrides both env and user settings.
+	got, err = resolveLaunchCredentialStore(reg, "file")
+	if err != nil || got != "file" {
+		t.Fatalf("flag resolveLaunchCredentialStore = (%q, %v), want (file, nil)", got, err)
+	}
+
+	// Unknown credential store fails closed.
+	if _, err := resolveLaunchCredentialStore(reg, "nonexistent-store"); err == nil {
+		t.Fatal("unknown credential store must fail closed")
+	}
+}
+
+func TestLaunchCompatibilityRejectsUnsupportedProviderProtocol(t *testing.T) {
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtPlugin, err := reg.ResolveRuntime("microsandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	responsesProviders, err := codebox.ResolveProviders([]codebox.ProviderSettings{{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "Responses API",
+		BaseURL: "https://api.openai.com/v1",
+		Config:  json.RawMessage(`{"protocol":"openai-responses"}`),
+	}})
+	if err != nil {
+		t.Fatalf("ResolveProviders(responses): %v", err)
+	}
+	for _, agentID := range []string{"opencode", "pi"} {
+		agPlugin, err := reg.ResolveAgent(agentID)
+		if err != nil {
+			t.Fatalf("ResolveAgent(%s): %v", agentID, err)
+		}
+		err = validateLaunchCompatibility(reg, rtPlugin, agPlugin, codebox.Config{
+			Isolation: codebox.IsolationFull,
+			Providers: responsesProviders,
+		}, "start", nil)
+		if err == nil || !strings.Contains(err.Error(), "openai-responses") {
+			t.Fatalf("agent %s must reject openai-responses protocol before launch, got: %v", agentID, err)
+		}
+	}
+
+	completionsProviders, err := codebox.ResolveProviders([]codebox.ProviderSettings{{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "Completions API",
+		BaseURL: "https://api.openai.com/v1",
+		Config:  json.RawMessage(`{"protocol":"openai-completions"}`),
+	}})
+	if err != nil {
+		t.Fatalf("ResolveProviders(completions): %v", err)
+	}
+	agPlugin, err := reg.ResolveAgent("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateLaunchCompatibility(reg, rtPlugin, agPlugin, codebox.Config{
+		Isolation: codebox.IsolationFull,
+		Providers: completionsProviders,
+	}, "start", nil); err != nil {
+		t.Fatalf("opencode must accept openai-completions protocol, got: %v", err)
+	}
+}
+
+func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
+	setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 9,
+		Secrets: &codebox.ProjectSecretsManifest{
+			Source:    "gateway",
+			ProjectID: "22222222-2222-4222-8222-222222222222",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	d := codebox.NewDispatcher(codebox.Config{WorkspaceDir: root})
+	// CODEBOX_SECRET_SOURCE=local overrides the gateway manifest without requiring a gateway session.
+	t.Setenv("CODEBOX_SECRET_SOURCE", "local")
+	if err := configureGatewayProjectSecrets(d, reg, root); err != nil {
+		t.Fatalf("configureGatewayProjectSecrets with CODEBOX_SECRET_SOURCE=local failed: %v", err)
+	}
+	if projectDeclaresSharedSecrets(root) {
+		t.Fatal("projectDeclaresSharedSecrets must be false when CODEBOX_SECRET_SOURCE=local")
+	}
+	if err := ensureDeclaredBindingApprovals(root); err != nil {
+		t.Fatalf("ensureDeclaredBindingApprovals with CODEBOX_SECRET_SOURCE=local failed: %v", err)
+	}
+
+	// Unknown CODEBOX_SECRET_SOURCE must fail closed with plugin.ErrSecretSourceUnconfigured.
+	t.Setenv("CODEBOX_SECRET_SOURCE", "nonexistent-source")
+	if err := configureGatewayProjectSecrets(d, reg, root); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
+		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want plugin.ErrSecretSourceUnconfigured", err)
 	}
 }

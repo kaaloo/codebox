@@ -99,7 +99,7 @@ func portsCommand(args []string) (int, error) {
 	}
 	fmt.Printf("Enregistré %d correspondance(s) de port de preview dans %s.\n", len(ports), path)
 	fmt.Println("Les changements ne s'appliquent qu'à la création de la sandbox Microsandbox ; un redémarrage ordinaire ne les appliquera pas.")
-	fmt.Println("Pour les appliquer, lancez 'codebox recreate --microsandbox' après avoir confirmé que les fichiers et sessions propres à la sandbox peuvent être perdus.")
+	fmt.Println("Pour les appliquer, lancez 'codebox recreate --runtime microsandbox' après avoir confirmé que les fichiers et sessions propres à la sandbox peuvent être perdus.")
 	return 0, nil
 }
 

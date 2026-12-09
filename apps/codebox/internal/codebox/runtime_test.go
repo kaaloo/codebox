@@ -23,7 +23,7 @@ func TestResolveRuntimeOnWindows(t *testing.T) {
 	for _, arg := range []struct{ flag, pref string }{
 		{"--tart", ""},
 		{"", "tart"},
-		{"--agent-vm", ""},
+		{"agent-vm", ""},
 		{"", "agent-vm"},
 	} {
 		_, err := resolveRuntimeOn(arg.flag, arg.pref, "windows")
@@ -31,11 +31,11 @@ func TestResolveRuntimeOnWindows(t *testing.T) {
 			t.Fatalf("resolveRuntimeOn(%q, %q, windows): expected error", arg.flag, arg.pref)
 		}
 		if !strings.Contains(err.Error(), "microsandbox") {
-			t.Errorf("resolveRuntimeOn(%q, %q, windows) = %v, want a message pointing at --microsandbox", arg.flag, arg.pref, err)
+			t.Errorf("resolveRuntimeOn(%q, %q, windows) = %v, want a message pointing at --runtime microsandbox", arg.flag, arg.pref, err)
 		}
 	}
-	if got, err := resolveRuntimeOn("--microsandbox", "", "windows"); err != nil || got != RuntimeMicrosandbox {
-		t.Errorf("resolveRuntimeOn(--microsandbox, \"\", windows) = %q, %v", got, err)
+	if got, err := resolveRuntimeOn("microsandbox", "", "windows"); err != nil || got != RuntimeMicrosandbox {
+		t.Errorf("resolveRuntimeOn(microsandbox, \"\", windows) = %q, %v", got, err)
 	}
 }
 
@@ -44,12 +44,12 @@ func TestResolveRuntimeFlag(t *testing.T) {
 		flag, pref string
 		want       Runtime
 	}{
-		{"--microsandbox", "", RuntimeMicrosandbox},
-		{"--agent-vm", "", RuntimeAgentVM},
-		{"--agent-vm", "microsandbox", RuntimeAgentVM}, // explicit flag wins
-		{"--microsandbox", "agent-vm", RuntimeMicrosandbox},
-		{"--microsandbox", "tart", RuntimeMicrosandbox}, // explicit flag overrides stale preference
-		{"--agent-vm", "tart", RuntimeAgentVM},
+		{"microsandbox", "", RuntimeMicrosandbox},
+		{"agent-vm", "", RuntimeAgentVM},
+		{"agent-vm", "microsandbox", RuntimeAgentVM}, // explicit flag wins
+		{"microsandbox", "agent-vm", RuntimeMicrosandbox},
+		{"microsandbox", "tart", RuntimeMicrosandbox}, // explicit flag overrides stale preference
+		{"agent-vm", "tart", RuntimeAgentVM},
 	}
 	for _, c := range cases {
 		got, err := resolveRuntimeOn(c.flag, c.pref, "linux")
@@ -58,6 +58,22 @@ func TestResolveRuntimeFlag(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("resolveRuntimeOn(%q, %q, linux) = %q, want %q", c.flag, c.pref, got, c.want)
+		}
+	}
+	// Legacy boolean flags --microsandbox and --agent-vm are rejected with
+	// guidance pointing at --runtime <id>.
+	for _, legacy := range []struct {
+		flag, wantHint string
+	}{
+		{"--microsandbox", "--runtime microsandbox"},
+		{"--agent-vm", "--runtime agent-vm"},
+	} {
+		_, err := resolveRuntimeOn(legacy.flag, "", "linux")
+		if err == nil {
+			t.Fatalf("resolveRuntimeOn(%q, \"\", linux): expected rejection", legacy.flag)
+		}
+		if !strings.Contains(err.Error(), legacy.wantHint) {
+			t.Errorf("resolveRuntimeOn(%q) = %v, want hint %q", legacy.flag, err, legacy.wantHint)
 		}
 	}
 }
@@ -102,6 +118,8 @@ func TestResolveRuntimeErrors(t *testing.T) {
 		{"--tart", ""},
 		{"", "tart"},
 		{"--", ""},
+		{"--microsandbox", ""},
+		{"--agent-vm", ""},
 	}
 	for _, c := range cases {
 		if _, err := resolveRuntimeOn(c.flag, c.pref, "linux"); err == nil {

@@ -255,7 +255,7 @@ func (sdkMSBClient) Doctor(ctx context.Context) (string, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("le runtime Microsandbox n'est pas installé ; lancez 'codebox start --microsandbox' pour l'installer")
+			return "", fmt.Errorf("le runtime Microsandbox n'est pas installé ; lancez 'codebox start --runtime microsandbox' pour l'installer")
 		}
 		return "", fmt.Errorf("inspection du runtime Microsandbox : %w", err)
 	}
@@ -383,7 +383,7 @@ func msbCreateOptions(spec msbSandboxSpec) []msb.SandboxOption {
 		msb.WithRootDisk(msb.RootDisk.Managed(8 * 1024)),
 		msb.WithEnv(spec.Env),
 		msb.WithMounts(msbWorkspaceMounts(spec)),
-		msb.WithNetwork(msbNetworkConfigFor(spec.NetworkMode, spec.AllowedDestinations, spec.LocalModelPort, spec.DNSNameservers)),
+		msb.WithNetwork(msbNetworkConfigForPorts(spec.NetworkMode, spec.AllowedDestinations, effectiveLocalModelPorts(spec.LocalModelPort, spec.LocalModelPorts), spec.DNSNameservers)),
 		msb.WithPortBindings(msbProjectPortBindings(spec.Ports, spec.PortsConfigured, spec.Isolation)...),
 		msb.WithSecrets(secrets...),
 		msb.WithScripts(map[string]string{"start": spec.StartScript}),
@@ -396,22 +396,28 @@ func msbCreateOptions(spec msbSandboxSpec) []msb.SandboxOption {
 
 // msbNetworkConfig builds the default strict Microsandbox network policy
 // without extra destinations (used by tests exercising DNS and local-model
-// rules). Production sandbox creation calls msbNetworkConfigFor with the
-// resolved NetworkMode and allowlist destinations.
+// rules). Production sandbox creation calls msbNetworkConfigForPorts with the
+// resolved NetworkMode, allowlist destinations, and all configured local ports.
 func msbNetworkConfig(localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
 	return msbNetworkConfigFor(NetworkModeStrict, nil, localModelPort, dnsNameservers)
 }
 
-// msbNetworkConfigFor returns the Microsandbox network policy (#552):
+// msbNetworkConfigFor returns the Microsandbox network policy for a single
+// optional local model port.
+func msbNetworkConfigFor(mode NetworkMode, destinations []msbAllowedDestination, localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
+	return msbNetworkConfigForPorts(mode, destinations, effectiveLocalModelPorts(localModelPort, nil), dnsNameservers)
+}
+
+// msbNetworkConfigForPorts returns the Microsandbox network policy (#552):
 //   - NetworkModeStrict (default): deny-by-default egress permitting only
 //     gateway DNS, the explicitly allowed destinations (LLM provider, approved
-//     bindings, enabled curated remote MCPs), and an optional narrow TCP rule
-//     for host.microsandbox.internal:<localModelPort> (#447).
+//     bindings, enabled curated remote MCPs), and narrow TCP rules for every
+//     configured host.microsandbox.internal:<localModelPort> (#447).
 //   - NetworkModeRegistries: strict allowlist plus curated package registries
 //     over TCP/443 for temporary dependency installation.
 //   - NetworkModeOpen: public Internet profile (still blocking RFC1918,
-//     loopback, link-local, and cloud metadata) plus optional localModelPort.
-func msbNetworkConfigFor(mode NetworkMode, destinations []msbAllowedDestination, localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
+//     loopback, link-local, and cloud metadata) plus configured localModelPorts.
+func msbNetworkConfigForPorts(mode NetworkMode, destinations []msbAllowedDestination, localModelPorts []int, dnsNameservers []string) *msb.NetworkConfig {
 	var cfg *msb.NetworkConfig
 	switch mode.Effective() {
 	case NetworkModeOpen:
@@ -472,13 +478,13 @@ func msbNetworkConfigFor(mode NetworkMode, destinations []msbAllowedDestination,
 			cfg.TLS = &msb.TLSConfig{}
 		}
 	}
-	if localModelPort > 0 && localModelPort <= 65535 {
+	for _, port := range effectiveLocalModelPorts(0, localModelPorts) {
 		cfg.Rules = append(cfg.Rules, msb.PolicyRule{
 			Action:      msb.PolicyActionAllow,
 			Direction:   msb.PolicyDirectionEgress,
 			Destination: string(msb.NetworkProfileHost),
 			Protocols:   []msb.PolicyProtocol{msb.PolicyProtocolTCP},
-			Port:        strconv.Itoa(localModelPort),
+			Port:        strconv.Itoa(port),
 		})
 	}
 	if len(dnsNameservers) > 0 {
@@ -642,6 +648,9 @@ func staleBindingGuestEnvs(bindings []msbSecretBinding, previouslyApplied []stri
 	for _, env := range AllProviderAPIKeyEnvs() {
 		add(env)
 	}
+	// Scrub any legacy proxy registration left over from before the provider
+	// rename so upgraded sandboxes drop it on next start.
+	add(legacyPreProxyAPIKeyEnv)
 	for _, b := range msbSecretBindings() {
 		add(b.GuestEnv)
 	}
@@ -653,16 +662,21 @@ func staleBindingGuestEnvs(bindings []msbSecretBinding, previouslyApplied []stri
 }
 
 // allBindingGuestEnvs lists every managed guest variable name, in registry
-// order.
+// order, including legacy pre-rename env markers that must still be scrubbed
+// on next start.
 func allBindingGuestEnvs() []string {
 	registered := msbSecretBindings()
-	out := make([]string, 0, len(registered)+len(AllProviderAPIKeyEnvs()))
+	out := make([]string, 0, len(registered)+len(AllProviderAPIKeyEnvs())+1)
 	seen := map[string]bool{}
 	for _, env := range AllProviderAPIKeyEnvs() {
 		if !seen[env] {
 			seen[env] = true
 			out = append(out, env)
 		}
+	}
+	if !seen[legacyPreProxyAPIKeyEnv] {
+		seen[legacyPreProxyAPIKeyEnv] = true
+		out = append(out, legacyPreProxyAPIKeyEnv)
 	}
 	for _, b := range registered {
 		if !seen[b.GuestEnv] {
@@ -1373,7 +1387,7 @@ func persistedSecretRefsFromHandle(ctx context.Context, h persistedConfigReader)
 }
 
 // Env returns the persisted guest environment. Earlier versions stored the
-// real ALBERT_API_KEY here in isolation full, so it is read back to detect
+// real provider API key here in isolation full, so it is read back to detect
 // sandboxes that must be recreated rather than booted with a plaintext key.
 func (sdkMSBClient) Env(ctx context.Context, name string) (map[string]string, error) {
 	h, err := msb.GetSandbox(ctx, name)

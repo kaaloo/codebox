@@ -44,9 +44,8 @@ func extractTarGzMap(t *testing.T, raw []byte) map[string][]byte {
 func TestStatusBarArchiveContentsAndDeterminism(t *testing.T) {
 	cfg := Config{
 		WorkspaceDir: filepath.Join("tmp", "mon-projet"),
-		APIKey:       "synthetic-albert-secret-must-not-enter-config",
+		APIKey:       "synthetic-provider-secret-must-not-enter-config",
 		Providers: []InferenceProvider{
-			{Kind: ProviderAlbert, Name: "Albert API (État)"},
 			{Kind: ProviderMistral, Name: "Mistral AI"},
 			{Kind: ProviderOpenAICompatible, Name: "Scaleway"},
 		},
@@ -96,7 +95,7 @@ func TestStatusBarArchiveContentsAndDeterminism(t *testing.T) {
 			if parsed.ProjectName != "mon-projet" {
 				t.Errorf("projectName = %q, want mon-projet", parsed.ProjectName)
 			}
-			if parsed.ProviderNames["albert"] != "Albert API" || parsed.ProviderNames["openai-compatible"] != "Scaleway" {
+			if parsed.ProviderNames["mistral"] != "Mistral AI" || parsed.ProviderNames["openai-compatible"] != "Scaleway" {
 				t.Errorf("providerNames = %#v", parsed.ProviderNames)
 			}
 			if tc.harness == HarnessOpenCode && !bytes.Contains(files["tui.tsx"], []byte(`replace: "sidebar.footer"`)) {

@@ -6,11 +6,11 @@ import (
 	"testing"
 )
 
-func albertOverlay() ManagedOverlay {
+func defaultOpenAICompatibleOverlay() ManagedOverlay {
 	return ManagedOverlay{
-		Model:         "albert/deepseek-v4-flash",
-		AlbertEnabled: true,
-		Models: []AlbertModelConfig{
+		Model:                   "openai-compatible/deepseek-v4-flash",
+		OpenAICompatibleEnabled: true,
+		Models: []OpenAICompatibleModelConfig{
 			{ID: "deepseek-v4-flash", ModelID: "deepseek-ai/DeepSeek-V4-Flash-0731", Name: "DeepSeek V4 Flash", Context: 131072},
 			{ID: "gemma-4", ModelID: "google/gemma-4-31B-it", Name: "Gemma 4", Context: 262144, Vision: true},
 		},
@@ -20,7 +20,7 @@ func albertOverlay() ManagedOverlay {
 // Pi sends the model id it is given. The curated alias ("deepseek-v4-flash") is
 // an OpenCode display id, so the API id has to reach Pi or every request fails.
 func TestComposePiModelsConfigUsesAPIIDs(t *testing.T) {
-	got, err := ComposePiModelsConfig(albertOverlay())
+	got, err := ComposePiModelsConfig(defaultOpenAICompatibleOverlay())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,20 +28,20 @@ func TestComposePiModelsConfigUsesAPIIDs(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &doc); err != nil {
 		t.Fatalf("composed document is not valid JSON: %v\n%s", err, got)
 	}
-	albert, ok := doc.Providers["albert"]
+	openAI, ok := doc.Providers["openai-compatible"]
 	if !ok {
-		t.Fatalf("no albert provider in %s", got)
+		t.Fatalf("no openai-compatible provider in %s", got)
 	}
-	if albert.BaseURL != albertBaseURL {
-		t.Fatalf("baseUrl = %q, want %q", albert.BaseURL, albertBaseURL)
+	if openAI.BaseURL != DefaultOpenAICompatibleBaseURL {
+		t.Fatalf("baseUrl = %q, want %q", openAI.BaseURL, DefaultOpenAICompatibleBaseURL)
 	}
 	// The key is interpolated from the environment, never written: the guest
 	// holds the value (or, under the Microsandbox proxy, only its placeholder).
-	if albert.APIKey != "$"+msbAPISecretEnv {
-		t.Fatalf("apiKey = %q, want environment interpolation %q", albert.APIKey, "$"+msbAPISecretEnv)
+	if openAI.APIKey != "$"+msbAPISecretEnv {
+		t.Fatalf("apiKey = %q, want environment interpolation %q", openAI.APIKey, "$"+msbAPISecretEnv)
 	}
 	ids := map[string]piModel{}
-	for _, m := range albert.Models {
+	for _, m := range openAI.Models {
 		ids[m.ID] = m
 	}
 	if _, ok := ids["deepseek-ai/DeepSeek-V4-Flash-0731"]; !ok {
@@ -61,25 +61,25 @@ func TestComposePiModelsConfigUsesAPIIDs(t *testing.T) {
 // The curated defaults fill in for a Pi project that selected nothing, and the
 // unsupported ones are dropped from that set (#347).
 func TestPiDefaultModelIsCuratedAndSupported(t *testing.T) {
-	if got := piDefaultModelRef(); got != "albert/deepseek-v4-flash" {
-		t.Fatalf("pi default model = %q, want albert/deepseek-v4-flash", got)
+	if got := piDefaultModelRef(); got != "openai-compatible/gpt-4.1" {
+		t.Fatalf("pi default model = %q, want openai-compatible/gpt-4.1", got)
 	}
 	if reason := PiUnsupportedModelReason(piDefaultModelRef()); reason != "" {
 		t.Fatalf("the pi default model is refused by its own rule: %s", reason)
 	}
-	got, err := ComposePiModelsConfig(ManagedOverlay{AlbertEnabled: true})
+	got, err := ComposePiModelsConfig(ManagedOverlay{OpenAICompatibleEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(got, "Qwen/Qwen3-Coder-30B-A3B-Instruct") {
 		t.Fatalf("the dropped model still reaches the guest:\n%s", got)
 	}
-	if !strings.Contains(got, "deepseek-ai/DeepSeek-V4-Flash-0731") {
+	if !strings.Contains(got, `"id": "gpt-4.1"`) {
 		t.Fatalf("the curated defaults are missing from:\n%s", got)
 	}
 	// The alias form the overlay uses resolves to the same decision as the API
 	// id the catalogue answers with.
-	if PiUnsupportedModelReason("albert/qwen3-coder") == "" || PiUnsupportedModelReason("Qwen/Qwen3-Coder-30B-A3B-Instruct") == "" {
+	if PiUnsupportedModelReason("openai-compatible/qwen3-coder") == "" || PiUnsupportedModelReason("Qwen/Qwen3-Coder-30B-A3B-Instruct") == "" {
 		t.Fatal("qwen3-coder must be recognised by alias and by model id")
 	}
 }
@@ -88,9 +88,9 @@ func TestPiDefaultModelIsCuratedAndSupported(t *testing.T) {
 // project asked for that model, and a launch on another one would hide it
 // (#347).
 func TestComposePiModelsConfigRefusesUnsupportedSelection(t *testing.T) {
-	overlay := albertOverlay()
-	overlay.Model = "albert/qwen3-coder"
-	overlay.Models = append(overlay.Models, AlbertModelConfig{ID: "qwen3-coder", ModelID: "Qwen/Qwen3-Coder-30B-A3B-Instruct", Name: "Qwen3 Coder"})
+	overlay := defaultOpenAICompatibleOverlay()
+	overlay.Model = "openai-compatible/qwen3-coder"
+	overlay.Models = append(overlay.Models, OpenAICompatibleModelConfig{ID: "qwen3-coder", ModelID: "Qwen/Qwen3-Coder-30B-A3B-Instruct", Name: "Qwen3 Coder"})
 	_, err := ComposePiModelsConfig(overlay)
 	if err == nil {
 		t.Fatal("a model Pi cannot run was accepted")
@@ -99,12 +99,12 @@ func TestComposePiModelsConfigRefusesUnsupportedSelection(t *testing.T) {
 		t.Fatalf("refusal = %v, want it to name the model and the harness", err)
 	}
 	// The overlay itself is left alone: the refusal changes nothing on disk.
-	if overlay.Model != "albert/qwen3-coder" {
+	if overlay.Model != "openai-compatible/qwen3-coder" {
 		t.Fatalf("composing rewrote the selection to %q", overlay.Model)
 	}
 }
 
-func TestComposePiModelsConfigNonAlbertProviders(t *testing.T) {
+func TestComposePiModelsConfigNonDefaultProviders(t *testing.T) {
 	overlay := ManagedOverlay{
 		Model: "mistral/mistral-medium-3",
 		Providers: []ProviderOverlay{{
@@ -138,11 +138,11 @@ func TestComposePiModelsConfigNonAlbertProviders(t *testing.T) {
 // The document is compared and diffed, so the same overlay must always produce
 // the same bytes whatever order the catalogue returned its models in.
 func TestComposePiModelsConfigIsDeterministic(t *testing.T) {
-	first, err := ComposePiModelsConfig(albertOverlay())
+	first, err := ComposePiModelsConfig(defaultOpenAICompatibleOverlay())
 	if err != nil {
 		t.Fatal(err)
 	}
-	shuffled := albertOverlay()
+	shuffled := defaultOpenAICompatibleOverlay()
 	shuffled.Models[0], shuffled.Models[1] = shuffled.Models[1], shuffled.Models[0]
 	second, err := ComposePiModelsConfig(shuffled)
 	if err != nil {
@@ -162,16 +162,16 @@ func TestComposePiModelsConfigRequiresAPlatform(t *testing.T) {
 }
 
 func TestPiModelRefResolvesTheAPIID(t *testing.T) {
-	overlay := albertOverlay()
+	overlay := defaultOpenAICompatibleOverlay()
 	// The overlay selects the curated alias; Pi has to be handed the API id of
 	// that same model, or the request fails on an id the API does not know.
-	if got := PiModelRef(overlay); got != "albert/deepseek-ai/DeepSeek-V4-Flash-0731" {
+	if got := PiModelRef(overlay); got != "openai-compatible/deepseek-ai/DeepSeek-V4-Flash-0731" {
 		t.Fatalf("PiModelRef() = %q", got)
 	}
 	// A model the current catalogue did not list is passed through: the
 	// selection may name something the catalogue fetch could not see.
-	unknown := ManagedOverlay{Model: "albert/not-in-catalogue"}
-	if got := PiModelRef(unknown); got != "albert/not-in-catalogue" {
+	unknown := ManagedOverlay{Model: "openai-compatible/not-in-catalogue"}
+	if got := PiModelRef(unknown); got != "openai-compatible/not-in-catalogue" {
 		t.Fatalf("unknown alias = %q", got)
 	}
 	provider := ManagedOverlay{
@@ -186,13 +186,13 @@ func TestPiModelRefResolvesTheAPIID(t *testing.T) {
 	}
 	// An overlay that names no model at all resolves through the effective
 	// default, and for Pi that default is the curated model it can run.
-	if got := PiModelRef(ManagedOverlay{AlbertEnabled: true}); got != "albert/deepseek-ai/DeepSeek-V4-Flash-0731" {
-		t.Fatalf("default overlay produced %q", got)
+	if got := PiModelRef(ManagedOverlay{OpenAICompatibleEnabled: true}); got != "openai-compatible/gpt-4.1" {
+		t.Fatalf("default overlay produced %q, want openai-compatible/gpt-4.1", got)
 	}
 }
 
 // The models a project renders decide its fallback: a project connected to
-// another platform must not be handed an Albert reference its own models.json
+// another platform must not be handed an OpenAI-compatible reference its own models.json
 // does not contain (#347 review).
 func TestPiFallbackFollowsTheRenderedModels(t *testing.T) {
 	mistralOnly := ManagedOverlay{
@@ -205,7 +205,7 @@ func TestPiFallbackFollowsTheRenderedModels(t *testing.T) {
 		}},
 	}
 	if got := piFallbackModelRef(mistralOnly); got != "" {
-		t.Fatalf("a project with no Albert models fell back to %q", got)
+		t.Fatalf("a project with no OpenAI-compatible models fell back to %q", got)
 	}
 	got, err := ComposePiModelsConfig(mistralOnly)
 	if err != nil {
@@ -215,30 +215,30 @@ func TestPiFallbackFollowsTheRenderedModels(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := doc.Providers["albert"]; ok {
-		t.Fatalf("an Albert provider was written for a Mistral-only project:\n%s", got)
+	if _, ok := doc.Providers["openai-compatible"]; ok {
+		t.Fatalf("an OpenAI-compatible provider was written for a Mistral-only project:\n%s", got)
 	}
 	if _, ok := doc.Providers["mistral"]; !ok {
 		t.Fatalf("no mistral provider in:\n%s", got)
 	}
 
-	// Albert connected, but the project listed a model set that holds none of
+	// OpenAI-compatible connected, but the project listed a model set that holds none of
 	// the curated defaults: the fallback is one of the models it did list, and
 	// PiModelRef still resolves its alias to the id the API knows.
 	gemmaOnly := ManagedOverlay{
-		AlbertEnabled: true,
-		Models:        []AlbertModelConfig{{ID: "gemma-4", ModelID: "google/gemma-4-31B-it", Name: "Gemma 4"}},
+		OpenAICompatibleEnabled: true,
+		Models:                  []OpenAICompatibleModelConfig{{ID: "gemma-4", ModelID: "google/gemma-4-31B-it", Name: "Gemma 4"}},
 	}
-	if got := piFallbackModelRef(gemmaOnly); got != "albert/gemma-4" {
+	if got := piFallbackModelRef(gemmaOnly); got != "openai-compatible/gemma-4" {
 		t.Fatalf("explicit list fallback = %q", got)
 	}
-	if got := PiModelRef(gemmaOnly); got != "albert/google/gemma-4-31B-it" {
+	if got := PiModelRef(gemmaOnly); got != "openai-compatible/google/gemma-4-31B-it" {
 		t.Fatalf("PiModelRef() = %q", got)
 	}
 
 	// A curated default is preferred over that first-entry rule, so the default
 	// path keeps starting on the model the init recap showed.
-	if got := piFallbackModelRef(albertOverlay()); got != "albert/deepseek-v4-flash" {
+	if got := piFallbackModelRef(defaultOpenAICompatibleOverlay()); got != "openai-compatible/deepseek-v4-flash" {
 		t.Fatalf("curated default was not preferred: %q", got)
 	}
 }
@@ -249,7 +249,7 @@ func TestPiFallbackFollowsTheRenderedModels(t *testing.T) {
 // (#347 review).
 func TestPiRefusesAModelFromAnUnconfiguredPlatform(t *testing.T) {
 	overlay := ManagedOverlay{
-		Model: "albert/deepseek-v4-flash",
+		Model: "openai-compatible/deepseek-v4-flash",
 		Providers: []ProviderOverlay{{
 			Kind:      "mistral",
 			BaseURL:   "https://api.mistral.ai/v1",
@@ -261,18 +261,18 @@ func TestPiRefusesAModelFromAnUnconfiguredPlatform(t *testing.T) {
 	if err == nil {
 		t.Fatal("a model from an unconfigured platform was accepted")
 	}
-	for _, want := range []string{"albert/deepseek-v4-flash", "mistral"} {
+	for _, want := range []string{"openai-compatible/deepseek-v4-flash", "mistral"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal = %v, want it to name %q", err, want)
 		}
 	}
-	// The same selection is fine once Albert is one of the connected platforms:
+	// The same selection is fine once OpenAI-compatible is one of the connected platforms:
 	// a known platform is not a promise that the model exists in a catalogue
 	// fetched live.
-	overlay.Models = albertOverlay().Models
-	overlay.AlbertEnabled = true
+	overlay.Models = defaultOpenAICompatibleOverlay().Models
+	overlay.OpenAICompatibleEnabled = true
 	if _, err := ComposePiModelsConfig(overlay); err != nil {
-		t.Fatalf("Albert is configured but its model was refused: %v", err)
+		t.Fatalf("OpenAI-compatible is configured but its model was refused: %v", err)
 	}
 }
 
@@ -293,7 +293,7 @@ func TestComposePiSettingsDisablesInstallTelemetry(t *testing.T) {
 // The configuration travels the guest as shell text. A quote inside a model
 // name must not be able to end the argument and turn the rest into commands.
 func TestPiGuestConfigScriptQuotesTheJSON(t *testing.T) {
-	overlay := albertOverlay()
+	overlay := defaultOpenAICompatibleOverlay()
 	overlay.Models[0].Name = "Qwen's coder"
 	script, err := piGuestConfigScript(overlay)
 	if err != nil {
@@ -366,8 +366,8 @@ func TestPiResumeArgs(t *testing.T) {
 }
 
 func TestComposePiModelsConfigLocalProvider(t *testing.T) {
-	t.Run("coexists with Albert in Pi models.json", func(t *testing.T) {
-		overlay := albertOverlay()
+	t.Run("coexists with OpenAI-compatible in Pi models.json", func(t *testing.T) {
+		overlay := defaultOpenAICompatibleOverlay()
 		overlay.Providers = []ProviderOverlay{{
 			Kind:    string(ProviderLocal),
 			Name:    "Ollama",
@@ -398,7 +398,7 @@ func TestComposePiModelsConfigLocalProvider(t *testing.T) {
 		}
 	})
 
-	t.Run("local-only project composes without Albert and picks local fallback", func(t *testing.T) {
+	t.Run("local-only project composes without OpenAI-compatible and picks local fallback", func(t *testing.T) {
 		overlay := ManagedOverlay{
 			Providers: []ProviderOverlay{{
 				Kind:    string(ProviderLocal),
@@ -415,8 +415,8 @@ func TestComposePiModelsConfigLocalProvider(t *testing.T) {
 		if err := json.Unmarshal([]byte(got), &doc); err != nil {
 			t.Fatalf("invalid json: %v\n%s", err, got)
 		}
-		if _, hasAlbert := doc.Providers["albert"]; hasAlbert {
-			t.Fatalf("local-only Pi models.json leaked Albert provider:\n%s", got)
+		if _, hasDefault := doc.Providers["openai-compatible"]; hasDefault {
+			t.Fatalf("local-only Pi models.json leaked OpenAI-compatible provider:\n%s", got)
 		}
 		if _, hasLocal := doc.Providers["local"]; !hasLocal {
 			t.Fatalf("local-only Pi models.json missing local provider:\n%s", got)

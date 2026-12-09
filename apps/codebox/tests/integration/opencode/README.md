@@ -14,8 +14,8 @@ tests/integration/opencode/run.sh
 CODEBOX_TEST_SKILL_ARCHIVE=/chemin/cache/rgaa.tar.gz CODEBOX_TEST_SKILL_NAME=rgaa \
   tests/integration/opencode/run.sh
 
-# cas réseau (sélection effective de modèle via Albert) — opt-in
-OPENCODE_INTEGRATION_NETWORK=1 ALBERT_API_KEY=... tests/integration/opencode/run.sh
+# cas réseau (sélection effective de modèle via plateforme compatible OpenAI) — opt-in
+OPENCODE_INTEGRATION_NETWORK=1 OPENAI_COMPATIBLE_API_KEY=... tests/integration/opencode/run.sh
 ```
 
 Le harnais installe `@opencode/cli@2.4.1` (version de `pin.json`) dans un répertoire temporaire npm. `OPENCODE_INTEGRATION_BINARY=/chemin/opencode` permet de réutiliser un binaire déjà téléchargé ; sa version reste vérifiée. Il construit des projets synthétiques sous un HOME/XDG isolé, utilise `--standalone` pour les sondes courtes et arrête chaque serveur `serve` après le test. Un échec d'assertion sort non-zéro avec le nom du cas.

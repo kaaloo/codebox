@@ -580,11 +580,8 @@ func recoverProjectUpdateLockedResult(fs FS, root string) (bool, error) {
 }
 
 func validateUpdateJournalPair(manifestData, lockData []byte) (ProjectManifest, Lockfile, error) {
-	var manifestRaw map[string]any
-	if err := json.Unmarshal(manifestData, &manifestRaw); err != nil {
-		return ProjectManifest{}, Lockfile{}, fmt.Errorf("JSON du manifeste de projet invalide : %w", err)
-	}
-	if err := checkNoSecretFields("manifeste de projet", manifestRaw); err != nil {
+	manifest, err := parseProjectManifestBytes("journal", manifestData)
+	if err != nil {
 		return ProjectManifest{}, Lockfile{}, err
 	}
 	var lockRaw map[string]any
@@ -592,13 +589,6 @@ func validateUpdateJournalPair(manifestData, lockData []byte) (ProjectManifest, 
 		return ProjectManifest{}, Lockfile{}, fmt.Errorf("JSON du fichier de verrouillage du projet invalide : %w", err)
 	}
 	if err := checkNoSecretFields("fichier de verrouillage du projet", lockRaw); err != nil {
-		return ProjectManifest{}, Lockfile{}, err
-	}
-	var manifest ProjectManifest
-	if err := json.Unmarshal(manifestData, &manifest); err != nil {
-		return ProjectManifest{}, Lockfile{}, err
-	}
-	if err := checkSchemaVersion("manifeste de projet", manifest.SchemaVersion, maxSupportedManifestSchema); err != nil {
 		return ProjectManifest{}, Lockfile{}, err
 	}
 	var lock Lockfile
@@ -659,7 +649,11 @@ func ensureProjectStateDirectory(root string) error {
 }
 
 func marshalProjectManifestUpdate(original []byte, manifest ProjectManifest) ([]byte, error) {
-	return marshalUpdatedJSON(original, manifest)
+	c, err := manifest.ToCoreProjectManifest()
+	if err != nil {
+		return nil, err
+	}
+	return marshalUpdatedJSON(original, c)
 }
 
 func marshalLockfileUpdate(original []byte, lock Lockfile) ([]byte, error) {

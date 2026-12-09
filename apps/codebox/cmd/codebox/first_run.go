@@ -20,6 +20,7 @@ var combinedFirstRunFn = combinedFirstRun
 
 var firstRunChoosePlatformsFn = chooseSetupPlatformsWithTitle
 var newSetupWizardFn = newSetupWizard
+var newSetupWizardWithStoreFn = newSetupWizardWithStore
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
@@ -36,6 +37,15 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !wizardHuhFn() {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
 	}
+	storeID := strings.TrimSpace(opts.CredentialStore)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return 1, err
+	}
+	storeScope, storeErr := resolveLaunchCredentialStore(reg, storeID)
+	if storeErr != nil {
+		return 2, storeErr
+	}
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
@@ -47,6 +57,16 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	j, err := codebox.ReadSetupJournal(fs, stateDir)
 	if err != nil {
 		return 1, err
+	}
+	fallback := j.StoreKind == "file"
+	if storeScope != "" {
+		fallback = storeScope == "file"
+		ctx = withCredentialStoreScope(ctx, storeScope)
+		if j.StoreKind != "" && j.StoreKind != storeScope {
+			j.StoreKind = ""
+		}
+	} else if fallback {
+		ctx = withCredentialStoreScope(ctx, "file")
 	}
 	completed, err := setupCompletedFn()
 	if err != nil {
@@ -67,7 +87,12 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 
-	w := newSetupWizardFn(fs, stateDir, j.StoreKind == "file", nil, nil)
+	var w codebox.SetupWizard
+	if storeID != "" {
+		w = newSetupWizardWithStoreFn(fs, stateDir, storeID, fallback, nil, nil)
+	} else {
+		w = newSetupWizardFn(fs, stateDir, fallback, nil, nil)
+	}
 	providersCollected := !opts.Set["providers"]
 	anyKeyAdded := false
 	dropLocal := false
@@ -83,7 +108,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
 		if err != nil {
 			return 1, err
 		}
@@ -236,8 +261,7 @@ func providersHaveSavedModels(providers []codebox.InferenceProvider, saved []str
 	for _, provider := range providers {
 		found := false
 		for _, raw := range saved {
-			kind, id := codebox.ProviderModelID(raw)
-			if kind == provider.Kind && id != "" {
+			if _, ok := providerInstanceModelID(raw, provider, providers); ok {
 				found = true
 				break
 			}
@@ -435,9 +459,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 	}
 	platforms := make([]codebox.SetupPlatform, 0, len(providers))
 	for _, provider := range providers {
-		platforms = append(platforms, codebox.SetupPlatform{
-			Kind: string(provider.Kind), Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef,
-		})
+		platforms = append(platforms, setupPlatformOf(provider))
 		if provider.NoKey {
 			continue
 		}
@@ -450,17 +472,13 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 
 // firstRunModelDefaults seeds the per-project model picker from an existing
 // project manifest first, then from compatible machine-level user settings.
-// Returning nil triggers fresh provider defaults (all curated Albert models).
+// Returning nil triggers fresh provider defaults.
 func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) []string {
 	filter := func(models []string) []string {
 		var out []string
 		for _, raw := range models {
-			kind, id := codebox.ProviderModelID(raw)
-			if id == "" {
-				continue
-			}
 			for _, provider := range providers {
-				if provider.Kind == kind {
+				if _, ok := providerInstanceModelID(raw, provider, providers); ok {
 					out = append(out, raw)
 					break
 				}
@@ -484,41 +502,42 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 }
 
 // firstRunDefaultModel resolves the model recorded in the project manifest.
-// Existing compatible defaults win, Albert keeps its curated default, and other
-// providers (including local servers) use their own catalogue.
+// Existing compatible defaults win, the default OpenAI-compatible provider
+// keeps its built-in default, and custom/Mistral/local providers use their own
+// catalogue.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
-			kind, _ := codebox.ProviderModelID(manifest.Model)
 			for _, provider := range providers {
-				if provider.Kind == kind {
+				if _, ok := providerInstanceModelID(manifest.Model, provider, providers); ok {
 					return manifest.Model, nil
 				}
 			}
 		}
 	}
 	if us, ok := currentUserSettings(); ok && us.DefaultModel != "" {
-		kind, _ := codebox.ProviderModelID(us.DefaultModel)
 		for _, provider := range providers {
-			if provider.Kind == kind {
+			if _, ok := providerInstanceModelID(us.DefaultModel, provider, providers); ok {
 				return us.DefaultModel, nil
 			}
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			if model := defaultSetupModel(); model != "" {
 				return model, nil
 			}
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
+		if isDefaultOpenAICompatibleProvider(provider) {
 			continue
 		}
 		if us, ok := currentUserSettings(); ok {
-			if ids := codebox.ProviderModelIDs(us.Models, provider.Kind); len(ids) > 0 {
-				return codebox.ProviderModelRef(provider.Kind, ids[0]), nil
+			for _, raw := range us.Models {
+				if id, ok := providerInstanceModelID(raw, provider, providers); ok {
+					return providerInstanceModelRef(provider, id), nil
+				}
 			}
 		}
 		models, err := setupProviderCatalogueFn(provider)
@@ -530,14 +549,14 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 		}
 		for _, model := range models {
 			if provider.Kind == codebox.ProviderMistral && model.ID == "mistral-large-latest" {
-				return codebox.ProviderModelRef(provider.Kind, model.ID), nil
+				return providerInstanceModelRef(provider, model.ID), nil
 			}
 		}
 		for _, model := range models {
 			if model.Type != "text-generation" && !(provider.Kind == codebox.ProviderLocal && model.Type == "") {
 				continue
 			}
-			return codebox.ProviderModelRef(provider.Kind, model.ID), nil
+			return providerInstanceModelRef(provider, model.ID), nil
 		}
 		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model ou 'codebox init --advanced'", provider.Name)
 	}
@@ -571,10 +590,14 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 		merged = append(merged, p)
 	}
 	for _, provider := range selected {
-		settings := codebox.ProviderSettings{Kind: provider.Kind, Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef}
+		settings := providerSettingsOf([]codebox.InferenceProvider{provider})[0]
 		replaced := false
 		for i := range merged {
-			if merged[i].Kind == provider.Kind {
+			mergedID := strings.TrimSpace(merged[i].ID)
+			if mergedID == "" {
+				mergedID = string(merged[i].Kind)
+			}
+			if mergedID == settings.ID {
 				merged[i] = settings
 				replaced = true
 				break

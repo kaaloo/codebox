@@ -31,18 +31,28 @@ func TestValidatePortMappings(t *testing.T) {
 	}
 }
 
-func TestWriteProjectPortsPreservesUnknownManifestFields(t *testing.T) {
+func TestWriteProjectPortsPreservesRuntimeConfigAndRejectsLegacy(t *testing.T) {
 	fs := newMapFS()
 	path := "/project/.codebox/project.json"
-	fs.files[path] = []byte(`{"schemaVersion":4,"futureField":{"keep":true},"runtime":"microsandbox"}`)
+	// Legacy schema v4 must fail closed under clean-break v9.
+	fs.files[path] = []byte(`{"schemaVersion":4,"runtime":"microsandbox"}`)
+	if err := WriteProjectPorts(fs, path, []PortMapping{{Host: 8080, Guest: 80}}); err == nil {
+		t.Fatal("expected legacy v4 manifest to be rejected")
+	}
+
+	// Valid v9 manifest preserves sibling runtime.config fields while updating ports.
+	fs.files[path] = []byte(`{"schemaVersion":9,"runtime":{"id":"microsandbox","config":{"cpus":4,"memoryMB":8192,"guestImage":"custom:1"}}}`)
 	if err := WriteProjectPorts(fs, path, []PortMapping{{Host: 8080, Guest: 80}}); err != nil {
 		t.Fatal(err)
 	}
 	got := string(fs.files[path])
-	for _, want := range []string{`"schemaVersion": 8`, `"portsConfigured": true`, `"host": 8080`, `"guest": 80`, `"futureField"`} {
+	for _, want := range []string{`"schemaVersion": 9`, `"id": "microsandbox"`, `"cpus": 4`, `"memoryMB": 8192`, `"guestImage": "custom:1"`, `"host": 8080`, `"guest": 80`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("updated manifest missing %q: %s", want, got)
 		}
+	}
+	if strings.Contains(got, "portsConfigured") {
+		t.Errorf("v9 manifest must not write legacy portsConfigured field: %s", got)
 	}
 }
 

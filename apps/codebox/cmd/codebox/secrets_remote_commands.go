@@ -9,15 +9,23 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/packages/secrets"
 )
 
-// `codebox secrets init` allocates a remote project ID, writes the schema-7
-// manifest, and derives host-local binding hints from dotenv files available
-// in the project. It never writes a value into the manifest.
+// `codebox secrets init` allocates a remote project ID, writes the v9
+// manifest secrets block, and derives host-local binding hints from dotenv
+// files available in the project. It never writes a value into the manifest.
 func secretsInitCmd(args []string) (int, error) {
 	if len(args) != 0 {
 		return 2, fmt.Errorf("secrets init n'accepte aucun argument")
+	}
+	reg, err := newPluginRegistry()
+	if err != nil {
+		return 1, err
+	}
+	if _, err := reg.SecretSource("gateway"); err != nil {
+		return 1, fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, err)
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -44,6 +52,7 @@ func secretsInitCmd(args []string) (int, error) {
 		return 1, err
 	}
 	manifest.Secrets = &codebox.ProjectSecretsManifest{
+		Source:    "gateway",
 		ProjectID: created.ProjectID,
 		Bindings:  hints,
 	}
@@ -231,7 +240,7 @@ func ensureDeclaredBindingApprovals(root string) error {
 		}
 		return err
 	}
-	if manifest.Secrets == nil || len(manifest.Secrets.Bindings) == 0 {
+	if strings.TrimSpace(os.Getenv("CODEBOX_SECRET_SOURCE")) == "local" || !manifest.Secrets.UsesRemoteSource() || len(manifest.Secrets.Bindings) == 0 {
 		return nil
 	}
 	store, err := projectSecretStoreForCLI(root, false)
@@ -300,8 +309,11 @@ func ensureDeclaredBindingApprovals(root string) error {
 }
 
 func projectDeclaresSharedSecrets(root string) bool {
+	if strings.TrimSpace(os.Getenv("CODEBOX_SECRET_SOURCE")) == "local" {
+		return false
+	}
 	manifest, err := projectSecretsManifest(root)
-	return err == nil && manifest.Secrets != nil
+	return err == nil && manifest.Secrets.UsesRemoteSource()
 }
 
 func validateRemoteBindingAgainstManifest(root string, binding codebox.ProjectSecretBinding) error {

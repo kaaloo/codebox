@@ -52,13 +52,13 @@ func TestKeychainPutSendsSubcommandOnStdin(t *testing.T) {
 		return ExecResult{ExitCode: 0}, nil
 	}}
 	k := &KeychainStore{Runner: f}
-	if err := k.Put(context.Background(), CredentialAlbert, "secret-value-123"); err != nil {
+	if err := k.Put(context.Background(), CredentialOpenAICompatible, "secret-value-123"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if len(f.calls) != 1 || f.calls[0] != "security -i" {
 		t.Fatalf("calls = %v, want one `security -i`", f.calls)
 	}
-	want := "add-generic-password -U -s codebox/albert -a codebox -w secret-value-123\n"
+	want := "add-generic-password -U -s codebox/openai-compatible -a codebox -w secret-value-123\n"
 	if f.lastStd != want {
 		t.Fatalf("stdin = %q, want %q", f.lastStd, want)
 	}
@@ -71,7 +71,7 @@ func TestKeychainGetMapsNotFound(t *testing.T) {
 		return ExecResult{ExitCode: 44, Stderr: "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."}, nil
 	}}
 	k := &KeychainStore{Runner: f}
-	if _, err := k.Get(context.Background(), CredentialAlbert); !errors.Is(err, ErrCredentialNotFound) {
+	if _, err := k.Get(context.Background(), CredentialOpenAICompatible); !errors.Is(err, ErrCredentialNotFound) {
 		t.Fatalf("Get error = %v, want ErrCredentialNotFound", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestKeychainGetMapsDenied(t *testing.T) {
 		return ExecResult{ExitCode: 51, Stderr: "security: SecKeychainItemCopyAttributesAndData: user refused"}, nil
 	}}
 	k := &KeychainStore{Runner: f}
-	_, err := k.Get(context.Background(), CredentialAlbert)
+	_, err := k.Get(context.Background(), CredentialOpenAICompatible)
 	var se *StoreError
 	if !errors.As(err, &se) || se.State != "denied" {
 		t.Fatalf("Get error = %v, want denied StoreError", err)
@@ -96,10 +96,10 @@ func TestKeychainRemoveSendsSubcommandOnStdin(t *testing.T) {
 		return ExecResult{ExitCode: 0}, nil
 	}}
 	k := &KeychainStore{Runner: f}
-	if err := k.Remove(context.Background(), CredentialAlbert); err != nil {
+	if err := k.Remove(context.Background(), CredentialOpenAICompatible); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if f.lastStd != "delete-generic-password -s codebox/albert\n" {
+	if f.lastStd != "delete-generic-password -s codebox/openai-compatible\n" {
 		t.Fatalf("stdin = %q", f.lastStd)
 	}
 }

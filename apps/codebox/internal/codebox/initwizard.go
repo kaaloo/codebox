@@ -3,6 +3,8 @@ package codebox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +86,10 @@ type InitAnswers struct {
 	Harness string
 	// Advanced records that the user opened the advanced settings.
 	Advanced bool
+	// Replace records explicit caller consent (`codebox init --replace`) to
+	// overwrite an existing manifest, including regenerating an obsolete
+	// pre-v9 manifest into v9.
+	Replace bool
 	// LocalServerApproved / LocalServerCleared record explicit interactive
 	// changes to the host-local model server so initRun can update host
 	// approval in settings.json accordingly (never persisted in project.json).
@@ -103,7 +109,7 @@ type InitWizard struct {
 	// StateDir contains host-local per-project settings used only when the
 	// user explicitly selects local-only skill storage.
 	StateDir string
-	// ValidateModel checks a model against the Albert catalogue (P10). Nil
+	// ValidateModel checks a model against the provider catalogue (P10). Nil
 	// skips validation; a rejection is an error (the answer must change), an
 	// unreachable catalogue is a warning (the model is still recorded).
 	ValidateModel func(model string) (warning string, err error)
@@ -172,6 +178,9 @@ type InitPlan struct {
 	// to replace it unless it is told to, so a re-run cannot silently discard
 	// decisions someone else committed.
 	ExistingManifest *ProjectManifest
+	// ReplacingLegacyManifest is true when an obsolete pre-v9 manifest was
+	// detected during `codebox init --replace` and will be replaced with v9.
+	ReplacingLegacyManifest bool
 	// Warnings are non-fatal notes shown in the review.
 	Warnings            []string
 	SkillEntries        []ProjectSkill
@@ -434,7 +443,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	} else if harness == HarnessPi && resolvedDefault != "" {
 		// A Pi project must not be left with an empty model the way an
 		// OpenCode project can. Empty means the launch resolves the model from
-		// the user settings, which is OpenCode's (albert/deepseek-v4-flash by
+		// the user settings, which is OpenCode's (openai-compatible/deepseek-v4-flash by
 		// default) — one Pi refuses, so the project the recap just described
 		// could not launch (#347 review). Recording the model the recap showed
 		// is also what makes the recap a promise rather than a hint.
@@ -480,6 +489,9 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 
 	if existing, err := ReadProjectManifest(fs, plan.ManifestPath); err == nil {
 		plan.ExistingManifest = &existing
+	} else if errors.Is(err, ErrLegacySchema) && answers.Replace {
+		plan.ReplacingLegacyManifest = true
+		plan.Warnings = append(plan.Warnings, "un manifeste de projet obsolète (schéma antérieur à v9) sera remplacé par un nouveau manifeste v9")
 	} else if !os.IsNotExist(err) {
 		// A present-but-unreadable manifest is a real problem: the setup must
 		// not present a review that quietly ignores it.
@@ -839,11 +851,11 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		row("Serveur local", localSummary)
 	}
-	credential := "clé Albert API globale (jamais sa valeur)"
+	credential := "clé API compatible OpenAI globale (jamais sa valeur)"
 	if plan.Expert && a.CredentialRef != "" {
 		credential = fmt.Sprintf("référence %q (jamais sa valeur)", a.CredentialRef)
 	} else if plan.Expert {
-		credential = "clé Albert API globale (référence, jamais sa valeur)"
+		credential = "clé API compatible OpenAI globale (référence, jamais sa valeur)"
 	}
 	row("Identifiant", credential)
 	for _, warning := range plan.Warnings {
@@ -988,8 +1000,8 @@ func initReviewModelName(model string) string {
 	if model == "" {
 		return "par défaut de setup"
 	}
-	name := strings.TrimPrefix(model, "albert/")
-	for _, choice := range CuratedAlbertModels() {
+	name := strings.TrimPrefix(model, string(ProviderOpenAICompatible)+"/")
+	for _, choice := range DefaultOpenAICompatibleModels() {
 		if model == choice.Ref() || model == choice.ID {
 			return choice.Name
 		}
@@ -1075,7 +1087,7 @@ func FormatInitReview(plan InitPlan) string {
 	if a.CredentialRef != "" {
 		fmt.Fprintf(&b, "  identifiant  référence %q\n", a.CredentialRef)
 	} else {
-		b.WriteString("  identifiant  clé Albert API globale\n")
+		b.WriteString("  identifiant  clé API compatible OpenAI globale\n")
 	}
 	// No claim is made here about where the credential VALUE lives: the
 	// manifest records a reference, and what each runtime then does with the
@@ -1176,6 +1188,8 @@ func FormatInitReview(plan InitPlan) string {
 	if plan.ExistingManifest != nil {
 		b.WriteString("\nUn manifeste de projet existe déjà et sera REMPLACÉ :\n")
 		b.WriteString(formatManifestSummary(*plan.ExistingManifest))
+	} else if plan.ReplacingLegacyManifest {
+		b.WriteString("\nUn manifeste de projet obsolète (schéma antérieur à v9) existe déjà et sera REMPLACÉ par un nouveau manifeste v9.\n")
 	}
 	if plan.InstructionsChanged {
 		before, _ := managedSkillZone(plan.InstructionsBefore)
@@ -1280,8 +1294,10 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		return fmt.Errorf("%s existe déjà ; relancez avec l'option de remplacement, ou modifiez-le directement", plan.ManifestPath)
 	}
 	if readErr != nil && !os.IsNotExist(readErr) {
-		// An unreadable manifest must not be silently replaced either.
-		return readErr
+		if !(errors.Is(readErr, ErrLegacySchema) && replace) {
+			// An unreadable manifest must not be silently replaced either.
+			return readErr
+		}
 	}
 	// A lock or local selection created or edited after the review is not
 	// covered by its file-change summary. Refuse it before any write, including
@@ -1376,9 +1392,49 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		MCPConnectors:   append([]string(nil), plan.Answers.MCPConnectors...),
 		DependencySetID: dependencySetID,
 	}
-	if readErr == nil && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {
-		pm.Ports = append([]PortMapping(nil), existingManifest.Ports...)
-		pm.PortsConfigured = true
+	if readErr == nil {
+		existingRT := strings.TrimSpace(existingManifest.Runtime)
+		if existingRT == "" {
+			existingRT = string(RuntimeMicrosandbox)
+		}
+		targetRT := strings.TrimSpace(pm.Runtime)
+		if targetRT == "" {
+			targetRT = string(RuntimeMicrosandbox)
+		}
+		if existingRT == targetRT && len(existingManifest.RuntimeConfig) > 0 {
+			if targetRT == string(RuntimeMicrosandbox) {
+				pm.RuntimeConfig = stripRuntimeConfigKeys(existingManifest.RuntimeConfig, "cpus", "memoryMB", "ports")
+			} else {
+				pm.RuntimeConfig = cloneRawJSON(existingManifest.RuntimeConfig)
+			}
+		}
+		existingAgent := strings.TrimSpace(existingManifest.Harness)
+		if existingAgent == "" {
+			existingAgent = string(HarnessOpenCode)
+		}
+		targetAgent := strings.TrimSpace(pm.Harness)
+		if targetAgent == "" {
+			targetAgent = string(HarnessOpenCode)
+		}
+		if existingAgent == targetAgent && len(existingManifest.AgentConfig) > 0 {
+			pm.AgentConfig = cloneRawJSON(existingManifest.AgentConfig)
+		}
+		if targetRT == string(RuntimeMicrosandbox) && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {
+			if len(existingManifest.Ports) == 0 {
+				pm.Ports = []PortMapping{}
+			} else {
+				pm.Ports = append([]PortMapping(nil), existingManifest.Ports...)
+			}
+			pm.PortsConfigured = true
+		}
+		if existingManifest.Secrets != nil {
+			sec := *existingManifest.Secrets
+			sec.Config = cloneRawJSON(sec.Config)
+			if len(sec.Bindings) > 0 {
+				sec.Bindings = append([]ProjectSecretBindingHint(nil), sec.Bindings...)
+			}
+			pm.Secrets = &sec
+		}
 	}
 	if !plan.Answers.SkillsLocalOnly {
 		pm.Skills = append([]string(nil), plan.Answers.Skills...)
@@ -1426,4 +1482,26 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		w.print("Skills conservés sur ce poste, hors du projet.\n")
 	}
 	return nil
+}
+
+func stripRuntimeConfigKeys(raw json.RawMessage, keys ...string) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil {
+		return cloneRawJSON(raw)
+	}
+	for _, k := range keys {
+		delete(m, k)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return cloneRawJSON(raw)
+	}
+	return out
 }

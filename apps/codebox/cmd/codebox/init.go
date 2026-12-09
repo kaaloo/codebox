@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -122,8 +123,8 @@ func initOptionsWithDisplayedRoot(opts initOptions) initOptions {
 	return opts
 }
 
-var initAlbertCredentialCheckFn = func() error {
-	_, err := resolveAlbertKeyForDefaultCatalogue()
+var initProviderCredentialCheckFn = func() error {
+	_, err := resolveOpenAICompatibleKeyForDefaultCatalogue()
 	return err
 }
 
@@ -136,7 +137,7 @@ var initStdoutTTYFn = stdoutIsTTY
 func initSetupNeeded() (bool, error) {
 	// Global setup owns the account credential and default settings. A
 	// project's credentialRef is not evidence that global setup is missing.
-	err := initAlbertCredentialCheckFn()
+	err := initProviderCredentialCheckFn()
 	if errors.Is(err, codebox.ErrCredentialNotFound) {
 		return true, nil
 	}
@@ -228,6 +229,7 @@ type initOptions struct {
 	CPUs            int
 	MemoryMB        int
 	CredentialRef   string
+	CredentialStore string
 	Providers       []codebox.ProviderSettings
 	GitHub          bool
 	Skills          []string
@@ -329,25 +331,88 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, err
 			}
 			opts.Root, opts.Set["root"] = v, true
-		case a == "--runtime":
-			v, err := value()
-			if err != nil {
-				return opts, err
+		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
+			var v string
+			if a == "--runtime" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--runtime="))
+				if v == "" {
+					return opts, fmt.Errorf("--runtime exige une valeur")
+				}
+			}
+			if opts.Set["runtime"] && opts.Runtime != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un runtime.")
 			}
 			opts.Runtime, opts.Set["runtime"] = v, true
-		case a == "--isolation":
-			v, err := value()
+		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
+			var v string
+			if a == "--isolation" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--isolation="))
+				if v == "" {
+					return opts, fmt.Errorf("--isolation exige une valeur")
+				}
+			}
+			if opts.Set["isolation"] && opts.Isolation != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
+			}
+			opts.Isolation, opts.Set["isolation"] = v, true
+		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
+			var v string
+			if a == "--credential-store" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--credential-store="))
+				if v == "" {
+					return opts, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				}
+			}
+			if opts.Set["credential-store"] && opts.CredentialStore != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un magasin d'identifiants.")
+			}
+			opts.CredentialStore, opts.Set["credential-store"] = v, true
+		case a == "--harness" || strings.HasPrefix(a, "--harness="):
+			return opts, fmt.Errorf("l'option --harness a été supprimée ; utilisez '--agent <id>'")
+		case a == "--agent" || strings.HasPrefix(a, "--agent="):
+			var v string
+			if a == "--agent" {
+				var err error
+				v, err = value()
+				if err != nil {
+					return opts, err
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--agent="))
+				if v == "" {
+					return opts, fmt.Errorf("--agent exige une valeur")
+				}
+			}
+			reg, err := newPluginRegistry()
 			if err != nil {
 				return opts, err
 			}
-			opts.Isolation, opts.Set["isolation"] = v, true
-		case a == "--harness":
-			v, err := value()
-			if err != nil {
+			if _, err := reg.ResolveAgent(v); err != nil {
 				return opts, err
 			}
 			if _, err := codebox.ResolveHarness(v); err != nil {
 				return opts, err
+			}
+			if opts.Set["harness"] && opts.Harness != v {
+				return opts, fmt.Errorf("Sélectionnez exactement un agent.")
 			}
 			opts.Harness, opts.Set["harness"] = v, true
 		case a == "--model":
@@ -367,13 +432,14 @@ func parseInitArgs(args []string) (initOptions, error) {
 			if err != nil {
 				return opts, err
 			}
-			kind := codebox.ProviderKind(v)
-			switch kind {
-			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
-			default:
-				return opts, fmt.Errorf("--provider accepte albert, mistral, openai-compatible ou local, reçu %q", v)
+			reg, err := newPluginRegistry()
+			if err != nil {
+				return opts, err
 			}
-			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: kind})
+			if _, err := reg.Provider(v); err != nil {
+				return opts, fmt.Errorf("--provider : %w", err)
+			}
+			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: codebox.ProviderKind(v)})
 			opts.Set["providers"] = true
 		case a == "--credential-ref":
 			v, err := value()
@@ -456,7 +522,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if err != nil {
 			return 1, err
 		}
-		needDefault := opts.Set["providers"] || !providersContain(providers, codebox.ProviderAlbert)
+		needDefault := opts.Set["providers"] || !hasDefaultOpenAICompatibleProvider(providers)
 		if needDefault {
 			var defaultModel string
 			if answers.LocalServerCleared {
@@ -492,6 +558,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// configured, not of whatever directory the caller happens to run from,
 	// and it resolves the root the same way the engine will (a path inside a
 	// worktree refers to the worktree's manifest).
+	initCatalogueCtx := initCatalogueContext(opts)
 	conciseCombined := opts.Combined && !opts.Advanced && tty && !opts.Yes
 	wizardHostResources := codebox.HostResources{}
 	wizard := codebox.InitWizard{
@@ -502,7 +569,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		ResolveDefaultModel: func() string {
 			if path, err := codebox.UserSettingsPath(); err == nil {
 				if us, err := codebox.ReadUserSettings(codebox.DefaultFS, path); err == nil && us.DefaultModel != "" {
-					return canonicalAlbertModelRef(us.DefaultModel)
+					return canonicalOpenAICompatibleModelRef(us.DefaultModel)
 				}
 			}
 			return ""
@@ -512,7 +579,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			if pc, err := codebox.DiscoverProject(root); err == nil {
 				root = pc.Root
 			}
-			return catalogueModelWarningFn(root, model)
+			return validateCatalogueModelForInit(initCatalogueCtx, root, answers.Providers, model)
 		},
 	}
 	if conciseCombined {
@@ -665,6 +732,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			answers.GitHubRemote = status.Remote
 		}
+		answers.Replace = opts.Replace
 		plan, err = wizard.Plan(answers)
 		if err != nil {
 			return 1, err
@@ -896,7 +964,7 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		return "memory-mb", fmt.Errorf("mémoire demandée : %s. Maximum sur ce poste : %s", codebox.FormatMemorySize(answers.MemoryMB), codebox.FormatMemorySize(opts.maxMemoryMB))
 	}
 	if !opts.Set["model"] && strings.TrimSpace(answers.Model) != "" {
-		if _, err := validateInitModelInput(answers.Root, answers.Model, initHarnessValue(answers)); err != nil {
+		if _, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answers.Model, initHarnessValue(answers)); err != nil {
 			return "model", err
 		}
 	}
@@ -917,6 +985,34 @@ func reconcileInitDefaultModelWithHarness(opts initOptions, answers codebox.Init
 func initProviderKindSelected(providers []codebox.ProviderSettings, kind codebox.ProviderKind) bool {
 	for _, provider := range providers {
 		if provider.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func initModelCompatibleWithProviders(model string, providerSettings []codebox.ProviderSettings) bool {
+	if len(providerSettings) == 0 {
+		return false
+	}
+	allKindOnly := true
+	for _, p := range providerSettings {
+		if strings.TrimSpace(p.ID) != "" || strings.TrimSpace(p.Name) != "" || strings.TrimSpace(p.BaseURL) != "" {
+			allKindOnly = false
+			break
+		}
+	}
+	if allKindOnly {
+		kind, _ := codebox.ProviderModelID(model)
+		return initProviderKindSelected(providerSettings, kind)
+	}
+	resolved, err := codebox.ResolveProviders(providerSettings)
+	if err != nil {
+		kind, _ := codebox.ProviderModelID(model)
+		return initProviderKindSelected(providerSettings, kind)
+	}
+	for _, provider := range resolved {
+		if _, ok := providerInstanceModelID(model, provider, resolved); ok {
 			return true
 		}
 	}
@@ -986,8 +1082,8 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["isolation"] {
 		answers.Isolation = codebox.Isolation(manifest.Isolation)
 	}
-	// The harness is part of what reconfiguration preserves: rerunning init on
-	// a Pi project without --harness must not quietly write OpenCode back,
+	// The agent is part of what reconfiguration preserves: rerunning init on
+	// a Pi project without --agent must not quietly write OpenCode back,
 	// which is exactly what a non-interactive `init --replace --yes` would do.
 	if !opts.Set["harness"] {
 		answers.Harness = manifest.Harness
@@ -996,8 +1092,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 		if opts.Set["models"] && opts.DefaultModel != "" {
 			answers.Model = opts.DefaultModel
 		} else if opts.DefaultModel != "" {
-			inheritedKind, _ := codebox.ProviderModelID(manifest.Model)
-			compatible := initProviderKindSelected(opts.Providers, inheritedKind)
+			compatible := initModelCompatibleWithProviders(manifest.Model, opts.Providers)
 			if manifest.Model != "" && compatible {
 				answers.Model = manifest.Model
 			} else {
@@ -1010,8 +1105,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["models"] && len(manifest.Models) > 0 {
 		if opts.Set["providers"] {
 			for _, raw := range manifest.Models {
-				kind, _ := codebox.ProviderModelID(raw)
-				if initProviderKindSelected(opts.Providers, kind) {
+				if initModelCompatibleWithProviders(raw, opts.Providers) {
 					answers.Models = append(answers.Models, raw)
 				}
 			}
@@ -1154,13 +1248,14 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 			}
 			answers.Providers = append(filtered, *explicitLocal)
 		}
-		if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
-			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
-		}
 	}
 	legacyRef := strings.TrimSpace(answers.CredentialRef)
 	for i := range answers.Providers {
-		if answers.Providers[i].Kind != codebox.ProviderAlbert {
+		if answers.Providers[i].Kind != codebox.ProviderOpenAICompatible {
+			continue
+		}
+		id := strings.TrimSpace(answers.Providers[i].ID)
+		if id != "" && id != string(codebox.ProviderOpenAICompatible) {
 			continue
 		}
 		if opts.Set["credential-ref"] {
@@ -1168,6 +1263,9 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		} else if legacyRef != "" && strings.TrimSpace(answers.Providers[i].CredentialRef) == "" {
 			answers.Providers[i].CredentialRef = legacyRef
 		}
+	}
+	if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
+		return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
 	}
 	return answers, nil
 }
@@ -1232,7 +1330,7 @@ func approveLocalServerInUserSettings(localPS codebox.ProviderSettings) error {
 		if !os.IsNotExist(err) {
 			return err
 		}
-		us = codebox.UserSettings{SchemaVersion: 2}
+		us = codebox.UserSettings{SchemaVersion: core.UserSettingsSchemaVersion}
 	}
 	base := us.Providers
 	if len(base) == 0 {
@@ -1273,7 +1371,7 @@ func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remai
 			remainingKinds[p.Kind] = true
 		}
 		if len(remainingKinds) == 0 {
-			remainingKinds[codebox.ProviderAlbert] = true
+			remainingKinds[codebox.ProviderOpenAICompatible] = true
 		}
 		for _, raw := range filtered {
 			if remainingKinds[codebox.ModelRefProvider(raw)] {
@@ -1348,13 +1446,13 @@ var verifyInitProjectSkillsFn = func(ids []string, locks map[string]codebox.Skil
 }
 var detectHostResourcesFn = codebox.DetectHostResources
 
-func currentProjectSkillSelection(root string) ([]string, error) {
+func currentProjectSkillSelection(root string, allowLegacy bool) ([]string, error) {
 	project, err := codebox.DiscoverProject(root)
 	if err != nil {
 		return nil, err
 	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(project.Root))
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || (allowLegacy && errors.Is(err, codebox.ErrLegacySchema)) {
 		return nil, nil
 	}
 	if err != nil {
@@ -1541,7 +1639,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			}
 		}
 		if !answers.SkillsSet {
-			current, err := currentProjectSkillSelection(answers.Root)
+			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
 				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
 			}
@@ -1933,7 +2031,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			if strings.TrimSpace(answer) == "" {
 				break
 			}
-			warning, err := validateInitModelInput(answers.Root, answer, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answer, initHarnessValue(answers))
 			if err != nil {
 				fmt.Printf("  %s\n", err)
 				continue
@@ -2394,58 +2492,167 @@ func resolvedOrDefault(value, fallback int) int {
 // catalogueModelWarning validates a model against the P10 catalogue through the
 // same cache the other commands use. An unreachable catalogue is a warning, not
 // a refusal: the model is still recorded and 'codebox models' re-checks it.
-// catalogueModelWarningFn is the catalogue validator the flow uses. It is a
-// package variable so a test can exercise the flow without an Albert
-// credential and without a network: the real validator needs both, and a test
-// that silently depends on them fails on the machine that has them.
-var catalogueModelWarningFn = catalogueModelWarningForRoot
+// catalogueModelWarningFn overrides the catalogue validator in tests so a flow
+// test never needs an OpenAI-compatible credential or network access. Nil in
+// production so validateCatalogueModelForInit can honor answers.Providers and
+// credential-store scope.
+var catalogueModelWarningFn func(projectRoot, model string) (string, error)
 
 // catalogueModelFetchFn is the network seam for the real validator. Tests
-// replace it with an httptest Albert endpoint, leaving alias translation and
+// replace it with an httptest endpoint, leaving alias translation and
 // chat-type validation under test rather than stubbing the whole validator.
 var catalogueModelFetchFn = codebox.FetchCatalogue
 
-// catalogueModelAPIKeyFn seals the credential dependency when testing the
-// real validator without consulting a host keychain.
-var catalogueModelAPIKeyFn = resolveAlbertProviderKeyForCatalogueAt
+// catalogueModelAPIKeyFn seals the legacy single-argument credential seam used
+// by tests without consulting a host keychain. Nil in production so
+// catalogueModelProviderKeyFn resolves the exact target provider instance.
+var catalogueModelAPIKeyFn func(projectRoot string) (string, error)
+
+// catalogueModelProviderKeyFn resolves the credential for the specific
+// OpenAI-compatible provider instance whose catalogue is being checked.
+var catalogueModelProviderKeyFn = resolveCatalogueProviderKeyAt
+
+func initCatalogueContext(opts initOptions) context.Context {
+	ctx := context.Background()
+	if strings.TrimSpace(opts.CredentialStore) != "" {
+		if storeScope, err := resolveLaunchCredentialStore(nil, opts.CredentialStore); err == nil && storeScope != "" {
+			ctx = withCredentialStoreScope(ctx, storeScope)
+		}
+	}
+	return ctx
+}
+
+func resolveCatalogueProviderKeyAt(ctx context.Context, projectRoot string, provider codebox.InferenceProvider) (string, error) {
+	if storeScope, ok := credentialStoreScopeFromContext(ctx); ok && storeScope != "" {
+		return resolveProviderKeyForCatalogueAtWithStore(projectRoot, provider, storeScope)
+	}
+	return resolveProviderKeyForCatalogueAt(projectRoot, provider)
+}
+
+func resolveCatalogueModelAPIKey(ctx context.Context, projectRoot string, provider codebox.InferenceProvider) (string, error) {
+	if catalogueModelAPIKeyFn != nil {
+		return catalogueModelAPIKeyFn(projectRoot)
+	}
+	return catalogueModelProviderKeyFn(ctx, projectRoot, provider)
+}
+
+// resolveCatalogueProviderForModel maps a model reference to the configured
+// OpenAI-compatible provider instance and the catalogue-local model ID (with
+// the instance prefix removed). It returns ok=false when the model belongs to
+// a non-OpenAI-compatible provider (built-in or custom instance).
+func resolveCatalogueProviderForModel(providers []codebox.InferenceProvider, model string) (provider codebox.InferenceProvider, lookupID string, ok bool) {
+	for _, p := range providers {
+		instID := p.InstanceID()
+		if instID == "" || !strings.HasPrefix(model, instID+"/") {
+			continue
+		}
+		if p.Kind != codebox.ProviderOpenAICompatible {
+			return codebox.InferenceProvider{}, "", false
+		}
+		id := strings.TrimPrefix(model, instID+"/")
+		if isDefaultOpenAICompatibleProvider(p) {
+			id = canonicalOpenAICompatibleModelID(id)
+		}
+		return p, id, true
+	}
+	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderOpenAICompatible {
+		return codebox.InferenceProvider{}, "", false
+	}
+	for _, p := range providers {
+		if p.Kind == codebox.ProviderOpenAICompatible && p.InstanceID() == string(codebox.ProviderOpenAICompatible) {
+			id := strings.TrimPrefix(model, string(codebox.ProviderOpenAICompatible)+"/")
+			if isDefaultOpenAICompatibleProvider(p) {
+				id = canonicalOpenAICompatibleModelID(id)
+			}
+			return p, id, true
+		}
+	}
+	if !strings.HasPrefix(model, string(codebox.ProviderOpenAICompatible)+"/") {
+		for _, p := range providers {
+			if p.Kind == codebox.ProviderOpenAICompatible {
+				return p, model, true
+			}
+		}
+	}
+	return defaultOpenAICompatibleProvider(), canonicalOpenAICompatibleModelID(model), true
+}
+
+func validateCatalogueModelForInit(ctx context.Context, projectRoot string, providerSettings []codebox.ProviderSettings, model string) (string, error) {
+	if catalogueModelWarningFn != nil {
+		return catalogueModelWarningFn(projectRoot, model)
+	}
+	if len(providerSettings) > 0 {
+		return catalogueModelWarningForProviders(ctx, projectRoot, providerSettings, model)
+	}
+	return catalogueModelWarningForRootWithContext(ctx, projectRoot, model)
+}
 
 func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
-	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderAlbert {
-		// This validator is specifically the Albert catalogue check. Non-Albert
-		// models come from their own provider's catalogue and must not be looked
-		// up as if they were Albert IDs.
+	return catalogueModelWarningForRootWithContext(context.Background(), projectRoot, model)
+}
+
+func catalogueModelWarningForRootWithContext(ctx context.Context, projectRoot, model string) (string, error) {
+	var settings []codebox.ProviderSettings
+	if resolvedSettings, err := resolveProviderSettingsAt(projectRoot); err == nil {
+		settings = resolvedSettings
+	}
+	return catalogueModelWarningForProviders(ctx, projectRoot, settings, model)
+}
+
+func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, providerSettings []codebox.ProviderSettings, model string) (string, error) {
+	var providers []codebox.InferenceProvider
+	if len(providerSettings) > 0 {
+		if resolved, err := codebox.ResolveProviders(providerSettings); err == nil {
+			providers = resolved
+		}
+	}
+	target, lookupID, ok := resolveCatalogueProviderForModel(providers, model)
+	if !ok {
+		// This validator checks the OpenAI-compatible catalogue. Other
+		// platforms validate models against their own catalogues.
 		return "", nil
 	}
-	apiKey, err := catalogueModelAPIKeyFn(projectRoot)
+	apiKey, err := resolveCatalogueModelAPIKey(ctx, projectRoot, target)
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : aucun identifiant Albert ne permet de consulter le catalogue", nil
+		return "le modèle a été enregistré sans vérification : aucun identifiant compatible OpenAI ne permet de consulter le catalogue", nil
 	}
-	cache := codebox.CatalogueCache{
-		FS:  codebox.DefaultFS,
-		Dir: codebox.DefaultStateDir(),
-		Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
-			return catalogueModelFetchFn(ctx, nil, apiKey, codebox.AlbertCatalogueURL())
-		},
+	catalogueURL := target.CatalogueURL
+	if catalogueURL == "" {
+		catalogueURL = codebox.DefaultOpenAICompatibleCatalogueURL()
 	}
-	catalogue, _, err := cache.Load(context.Background())
+	var catalogue codebox.Catalogue
+	if isDefaultOpenAICompatibleProvider(target) {
+		cache := codebox.CatalogueCache{
+			FS:  codebox.DefaultFS,
+			Dir: codebox.DefaultStateDir(),
+			Fetch: func(ctx context.Context) (codebox.Catalogue, error) {
+				return catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
+			},
+		}
+		catalogue, _, err = cache.Load(ctx)
+	} else {
+		catalogue, err = catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
+	}
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : le catalogue Albert est injoignable", nil
+		return "le modèle a été enregistré sans vérification : le catalogue de modèles est injoignable", nil
 	}
-	found, ok := catalogue.Find(canonicalAlbertModelID(model))
+	found, ok := catalogue.Find(lookupID)
 	if !ok {
 		// A listed miss is the user's answer being wrong, not a validation
 		// outage: stop so the answer can change.
-		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
 	}
-	chat := false
-	for _, candidate := range catalogue.TextGenerationModels() {
-		if candidate.ID == found.ID {
-			chat = true
-			break
+	if found.Type != "" {
+		chat := false
+		for _, candidate := range catalogue.TextGenerationModels() {
+			if candidate.ID == found.ID {
+				chat = true
+				break
+			}
 		}
-	}
-	if !chat {
-		return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		if !chat {
+			return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		}
 	}
 	return "", nil
 }
@@ -2466,8 +2673,8 @@ Options :
                           dossier se trouve à l'intérieur d'un worktree)
   --runtime <name>        microsandbox (par défaut) ou agent-vm
   --isolation <level>     full (par défaut) ou backend
-  --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
+  --agent <id>            opencode (par défaut) ou pi ; pi exige l'isolation complète
+  --model <id>            modèle de l'agent (ex. openai-compatible/gpt-4.1 ou local/<modèle>) ;
                           vide conserve le défaut intégré
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
                           'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
@@ -2475,9 +2682,9 @@ Options :
   --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
   --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
-  --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : albert, mistral,
-                          openai-compatible ou local ; utilise une connexion enregistrée sur le poste
+  --credential-ref <ref>  référence d'identifiant OpenAI-compatible du projet (par défaut : la référence globale)
+  --provider <kind>       plateforme du projet, répétable : openai-compatible,
+                          mistral ou local ; utilise une connexion enregistrée sur le poste
   --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet
@@ -2536,15 +2743,17 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 			codebox.ProjectManifestPath(projectRoot), err)
 		return true, 0, nil
 	}
-	// An explicit flag or variable means the caller already made the choices
-	// this offer would collect, so there is nothing to ask about.
-	// The environment counts: `RUNTIME=agent-vm codebox start` in CI is a caller
-	// who has answered, and prompting someone who cannot answer would turn a
-	// working launch into a failure. An empty exported value is not a choice
-	// (it selects nothing), which mirrors how the isolation resolution treats
+	// An explicit flag or CODEBOX_* variable means the caller already made the
+	// choices this offer would collect, so there is nothing to ask about.
+	// The environment counts: `CODEBOX_RUNTIME=agent-vm codebox start` in CI is
+	// a caller who has answered, and prompting someone who cannot answer would
+	// turn a working launch into a failure. An empty exported value is not a
+	// choice (it selects nothing), which mirrors how isolation resolution treats
 	// it.
-	if parsed.runtime != "" || parsed.isolation != "" ||
-		strings.TrimSpace(os.Getenv("RUNTIME")) != "" || strings.TrimSpace(os.Getenv("ISOLATION")) != "" {
+	if parsed.runtime != "" || parsed.agent != "" || parsed.isolation != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvRuntime)) != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvAgent)) != "" ||
+		strings.TrimSpace(os.Getenv(core.EnvIsolation)) != "" {
 		return true, 0, nil
 	}
 	if !tty {
@@ -2560,7 +2769,16 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	if in == nil {
 		in = bufio.NewReader(os.Stdin)
 	}
-	code, err = combinedFirstRunFn(initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}, in)
+	opts := initOptions{
+		Root:            projectRoot,
+		FromLaunch:      true,
+		CredentialStore: parsed.credentialStore,
+		Set:             map[string]bool{"root": true},
+	}
+	if parsed.credentialStore != "" {
+		opts.Set["credential-store"] = true
+	}
+	code, err = combinedFirstRunFn(opts, in)
 	if err != nil || code != 0 {
 		return false, code, err
 	}

@@ -1,12 +1,16 @@
 package codebox
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // This file implements the P04 typed configuration resolver: pure sources in,
@@ -100,139 +104,198 @@ func (s Settings) resolveValue(key, def string) Resolved {
 	return Resolved{Value: def, Set: false, Source: SourceDefault}
 }
 
-// UserSettings is the typed global user configuration file
-// (~/.config/codebox/settings.json). It is secret-free: credentials live in
-// the P08 credential store, referenced by name only.
+// UserSettings is the global user configuration view backed on disk by the
+// clean-break v3 plugin-centric schema (~/.config/codebox/settings.json).
+// It is strictly secret-free: credentials live in a CredentialStorePlugin and
+// are referenced only by credentialRef.
 type UserSettings struct {
-	// SchemaVersion is the file format version. Readers fail clearly on
-	// newer unsupported versions rather than guessing.
-	SchemaVersion int `json:"schemaVersion"`
-
-	// DefaultRuntime is the preferred runtime name (microsandbox, agent-vm).
-	// Empty means the built-in default.
-	DefaultRuntime string `json:"defaultRuntime,omitempty"`
-
-	// DefaultIsolation is the preferred isolation level (backend, full).
-	DefaultIsolation string `json:"defaultIsolation,omitempty"`
-
-	// DefaultModel is the preferred OpenCode model (provider/model-id).
-	DefaultModel string `json:"defaultModel,omitempty"`
-	// Models is the set of Albert models enabled in OpenCode's model picker.
-	// Empty preserves the built-in model set for settings written by older versions.
-	Models []string `json:"models,omitempty"`
-	// Providers lists the connected inference platforms, in display order.
-	// Empty means the historical single-platform configuration: Albert API.
-	// Credentials are never stored here; each platform's key lives in the
-	// host credential store under its kind.
-	Providers []ProviderSettings `json:"providers,omitempty"`
-	// ProviderModelIDs maps a provider reference to the API model ID it
-	// aliases, when a platform exposes an alias (e.g. an imported OpenRouter
-	// "glm" pointing at "z-ai/glm-4.6"). Empty means the reference is the ID.
-	ProviderModelIDs map[string]string `json:"providerModelIDs,omitempty"`
-
-	// GitName and GitEmail are the git identity for guest commits (P11).
-	// Non-secret; the guest bootstrap configures git with them.
-	GitName  string `json:"gitName,omitempty"`
-	GitEmail string `json:"gitEmail,omitempty"`
-
-	// CredentialRef names the default global credential (P08 reference,
-	// never a literal).
-	CredentialRef string `json:"credentialRef,omitempty"`
-
-	// StatsEnabled records the explicit "o" to sharing non-nominative
-	// configuration choices (issue #181). False is the default and means
-	// nothing is queued or sent.
-	StatsEnabled bool `json:"statsEnabled,omitempty"`
-	// StatsConsentAsked records that the setup wizard asked the question, so
-	// it is asked once and the answer also covers later `init` runs.
-	StatsConsentAsked bool `json:"statsConsentAsked,omitempty"`
+	SchemaVersion         int                `json:"schemaVersion"`
+	CredentialStore       string             `json:"credentialStore,omitempty"`
+	CredentialStoreConfig json.RawMessage    `json:"credentialStoreConfig,omitempty"`
+	DefaultRuntime        string             `json:"defaultRuntime,omitempty"`
+	DefaultRuntimeConfig  json.RawMessage    `json:"defaultRuntimeConfig,omitempty"`
+	DefaultAgent          string             `json:"defaultAgent,omitempty"`
+	DefaultAgentConfig    json.RawMessage    `json:"defaultAgentConfig,omitempty"`
+	DefaultIsolation      string             `json:"defaultIsolation,omitempty"`
+	DefaultModel          string             `json:"defaultModel,omitempty"`
+	Models                []string           `json:"models,omitempty"`
+	Providers             []ProviderSettings `json:"providers,omitempty"`
+	ProviderModelIDs      map[string]string  `json:"providerModelIDs,omitempty"`
+	GitName               string             `json:"gitName,omitempty"`
+	GitEmail              string             `json:"gitEmail,omitempty"`
+	// CredentialRef mirrors the primary OpenAI-compatible provider's
+	// credentialRef in memory; on disk in v3 it lives strictly on the provider
+	// entry under providers[].credentialRef.
+	CredentialRef     string `json:"-"`
+	StatsEnabled      bool   `json:"statsEnabled,omitempty"`
+	StatsConsentAsked bool   `json:"statsConsentAsked,omitempty"`
 }
 
-// userSettingsSchemaVersion is the current settings.json format version.
-// Version 2 adds an optional credentialRef to each provider settings entry.
-const userSettingsSchemaVersion = 2
+const userSettingsSchemaVersion = core.UserSettingsSchemaVersion
+const maxSupportedSettingsSchema = core.UserSettingsSchemaVersion
 
-// maxSupportedSettingsSchema is the highest schemaVersion this build reads.
-const maxSupportedSettingsSchema = 2
+// ToCoreUserSettings converts us into the canonical v3 core.UserSettings wire
+// structure.
+func (us UserSettings) ToCoreUserSettings() core.UserSettings {
+	c := core.UserSettings{
+		SchemaVersion:    core.UserSettingsSchemaVersion,
+		Defaults:         core.UserDefaults{Isolation: plugin.Isolation(strings.TrimSpace(us.DefaultIsolation)), Model: strings.TrimSpace(us.DefaultModel)},
+		Models:           append([]string(nil), us.Models...),
+		ProviderModelIDs: cloneSettingsStringMap(us.ProviderModelIDs),
+		Git:              core.GitIdentity{Name: us.GitName, Email: us.GitEmail},
+		Stats:            core.StatsSettings{Enabled: us.StatsEnabled, ConsentAsked: us.StatsConsentAsked},
+	}
+	if id := strings.TrimSpace(us.CredentialStore); id != "" {
+		c.CredentialStore = &core.PluginRef{ID: id, Config: cloneRawJSON(us.CredentialStoreConfig)}
+	}
+	if id := strings.TrimSpace(us.DefaultRuntime); id != "" {
+		c.Defaults.Runtime = &core.PluginRef{ID: id, Config: cloneRawJSON(us.DefaultRuntimeConfig)}
+	}
+	if id := strings.TrimSpace(us.DefaultAgent); id != "" {
+		c.Defaults.Agent = &core.PluginRef{ID: id, Config: cloneRawJSON(us.DefaultAgentConfig)}
+	}
+	if len(us.Providers) > 0 {
+		c.Providers = make([]plugin.ProviderInstanceConfig, 0, len(us.Providers))
+		for _, p := range us.Providers {
+			id := strings.TrimSpace(p.ID)
+			if id == "" {
+				id = string(p.Kind)
+			}
+			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+				ID:            id,
+				Kind:          string(p.Kind),
+				Name:          p.Name,
+				BaseURL:       p.BaseURL,
+				CredentialRef: strings.TrimSpace(p.CredentialRef),
+				Config:        cloneRawJSON(p.Config),
+			})
+		}
+	}
+	if ref := strings.TrimSpace(us.CredentialRef); ref != "" {
+		attached := false
+		for i := range c.Providers {
+			if isDefaultOpenAICompatiblePluginRef(c.Providers[i].ID, c.Providers[i].Kind) {
+				if strings.TrimSpace(c.Providers[i].CredentialRef) == "" {
+					c.Providers[i].CredentialRef = ref
+				}
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+				ID:            string(ProviderOpenAICompatible),
+				Kind:          string(ProviderOpenAICompatible),
+				Name:          DefaultOpenAICompatibleName,
+				BaseURL:       DefaultOpenAICompatibleBaseURL,
+				CredentialRef: ref,
+			})
+		}
+	}
+	return c
+}
 
-// ProjectManifest is the typed project manifest (.codebox/project.json),
-// intended for version control and therefore secret-free and free of
-// host-absolute paths.
+func isDefaultOpenAICompatiblePluginRef(id, kind string) bool {
+	if kind != string(ProviderOpenAICompatible) {
+		return false
+	}
+	trimmed := strings.TrimSpace(id)
+	return trimmed == "" || trimmed == string(ProviderOpenAICompatible)
+}
+
+// FromCoreUserSettings builds a UserSettings view from a validated v3
+// core.UserSettings document.
+func FromCoreUserSettings(c core.UserSettings) UserSettings {
+	us := UserSettings{
+		SchemaVersion:     c.SchemaVersion,
+		DefaultIsolation:  string(c.Defaults.Isolation),
+		DefaultModel:      c.Defaults.Model,
+		Models:            append([]string(nil), c.Models...),
+		ProviderModelIDs:  cloneSettingsStringMap(c.ProviderModelIDs),
+		GitName:           c.Git.Name,
+		GitEmail:          c.Git.Email,
+		StatsEnabled:      c.Stats.Enabled,
+		StatsConsentAsked: c.Stats.ConsentAsked,
+	}
+	if c.CredentialStore != nil {
+		us.CredentialStore = c.CredentialStore.ID
+		us.CredentialStoreConfig = cloneRawJSON(c.CredentialStore.Config)
+	}
+	if c.Defaults.Runtime != nil {
+		us.DefaultRuntime = c.Defaults.Runtime.ID
+		us.DefaultRuntimeConfig = cloneRawJSON(c.Defaults.Runtime.Config)
+	}
+	if c.Defaults.Agent != nil {
+		us.DefaultAgent = c.Defaults.Agent.ID
+		us.DefaultAgentConfig = cloneRawJSON(c.Defaults.Agent.Config)
+	}
+	if len(c.Providers) > 0 {
+		us.Providers = make([]ProviderSettings, 0, len(c.Providers))
+		for _, p := range c.Providers {
+			us.Providers = append(us.Providers, ProviderSettings{
+				ID:            p.ID,
+				Kind:          ProviderKind(p.Kind),
+				Name:          p.Name,
+				BaseURL:       p.BaseURL,
+				CredentialRef: p.CredentialRef,
+				Config:        cloneRawJSON(p.Config),
+			})
+			if us.CredentialRef == "" && isDefaultOpenAICompatiblePluginRef(p.ID, p.Kind) && strings.TrimSpace(p.CredentialRef) != "" {
+				us.CredentialRef = strings.TrimSpace(p.CredentialRef)
+			}
+		}
+	}
+	return us
+}
+
+// ProjectManifest is the version-controlled project manifest view backed on
+// disk by the clean-break v9 plugin-centric schema (.codebox/project.json).
 type ProjectManifest struct {
-	// SchemaVersion is the manifest format version. Readers fail clearly
-	// on newer unsupported versions.
-	SchemaVersion int `json:"schemaVersion"`
-
-	// Project is an optional readable name. Nothing currently writes it (P12b
-	// dropped the question) and instance naming derives from the project root
-	// (P05); it is read for backward compatibility and shown in the setup
-	// review when an older manifest carries one.
-	Project string `json:"project,omitempty"`
-
-	// Runtime and Isolation are the project's explicit runtime and
-	// isolation choices. Empty means "not chosen here".
-	Runtime   string `json:"runtime,omitempty"`
-	Isolation string `json:"isolation,omitempty"`
-	Model     string `json:"model,omitempty"`
-	// Models is the set of models enabled in the agent's model picker for this
-	// project. Empty falls back to user settings, then all curated Albert models.
-	Models []string `json:"models,omitempty"`
-	// Harness is the agent harness the project runs (#176). Empty means the
-	// default: OpenCode. The field carries semantic weight — a manifest that
-	// selects anything else must not be read by a binary that would silently
-	// run OpenCode for it — which is why adding it bumps the schemaVersion.
-	Harness  string `json:"harness,omitempty"`
-	CPUs     int    `json:"cpus,omitempty"`
-	MemoryMB int    `json:"memoryMB,omitempty"`
-	// Ports are explicit host-to-guest TCP forwards for Microsandbox. Nil
-	// preserves the historical default preview range for older manifests.
-	Ports           []PortMapping `json:"ports,omitempty"`
-	PortsConfigured bool          `json:"portsConfigured,omitempty"`
-
-	// CredentialRef names the project's legacy Albert credential (a P08
-	// reference). Providers carries explicit per-provider references.
-	CredentialRef string `json:"credentialRef,omitempty"`
-	// Providers records the inference providers selected for this project.
-	// Empty preserves the user-level provider set for existing projects.
-	// Values and host approvals never live in this versioned file.
-	Providers []ProviderSettings `json:"providers,omitempty"`
-
-	// Storage recorded where the manifest and lock live. Only the versioned
-	// location has readers today, so nothing writes this; the field is read
-	// for backward compatibility and shown in the setup review.
-	Storage string `json:"storage,omitempty"`
-	// Skills are catalogue IDs selected for this project. Their immutable
-	// source revisions and content digests live in the lockfile.
-	Skills []string `json:"skills,omitempty"`
-	// SkillsLocalOnly keeps selections in host state instead of project files.
-	// A checkout with this flag never receives generated skill instructions.
-	SkillsLocalOnly bool `json:"skillsLocalOnly,omitempty"`
-	// MCPConnectors are selected entries from the curated remote connector
-	// catalogue. They contain identifiers only, never credentials.
-	MCPConnectors []string `json:"mcpConnectors,omitempty"`
-	// DependencySetID binds this manifest to the lockfile generation written
-	// by an explicit project update. Empty is accepted for pre-P18 projects.
-	DependencySetID string `json:"dependencySetId,omitempty"`
-	// Secrets carries only non-secret remote-secret references and delivery
-	// hints. Values and host approvals never live in this file.
-	Secrets *ProjectSecretsManifest `json:"secrets,omitempty"`
+	SchemaVersion int             `json:"schemaVersion"`
+	Project       string          `json:"-"`
+	Runtime       string          `json:"runtime,omitempty"`
+	RuntimeConfig json.RawMessage `json:"runtimeConfig,omitempty"`
+	Isolation     string          `json:"isolation,omitempty"`
+	Model         string          `json:"model,omitempty"`
+	Models        []string        `json:"models,omitempty"`
+	// Harness holds the selected coding agent plugin ID (serialized as
+	// "agent": {"id": "...", "config": {...}} in v9 JSON).
+	Harness         string          `json:"agent,omitempty"`
+	AgentConfig     json.RawMessage `json:"agentConfig,omitempty"`
+	CPUs            int             `json:"cpus,omitempty"`
+	MemoryMB        int             `json:"memoryMB,omitempty"`
+	Ports           []PortMapping   `json:"ports,omitempty"`
+	PortsConfigured bool            `json:"portsConfigured,omitempty"`
+	NetworkMode     string          `json:"networkMode,omitempty"`
+	// CredentialRef mirrors the primary OpenAI-compatible provider's
+	// credentialRef in memory; on disk in v9 it lives strictly on
+	// providers[].credentialRef.
+	CredentialRef   string                  `json:"-"`
+	Providers       []ProviderSettings      `json:"providers,omitempty"`
+	Storage         string                  `json:"-"`
+	Skills          []string                `json:"skills,omitempty"`
+	SkillsLocalOnly bool                    `json:"skillsLocalOnly,omitempty"`
+	MCPConnectors   []string                `json:"mcp,omitempty"`
+	DependencySetID string                  `json:"dependencySetId,omitempty"`
+	Secrets         *ProjectSecretsManifest `json:"secrets,omitempty"`
 }
 
 // ProjectSecretsManifest is the version-controlled, secret-free declaration for
-// a project's shared development secrets. A repository manifest never grants
-// access: the host-local bindings.json approval remains authoritative.
+// a project's shared development secrets.
 type ProjectSecretsManifest struct {
-	// ProjectID is a canonical lowercase UUIDv4 naming the remote project.
-	ProjectID string `json:"projectId"`
-	// Bindings describe how approved variables should be delivered. They are
-	// hints the CLI turns into one local approval screen; they do not carry
-	// secret values.
+	// Source names the registered ProjectSecretSourcePlugin (e.g. "gateway").
+	Source string `json:"source,omitempty"`
+	// Config carries plugin-specific non-secret JSON configuration.
+	Config json.RawMessage `json:"config,omitempty"`
+	// ProjectID is the canonical lowercase UUIDv4 remote project ID for the
+	// gateway source (stored inside Config as {"projectId": "..."} in v9).
+	ProjectID string `json:"projectId,omitempty"`
+	// Bindings describe how approved variables should be delivered.
 	Bindings []ProjectSecretBindingHint `json:"bindings,omitempty"`
 }
 
 // ProjectSecretBindingHint is the manifest-level delivery hint for one dotenv
-// variable. It mirrors packages/secrets.BindingHint without importing another
-// Go module from the CLI's config model.
+// variable.
 type ProjectSecretBindingHint struct {
 	Component    string   `json:"component"`
 	Name         string   `json:"name"`
@@ -247,21 +310,244 @@ type PortMapping struct {
 	Guest uint16 `json:"guest"`
 }
 
-// projectManifestSchemaVersion is the current project.json format version.
-// P18 adds a dependency-set generation so a launch can reject a partially
-// written manifest/lock pair after an interrupted update. #176 adds the
-// harness: a binary that does not know the field would run OpenCode for a
-// project that asked for something else, which is the silent substitution the
-// version check exists to prevent. #385 adds the optional `secrets` block:
-// a binary that ignores it would silently skip approved remote secrets. #460
-// adds project providers with per-provider credential references: ignoring them
-// could silently select another provider or credential.
-const projectManifestSchemaVersion = 8
+const projectManifestSchemaVersion = core.ProjectManifestSchemaVersion
+const maxSupportedManifestSchema = core.ProjectManifestSchemaVersion
 
-// maxSupportedManifestSchema is the highest manifest schemaVersion this build
-// reads. A newer version is a hard error: the file was written by a binary
-// this one cannot interpret.
-const maxSupportedManifestSchema = 8
+// ToCoreProjectManifest converts pm into the canonical v9 core.ProjectManifest
+// wire structure.
+func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) {
+	c := core.ProjectManifest{
+		SchemaVersion:   core.ProjectManifestSchemaVersion,
+		Isolation:       plugin.Isolation(strings.TrimSpace(pm.Isolation)),
+		Model:           strings.TrimSpace(pm.Model),
+		Models:          append([]string(nil), pm.Models...),
+		MCP:             append([]string(nil), pm.MCPConnectors...),
+		Skills:          append([]string(nil), pm.Skills...),
+		SkillsLocalOnly: pm.SkillsLocalOnly,
+		DependencySetID: pm.DependencySetID,
+	}
+
+	rtCfgMap := map[string]any{}
+	if trimmed := bytes.TrimSpace(pm.RuntimeConfig); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &rtCfgMap); err != nil {
+			return core.ProjectManifest{}, fmt.Errorf("configuration runtime invalide : %w", err)
+		}
+	}
+	if pm.CPUs != 0 {
+		rtCfgMap["cpus"] = pm.CPUs
+	}
+	if pm.MemoryMB != 0 {
+		rtCfgMap["memoryMB"] = pm.MemoryMB
+	}
+	if nm := strings.TrimSpace(pm.NetworkMode); nm != "" {
+		rtCfgMap["networkMode"] = nm
+	}
+	if pm.PortsConfigured || pm.Ports != nil {
+		if len(pm.Ports) > 0 {
+			rtCfgMap["ports"] = pm.Ports
+		} else {
+			rtCfgMap["ports"] = []PortMapping{}
+		}
+	}
+	if rtID := strings.TrimSpace(pm.Runtime); rtID != "" || len(rtCfgMap) > 0 {
+		if rtID == "" {
+			rtID = string(RuntimeMicrosandbox)
+		}
+		var rawCfg json.RawMessage
+		if len(rtCfgMap) > 0 {
+			b, err := json.Marshal(rtCfgMap)
+			if err != nil {
+				return core.ProjectManifest{}, err
+			}
+			rawCfg = b
+		}
+		c.Runtime = &core.PluginRef{ID: rtID, Config: rawCfg}
+	}
+
+	if agID := strings.TrimSpace(pm.Harness); agID != "" || len(bytes.TrimSpace(pm.AgentConfig)) > 0 {
+		if agID == "" {
+			agID = string(HarnessOpenCode)
+		}
+		c.Agent = &core.PluginRef{ID: agID, Config: cloneRawJSON(pm.AgentConfig)}
+	}
+
+	if len(pm.Providers) > 0 {
+		c.Providers = make([]plugin.ProviderInstanceConfig, 0, len(pm.Providers))
+		for _, p := range pm.Providers {
+			id := strings.TrimSpace(p.ID)
+			if id == "" {
+				id = string(p.Kind)
+			}
+			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+				ID:            id,
+				Kind:          string(p.Kind),
+				Name:          p.Name,
+				BaseURL:       p.BaseURL,
+				CredentialRef: strings.TrimSpace(p.CredentialRef),
+				Config:        cloneRawJSON(p.Config),
+			})
+		}
+	}
+	if ref := strings.TrimSpace(pm.CredentialRef); ref != "" {
+		attached := false
+		for i := range c.Providers {
+			if isDefaultOpenAICompatiblePluginRef(c.Providers[i].ID, c.Providers[i].Kind) {
+				if strings.TrimSpace(c.Providers[i].CredentialRef) == "" {
+					c.Providers[i].CredentialRef = ref
+				}
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+				ID:            string(ProviderOpenAICompatible),
+				Kind:          string(ProviderOpenAICompatible),
+				Name:          DefaultOpenAICompatibleName,
+				BaseURL:       DefaultOpenAICompatibleBaseURL,
+				CredentialRef: ref,
+			})
+		}
+	}
+
+	if pm.Secrets != nil {
+		src := strings.TrimSpace(pm.Secrets.Source)
+		if src == "" && strings.TrimSpace(pm.Secrets.ProjectID) != "" {
+			src = "gateway"
+		}
+		secCfg := cloneRawJSON(pm.Secrets.Config)
+		if len(bytes.TrimSpace(secCfg)) == 0 && strings.TrimSpace(pm.Secrets.ProjectID) != "" {
+			b, err := json.Marshal(map[string]string{"projectId": strings.TrimSpace(pm.Secrets.ProjectID)})
+			if err != nil {
+				return core.ProjectManifest{}, err
+			}
+			secCfg = b
+		}
+		hints := make([]core.ProjectSecretBindingHint, 0, len(pm.Secrets.Bindings))
+		for _, b := range pm.Secrets.Bindings {
+			hints = append(hints, core.ProjectSecretBindingHint{
+				Component:    b.Component,
+				Name:         b.Name,
+				Delivery:     b.Delivery,
+				GuestEnv:     b.GuestEnv,
+				Destinations: append([]string(nil), b.Destinations...),
+			})
+		}
+		c.Secrets = &core.ProjectSecretsConfig{
+			Source:   src,
+			Config:   secCfg,
+			Bindings: hints,
+		}
+	}
+	return c, nil
+}
+
+// FromCoreProjectManifest builds a ProjectManifest view from a validated v9
+// core.ProjectManifest document.
+func FromCoreProjectManifest(c core.ProjectManifest) (ProjectManifest, error) {
+	pm := ProjectManifest{
+		SchemaVersion:   c.SchemaVersion,
+		Isolation:       string(c.Isolation),
+		Model:           c.Model,
+		Models:          append([]string(nil), c.Models...),
+		MCPConnectors:   append([]string(nil), c.MCP...),
+		Skills:          append([]string(nil), c.Skills...),
+		SkillsLocalOnly: c.SkillsLocalOnly,
+		DependencySetID: c.DependencySetID,
+	}
+	if c.Runtime != nil {
+		pm.Runtime = c.Runtime.ID
+		pm.RuntimeConfig = cloneRawJSON(c.Runtime.Config)
+		if trimmed := bytes.TrimSpace(c.Runtime.Config); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			var known struct {
+				CPUs        int            `json:"cpus"`
+				MemoryMB    int            `json:"memoryMB"`
+				Ports       *[]PortMapping `json:"ports"`
+				NetworkMode string         `json:"networkMode"`
+			}
+			if err := json.Unmarshal(trimmed, &known); err != nil {
+				return ProjectManifest{}, fmt.Errorf("configuration runtime.%s invalide : %w", c.Runtime.ID, err)
+			}
+			pm.CPUs = known.CPUs
+			pm.MemoryMB = known.MemoryMB
+			if known.Ports != nil {
+				pm.PortsConfigured = true
+				if len(*known.Ports) == 0 {
+					pm.Ports = []PortMapping{}
+				} else {
+					pm.Ports = append([]PortMapping(nil), (*known.Ports)...)
+				}
+			}
+			pm.NetworkMode = known.NetworkMode
+		}
+	}
+	if c.Agent != nil {
+		pm.Harness = c.Agent.ID
+		pm.AgentConfig = cloneRawJSON(c.Agent.Config)
+	}
+	if len(c.Providers) > 0 {
+		pm.Providers = make([]ProviderSettings, 0, len(c.Providers))
+		for _, p := range c.Providers {
+			pm.Providers = append(pm.Providers, ProviderSettings{
+				ID:            p.ID,
+				Kind:          ProviderKind(p.Kind),
+				Name:          p.Name,
+				BaseURL:       p.BaseURL,
+				CredentialRef: p.CredentialRef,
+				Config:        cloneRawJSON(p.Config),
+			})
+			if pm.CredentialRef == "" && isDefaultOpenAICompatiblePluginRef(p.ID, p.Kind) && strings.TrimSpace(p.CredentialRef) != "" {
+				pm.CredentialRef = strings.TrimSpace(p.CredentialRef)
+			}
+		}
+	}
+	if c.Secrets != nil {
+		sec := &ProjectSecretsManifest{
+			Source: c.Secrets.Source,
+			Config: cloneRawJSON(c.Secrets.Config),
+		}
+		if trimmed := bytes.TrimSpace(c.Secrets.Config); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			var cfgObj struct {
+				ProjectID string `json:"projectId"`
+			}
+			if err := json.Unmarshal(trimmed, &cfgObj); err == nil {
+				sec.ProjectID = cfgObj.ProjectID
+			}
+		}
+		if len(c.Secrets.Bindings) > 0 {
+			sec.Bindings = make([]ProjectSecretBindingHint, 0, len(c.Secrets.Bindings))
+			for _, b := range c.Secrets.Bindings {
+				sec.Bindings = append(sec.Bindings, ProjectSecretBindingHint{
+					Component:    b.Component,
+					Name:         b.Name,
+					Delivery:     b.Delivery,
+					GuestEnv:     b.GuestEnv,
+					Destinations: append([]string(nil), b.Destinations...),
+				})
+			}
+		}
+		pm.Secrets = sec
+	}
+	return pm, nil
+}
+
+func cloneRawJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), raw...)
+}
+
+func cloneSettingsStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
 
 // Lockfile is the project lock (.codebox/lock.json): resolved revisions of
 // everything the manifest pins (skills, images, connector packages), so a
@@ -277,22 +563,23 @@ type Lockfile struct {
 	Skills map[string]SkillLock `json:"skills,omitempty"`
 }
 
-const lockfileSchemaVersion = 3
-
-// maxSupportedLockfileSchema is the highest lock.json schemaVersion this
-// build reads.
-const maxSupportedLockfileSchema = 3
+const lockfileSchemaVersion = core.LockfileSchemaVersion
+const maxSupportedLockfileSchema = core.LockfileSchemaVersion
 
 // ValidateProjectSecretsManifest checks the version-controlled secrets block.
-// It holds no values; only a canonical lowercase UUIDv4 project ID and
-// delivery hints. Full hint validation happens when the CLI turns them into
-// host-local approvals (PR 4).
+// It holds no values; for the gateway source it enforces a canonical lowercase
+// UUIDv4 projectId alongside delivery hint invariants.
 func ValidateProjectSecretsManifest(s *ProjectSecretsManifest) error {
 	if s == nil {
 		return nil
 	}
-	if !validCanonicalUUIDv4(s.ProjectID) {
-		return fmt.Errorf("secrets de projet : projectId doit être un UUIDv4 canonique en minuscules")
+	src := strings.TrimSpace(s.Source)
+	if src == "" || src == "gateway" {
+		if !validCanonicalUUIDv4(s.ProjectID) {
+			return fmt.Errorf("secrets de projet : projectId doit être un UUIDv4 canonique en minuscules")
+		}
+	} else if err := plugin.ValidatePluginID(src); err != nil {
+		return fmt.Errorf("secrets de projet : source invalide : %w", err)
 	}
 	seen := map[string]bool{}
 	for _, hint := range s.Bindings {
@@ -323,20 +610,7 @@ func ValidateProjectSecretsManifest(s *ProjectSecretsManifest) error {
 // ValidateComponentPathForManifest performs the structural component-path check
 // without importing the shared secrets module into the CLI config model.
 func ValidateComponentPathForManifest(p string) error {
-	if p == "" || len(p) > 256 || p == "." || path.IsAbs(p) || path.Clean(p) != p || strings.ContainsAny(p, "\\:") {
-		return fmt.Errorf("chemin de composant dotenv invalide %q", p)
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("chemin de composant dotenv invalide %q", p)
-		}
-	}
-	for _, r := range p {
-		if r < 32 || r == 127 {
-			return fmt.Errorf("caractère de contrôle invalide dans le chemin du composant")
-		}
-	}
-	return nil
+	return core.ValidateComponentPath(p)
 }
 
 func validCanonicalUUIDv4(id string) bool {
@@ -367,14 +641,39 @@ func validCanonicalUUIDv4(id string) bool {
 	return true
 }
 
-// checkSchemaVersion rejects a version this build cannot interpret. It is
-// shared by all three file formats so the failure mode is uniform.
+// checkSchemaVersion rejects a version this build cannot interpret.
 func checkSchemaVersion(kind string, got, max int) error {
 	if got < 1 {
 		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", kind, got)
 	}
 	if got > max {
 		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", kind, got, max)
+	}
+	return nil
+}
+
+// ErrLegacySchema marks a configuration file written with an obsolete
+// pre-cutover schema version (settings v1-v2 or project manifest v1-v8).
+var ErrLegacySchema = core.ErrLegacySchema
+
+type legacySchemaError struct {
+	msg string
+}
+
+func (e legacySchemaError) Error() string { return e.msg }
+func (e legacySchemaError) Unwrap() error { return ErrLegacySchema }
+
+func checkExactSchemaVersion(kind string, got, want int, regenerateHint string) error {
+	if got < 1 {
+		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", kind, got)
+	}
+	if got < want {
+		return legacySchemaError{
+			msg: fmt.Sprintf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", kind, got, want, regenerateHint),
+		}
+	}
+	if got > want {
+		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", kind, got, want)
 	}
 	return nil
 }

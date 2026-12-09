@@ -62,34 +62,35 @@ func NewAgentVMForInstance(cfg Config, instance string) *AgentVM {
 }
 
 // VMName returns the name of the Lima instance this backend operates on: the
-// project-derived name when an instance is set, the legacy config name
-// otherwise.
+// project-derived name when an instance is set, or the configured managed VM
+// name otherwise.
 func (a *AgentVM) VMName() string {
 	if a.Instance != "" {
 		return ManagedVMName(a.Instance)
 	}
-	return a.Config.AgentVMVM
+	if a.Config.AgentVMVM != "" {
+		return a.Config.AgentVMVM
+	}
+	return DefaultAgentVMVM
 }
 
-// IsLegacy reports whether this backend operates on the legacy singleton VM.
-func (a *AgentVM) IsLegacy() bool { return a.Instance == "" }
+func (a *AgentVM) stateInstanceKey() string {
+	if a.Instance != "" {
+		return a.Instance
+	}
+	return a.VMName()
+}
 
-// LogPath returns the host path of the agent-vm backend log. The legacy
-// singleton keeps its historical path; a project instance logs under its own
-// state directory.
+// LogPath returns the host path of the agent-vm backend log under the
+// instance's own host state directory.
 func (a *AgentVM) LogPath() string {
-	if a.IsLegacy() {
-		return AgentVMLogPath(a.StateDir)
-	}
-	return filepath.Join(InstanceStateDir(a.StateDir, a.Instance), "agent-vm.log")
+	return filepath.Join(InstanceStateDir(a.StateDir, a.stateInstanceKey()), "agent-vm.log")
 }
 
-// StageDir returns the host directory for files staged into the guest.
+// StageDir returns the host directory for files staged into the guest under
+// the instance's own host state directory.
 func (a *AgentVM) StageDir() string {
-	if a.IsLegacy() {
-		return AgentVMStageDir(a.StateDir)
-	}
-	return filepath.Join(InstanceStateDir(a.StateDir, a.Instance), "agent-vm")
+	return filepath.Join(InstanceStateDir(a.StateDir, a.stateInstanceKey()), "agent-vm")
 }
 
 // ParseLimaList parses `limactl list --format '{{.Name}}|{{.Status}}'` output
@@ -338,7 +339,7 @@ func (a *AgentVM) writeSecretsEnv(dir string, keys map[string]string) (string, e
 	// The file is sourced by /bin/sh in the guest, so every value must be
 	// single-quoted: raw values containing spaces, $(), backticks or
 	// semicolons would break parsing or be evaluated. The provider config
-	// rides along so the full-mode TUI sees the same Albert provider/model
+	// rides along so the full-mode TUI sees the same provider/model
 	// definition as the backend-mode server.
 	configContent, cerr := ComposeConfigContent(a.OpenCodeOverlay)
 	if cerr != nil {
@@ -405,7 +406,7 @@ func (a *AgentVM) launchBackend(ctx context.Context) error {
 	stageDir := a.StageDir()
 	// The credentials are resolved at launch time (credentialRef, legacy
 	// environment, or the store).
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, a.Config.CredentialStore)
 	if err != nil {
 		return err
 	}
@@ -440,9 +441,9 @@ func (a *AgentVM) launchBackend(ctx context.Context) error {
 func (a *AgentVM) validateConfig(ctx context.Context) error {
 	if !a.Config.GuestCredentialsAcknowledged {
 		return fmt.Errorf("agent-vm transmet les identifiants d'inférence à la sandbox en clair, où n'importe quel processus (l'agent compris) peut les lire ; " +
-			"passez --acknowledge-guest-credentials pour l'accepter, ou utilisez --microsandbox, qui garde l'identifiant derrière le proxy de secrets")
+			"passez --acknowledge-guest-credentials pour l'accepter, ou utilisez '--runtime microsandbox', qui garde l'identifiant derrière le proxy de secrets")
 	}
-	if _, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, ""); err != nil {
+	if _, err := ResolveProviderKeysWith(readStoredWith, ctx, a.Config, a.Config.CredentialStore); err != nil {
 		return err
 	}
 	warnUnprotectedRuntime("agent-vm")
@@ -643,7 +644,7 @@ func (a *AgentVM) Clean(ctx context.Context) error {
 	}
 	if !exists {
 		fmt.Printf("%s n'existe pas.\n", vm)
-		// The staged secrets env (Albert API key, HTTP password) is host-side
+		// The staged secrets env (provider API keys, HTTP password) is host-side
 		// state and must go even when the VM was already deleted manually.
 		_ = os.RemoveAll(a.StageDir())
 		return nil
@@ -786,7 +787,7 @@ func (a *AgentVM) RunAgent(ctx context.Context) error {
 	if err := os.MkdirAll(a.StateDir, 0o755); err != nil {
 		return err
 	}
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, cfg.CredentialStore)
 	if err != nil {
 		return err
 	}
@@ -879,7 +880,7 @@ func (a *AgentVM) runPiAgent(ctx context.Context) error {
 	if err := os.MkdirAll(a.StateDir, 0o755); err != nil {
 		return err
 	}
-	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, "")
+	keys, err := ResolveProviderKeysWith(readStoredWith, ctx, cfg, cfg.CredentialStore)
 	if err != nil {
 		return err
 	}

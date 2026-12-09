@@ -9,13 +9,13 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
-// TestParseOptionalBindingKindRejectsAlbert pins the Codex P2 on PR #87:
-// `bindings revoke albert` must not strip the mandatory Albert proxy
-// registration, so the CLI validates the kind as an optional binding before
-// touching approvals or runtime state.
-func TestParseOptionalBindingKindRejectsAlbert(t *testing.T) {
-	if _, err := codebox.ParseOptionalBindingKind("albert"); err == nil {
-		t.Fatal("the required albert binding must be rejected")
+// TestParseOptionalBindingKindRejectsOpenAICompatible pins the Codex P2 on PR #87:
+// `bindings revoke openai-compatible` must not strip the mandatory inference
+// proxy registration, so the CLI validates the kind as an optional binding
+// before touching approvals or runtime state.
+func TestParseOptionalBindingKindRejectsOpenAICompatible(t *testing.T) {
+	if _, err := codebox.ParseOptionalBindingKind("openai-compatible"); err == nil {
+		t.Fatal("the required openai-compatible binding must be rejected")
 	}
 	if _, err := codebox.ParseOptionalBindingKind("gitlab"); err == nil {
 		t.Fatal("an unknown kind must be rejected")
@@ -31,8 +31,8 @@ func TestParseOptionalBindingKindRejectsAlbert(t *testing.T) {
 // future refactor that bypasses the validation is caught here.
 func TestBindingsCmdRejectsRequiredKind(t *testing.T) {
 	for _, sub := range []string{"approve", "revoke"} {
-		if code, err := bindingsCmd([]string{sub, "albert"}, "cb-test"); code != 2 || err == nil {
-			t.Fatalf("bindings %s albert: code %d, err %v; want 2, error", sub, code, err)
+		if code, err := bindingsCmd([]string{sub, "openai-compatible"}, "cb-test"); code != 2 || err == nil {
+			t.Fatalf("bindings %s openai-compatible: code %d, err %v; want 2, error", sub, code, err)
 		}
 	}
 }
@@ -80,12 +80,12 @@ func TestResolveCredentialRefReadsTheProjectRoot(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`{"schemaVersion":1,"credentialRef":"project-key"}` + "\n")
+	manifest := []byte(`{"schemaVersion":9,"providers":[{"id":"openai-compatible","kind":"openai-compatible","name":"OpenAI Compatible","baseURL":"https://api.openai.com/v1","credentialRef":"openai-compatible:api.openai.com"}]}` + "\n")
 	if err := os.WriteFile(codebox.ProjectManifestPath(root), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// From the project root the manifest is found.
-	if got := resolveCredentialRef(root); got != "project-key" {
+	if got := resolveCredentialRef(root); got != "openai-compatible:api.openai.com" {
 		t.Fatalf("root resolution = %q", got)
 	}
 	// The env override still wins.

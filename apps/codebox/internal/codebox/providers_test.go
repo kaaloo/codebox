@@ -13,39 +13,38 @@ import (
 	"time"
 )
 
-func TestResolveProvidersDefaultsToAlbert(t *testing.T) {
+func TestResolveProvidersDefaultsToOpenAICompatible(t *testing.T) {
 	providers, err := ResolveProviders(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(providers) != 1 || providers[0].Kind != ProviderAlbert {
-		t.Fatalf("empty settings must mean Albert API, got %+v", providers)
+	if len(providers) != 1 || providers[0].Kind != ProviderOpenAICompatible {
+		t.Fatalf("empty settings must mean default OpenAI-compatible, got %+v", providers)
 	}
-	if providers[0].Host != msbAllowHost || providers[0].CatalogueURL != albertCatalogueURL {
-		t.Fatalf("Albert endpoint drifted: %+v", providers[0])
+	if providers[0].Host != msbAllowHost || providers[0].CatalogueURL != defaultOpenAICompatibleCatalogueURL {
+		t.Fatalf("default OpenAI-compatible endpoint drifted: %+v", providers[0])
 	}
 }
 
 func TestResolveProvidersBuildsEachPlatform(t *testing.T) {
 	providers, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderAlbert},
 		{Kind: ProviderMistral},
 		{Kind: ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1/"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(providers) != 3 {
+	if len(providers) != 2 {
 		t.Fatalf("providers = %+v", providers)
 	}
-	if providers[1].Host != "api.mistral.ai" || providers[1].APIKeyEnv != MistralAPIKeyEnv {
-		t.Fatalf("Mistral platform = %+v", providers[1])
+	if providers[0].Host != "api.mistral.ai" || providers[0].APIKeyEnv != MistralAPIKeyEnv {
+		t.Fatalf("Mistral platform = %+v", providers[0])
 	}
-	if providers[2].BaseURL != "https://api.scaleway.ai/v1" || providers[2].Host != "api.scaleway.ai" || providers[2].APIKeyEnv != OpenAICompatibleAPIKeyEnv {
-		t.Fatalf("OpenAI-compatible platform = %+v", providers[2])
+	if providers[1].BaseURL != "https://api.scaleway.ai/v1" || providers[1].Host != "api.scaleway.ai" || providers[1].APIKeyEnv != OpenAICompatibleAPIKeyEnv {
+		t.Fatalf("OpenAI-compatible platform = %+v", providers[1])
 	}
-	if providers[2].CatalogueURL != "https://api.scaleway.ai/v1/models" {
-		t.Fatalf("catalogue URL = %q", providers[2].CatalogueURL)
+	if providers[1].CatalogueURL != "https://api.scaleway.ai/v1/models" {
+		t.Fatalf("catalogue URL = %q", providers[1].CatalogueURL)
 	}
 }
 
@@ -67,25 +66,22 @@ func TestResolveProviderRejectsUnsafeBaseURLs(t *testing.T) {
 }
 
 func TestResolveProviderKeepsFixedEndpoints(t *testing.T) {
-	if _, err := ResolveProvider(ProviderSettings{Kind: ProviderAlbert, BaseURL: "https://evil.example/v1"}); err == nil {
-		t.Fatal("a custom Albert base URL must be refused")
+	if _, err := ResolveProvider(ProviderSettings{Kind: ProviderOpenAICompatible, BaseURL: "https://evil.example/v1"}); err == nil {
+		t.Fatal("an OpenAI-compatible provider without a name must be refused")
 	}
 	if _, err := ResolveProvider(ProviderSettings{Kind: ProviderMistral, BaseURL: "https://evil.example/v1"}); err == nil {
 		t.Fatal("a custom Mistral base URL must be refused")
 	}
 }
 
-func TestProviderModelIDsKeepsSlashContainingAlbertIDs(t *testing.T) {
-	refs := []string{"openai/gpt-oss-120b", "albert/qwen3-coder", "mistral/mistral-large-latest", "openai-compatible/llama-3.3-70b"}
-	got := ProviderModelIDs(refs, ProviderAlbert)
-	if !reflect.DeepEqual(got, []string{"openai/gpt-oss-120b", "qwen3-coder"}) {
-		t.Fatalf("Albert IDs = %v", got)
+func TestProviderModelIDsKeepsSlashContainingOpenAICompatibleIDs(t *testing.T) {
+	refs := []string{"openai/gpt-oss-120b", "openai-compatible/qwen3-coder", "mistral/mistral-large-latest", "openai-compatible/llama-3.3-70b"}
+	got := ProviderModelIDs(refs, ProviderOpenAICompatible)
+	if !reflect.DeepEqual(got, []string{"openai/gpt-oss-120b", "qwen3-coder", "llama-3.3-70b"}) {
+		t.Fatalf("OpenAI-compatible IDs = %v", got)
 	}
 	if got := ProviderModelIDs(refs, ProviderMistral); !reflect.DeepEqual(got, []string{"mistral-large-latest"}) {
 		t.Fatalf("Mistral IDs = %v", got)
-	}
-	if got := ProviderModelIDs(refs, ProviderOpenAICompatible); !reflect.DeepEqual(got, []string{"llama-3.3-70b"}) {
-		t.Fatalf("OpenAI-compatible IDs = %v", got)
 	}
 }
 
@@ -306,9 +302,9 @@ func testProviderAt(base string) InferenceProvider {
 
 func TestComposeConfigContentCarriesEveryConfiguredProvider(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
-		Model:         "mistral/mistral-large-latest",
-		AlbertEnabled: true,
-		Models:        []AlbertModelConfig{CuratedAlbertModels()[0].AlbertModelConfig()},
+		Model:                   "mistral/mistral-large-latest",
+		OpenAICompatibleEnabled: true,
+		Models:                  []OpenAICompatibleModelConfig{DefaultOpenAICompatibleModels()[0].ModelConfig()},
 		Providers: []ProviderOverlay{
 			{Kind: "mistral", Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: MistralAPIKeyEnv,
 				Models: []ProviderModelConfig{{ID: "mistral-large-latest", Name: "mistral-large-latest"}}},
@@ -324,7 +320,7 @@ func TestComposeConfigContentCarriesEveryConfiguredProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers, _ := config["providers"].(map[string]any)
-	for _, kind := range []string{"albert", "mistral", "openai-compatible"} {
+	for _, kind := range []string{"mistral", "openai-compatible"} {
 		if _, ok := providers[kind]; !ok {
 			t.Fatalf("provider %s missing from composed config: %s", kind, content)
 		}
@@ -339,12 +335,12 @@ func TestComposeConfigContentCarriesEveryConfiguredProvider(t *testing.T) {
 	}
 }
 
-func TestComposeConfigContentDropsUnconnectedAlbert(t *testing.T) {
+func TestComposeConfigContentDropsUnconnectedDefaultOpenAICompatible(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
-		Model: "openai-compatible/m1",
+		Model: "mistral/mistral-large-latest",
 		Providers: []ProviderOverlay{
-			{Kind: "openai-compatible", Name: "X", BaseURL: "https://api.example.com/v1", APIKeyEnv: OpenAICompatibleAPIKeyEnv,
-				Models: []ProviderModelConfig{{ID: "m1", Name: "m1"}}},
+			{Kind: "mistral", Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: MistralAPIKeyEnv,
+				Models: []ProviderModelConfig{{ID: "mistral-large-latest", Name: "Mistral Large"}}},
 		},
 	})
 	if err != nil {
@@ -355,52 +351,52 @@ func TestComposeConfigContentDropsUnconnectedAlbert(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers, _ := config["providers"].(map[string]any)
-	if _, ok := providers["albert"]; ok {
-		t.Fatalf("an unconnected Albert block must be removed: %s", content)
+	if _, ok := providers["openai-compatible"]; ok {
+		t.Fatalf("an unconnected default openai-compatible block must be removed: %s", content)
 	}
 }
 
 func TestSetupJournalSetPlatformsKeepsVerification(t *testing.T) {
 	verified := true
-	j := SetupJournal{Platforms: []SetupPlatform{{Kind: "albert", Name: "Albert API (État)", BaseURL: albertBaseURL, Verified: &verified}}}
+	j := SetupJournal{Platforms: []SetupPlatform{{Kind: "openai-compatible", Name: DefaultOpenAICompatibleName, BaseURL: DefaultOpenAICompatibleBaseURL, Verified: &verified}}}
 	providers, err := ResolveProviders(j.PlatformSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
 	j.SetPlatforms(providers)
-	entry, ok := j.Platform(ProviderAlbert)
+	entry, ok := j.Platform(ProviderOpenAICompatible)
 	if !ok || entry.Verified == nil || !*entry.Verified {
 		t.Fatalf("verification lost on an unchanged platform: %+v", j.Platforms)
 	}
 }
 
-func TestCheckLaunchAlbertKey(t *testing.T) {
-	albertAt := func(base string) InferenceProvider {
+func TestCheckLaunchProviderKey(t *testing.T) {
+	providerAt := func(base string) InferenceProvider {
 		return InferenceProvider{
-			Kind: ProviderAlbert, Name: "Albert API (État)", BaseURL: base,
-			CatalogueURL: base + "/models", CredentialKind: CredentialAlbert,
-			APIKeyEnv: "ALBERT_API_KEY", Host: "albert.api.etalab.gouv.fr",
+			Kind: ProviderOpenAICompatible, Name: DefaultOpenAICompatibleName, BaseURL: base,
+			CatalogueURL: base + "/models", CredentialKind: CredentialOpenAICompatible,
+			APIKeyEnv: "OPENAI_COMPATIBLE_API_KEY", Host: "api.openai.com",
 		}
 	}
 
 	t.Run("revoked stored key fails fast with auth guidance and redacts secret", func(t *testing.T) {
-		secret := "albert-revoked-secret-token"
+		secret := "provider-revoked-secret-token"
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 		}))
 		defer server.Close()
 
-		cfg := Config{Providers: []InferenceProvider{albertAt(server.URL)}}
+		cfg := Config{Providers: []InferenceProvider{providerAt(server.URL)}}
 		read := func(context.Context, CredentialKind, string) (string, string, error) {
 			return secret, "keychain", nil
 		}
-		err := checkLaunchAlbertKeyWith(context.Background(), cfg, "albert/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
+		err := checkLaunchProviderKeyWith(context.Background(), cfg, "openai-compatible/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
 			return ValidateProviderKey(ctx, server.Client(), p, key)
 		})
 		if err == nil {
-			t.Fatal("expected error for revoked Albert key")
+			t.Fatal("expected error for revoked provider key")
 		}
-		if !strings.Contains(err.Error(), "refusée ou révoquée") || !strings.Contains(err.Error(), "codebox auth add albert") {
+		if !strings.Contains(err.Error(), "refusée ou révoquée") || !strings.Contains(err.Error(), "codebox auth add openai-compatible") {
 			t.Fatalf("unexpected revoked key error: %v", err)
 		}
 		if strings.Contains(err.Error(), secret) {
@@ -408,21 +404,21 @@ func TestCheckLaunchAlbertKey(t *testing.T) {
 		}
 	})
 
-	t.Run("revoked env key mentions ALBERT_API_KEY", func(t *testing.T) {
-		secret := "albert-env-revoked-secret"
+	t.Run("revoked env key mentions OPENAI_COMPATIBLE_API_KEY", func(t *testing.T) {
+		secret := "provider-env-revoked-secret"
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 		}))
 		defer server.Close()
 
-		cfg := Config{APIKey: secret, Providers: []InferenceProvider{albertAt(server.URL)}}
+		cfg := Config{APIKey: secret, Providers: []InferenceProvider{providerAt(server.URL)}}
 		read := func(context.Context, CredentialKind, string) (string, string, error) {
 			return "", "", ErrCredentialNotFound
 		}
-		err := checkLaunchAlbertKeyWith(context.Background(), cfg, "", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
+		err := checkLaunchProviderKeyWith(context.Background(), cfg, "", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
 			return ValidateProviderKey(ctx, server.Client(), p, key)
 		})
-		if err == nil || !strings.Contains(err.Error(), "ALBERT_API_KEY") || strings.Contains(err.Error(), secret) {
+		if err == nil || !strings.Contains(err.Error(), "OPENAI_COMPATIBLE_API_KEY") || strings.Contains(err.Error(), secret) {
 			t.Fatalf("unexpected revoked env key error: %v", err)
 		}
 	})
@@ -433,11 +429,11 @@ func TestCheckLaunchAlbertKey(t *testing.T) {
 		}))
 		defer server.Close()
 
-		cfg := Config{APIKey: "good-key", Providers: []InferenceProvider{albertAt(server.URL)}}
+		cfg := Config{APIKey: "good-key", Providers: []InferenceProvider{providerAt(server.URL)}}
 		read := func(context.Context, CredentialKind, string) (string, string, error) {
 			return "", "", ErrCredentialNotFound
 		}
-		if err := checkLaunchAlbertKeyWith(context.Background(), cfg, "albert/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
+		if err := checkLaunchProviderKeyWith(context.Background(), cfg, "openai-compatible/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
 			return ValidateProviderKey(ctx, server.Client(), p, key)
 		}); err != nil {
 			t.Fatalf("valid key = %v, want nil", err)
@@ -450,37 +446,37 @@ func TestCheckLaunchAlbertKey(t *testing.T) {
 		}))
 		defer server.Close()
 
-		cfg := Config{APIKey: "some-key", Providers: []InferenceProvider{albertAt(server.URL)}}
+		cfg := Config{APIKey: "some-key", Providers: []InferenceProvider{providerAt(server.URL)}}
 		read := func(context.Context, CredentialKind, string) (string, string, error) {
 			return "", "", ErrCredentialNotFound
 		}
-		if err := checkLaunchAlbertKeyWith(context.Background(), cfg, "albert/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
+		if err := checkLaunchProviderKeyWith(context.Background(), cfg, "openai-compatible/deepseek-v4-flash", read, func(ctx context.Context, p InferenceProvider, key string) CredentialProbe {
 			return ValidateProviderKey(ctx, server.Client(), p, key)
 		}); err != nil {
 			t.Fatalf("transient 503 must not block launch: %v", err)
 		}
 	})
 
-	t.Run("non-Albert active model skips probe", func(t *testing.T) {
+	t.Run("local active model skips probe", func(t *testing.T) {
 		probed := false
-		cfg := Config{APIKey: "revoked-key", Providers: []InferenceProvider{albertAt("http://127.0.0.1:1")}}
+		cfg := Config{APIKey: "revoked-key", Providers: []InferenceProvider{providerAt("http://127.0.0.1:1")}}
 		read := func(context.Context, CredentialKind, string) (string, string, error) {
 			return "revoked-key", "keychain", nil
 		}
-		err := checkLaunchAlbertKeyWith(context.Background(), cfg, "mistral/mistral-large-latest", read, func(context.Context, InferenceProvider, string) CredentialProbe {
+		err := checkLaunchProviderKeyWith(context.Background(), cfg, "local/qwen2.5:3b", read, func(context.Context, InferenceProvider, string) CredentialProbe {
 			probed = true
 			return CredentialProbe{Rejected: true}
 		})
 		if err != nil || probed {
-			t.Fatalf("non-Albert active model must skip Albert probe: err=%v probed=%v", err, probed)
+			t.Fatalf("local active model must skip remote probe: err=%v probed=%v", err, probed)
 		}
 	})
 
-	t.Run("effective overlay fallback to Mistral skips Albert probe even when Albert is connected", func(t *testing.T) {
-		probed := false
+	t.Run("effective overlay fallback to Mistral probes Mistral instead of OpenAI-compatible", func(t *testing.T) {
+		var probedKind ProviderKind
 		overlay := ManagedOverlay{
-			Model:         "",
-			AlbertEnabled: false,
+			Model:                   "",
+			OpenAICompatibleEnabled: false,
 			Providers: []ProviderOverlay{{
 				Kind:      string(ProviderMistral),
 				Name:      "Mistral AI",
@@ -493,22 +489,179 @@ func TestCheckLaunchAlbertKey(t *testing.T) {
 		if ModelRefProvider(effectiveModel) != ProviderMistral {
 			t.Fatalf("effective fallback model = %q, want mistral provider", effectiveModel)
 		}
+		mistral, err := ProviderForKind(ProviderMistral)
+		if err != nil {
+			t.Fatal(err)
+		}
 		cfg := Config{
-			APIKey: "revoked-albert-key",
+			APIKey: "revoked-openai-key",
 			Providers: []InferenceProvider{
-				albertAt("http://127.0.0.1:1"),
-				{Kind: ProviderMistral, Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1"},
+				providerAt("http://127.0.0.1:1"),
+				mistral,
 			},
 		}
-		read := func(context.Context, CredentialKind, string) (string, string, error) {
-			return "revoked-albert-key", "keychain", nil
+		read := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+			if kind == CredentialMistral {
+				return "good-mistral-key", "keychain", nil
+			}
+			return "revoked-openai-key", "keychain", nil
 		}
-		err := checkLaunchAlbertKeyWith(context.Background(), cfg, effectiveModel, read, func(context.Context, InferenceProvider, string) CredentialProbe {
-			probed = true
-			return CredentialProbe{Rejected: true, Detail: "HTTP 401"}
+		err = checkLaunchProviderKeyWith(context.Background(), cfg, effectiveModel, read, func(_ context.Context, p InferenceProvider, _ string) CredentialProbe {
+			probedKind = p.Kind
+			return CredentialProbe{}
 		})
-		if err != nil || probed {
-			t.Fatalf("Mistral effective fallback must skip Albert probe: err=%v probed=%v", err, probed)
+		if err != nil || probedKind != ProviderMistral {
+			t.Fatalf("Mistral effective fallback should probe Mistral only: err=%v probedKind=%q", err, probedKind)
 		}
 	})
+}
+
+func TestResolveProvidersSupportsMultipleOpenAICompatibleInstances(t *testing.T) {
+	settings := []ProviderSettings{
+		{
+			ID:            "openai-compatible",
+			Kind:          ProviderOpenAICompatible,
+			Name:          DefaultOpenAICompatibleName,
+			BaseURL:       DefaultOpenAICompatibleBaseURL,
+			CredentialRef: "openai-compatible:api.openai.com",
+		},
+		{
+			ID:            "openrouter",
+			Kind:          ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		},
+	}
+	providers, err := ResolveProviders(settings)
+	if err != nil {
+		t.Fatalf("ResolveProviders rejected two distinct openai-compatible instances: %v", err)
+	}
+	if len(providers) != 2 {
+		t.Fatalf("got %d providers, want 2", len(providers))
+	}
+	if providers[0].InstanceID() != "openai-compatible" || providers[0].APIKeyEnv != OpenAICompatibleAPIKeyEnv {
+		t.Fatalf("unexpected first instance: %+v", providers[0])
+	}
+	if providers[1].InstanceID() != "openrouter" || providers[1].APIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+		t.Fatalf("unexpected second instance: %+v", providers[1])
+	}
+	if !IsProviderAPIKeyEnv(providers[1].APIKeyEnv) || !isProviderGuestEnv(providers[1].APIKeyEnv) {
+		t.Fatalf("custom instance env %q must be recognized as a reserved provider env", providers[1].APIKeyEnv)
+	}
+
+	// Duplicate instance IDs must still be rejected.
+	dupIDs := []ProviderSettings{
+		settings[0],
+		{ID: "openai-compatible", Kind: ProviderOpenAICompatible, Name: "Other", BaseURL: "https://other.example/v1"},
+	}
+	if _, err := ResolveProviders(dupIDs); err == nil {
+		t.Fatal("ResolveProviders must reject duplicate instance IDs")
+	}
+	// Distinct IDs sharing the same host must still be rejected.
+	dupHosts := []ProviderSettings{
+		settings[0],
+		{ID: "openai-alt", Kind: ProviderOpenAICompatible, Name: "Alt", BaseURL: DefaultOpenAICompatibleBaseURL},
+	}
+	if _, err := ResolveProviders(dupHosts); err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
+		t.Fatalf("ResolveProviders must reject shared host across instances, got %v", err)
+	}
+
+	// Proxy secret bindings must stay distinct and map back to the exact instance.
+	bindings := msbSecretBindingsFor(providers)
+	if err := validateSecretBindings(bindings); err != nil {
+		t.Fatalf("validateSecretBindings failed for multi-instance providers: %v", err)
+	}
+	seenBindings := map[string]msbSecretBinding{}
+	for _, b := range bindings {
+		if b.Provider {
+			seenBindings[b.ProviderID] = b
+			matched, ok := providerForBinding(b, providers)
+			if !ok || matched.InstanceID() != b.ProviderID {
+				t.Fatalf("providerForBinding(%q) = (%+v, %v)", b.ProviderID, matched, ok)
+			}
+		}
+	}
+	if seenBindings["openrouter"].GuestEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" ||
+		seenBindings["openrouter"].HostEnv != "CODEBOX_HOST_CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+		t.Fatalf("unexpected openrouter binding: %+v", seenBindings["openrouter"])
+	}
+	if recovered, ok := bindingForHostEnv(seenBindings["openrouter"].HostEnv); !ok || recovered.GuestEnv != seenBindings["openrouter"].GuestEnv {
+		t.Fatalf("bindingForHostEnv failed for custom instance: (%+v, %v)", recovered, ok)
+	}
+
+	// OpenCode and Pi overlays must keep both instances distinct.
+	overlay := ManagedOverlay{
+		Model:                   "openrouter/anthropic/claude-sonnet",
+		OpenAICompatibleEnabled: true,
+		Providers: []ProviderOverlay{
+			{
+				Kind:      "openrouter",
+				Name:      "OpenRouter",
+				BaseURL:   "https://openrouter.ai/api/v1",
+				APIKeyEnv: "CODEBOX_PROVIDER_OPENROUTER_API_KEY",
+				Models:    []ProviderModelConfig{{ID: "anthropic/claude-sonnet", Name: "Claude Sonnet"}},
+			},
+		},
+	}
+	ocJSON, err := ComposeConfigContent(overlay)
+	if err != nil {
+		t.Fatalf("ComposeConfigContent: %v", err)
+	}
+	if !strings.Contains(ocJSON, `"openrouter"`) || !strings.Contains(ocJSON, `{env:CODEBOX_PROVIDER_OPENROUTER_API_KEY}`) || !strings.Contains(ocJSON, `"openai-compatible"`) {
+		t.Fatalf("OpenCode config missing expected multi-instance blocks:\n%s", ocJSON)
+	}
+	piJSON, err := ComposePiModelsConfig(overlay)
+	if err != nil {
+		t.Fatalf("ComposePiModelsConfig: %v", err)
+	}
+	if !strings.Contains(piJSON, `"openrouter"`) || !strings.Contains(piJSON, `$CODEBOX_PROVIDER_OPENROUTER_API_KEY`) || !strings.Contains(piJSON, `"openai-compatible"`) {
+		t.Fatalf("Pi models.json missing expected multi-instance blocks:\n%s", piJSON)
+	}
+	names := statusBarProviderNames(providers)
+	if names["openrouter"] != "OpenRouter" || names["openai-compatible"] != DefaultOpenAICompatibleName {
+		t.Fatalf("statusBarProviderNames = %+v", names)
+	}
+
+	// Security boundary: default cfg.APIKey (OPENAI_COMPATIBLE_API_KEY),
+	// cfg.CredentialRef, and the fixed "openai-compatible" store entry must
+	// NEVER leak to a second openai-compatible instance ("openrouter").
+	openRouterNoRef := providers[1]
+	openRouterNoRef.CredentialRef = ""
+	t.Setenv("CODEBOX_PROVIDER_OPENROUTER_API_KEY", "")
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:api.openai.com")
+	read := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		switch kind {
+		case CredentialOpenAICompatible, CredentialKind("openai-compatible:api.openai.com"):
+			return "default-openai-secret", "keychain", nil
+		case CredentialKind("openai-compatible:openrouter.ai"):
+			return "openrouter-own-secret", "keychain", nil
+		default:
+			return "", "", ErrCredentialNotFound
+		}
+	}
+	val, _, _, entry, err := resolveProviderWith(read, context.Background(), Config{
+		APIKey:        "default-openai-env-secret",
+		CredentialRef: "openai-compatible:api.openai.com",
+	}, openRouterNoRef, "")
+	if err != nil {
+		t.Fatalf("resolveProviderWith(openrouter) failed: %v", err)
+	}
+	if val != "openrouter-own-secret" || entry != "openai-compatible:openrouter.ai" {
+		t.Fatalf("custom instance leaked wrong credential: val=%q entry=%q", val, entry)
+	}
+	// When openrouter's own host-bound store entry is missing, it must fail
+	// closed instead of borrowing the default openai-compatible key.
+	readMissing := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+		if kind == CredentialOpenAICompatible || kind == CredentialKind("openai-compatible:api.openai.com") {
+			return "default-openai-secret", "keychain", nil
+		}
+		return "", "", ErrCredentialNotFound
+	}
+	if leaked, _, _, _, err := resolveProviderWith(readMissing, context.Background(), Config{
+		APIKey:        "default-openai-env-secret",
+		CredentialRef: "openai-compatible:api.openai.com",
+	}, openRouterNoRef, ""); err == nil {
+		t.Fatalf("custom instance borrowed default credential %q instead of failing closed", leaked)
+	}
 }

@@ -162,7 +162,7 @@ func TestFlushStatsPostsAndClearsOnlyOnSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
-	event, err := BuildStatsEvent(DefaultFS, stateDir, StatsEventInput{Kind: "setup", Setup: &SetupStats{Platforms: []string{"albert"}}})
+	event, err := BuildStatsEvent(DefaultFS, stateDir, StatsEventInput{Kind: "setup", Setup: &SetupStats{Platforms: []string{"openai-compatible"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

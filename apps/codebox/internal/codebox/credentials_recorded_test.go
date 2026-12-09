@@ -17,7 +17,7 @@ import (
 // writer drops the other kind's record and silently unpins a stored credential.
 func TestRecordCredentialStoreKeepsConcurrentKinds(t *testing.T) {
 	dir := t.TempDir()
-	kinds := []CredentialKind{CredentialAlbert, CredentialGithub, CredentialContext7}
+	kinds := []CredentialKind{CredentialOpenAICompatible, CredentialGithub, CredentialContext7}
 	var wg sync.WaitGroup
 	errs := make(chan error, len(kinds)*4)
 	for _, kind := range kinds {
@@ -49,19 +49,19 @@ func TestRecordCredentialStoreKeepsConcurrentKinds(t *testing.T) {
 // Reporting it as a pin would contradict the behaviour `auth status` describes.
 func TestCredentialStoreForReadDistinguishesPinFromLastWrite(t *testing.T) {
 	dir := t.TempDir()
-	if store, definite := CredentialStoreForRead(dir, CredentialAlbert); store != "" || definite {
+	if store, definite := CredentialStoreForRead(dir, CredentialOpenAICompatible); store != "" || definite {
 		t.Fatalf("no record must not be a definite answer: %q, %v", store, definite)
 	}
-	if err := RecordCredentialStore(dir, CredentialAlbert, "keychain"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "keychain"); err != nil {
 		t.Fatal(err)
 	}
-	if store, definite := CredentialStoreForRead(dir, CredentialAlbert); store != "" || definite {
+	if store, definite := CredentialStoreForRead(dir, CredentialOpenAICompatible); store != "" || definite {
 		t.Fatalf("a native record must not claim a definite read store: %q, %v", store, definite)
 	}
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
-	if store, definite := CredentialStoreForRead(dir, CredentialAlbert); store != "file" || !definite {
+	if store, definite := CredentialStoreForRead(dir, CredentialOpenAICompatible); store != "file" || !definite {
 		t.Fatalf("a file record is a definite answer: %q, %v", store, definite)
 	}
 }
@@ -70,13 +70,13 @@ func TestCredentialStoreForReadDistinguishesPinFromLastWrite(t *testing.T) {
 // the store kind, a read returns it, and nothing about the value is stored.
 func TestRecordCredentialStoreRoundTrips(t *testing.T) {
 	dir := t.TempDir()
-	if got := RecordedCredentialStoreForKind(dir, CredentialAlbert); got != "" {
+	if got := RecordedCredentialStoreForKind(dir, CredentialOpenAICompatible); got != "" {
 		t.Fatalf("no record yet, got %q", got)
 	}
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
-	if got := RecordedCredentialStoreForKind(dir, CredentialAlbert); got != "file" {
+	if got := RecordedCredentialStoreForKind(dir, CredentialOpenAICompatible); got != "file" {
 		t.Fatalf("recorded store = %q, want file", got)
 	}
 	// A second kind is independent: recording one must not answer for another.
@@ -101,16 +101,16 @@ func TestRecordCredentialStoreRoundTrips(t *testing.T) {
 // value while the user believes they rotated the credential.
 func TestRecordCredentialStoreRepointsOnRewrites(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecordCredentialStore(dir, CredentialAlbert, "secret-service"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "secret-service"); err != nil {
 		t.Fatal(err)
 	}
-	if got := RecordedCredentialStoreForKind(dir, CredentialAlbert); got != "secret-service" {
+	if got := RecordedCredentialStoreForKind(dir, CredentialOpenAICompatible); got != "secret-service" {
 		t.Fatalf("recorded store = %q, want secret-service", got)
 	}
-	if recordedFileStorePin(dir, CredentialAlbert) {
+	if recordedFileStorePin(dir, CredentialOpenAICompatible) {
 		t.Fatal("a native record must not pin the file store")
 	}
 }
@@ -119,21 +119,21 @@ func TestRecordCredentialStoreRepointsOnRewrites(t *testing.T) {
 // must not erase the record of a value the other store still holds.
 func TestForgetCredentialStoreIsScopedToTheEditedStore(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	// Removing the native entry does not touch the file value.
-	if err := ForgetCredentialStore(dir, CredentialAlbert, "secret-service"); err != nil {
+	if err := ForgetCredentialStore(dir, CredentialOpenAICompatible, "secret-service"); err != nil {
 		t.Fatal(err)
 	}
-	if got := RecordedCredentialStoreForKind(dir, CredentialAlbert); got != "file" {
+	if got := RecordedCredentialStoreForKind(dir, CredentialOpenAICompatible); got != "file" {
 		t.Fatalf("record = %q, want file to survive an unrelated removal", got)
 	}
 	// Removing from the recorded store drops it.
-	if err := ForgetCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := ForgetCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
-	if got := RecordedCredentialStoreForKind(dir, CredentialAlbert); got != "" {
+	if got := RecordedCredentialStoreForKind(dir, CredentialOpenAICompatible); got != "" {
 		t.Fatalf("record = %q, want empty after removing from its own store", got)
 	}
 }
@@ -145,7 +145,7 @@ func TestForgetCredentialStoreIsScopedToTheEditedStore(t *testing.T) {
 // blocked the start.
 func TestReadStoredCredentialHonoursRecordedFileStore(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	nativeCalled := false
@@ -156,7 +156,7 @@ func TestReadStoredCredentialHonoursRecordedFileStore(t *testing.T) {
 		},
 		file: func(context.Context, CredentialKind) (string, error) { return "file-value", nil },
 	}
-	v, store, err := readStoredCredentialIn(context.Background(), CredentialAlbert, dir, readers)
+	v, store, err := readStoredCredentialIn(context.Background(), CredentialOpenAICompatible, dir, readers)
 	if err != nil {
 		t.Fatalf("a recorded file store must answer without the native probe: %v", err)
 	}
@@ -174,14 +174,14 @@ func TestReadStoredCredentialHonoursRecordedFileStore(t *testing.T) {
 // the consented file remains the documented outcome.
 func TestReadStoredCredentialIgnoresNonFileRecords(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "keychain"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "keychain"); err != nil {
 		t.Fatal(err)
 	}
 	readers := credentialStoreReaders{
 		native: func(context.Context, CredentialKind) (string, error) { return "", ErrCredentialNotFound },
 		file:   func(context.Context, CredentialKind) (string, error) { return "file-value", nil },
 	}
-	v, store, err := readStoredCredentialIn(context.Background(), CredentialAlbert, dir, readers)
+	v, store, err := readStoredCredentialIn(context.Background(), CredentialOpenAICompatible, dir, readers)
 	if err != nil || v != "file-value" || store != "file" {
 		t.Fatalf("a native record must keep the documented chain: %q, %q, %v", v, store, err)
 	}
@@ -201,7 +201,7 @@ func TestReadStoredCredentialWithoutRecordKeepsTheContract(t *testing.T) {
 				},
 				file: func(context.Context, CredentialKind) (string, error) { return "fallback-value", nil },
 			}
-			if _, _, err := readStoredCredentialIn(context.Background(), CredentialAlbert, dir, readers); err == nil || !strings.Contains(err.Error(), state) {
+			if _, _, err := readStoredCredentialIn(context.Background(), CredentialOpenAICompatible, dir, readers); err == nil || !strings.Contains(err.Error(), state) {
 				t.Fatalf("native %s must surface without a record: %v", state, err)
 			}
 		})
@@ -213,14 +213,14 @@ func TestReadStoredCredentialWithoutRecordKeepsTheContract(t *testing.T) {
 // error. The remedy is the same as never having stored it.
 func TestReadStoredCredentialRecordedFileStoreMissing(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	readers := credentialStoreReaders{
 		native: func(context.Context, CredentialKind) (string, error) { return "", ErrCredentialNotFound },
 		file:   func(context.Context, CredentialKind) (string, error) { return "", ErrFileStoreAbsent },
 	}
-	_, _, err := readStoredCredentialIn(context.Background(), CredentialAlbert, dir, readers)
+	_, _, err := readStoredCredentialIn(context.Background(), CredentialOpenAICompatible, dir, readers)
 	if !errors.Is(err, ErrCredentialNotFound) {
 		t.Fatalf("a vanished recorded store must read as not-found: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestReadStoredCredentialRecordedFileStoreMissing(t *testing.T) {
 // Swallowing it would hide a real fault behind a "store a credential" hint.
 func TestReadStoredCredentialRecordedFileStoreError(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	corrupt := &StoreError{Op: "get", Kind: "file", State: "corrupt", Err: errors.New("est un lien symbolique ; refus de l'utiliser")}
@@ -239,7 +239,7 @@ func TestReadStoredCredentialRecordedFileStoreError(t *testing.T) {
 		native: func(context.Context, CredentialKind) (string, error) { return "", ErrCredentialNotFound },
 		file:   func(context.Context, CredentialKind) (string, error) { return "", corrupt },
 	}
-	_, _, err := readStoredCredentialIn(context.Background(), CredentialAlbert, dir, readers)
+	_, _, err := readStoredCredentialIn(context.Background(), CredentialOpenAICompatible, dir, readers)
 	if !errors.Is(err, corrupt) {
 		t.Fatalf("a corrupt file store must surface: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestReadStoredCredentialRecordedFileStoreError(t *testing.T) {
 // old chain — the bug would live in the one line no test covered.
 func TestReadStoredCredentialWiringIsReachable(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecordCredentialStore(dir, CredentialAlbert, "file"); err != nil {
+	if err := RecordCredentialStore(dir, CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	nativeCalls := 0
@@ -268,7 +268,7 @@ func TestReadStoredCredentialWiringIsReachable(t *testing.T) {
 	}
 	t.Cleanup(func() { credentialStateDirFn, credentialStoreReadersFn = prevDir, prevReaders })
 
-	v, store, err := readStoredCredential(context.Background(), CredentialAlbert)
+	v, store, err := readStoredCredential(context.Background(), CredentialOpenAICompatible)
 	if err != nil || v != "file-value" || store != "file" {
 		t.Fatalf("readStoredCredential = %q, %q, %v", v, store, err)
 	}

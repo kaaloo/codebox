@@ -172,6 +172,7 @@ type InstanceState struct {
 	PortsConfigured bool          `json:"portsConfigured,omitempty"`
 	Ports           []PortMapping `json:"ports,omitempty"`
 	LocalModelPort  int           `json:"localModelPort,omitempty"`
+	LocalModelPorts []int         `json:"localModelPorts,omitempty"`
 	// NetworkMode and NetworkAllowedDestinations record the creation-fixed
 	// Microsandbox outbound egress policy (#552). Empty in legacy state files
 	// predating #552.
@@ -197,6 +198,11 @@ type InstanceState struct {
 	// whose credential came from the environment, which codebox cannot
 	// revoke. A missing state file means "unknown", treated as bound.
 	BoundCredentials []string `json:"boundCredentials,omitempty"`
+	// AppliedProviderEnvs lists non-default custom provider guest variables
+	// (CODEBOX_PROVIDER_<ID>_API_KEY) currently registered in the sandbox proxy,
+	// regardless of whether they were store- or env-sourced, so removing a custom
+	// provider explicitly unregisters its proxy secret on refresh.
+	AppliedProviderEnvs []string `json:"appliedProviderEnvs,omitempty"`
 	// StatusBarDigest is the digest of the managed status bar assets installed
 	// in the guest (#318). It is guest-local managed data outside
 	// ConfigRevision so upgrading the status bar applies in place on a healthy
@@ -228,6 +234,7 @@ type DesiredState struct {
 	PortsConfigured bool
 	Ports           []PortMapping
 	LocalModelPort  int
+	LocalModelPorts []int
 	// NetworkMode and NetworkAllowedDestinations are creation-fixed Microsandbox
 	// egress attributes (#552): changing the mode or adding a destination not
 	// allowed at creation requires recreating the sandbox.
@@ -249,6 +256,9 @@ type DesiredState struct {
 	Harness Harness
 	// BoundCredentials lists the store-sourced credential kinds (P09).
 	BoundCredentials []string
+	// AppliedProviderEnvs lists non-default custom provider guest variables
+	// (CODEBOX_PROVIDER_<ID>_API_KEY) bound into the sandbox proxy.
+	AppliedProviderEnvs []string
 	// Non-secret server credentials participate in the revision.
 	Username string
 	// GitHubOrigin participates only when the optional binding is resolved.
@@ -417,7 +427,7 @@ func (e *ErrRecreateNeeded) Error() string {
 	return fmt.Sprintf("%s ne peut pas appliquer ce changement sur place : %s. "+
 		"La recréation est destructive et fait perdre les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox. "+
 		"Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'. "+
-		"Lancez ensuite 'codebox recreate --microsandbox' si cela est acceptable",
+		"Lancez ensuite 'codebox recreate --runtime microsandbox' si cela est acceptable",
 		e.Instance, e.Reason)
 }
 
@@ -657,8 +667,15 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 	// invisible forever — and the state file would attest it was applied.
 	if !plan.CreatesInstance() && applied != nil {
 		st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
+		st.LocalModelPort = applied.LocalModelPort
+		st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
 		st.NetworkMode = applied.NetworkMode
 		st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
+		// Keep previously applied custom-provider guest variables on disk while
+		// refresh/restart operations are still pending so ModifyNextStart (and
+		// any interrupted-journal resume) still includes removed providers in
+		// SecretsRemove before the final write drops them.
+		st.AppliedProviderEnvs = unionSortedStrings(appliedCustomProviderEnvsFromState(applied), desired.AppliedProviderEnvs)
 	}
 	if err := WriteInstanceState(DefaultFS, path, st); err != nil {
 		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", m.InstanceName(), err)
@@ -687,6 +704,7 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 			}
 		}
 		st.Pending = nil
+		st.AppliedProviderEnvs = append([]string(nil), desired.AppliedProviderEnvs...)
 		return WriteInstanceState(DefaultFS, path, st)
 	})
 }
@@ -722,6 +740,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 			netAllowed = append([]string(nil), applied.NetworkAllowedDestinations...)
 		}
 	}
+	localPorts := localModelPortsFor(m.cfg.Providers)
 	d := DesiredState{
 		Instance:                   m.InstanceName(),
 		Isolation:                  m.cfg.Isolation,
@@ -733,6 +752,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 		Ports:                      append([]PortMapping(nil), m.cfg.Ports...),
 		PortsConfigured:            m.cfg.PortsConfigured,
 		LocalModelPort:             localModelPortFor(m.cfg.Providers),
+		LocalModelPorts:            localPorts,
 		NetworkMode:                netMode,
 		NetworkAllowedDestinations: netAllowed,
 		MCPConnectors:              append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
@@ -761,6 +781,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 		}
 		d.CredentialRev = bindingsRevision(bindings)
 		d.BoundCredentials = storeBoundEntries(bindings)
+		d.AppliedProviderEnvs = customProviderGuestEnvs(bindings)
 		d.CredentialGeneration = storeGenerationOf(DefaultFS, DefaultStateDir(), bindings)
 		return d
 	}
@@ -769,6 +790,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 		d.CredentialRev = applied.CredentialRev
 		d.CredentialGeneration = string(applied.CredentialGen)
 		d.BoundCredentials = append([]string(nil), applied.BoundCredentials...)
+		d.AppliedProviderEnvs = appliedCustomProviderEnvsFromState(applied)
 	} else {
 		// Nothing applied to carry over, but an earlier apply outside the
 		// journal may still have left a store-bound secret behind: record
@@ -779,6 +801,15 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 }
 
 func (d DesiredState) toState() InstanceState {
+	localPorts := effectiveLocalModelPorts(d.LocalModelPort, d.LocalModelPorts)
+	firstLocalPort := 0
+	var multiLocalPorts []int
+	if len(localPorts) > 0 {
+		firstLocalPort = localPorts[0]
+	}
+	if len(localPorts) > 1 {
+		multiLocalPorts = localPorts
+	}
 	return InstanceState{
 		SchemaVersion:              instanceStateSchemaVersion,
 		Instance:                   d.Instance,
@@ -790,7 +821,8 @@ func (d DesiredState) toState() InstanceState {
 		MemoryMB:                   d.MemoryMB,
 		PortsConfigured:            d.PortsConfigured,
 		Ports:                      append([]PortMapping(nil), d.Ports...),
-		LocalModelPort:             d.LocalModelPort,
+		LocalModelPort:             firstLocalPort,
+		LocalModelPorts:            multiLocalPorts,
 		NetworkMode:                string(d.NetworkMode),
 		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
 		ConfigRevision:             d.ConfigRevision(),
@@ -798,6 +830,7 @@ func (d DesiredState) toState() InstanceState {
 		CredentialRev:              d.CredentialRev,
 		CredentialGen:              credentialGenJSON(d.CredentialGeneration),
 		BoundCredentials:           append([]string(nil), d.BoundCredentials...),
+		AppliedProviderEnvs:        append([]string(nil), d.AppliedProviderEnvs...),
 		StatusBarDigest:            d.StatusBarDigest,
 	}
 }
@@ -834,14 +867,22 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 	if prevHarness := appliedHarness(applied.Harness); prevHarness != desired.Harness {
 		reasons = append(reasons, fmt.Sprintf("l'agent a changé (%s -> %s)", prevHarness, desired.Harness))
 	}
-	if applied.LocalModelPort != desired.LocalModelPort {
+	appliedLocalPorts := effectiveLocalModelPorts(applied.LocalModelPort, applied.LocalModelPorts)
+	desiredLocalPorts := effectiveLocalModelPorts(desired.LocalModelPort, desired.LocalModelPorts)
+	if !intSlicesEqual(appliedLocalPorts, desiredLocalPorts) {
 		switch {
-		case applied.LocalModelPort == 0:
-			reasons = append(reasons, fmt.Sprintf("le serveur de modèles local a été activé sur le port %d", desired.LocalModelPort))
-		case desired.LocalModelPort == 0:
-			reasons = append(reasons, fmt.Sprintf("le serveur de modèles local (port %d) a été retiré", applied.LocalModelPort))
+		case len(appliedLocalPorts) == 0 && len(desiredLocalPorts) == 1:
+			reasons = append(reasons, fmt.Sprintf("le serveur de modèles local a été activé sur le port %d", desiredLocalPorts[0]))
+		case len(appliedLocalPorts) == 1 && len(desiredLocalPorts) == 0:
+			reasons = append(reasons, fmt.Sprintf("le serveur de modèles local (port %d) a été retiré", appliedLocalPorts[0]))
+		case len(appliedLocalPorts) == 1 && len(desiredLocalPorts) == 1:
+			reasons = append(reasons, fmt.Sprintf("le port du serveur de modèles local a changé (%d -> %d)", appliedLocalPorts[0], desiredLocalPorts[0]))
+		case len(appliedLocalPorts) == 0:
+			reasons = append(reasons, fmt.Sprintf("les serveurs de modèles locaux ont été activés sur les ports %s", formatLocalPortList(desiredLocalPorts)))
+		case len(desiredLocalPorts) == 0:
+			reasons = append(reasons, fmt.Sprintf("les serveurs de modèles locaux (ports %s) ont été retirés", formatLocalPortList(appliedLocalPorts)))
 		default:
-			reasons = append(reasons, fmt.Sprintf("le port du serveur de modèles local a changé (%d -> %d)", applied.LocalModelPort, desired.LocalModelPort))
+			reasons = append(reasons, fmt.Sprintf("les ports des serveurs de modèles locaux ont changé (%s -> %s)", formatLocalPortList(appliedLocalPorts), formatLocalPortList(desiredLocalPorts)))
 		}
 	}
 	// An instance whose state predates the recorded sizing carries 0 for it.
@@ -859,6 +900,88 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 	}
 	reasons = append(reasons, networkPolicyCreationFixedReasons(applied, desired)...)
 	return reasons
+}
+
+func intSlicesEqual(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func formatLocalPortList(ports []int) string {
+	parts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		parts = append(parts, strconv.Itoa(p))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func isCustomProviderGuestEnv(env string) bool {
+	return strings.HasPrefix(env, "CODEBOX_PROVIDER_") && strings.HasSuffix(env, "_API_KEY") && len(env) > len("CODEBOX_PROVIDER__API_KEY")
+}
+
+func customProviderGuestEnvs(bindings []resolvedBinding) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, b := range bindings {
+		if !b.Provider || !isCustomProviderGuestEnv(b.GuestEnv) || seen[b.GuestEnv] {
+			continue
+		}
+		seen[b.GuestEnv] = true
+		out = append(out, b.GuestEnv)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func appliedCustomProviderEnvsFromState(st *InstanceState) []string {
+	if st == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(env string) {
+		env = strings.TrimSpace(env)
+		if !isCustomProviderGuestEnv(env) || seen[env] {
+			return
+		}
+		seen[env] = true
+		out = append(out, env)
+	}
+	for _, env := range st.AppliedProviderEnvs {
+		add(env)
+	}
+	for _, rec := range st.BoundCredentials {
+		parsed, form := parseBoundStoreEntry(rec)
+		if form == boundRecordFull && isCustomProviderGuestEnv(string(parsed.Binding)) {
+			add(string(parsed.Binding))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func unionSortedStrings(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, v := range list {
+			v = strings.TrimSpace(v)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func networkPolicyCreationFixedReasons(applied *InstanceState, desired DesiredState) []string {
@@ -894,6 +1017,7 @@ func (m *MicrosandboxRuntime) reconcileRevocationsBeforeRecreate(ctx context.Con
 			updated.CredentialRev = desired.CredentialRev
 			updated.CredentialGen = credentialGenJSON(desired.CredentialGeneration)
 			updated.BoundCredentials = append([]string(nil), desired.BoundCredentials...)
+			updated.AppliedProviderEnvs = append([]string(nil), desired.AppliedProviderEnvs...)
 			if err := WriteInstanceState(DefaultFS, statePath, updated); err != nil {
 				return fmt.Errorf("enregistrement de la révocation des identifiants de %s : %w", m.InstanceName(), err)
 			}
@@ -1014,8 +1138,8 @@ func (m *MicrosandboxRuntime) applyReconcileOp(ctx context.Context, op Reconcile
 		// The previous inventory is read here, at the moment the refresh
 		// runs, rather than carried in the journal: a resumed journal must
 		// still name the variables a revocation has to unregister, and the
-		// host-local record is the only place that remembers them.
-		return m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings())
+		// host-local state/inventory records are the only place that remembers them.
+		return m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedRefreshBindings())
 	case OpRestartBackend:
 		m.announceExistingStart(ctx)
 		return m.launchBackend(ctx)

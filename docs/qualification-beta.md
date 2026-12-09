@@ -16,10 +16,10 @@ ou Windows WHP.
 - Utiliser une machine physique ou un hôte de virtualisation dédié, pas une
   VM imbriquée non qualifiée.
 - Installer OpenCode conformément au README. Microsandbox n'a pas besoin d'être
-  installé : `codebox start --microsandbox` télécharge et vérifie le runtime
-  géré si nécessaire ; `codebox doctor --microsandbox` est en lecture seule
+  installé : `codebox start --runtime microsandbox` télécharge et vérifie le runtime
+  géré si nécessaire ; `codebox doctor --runtime microsandbox` est en lecture seule
   et ne l'installe pas.
-- Pour un test réel de transport Albert, utiliser une clé de test révocable.
+- Pour un test réel de transport vers une plateforme d'inférence, utiliser une clé de test révocable.
   Ne jamais mettre une clé dans le rapport ou les artefacts de CI.
 - Prévoir un checkout jetable contenant un dépôt Git synthétique pour les
   parcours qui créent ou modifient un projet.
@@ -31,7 +31,7 @@ ou Windows WHP.
 2. Vérifier le diagnostic sans effet de bord : définir `$MSB_HOME` vers un
    répertoire temporaire vide et retirer `MSB_PATH` et
    `MSB_LIBKRUNFW_PATH`, puis lancer
-   `codebox doctor --microsandbox`. La commande doit échouer en indiquant
+   `codebox doctor --runtime microsandbox`. La commande doit échouer en indiquant
    que le runtime manque, sans créer de fichier. Répéter après installation
    et confirmer que le runtime est diagnostiqué. Lancer aussi
    `codebox setup doctor` et `codebox setup doctor --json`; les deux
@@ -48,7 +48,7 @@ ou Windows WHP.
    que le TUI tourne dans l'invité et que `/workspace` est invité, pas un montage
    du checkout hôte.
 5. Créer un fichier-canari non secret dans le checkout hôte et un fichier
-   `.env` factice contenant `ALBERT_API_KEY=host-canary-not-a-secret`. Après
+   `.env` factice contenant `OPENAI_COMPATIBLE_API_KEY=host-canary-not-a-secret`. Après
    synchronisation ou actualisation, vérifier depuis l'invité que le canari
    filtré n'est pas lisible. Ne pas utiliser une vraie valeur de secret.
 6. Modifier un fichier dans l'invité, lancer `codebox workspace export` pour
@@ -59,10 +59,9 @@ ou Windows WHP.
    Confirmer que l'état annoncé comme persistant l'est, sans recréation
    implicite.
 8. Répéter dans un projet existant avec des fichiers de configuration et du
-   texte utilisateur préexistants. Pour le parcours importé, utiliser
-   `codebox import albert-code` d'abord en aperçu, puis appliquer seulement
-   après revue. Vérifier que l'import répété est stable et que les réglages
-   inconnus/non gérés restent intacts.
+   texte utilisateur préexistants : lancer `codebox init --replace` et vérifier
+   que les réglages inconnus/non gérés et le texte utilisateur hors section gérée
+   d'`AGENTS.md` restent intacts.
 9. Cloner un dépôt d'équipe jetable qui contient une configuration
    codebox versionnée. Vérifier `codebox check`, un `codebox update`
    sans changement attendu, puis le démarrage et l'export de changements dans
@@ -118,13 +117,13 @@ codebox : noter l'écart dans la matrice.
 
 Prérequis : Apple Silicon, Hypervisor.framework, OpenCode, codebox.
 
-1. Microsandbox : installer par `codebox start --microsandbox`, vérifier
-   `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
+1. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
+   `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-2. agent-vm : installer Lima, vérifier `codebox doctor --agent-vm`, lancer
-   `codebox start --agent-vm --isolation backend`, vérifier que le template
+2. agent-vm : installer Lima, vérifier `codebox doctor --runtime agent-vm`, lancer
+   `codebox start --runtime agent-vm --isolation backend`, vérifier que le template
    est construit une seule fois et que le redémarrage conserve l'état, puis
-   `codebox stop --agent-vm`.
+   `codebox stop --runtime agent-vm`.
 3. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
    ou un Mac distant géré, car la confiance n'est pas équivalente.
 
@@ -134,12 +133,12 @@ Prérequis : `/dev/kvm` ouvert par l'utilisateur, OpenCode, codebox.
 
 1. Vérifier `test -r /dev/kvm -a -w /dev/kvm` ; le résultat et la commande
    doivent apparaître dans le rapport.
-2. Microsandbox : installer par `codebox start --microsandbox`, vérifier
-   `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
+2. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
+   `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
 3. agent-vm : installer Lima explicitement, vérifier `codebox doctor
-   --agent-vm`, lancer `codebox start --agent-vm --isolation backend`, puis
-   `codebox stop --agent-vm`. Ne pas déduire le succès Microsandbox du
+   --runtime agent-vm`, lancer `codebox start --runtime agent-vm --isolation backend`, puis
+   `codebox stop --runtime agent-vm`. Ne pas déduire le succès Microsandbox du
    succès Lima.
 4. Si l'hôte est une VM cloud, ne qualifier Microsandbox que lorsque KVM est
    réellement disponible dans l'invité ; sinon la preuve est invalide.
@@ -159,8 +158,8 @@ OpenCode, codebox.
    redémarrer si elle vient d'être activée.
 2. Exécuter le protocole commun dans PowerShell, y compris le parcours
    d'installation avec `install.ps1`.
-3. Microsandbox : installer par `codebox start --microsandbox`, vérifier
-   `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
+3. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
+   `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
 4. Ne pas remplacer WHP par WSL2 ou Hyper-V embarqué sans preuve : le backend
    annoncé est WHP.
@@ -171,8 +170,8 @@ Prérequis : Windows 10 ou 11 arm64, WHP, OpenCode, codebox.
 
 1. Confirmer l'architecture native (`$env:PROCESSOR_ARCHITECTURE` = `ARM64`).
 2. Exécuter le protocole commun dans PowerShell, y compris `install.ps1`.
-3. Microsandbox : installer par `codebox start --microsandbox`, vérifier
-   `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
+3. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
+   `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
 4. Le runtime agent-vm n'est pas qualifié sur Windows arm64 ;
    ne pas marquer cette combinaison comme supportée.
@@ -290,8 +289,8 @@ vit sur l'hôte.
 **Valeur de test uniquement.** Utiliser un marqueur synthétique, par
 exemple `qa-wincred-marker-1`. Ne jamais utiliser une vraie clé : les
 sorties conservées ne doivent contenir aucun secret. Si une vraie clé
-Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
-écrase et supprime l'entrée `albert`.
+OpenAI-compatible est déjà stockée, ne pas lancer ce protocole sur ce poste : il
+écrase et supprime l'entrée `openai-compatible`.
 
 1. Noter avant de commencer : édition et version de Windows, architecture
    (`$env:PROCESSOR_ARCHITECTURE`), type de session (console interactive,
@@ -301,21 +300,21 @@ Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
    protocole : c'est un échec de préparation, pas un résultat sur le
    cycle écriture/lecture.
 3. Écriture :
-   `Read-Host "Marqueur de test" -AsSecureString | ConvertFrom-SecureString -AsPlainText | codebox auth add albert --stdin`.
+   `Read-Host "Marqueur de test" -AsSecureString | ConvertFrom-SecureString -AsPlainText | codebox auth add openai-compatible --stdin`.
    Saisir `qa-wincred-marker-1` à l'invite masquée. La valeur n'apparaît
    ni à l'écran, ni dans la ligne de commande, ni dans l'historique
    PowerShell. `ConvertFrom-SecureString -AsPlainText` (PowerShell 7+)
    rend le texte au pipe ; sur Windows PowerShell 5.1, utiliser
    `[System.Net.NetworkCredential]::new("", $m).Password` après
    `$m = Read-Host "Marqueur de test" -AsSecureString`. Attendu : message
-   `Stored credential "albert" in the credential-manager store`, code de
+   `Identifiant "openai-compatible" enregistré dans le magasin credential-manager`, code de
    sortie 0. Noter l'horodatage.
 4. Relecture immédiate : `codebox auth status`. Attendu : la ligne
-   `albert: stored` sous `Native store:`. Noter l'horodatage et le délai
+   `openai-compatible: enregistré` sous `Magasin natif :`. Noter l'horodatage et le délai
    écoulé depuis l'écriture.
-5. Suppression : `codebox auth remove albert`. Attendu : `Removed
-   credential "albert" from the credential-manager store`. Puis
-   `codebox auth status` doit montrer `albert: not stored`.
+5. Suppression : `codebox auth remove openai-compatible`. Attendu : `Identifiant
+   "openai-compatible" supprimé du magasin credential-manager`. Puis
+   `codebox auth status` doit montrer `openai-compatible: absent`.
 6. Répéter les étapes 3 à 5 une seconde fois, consécutivement, en
    saisissant `qa-wincred-marker-2` à l'invite masquée. Les deux cycles
    complets doivent passer dans la même session.
@@ -332,7 +331,7 @@ Albert est déjà stockée, ne pas lancer ce protocole sur ce poste : il
 **Signatures d'échec à distinguer** (les noter telles quelles, avec
 l'horodatage) :
 
-- `albert: not stored` immédiatement après une écriture acceptée : c'est
+- `openai-compatible: absent` immédiatement après une écriture acceptée : c'est
   la signature #293. La lecture a répondu « entrée absente » juste après
   une écriture acceptée ; l'adaptateur ne distingue pas ce cas d'une
   entrée réellement absente (le script mappe ERROR_NOT_FOUND, code Win32
@@ -391,9 +390,9 @@ nettoie toute sandbox créée en sortie et produit un rapport Markdown rédigé
 1. inventaire binaire/plateforme/commit (`--binary` accepte aussi un binaire déjà compilé) ;
 2. installateur POSIX pipé (`curl | sh`) et contrôle `kqueue` sur `fd 0` (#560) ;
 3. parcours PTY sur le vrai binaire (`apps/codebox/tests/e2e`, lorsqu'il est présent) ;
-4. garde lecture seule de `codebox doctor --microsandbox`, `codebox init --yes` et non-chargement de `.env` ;
-5. démarrage réel `libkrun` avec le binaire candidat (`codebox start --microsandbox`), exclusion `.env`, attachement PTY `30x90` via `codebox shell --microsandbox`, arrêt/redémarrage, persistance, `codebox workspace export` et nettoyage (`codebox clean --microsandbox`) ;
-6. en option (`--with-guest-agents`), un projet isolé configuré sur le harnais Pi (`codebox init --harness pi`, démarrage, `pi --version` en PTY et nettoyage).
+4. garde lecture seule de `codebox doctor --runtime microsandbox`, `codebox init --yes` et non-chargement de `.env` ;
+5. démarrage réel `libkrun` avec le binaire candidat (`codebox start --runtime microsandbox`), exclusion `.env`, attachement PTY `30x90` via `codebox shell --runtime microsandbox`, arrêt/redémarrage, persistance, `codebox workspace export` et nettoyage (`codebox clean --runtime microsandbox`) ;
+6. en option (`--with-guest-agents`), un projet isolé configuré sur l'agent Pi (`codebox init --agent pi`, démarrage, `pi --version` en PTY et nettoyage).
 
 En CI, `test-macos-prerelease-smoke.sh` valide la syntaxe, les gardes de
 plateforme, l'isolation et la rédaction du rapport en mode `--dry-run` ; ce

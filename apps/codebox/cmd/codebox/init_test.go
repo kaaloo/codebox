@@ -21,9 +21,9 @@ import (
 )
 
 // stubCatalogueCheck replaces the catalogue validator for one test. The real
-// one needs an Albert credential and a reachable (or cached) catalogue, so a
-// test that exercises it fails on a machine that has those — which is exactly
-// how this seam came to exist.
+// one needs an OpenAI-compatible credential and a reachable (or cached)
+// catalogue, so a test that exercises it fails on a machine that has those —
+// which is exactly how this seam came to exist.
 func stubCatalogueCheck(t *testing.T, fn func(root, model string) (string, error)) {
 	t.Helper()
 	orig := catalogueModelWarningFn
@@ -125,15 +125,15 @@ func TestPrintInitIntroEOFStopsBeforeInit(t *testing.T) {
 }
 
 func TestInitSetupOfferRunsSetupBeforeContinuing(t *testing.T) {
-	originalCheck, originalSetup := initAlbertCredentialCheckFn, runInitSetupFn
-	initAlbertCredentialCheckFn = func() error { return codebox.ErrCredentialNotFound }
+	originalCheck, originalSetup := initProviderCredentialCheckFn, runInitSetupFn
+	initProviderCredentialCheckFn = func() error { return codebox.ErrCredentialNotFound }
 	setupCalled := false
 	runInitSetupFn = func(bool) (int, error) {
 		setupCalled = true
 		return 0, nil
 	}
 	t.Cleanup(func() {
-		initAlbertCredentialCheckFn, runInitSetupFn = originalCheck, originalSetup
+		initProviderCredentialCheckFn, runInitSetupFn = originalCheck, originalSetup
 	})
 
 	out := captureStdout(t, func() {
@@ -151,14 +151,14 @@ func TestInitSetupOfferRunsSetupBeforeContinuing(t *testing.T) {
 }
 
 func TestInitSetupOfferCanBeDeclinedWithoutError(t *testing.T) {
-	originalCheck, originalSetup := initAlbertCredentialCheckFn, runInitSetupFn
-	initAlbertCredentialCheckFn = func() error { return codebox.ErrCredentialNotFound }
+	originalCheck, originalSetup := initProviderCredentialCheckFn, runInitSetupFn
+	initProviderCredentialCheckFn = func() error { return codebox.ErrCredentialNotFound }
 	runInitSetupFn = func(bool) (int, error) {
 		t.Fatal("declining must not launch setup")
 		return 1, nil
 	}
 	t.Cleanup(func() {
-		initAlbertCredentialCheckFn, runInitSetupFn = originalCheck, originalSetup
+		initProviderCredentialCheckFn, runInitSetupFn = originalCheck, originalSetup
 	})
 
 	out := captureStdout(t, func() {
@@ -172,7 +172,8 @@ func TestInitSetupOfferCanBeDeclinedWithoutError(t *testing.T) {
 	}
 }
 
-func TestInitSetupCheckUsesDefaultAlbertCredentialNotNamedReferences(t *testing.T) {
+func TestInitSetupCheckUsesDefaultOpenAICompatibleCredentialNotNamedReferences(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(codebox.ProjectStateDir(root), 0o755); err != nil {
 		t.Fatal(err)
@@ -180,15 +181,10 @@ func TestInitSetupCheckUsesDefaultAlbertCredentialNotNamedReferences(t *testing.
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{CredentialRef: "missing-project-ref"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{CredentialRef: "missing-user-ref"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ALBERT_API_KEY", "test-albert-key")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test-openai-key")
 	t.Chdir(root)
 
 	for _, tc := range []struct {
@@ -202,7 +198,7 @@ func TestInitSetupCheckUsesDefaultAlbertCredentialNotNamedReferences(t *testing.
 			t.Setenv("CODEBOX_CREDENTIAL_REF", tc.ref)
 			needed, err := initSetupNeeded()
 			if err != nil || needed {
-				t.Fatalf("setup needed = %v, err = %v; usable default Albert key should mean setup is complete", needed, err)
+				t.Fatalf("setup needed = %v, err = %v; usable default OpenAI-compatible key should mean setup is complete", needed, err)
 			}
 		})
 	}
@@ -210,21 +206,21 @@ func TestInitSetupCheckUsesDefaultAlbertCredentialNotNamedReferences(t *testing.
 
 func TestInitCmdRejectsInvalidOptionsBeforeOfferingSetup(t *testing.T) {
 	originalTTY, originalStdoutTTY := initTTYFn, initStdoutTTYFn
-	originalCredentialCheck := initAlbertCredentialCheckFn
+	originalCredentialCheck := initProviderCredentialCheckFn
 	initTTYFn = func() bool { return true }
 	initStdoutTTYFn = func() bool { return true }
 	setupCheckCalled := false
-	initAlbertCredentialCheckFn = func() error {
+	initProviderCredentialCheckFn = func() error {
 		setupCheckCalled = true
 		return codebox.ErrCredentialNotFound
 	}
 	t.Cleanup(func() {
 		initTTYFn, initStdoutTTYFn = originalTTY, originalStdoutTTY
-		initAlbertCredentialCheckFn = originalCredentialCheck
+		initProviderCredentialCheckFn = originalCredentialCheck
 	})
 
 	code, err := initCmd([]string{"--runtime", "unknown"})
-	if code != 2 || err == nil || !strings.Contains(err.Error(), "--microsandbox") {
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime microsandbox") {
 		t.Fatalf("initCmd invalid runtime = %d, %v; want validation error before interaction", code, err)
 	}
 	if setupCheckCalled {
@@ -302,8 +298,8 @@ func stubMCPBindingStateDir(t *testing.T) string {
 // TestParseInitArgs pins the flag surface, including the two numeric options.
 func TestParseInitArgs(t *testing.T) {
 	opts, err := parseInitArgs([]string{
-		"--root", "/tmp/p", "--runtime", "agent-vm", "--isolation", "backend", "--harness", "pi",
-		"--model", "albert/x", "--cpus", "4", "--memory-mb", "2048",
+		"--root", "/tmp/p", "--runtime", "agent-vm", "--isolation", "backend", "--agent", "pi",
+		"--model", "openai-compatible/x", "--cpus", "4", "--memory-mb", "2048",
 		"--credential-ref", "work", "--github", "--skill", "official/rgaa",
 		"--skill", "experimental/rag-parse", "--local-only-skills", "--replace", "--yes",
 	})
@@ -311,19 +307,22 @@ func TestParseInitArgs(t *testing.T) {
 		t.Fatalf("parseInitArgs: %v", err)
 	}
 	if opts.Root != "/tmp/p" || opts.Runtime != "agent-vm" || opts.Isolation != "backend" || opts.Harness != "pi" ||
-		opts.Model != "albert/x" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
+		opts.Model != "openai-compatible/x" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
 		opts.CredentialRef != "work" || !opts.GitHub || !opts.Replace || !opts.Yes ||
 		len(opts.Skills) != 2 || !opts.SkillsLocalOnly {
 		t.Fatalf("options = %+v", opts)
 	}
-	if _, err := parseInitArgs([]string{"--small-model", "albert/ministral-3-8b-instruct-2512"}); err == nil {
+	if _, err := parseInitArgs([]string{"--small-model", "openai-compatible/ministral-3-8b-instruct-2512"}); err == nil {
 		t.Fatalf("--small-model must be rejected once dropped")
+	}
+	if _, err := parseInitArgs([]string{"--harness", "pi"}); err == nil || !strings.Contains(err.Error(), "--agent") {
+		t.Fatalf("--harness must be rejected with guidance to --agent, got %v", err)
 	}
 	if !opts.Set["root"] || !opts.Set["cpus"] || !opts.Set["memory-mb"] || !opts.Set["github"] ||
 		!opts.Set["skills"] || !opts.Set["skills-storage"] || !opts.Set["harness"] {
 		t.Fatalf("every supplied field must be recorded as set: %v", opts.Set)
 	}
-	for _, args := range [][]string{{"--harness", "claude"}, {"--harness", "Pi"}} {
+	for _, args := range [][]string{{"--agent", "claude"}, {"--agent", "Pi"}} {
 		if _, err := parseInitArgs(args); err == nil {
 			t.Fatalf("%v must be rejected: the stored value is exact", args)
 		}
@@ -983,7 +982,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{
 			Root: root, Isolation: "backend", CPUs: 4, MemoryMB: 2048,
-			Model:   "albert/ministral-3-8b-instruct-2512",
+			Model:   "openai-compatible/ministral-3-8b-instruct-2512",
 			Replace: true, Yes: true,
 			MCPConnectors: []string{"chrome-devtools", "data-gouv"},
 			Set:           map[string]bool{"root": true, "isolation": true, "model": true, "cpus": true, "memory-mb": true, "mcps": true},
@@ -999,7 +998,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the manifest must be written and readable: %v", err)
 	}
-	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.Model != "albert/ministral-3-8b-instruct-2512" {
+	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.Model != "openai-compatible/ministral-3-8b-instruct-2512" {
 		t.Fatalf("manifest = %+v", pm)
 	}
 	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools,data-gouv" {
@@ -1288,7 +1287,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	input := strings.Join([]string{
 		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
-		"qwen3-coder", // main-model override
+		"gpt-4o", // main-model override
 	}, "\n") + "\n"
 	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	if code != 0 || err != nil {
@@ -1301,7 +1300,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
-	if manifest.Model != "albert/qwen3-coder" || manifest.CredentialRef != "" {
+	if manifest.Model != "openai-compatible/gpt-4o" || manifest.CredentialRef != "" {
 		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }
@@ -1313,14 +1312,14 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				t.Skip("host-incompatible runtime cases run on Windows CI")
 			}
 			root := initTestProject(t)
-			manifest := codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", CPUs: 2, MemoryMB: 4096, CredentialRef: "retained-ref"}
+			manifest := codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", CPUs: 2, MemoryMB: 4096, CredentialRef: "openai-compatible:api.openai.com"}
 			switch kind {
 			case "cpus":
 				manifest.CPUs = 64
 			case "memory":
 				manifest.MemoryMB = 524288
 			case "model":
-				manifest.Model = "albert/removed"
+				manifest.Model = "openai-compatible/removed"
 			case "runtime":
 				manifest.Runtime = "removed-runtime"
 			case "tart-removed", "tart-default-enter":
@@ -1330,7 +1329,7 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 			}
 			writeManifest(t, root, manifest)
 			stubCatalogueCheck(t, func(_, model string) (string, error) {
-				if model == "albert/removed" {
+				if model == "openai-compatible/removed" {
 					return "", fmt.Errorf("model removed from catalogue")
 				}
 				return "", nil
@@ -1355,25 +1354,25 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				t.Fatalf("inherited %s cannot be repaired: code=%d, %v", kind, code, err)
 			}
 			got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-			if err != nil || got.Runtime != "microsandbox" || got.CPUs != 2 || got.MemoryMB != 4096 || got.Model != "" || got.CredentialRef != "retained-ref" {
+			if err != nil || got.Runtime != "microsandbox" || got.CPUs != 2 || got.MemoryMB != 4096 || got.Model != "" || got.CredentialRef != "openai-compatible:api.openai.com" {
 				t.Fatalf("repair not applied: %+v, %v", got, err)
 			}
 		})
 	}
 }
 
-func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
+func TestCatalogueValidationAcceptsCuratedVisionAndRejectsOCR(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-albert-key" {
+		if r.Header.Get("Authorization") != "Bearer test-openai-key" {
 			t.Errorf("catalogue request missing the configured credential")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"ministral-3-8b-instruct-2512","type":"image-text-to-text","max_context_length":262144,"aliases":["openweight-small"]},{"id":"lightonocr-2-1b","type":"image-text-to-text","max_context_length":16384,"aliases":[]}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1-mini","type":"image-text-to-text","max_context_length":1047576,"aliases":["openai-mini"]},{"id":"lightonocr-2-1b","type":"image-text-to-text","max_context_length":16384,"aliases":[]}]}`))
 	}))
 	defer server.Close()
 	setupTestEnv(t)
 	originalKey, originalFetch := catalogueModelAPIKeyFn, catalogueModelFetchFn
-	catalogueModelAPIKeyFn = func(string) (string, error) { return "test-albert-key", nil }
+	catalogueModelAPIKeyFn = func(string) (string, error) { return "test-openai-key", nil }
 	catalogueModelFetchFn = func(ctx context.Context, client *http.Client, apiKey, _ string) (codebox.Catalogue, error) {
 		return codebox.FetchCatalogue(ctx, client, apiKey, server.URL)
 	}
@@ -1384,8 +1383,8 @@ func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
 		model string
 		valid bool
 	}{
-		{model: "ministral-3-8b-instruct-2512", valid: true},
-		{model: "albert/ministral-3-8b-instruct-2512", valid: true},
+		{model: "gpt-4.1-mini", valid: true},
+		{model: "openai-compatible/gpt-4.1-mini", valid: true},
 		{model: "lightonocr-2-1b", valid: false},
 	} {
 		_, err := catalogueModelWarningForRoot(t.TempDir(), tc.model)
@@ -1530,7 +1529,7 @@ func TestInitBrowserMCPDoesNotEmitP03ConseilLine(t *testing.T) {
 				Root:          root,
 				Combined:      true,
 				MCPConnectors: []string{"chrome-devtools"},
-				Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+				Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible}},
 				Set:           map[string]bool{"root": true, "providers": true, "mcps": true},
 			}, bufio.NewReader(strings.NewReader("")), true)
 		})
@@ -1742,7 +1741,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 	wizard := codebox.InitWizard{}
 	plan, err := wizard.Plan(codebox.InitAnswers{
 		Root: root, Runtime: codebox.RuntimeMicrosandbox, Isolation: codebox.IsolationBackend,
-		Model: "test-model", CPUs: 3, MemoryMB: 2048, CredentialRef: "work",
+		Model: "openai-compatible/test-model", CPUs: 3, MemoryMB: 2048, CredentialRef: "work",
 		MCPConnectors: []string{"data-gouv"}, MCPsSet: true,
 	})
 	if err != nil {
@@ -1752,7 +1751,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, codebox.InitAnswers{Root: root})
-	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "data-gouv" {
+	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "openai-compatible/test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "data-gouv" {
 		t.Fatalf("seeded answers = %+v", got)
 	}
 }
@@ -1801,8 +1800,8 @@ func TestInitCombinedReplaceWarnsRecreateWhenHarnessChanges(t *testing.T) {
 		SchemaVersion: 8,
 		Runtime:       string(codebox.RuntimeMicrosandbox),
 		Isolation:     string(codebox.IsolationFull),
-		Model:         "albert/deepseek-v4-flash",
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Model:         "openai-compatible/deepseek-v4-flash",
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 	}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
 		t.Fatal(err)
@@ -1826,7 +1825,7 @@ func TestInitCombinedReplaceWarnsRecreateWhenHarnessChanges(t *testing.T) {
 		Harness:   string(codebox.HarnessPi),
 		Runtime:   string(codebox.RuntimeMicrosandbox),
 		Isolation: string(codebox.IsolationFull),
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible}},
 		Set: map[string]bool{
 			"root": true, "harness": true, "runtime": true, "isolation": true,
 			"providers": true, "skills": true, "mcp": true, "github": true,
@@ -1955,7 +1954,7 @@ func TestInitAdvancedOnExistingProjectOpensExpertSettingsDirectly(t *testing.T) 
 		Runtime:       string(codebox.RuntimeMicrosandbox),
 		Isolation:     string(codebox.IsolationFull),
 		Harness:       string(codebox.HarnessOpenCode),
-		Model:         "albert/deepseek-v4-flash",
+		Model:         "openai-compatible/deepseek-v4-flash",
 		Models:        []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "openai/gpt-oss-120b"},
 		CPUs:          2,
 	}
@@ -2059,8 +2058,8 @@ func TestInitSkipsQuestionsAnsweredByFlags(t *testing.T) {
 	input := "\n\n\n" // harness default, then MCPs, then GitHub defaults to off
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{
-			Root: root, Runtime: "microsandbox", Isolation: "backend", Model: "albert/x",
-			CPUs: 4, MemoryMB: 2048, CredentialRef: "work",
+			Root: root, Runtime: "microsandbox", Isolation: "backend", Model: "openai-compatible/x",
+			CPUs: 4, MemoryMB: 2048, CredentialRef: "openai-compatible:api.openai.com",
 			Set: map[string]bool{"root": true, "runtime": true, "isolation": true, "model": true, "cpus": true, "memory-mb": true, "credential-ref": true, "skills": true, "skills-storage": true},
 		}, bufio.NewReader(strings.NewReader(input)), true)
 		if code != 0 || err != nil {
@@ -2081,7 +2080,7 @@ func TestInitSkipsQuestionsAnsweredByFlags(t *testing.T) {
 	}
 	// The flag values are what got written: the prompt must not have been able
 	// to override them, and no engine default may have leaked in.
-	if pm.Isolation != "backend" || pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.CredentialRef != "work" {
+	if pm.Isolation != "backend" || pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.CredentialRef != "openai-compatible:api.openai.com" {
 		t.Fatalf("manifest = %+v", pm)
 	}
 }
@@ -2160,11 +2159,11 @@ func TestParseInitArgsRejectsAFlagAsValue(t *testing.T) {
 func TestInitStopsOnAModelTheCatalogueDoesNotList(t *testing.T) {
 	root := initTestProject(t)
 	stubCatalogueCheck(t, func(string, string) (string, error) {
-		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue Albert", "albert/gone")
+		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue", "openai-compatible/gone")
 	})
 	var err error
 	_ = captureStdout(t, func() {
-		_, err = initRun(initOptions{Root: root, Model: "albert/gone", Yes: true, Set: map[string]bool{"root": true, "model": true}},
+		_, err = initRun(initOptions{Root: root, Model: "openai-compatible/gone", Yes: true, Set: map[string]bool{"root": true, "model": true}},
 			bufio.NewReader(strings.NewReader("")), false)
 	})
 	if err == nil || !strings.Contains(err.Error(), "catalogue") {
@@ -2176,10 +2175,10 @@ func TestInitStopsOnAModelTheCatalogueDoesNotList(t *testing.T) {
 
 	// Unreachable catalogue: a warning, and the setup proceeds.
 	stubCatalogueCheck(t, func(string, string) (string, error) {
-		return "le modèle a été enregistré sans vérification : le catalogue Albert est injoignable", nil
+		return "le modèle a été enregistré sans vérification : le catalogue est injoignable", nil
 	})
 	out := captureStdout(t, func() {
-		code, err := initRun(initOptions{Root: root, Model: "albert/deepseek-v4-flash", Yes: true, Set: map[string]bool{"root": true, "model": true}},
+		code, err := initRun(initOptions{Root: root, Model: "openai-compatible/deepseek-v4-flash", Yes: true, Set: map[string]bool{"root": true, "model": true}},
 			bufio.NewReader(strings.NewReader("")), false)
 		if code != 0 || err != nil {
 			t.Fatalf("initRun: code=%d err=%v", code, err)
@@ -2242,11 +2241,12 @@ func TestOfferProjectInitSkipsWhenConfigured(t *testing.T) {
 
 func clearLaunchChoiceEnv(t *testing.T) {
 	t.Helper()
-	// The launch offer correctly treats exported runtime choices as supplied
+	// The launch offer correctly treats exported CODEBOX_* choices as supplied
 	// answers. These tests exercise the no-env path, so isolate them from a
-	// developer shell that may export RUNTIME or ISOLATION.
-	t.Setenv("RUNTIME", "")
-	t.Setenv("ISOLATION", "")
+	// developer shell that may export CODEBOX_RUNTIME, CODEBOX_AGENT, or CODEBOX_ISOLATION.
+	t.Setenv("CODEBOX_RUNTIME", "")
+	t.Setenv("CODEBOX_AGENT", "")
+	t.Setenv("CODEBOX_ISOLATION", "")
 }
 
 // TestOfferProjectInitWithNoTerminalNamesTheCommand pins the non-TTY contract
@@ -2281,12 +2281,16 @@ func TestOfferProjectInitWithNoTerminalNamesTheCommand(t *testing.T) {
 }
 
 // TestOfferProjectInitRespectsExplicitChoices pins that a launch already
-// carrying its own runtime or isolation flags is not asked to configure a
-// project: those flags are the answer the offer would collect.
+// carrying its own runtime, agent, or isolation flags is not asked to
+// configure a project: those flags are the answer the offer would collect.
 func TestOfferProjectInitRespectsExplicitChoices(t *testing.T) {
 	clearLaunchChoiceEnv(t)
 	root := initTestProject(t)
-	for _, parsed := range []parsedArgs{{action: "start", runtime: "--agent-vm"}, {action: "start", isolation: "backend"}} {
+	for _, parsed := range []parsedArgs{
+		{action: "start", runtime: "agent-vm"},
+		{action: "start", agent: "pi"},
+		{action: "start", isolation: "backend"},
+	} {
 		configured, _, err := offerProjectInit(root, parsed)
 		if !configured || err != nil {
 			t.Fatalf("an explicit choice must skip the offer: configured=%v err=%v", configured, err)
@@ -2330,17 +2334,22 @@ func TestOfferProjectInitAppliesWhatItWrote(t *testing.T) {
 }
 
 // TestOfferProjectInitSkipsWhenTheEnvironmentDecides pins that a choice made
-// through the documented environment variables counts as an answer: a CI run
-// exporting RUNTIME or ISOLATION has no terminal to be asked with, and asking
-// anyway would turn a working launch into a failure.
+// through the documented CODEBOX_* environment variables counts as an answer:
+// a CI run exporting CODEBOX_RUNTIME, CODEBOX_AGENT, or CODEBOX_ISOLATION has
+// no terminal to be asked with, and asking anyway would turn a working launch
+// into a failure.
 func TestOfferProjectInitSkipsWhenTheEnvironmentDecides(t *testing.T) {
-	for _, env := range []string{"RUNTIME", "ISOLATION"} {
-		t.Run(env, func(t *testing.T) {
+	for _, tc := range []struct {
+		env, val string
+	}{
+		{"CODEBOX_RUNTIME", "microsandbox"},
+		{"CODEBOX_AGENT", "pi"},
+		{"CODEBOX_ISOLATION", "backend"},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearLaunchChoiceEnv(t)
 			root := initTestProject(t)
-			t.Setenv(env, "microsandbox")
-			if env == "ISOLATION" {
-				t.Setenv(env, "backend")
-			}
+			t.Setenv(tc.env, tc.val)
 			devNull, err := os.Open(os.DevNull)
 			if err != nil {
 				t.Skipf("cannot open %s: %v", os.DevNull, err)
@@ -2358,8 +2367,7 @@ func TestOfferProjectInitSkipsWhenTheEnvironmentDecides(t *testing.T) {
 	}
 	// An empty exported value selects nothing, so it is not a choice.
 	root := initTestProject(t)
-	t.Setenv("RUNTIME", "")
-	t.Setenv("ISOLATION", "")
+	clearLaunchChoiceEnv(t)
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Skipf("cannot open %s: %v", os.DevNull, err)
@@ -2874,7 +2882,7 @@ func TestInitStepPrefixCounters(t *testing.T) {
 func TestSeedInitAnswersFromManifestKeepsTheHarness(t *testing.T) {
 	root := initTestProject(t)
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Runtime: "microsandbox", Isolation: "full", Model: "albert/qwen3-coder", Harness: "pi",
+		Runtime: "microsandbox", Isolation: "full", Model: "openai-compatible/qwen3-coder", Harness: "pi",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2883,7 +2891,7 @@ func TestSeedInitAnswersFromManifestKeepsTheHarness(t *testing.T) {
 	if seeded.Harness != "pi" {
 		t.Fatalf("seeded harness = %q, want the manifest's pi", seeded.Harness)
 	}
-	if seeded.Model != "albert/qwen3-coder" || seeded.Isolation != "full" {
+	if seeded.Model != "openai-compatible/qwen3-coder" || seeded.Isolation != "full" {
 		t.Fatalf("the rest of the manifest must still be seeded: %+v", seeded)
 	}
 
@@ -2973,4 +2981,288 @@ func TestGitHubTokenLoopAcceptsTokenAndLegacyWording(t *testing.T) {
 	if err != nil || addNow {
 		t.Fatalf("gitHubTokenLoop(\"plus tard\") = (%v, %v), want (false, nil)", addNow, err)
 	}
+}
+
+func TestInitRunReplaceRegeneratesLegacyV8Manifest(t *testing.T) {
+	setupTestEnv(t)
+	origHostResources := detectHostResourcesFn
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+	}
+	t.Cleanup(func() { detectHostResourcesFn = origHostResources })
+
+	root := t.TempDir()
+	if err := os.MkdirAll(codebox.ProjectStateDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := codebox.ProjectManifestPath(root)
+	legacyV8 := []byte(`{"schemaVersion":8,"runtime":"microsandbox","harness":"opencode","isolation":"full"}`)
+	if err := os.WriteFile(manifestPath, legacyV8, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without --replace, initRun must fail closed on legacy v8.
+	optsNoReplace, err := parseInitArgs([]string{
+		"--root", root, "--runtime", "microsandbox", "--agent", "opencode",
+		"--isolation", "full", "--clear-skills", "--clear-mcps", "--yes",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := initRun(optsNoReplace, bufio.NewReader(strings.NewReader("")), false)
+	if code == 0 || !errors.Is(err, codebox.ErrLegacySchema) {
+		t.Fatalf("initRun without --replace = (%d, %v), want ErrLegacySchema", code, err)
+	}
+
+	// With --replace --yes, initRun must regenerate a valid v9 manifest.
+	optsReplace, err := parseInitArgs([]string{
+		"--root", root, "--runtime", "microsandbox", "--agent", "opencode",
+		"--isolation", "full", "--clear-skills", "--clear-mcps", "--replace", "--yes",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = initRun(optsReplace, bufio.NewReader(strings.NewReader("")), false)
+	if code != 0 || err != nil {
+		t.Fatalf("initRun with --replace --yes = (%d, %v), want (0, nil)", code, err)
+	}
+	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, manifestPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest after --replace failed: %v", err)
+	}
+	if pm.SchemaVersion != 9 || pm.Runtime != "microsandbox" || pm.Harness != "opencode" {
+		t.Fatalf("unexpected regenerated manifest: %+v", pm)
+	}
+}
+
+func TestRunForwardsGlobalPluginFlagsToInit(t *testing.T) {
+	setupTestEnv(t)
+	origHostResources := detectHostResourcesFn
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+	}
+	t.Cleanup(func() { detectHostResourcesFn = origHostResources })
+	origTTY := initTTYFn
+	initTTYFn = func() bool { return false }
+	t.Cleanup(func() { initTTYFn = origTTY })
+
+	root := t.TempDir()
+	code, err := run([]string{
+		"--agent", "pi",
+		"--runtime", "microsandbox",
+		"--isolation", "full",
+		"init", "--root", root, "--clear-skills", "--clear-mcps", "--yes",
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("run(--agent pi ... init): code=%d err=%v", code, err)
+	}
+	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if pm.Harness != "pi" || pm.Runtime != "microsandbox" || pm.Isolation != "full" {
+		t.Fatalf("global flags were not forwarded to init: %+v", pm)
+	}
+
+	// Conflicting global and subcommand --agent flags must be rejected.
+	code, err = run([]string{
+		"--agent", "pi",
+		"init", "--agent", "opencode", "--root", root, "--replace", "--yes",
+	})
+	if code != 2 || err == nil {
+		t.Fatalf("conflicting --agent flags = (%d, %v), want (2, error)", code, err)
+	}
+}
+
+func TestCatalogueValidationResolvesCustomOpenAICompatibleInstance(t *testing.T) {
+	setupTestEnv(t)
+	origFetch := catalogueModelFetchFn
+	t.Cleanup(func() { catalogueModelFetchFn = origFetch })
+
+	t.Setenv(codebox.OpenAICompatibleAPIKeyEnv, "default-openai-key")
+	t.Setenv("CODEBOX_PROVIDER_OPENROUTER_API_KEY", "openrouter-key")
+
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	defaultOpenAIPS := codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+	customLocalPS := codebox.ProviderSettings{
+		ID:      "ollama",
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://127.0.0.1:11434/v1",
+	}
+
+	type fetchCall struct {
+		url    string
+		apiKey string
+	}
+	var calls []fetchCall
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		calls = append(calls, fetchCall{url: url, apiKey: apiKey})
+		switch url {
+		case "https://openrouter.ai/api/v1/models":
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1", Type: "text-generation"},
+					{ID: "anthropic/claude-sonnet", Type: "text-generation"},
+					{ID: "text-embedding-3-small", Type: "embedding"},
+				},
+			}, nil
+		case codebox.DefaultOpenAICompatibleCatalogueURL():
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1-mini", Type: "text-generation"},
+				},
+			}, nil
+		default:
+			t.Errorf("unexpected catalogue fetch URL %q", url)
+			return codebox.Catalogue{}, nil
+		}
+	}
+
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("custom-only openrouter instance validates stripped model ID against openrouter catalogue", func(t *testing.T) {
+		calls = nil
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			SchemaVersion: 3,
+			Providers:     []codebox.ProviderSettings{openRouterPS},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		root := initTestProject(t)
+
+		for _, validModel := range []string{"openrouter/gpt-4.1", "openrouter/anthropic/claude-sonnet"} {
+			warn, err := catalogueModelWarningForRoot(root, validModel)
+			if err != nil || warn != "" {
+				t.Fatalf("catalogueModelWarningForRoot(%q) = (%q, %v), want (\"\", nil)", validModel, warn, err)
+			}
+		}
+		if _, err := catalogueModelWarningForRoot(root, "openrouter/missing-model"); err == nil {
+			t.Fatal("expected absent custom-instance model to be rejected")
+		}
+		if _, err := catalogueModelWarningForRoot(root, "openrouter/text-embedding-3-small"); err == nil {
+			t.Fatal("expected non-chat custom-instance model to be rejected")
+		}
+		for i, c := range calls {
+			if c.url != "https://openrouter.ai/api/v1/models" || c.apiKey != "openrouter-key" {
+				t.Fatalf("fetch[%d] = %+v, want openrouter URL and openrouter-key", i, c)
+			}
+		}
+
+		// End-to-end initRun must accept the custom-instance default returned by firstRunDefaultModel.
+		origHost := detectHostResourcesFn
+		detectHostResourcesFn = func() (codebox.HostResources, error) {
+			return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		}
+		t.Cleanup(func() { detectHostResourcesFn = origHost })
+		opts := initOptions{
+			Root:         root,
+			DefaultModel: "openrouter/gpt-4.1",
+			Providers:    []codebox.ProviderSettings{openRouterPS},
+			Yes:          true,
+			Set:          map[string]bool{"root": true, "providers": true, "github": true, "skills": true, "skills-storage": true, "mcps": true},
+		}
+		code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
+		if code != 0 || err != nil {
+			t.Fatalf("initRun(openrouter/gpt-4.1) = (%d, %v), want (0, nil)", code, err)
+		}
+	})
+
+	t.Run("multi-instance routes each model to its own endpoint and credential", func(t *testing.T) {
+		for _, order := range [][]codebox.ProviderSettings{
+			{defaultOpenAIPS, openRouterPS, customLocalPS},
+			{openRouterPS, defaultOpenAIPS, customLocalPS},
+		} {
+			calls = nil
+			if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+				SchemaVersion: 3,
+				Providers:     order,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+
+			warn, err := catalogueModelWarningForRoot(root, "openrouter/gpt-4.1")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: openrouter/gpt-4.1 = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) != 1 || calls[0].url != "https://openrouter.ai/api/v1/models" || calls[0].apiKey != "openrouter-key" {
+				t.Fatalf("order %+v: openrouter calls = %+v, want single openrouter fetch with openrouter-key", order, calls)
+			}
+
+			calls = nil
+			warn, err = catalogueModelWarningForRoot(root, "openai-compatible/gpt-4.1-mini")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: openai-compatible/gpt-4.1-mini = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) > 0 && (calls[0].url != codebox.DefaultOpenAICompatibleCatalogueURL() || calls[0].apiKey != "default-openai-key") {
+				t.Fatalf("order %+v: default openai calls = %+v, want default URL and default-openai-key", order, calls)
+			}
+
+			// Custom non-OpenAI instance (ollama) must NOT trigger OpenAI-compatible validation.
+			calls = nil
+			warn, err = catalogueModelWarningForRoot(root, "ollama/qwen2.5:3b")
+			if err != nil || warn != "" {
+				t.Fatalf("order %+v: ollama/qwen2.5:3b = (%q, %v), want (\"\", nil)", order, warn, err)
+			}
+			if len(calls) != 0 {
+				t.Fatalf("order %+v: custom local model triggered OpenAI-compatible fetch: %+v", order, calls)
+			}
+		}
+	})
+
+	t.Run("re-init replacing project providers validates against new providers instead of stale manifest", func(t *testing.T) {
+		calls = nil
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			SchemaVersion: 3,
+			Providers:     []codebox.ProviderSettings{defaultOpenAIPS, openRouterPS},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		root := initTestProject(t)
+		writeManifest(t, root, codebox.ProjectManifest{
+			Runtime:   "microsandbox",
+			Isolation: "full",
+			Model:     "openai-compatible/gpt-4.1-mini",
+			Providers: []codebox.ProviderSettings{defaultOpenAIPS},
+		})
+		origHost := detectHostResourcesFn
+		detectHostResourcesFn = func() (codebox.HostResources, error) {
+			return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		}
+		t.Cleanup(func() { detectHostResourcesFn = origHost })
+
+		opts := initOptions{
+			Root:         root,
+			Replace:      true,
+			Yes:          true,
+			DefaultModel: "openrouter/gpt-4.1",
+			Providers:    []codebox.ProviderSettings{openRouterPS},
+			Set:          map[string]bool{"root": true, "providers": true, "github": true, "skills": true, "skills-storage": true, "mcps": true},
+		}
+		code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
+		if code != 0 || err != nil {
+			t.Fatalf("initRun(replace->openrouter) = (%d, %v), want (0, nil)", code, err)
+		}
+		pm, readErr := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if pm.Model != "openrouter/gpt-4.1" {
+			t.Fatalf("manifest.Model = %q, want openrouter/gpt-4.1", pm.Model)
+		}
+	})
 }

@@ -25,13 +25,13 @@ import (
 // TestP02SecretEntryDefaultsPinsTheTransportContract pins the SDK option
 // shape: headers-only substitution, TLS identity required, auto placeholder.
 func TestP02SecretEntryDefaultsPinsTheTransportContract(t *testing.T) {
-	entry := msb.Secret.Env("ALBERT_API_KEY", "secret-value", msb.SecretEnvOptions{
-		Allow: []string{"albert.api.etalab.gouv.fr"},
+	entry := msb.Secret.Env("OPENAI_COMPATIBLE_API_KEY", "secret-value", msb.SecretEnvOptions{
+		Allow: []string{"api.openai.com"},
 	})
-	if entry.EnvVar != "ALBERT_API_KEY" || entry.Value != "secret-value" {
+	if entry.EnvVar != "OPENAI_COMPATIBLE_API_KEY" || entry.Value != "secret-value" {
 		t.Fatalf("entry = %+v", entry)
 	}
-	if !reflect.DeepEqual(entry.Allow, []string{"albert.api.etalab.gouv.fr"}) {
+	if !reflect.DeepEqual(entry.Allow, []string{"api.openai.com"}) {
 		t.Fatalf("allow = %v", entry.Allow)
 	}
 	if entry.Placeholder != "" {
@@ -59,7 +59,7 @@ func TestP09CreateOptionsNeverPersistRawValueOnHost(t *testing.T) {
 		Image:           msbImage,
 		SealedWorkspace: true,
 		Bindings: bindingsMetadata([]resolvedBinding{
-			{msbSecretBinding: mustBinding(t, CredentialAlbert), source: bindingSourceEnv, value: "raw-secret-value"},
+			{msbSecretBinding: mustBinding(t, CredentialOpenAICompatible), source: bindingSourceEnv, value: "raw-secret-value"},
 		}),
 	}
 	var cfg msb.SandboxConfig
@@ -82,7 +82,7 @@ func TestP09CreateOptionsNeverPersistRawValueOnHost(t *testing.T) {
 // variable name — never the value.
 func TestP09NextStartOptionsUseEnvReference(t *testing.T) {
 	bindings := bindingsMetadata([]resolvedBinding{
-		{msbSecretBinding: mustBinding(t, CredentialAlbert), source: bindingSourceStore, value: "raw-secret-value"},
+		{msbSecretBinding: mustBinding(t, CredentialOpenAICompatible), source: bindingSourceStore, value: "raw-secret-value"},
 	})
 	options := msbNextStartOptions(nil, bindings, nil)
 	spec, ok := options.Secrets[msbAPISecretEnv]
@@ -101,7 +101,7 @@ func TestP09NextStartOptionsUseEnvReference(t *testing.T) {
 }
 
 func TestCustomPlaceholderSurvivesCreateAndModifyOptions(t *testing.T) {
-	binding := mustBinding(t, CredentialAlbert)
+	binding := mustBinding(t, CredentialOpenAICompatible)
 	binding.GuestEnv = "PAYMENTS_API_KEY"
 	binding.HostEnv = "CODEBOX_HOST_PAYMENTS_API_KEY"
 	binding.Placeholder = "$MSB_PROJECT_API_KEY_8b88b278"

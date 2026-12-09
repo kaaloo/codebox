@@ -602,7 +602,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != "albert/qwen3-coder" {
+		if root != "/tmp/example" || model != "openai-compatible/gpt-4o" {
 			t.Fatalf("unexpected catalogue check: %q, %q", root, model)
 		}
 		return "", nil
@@ -622,7 +622,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 			if _, ok := field.(*huh.Select[string]); !ok {
 				t.Fatalf("expected model select, got %T", field)
 			}
-			// Index 0 is "Modèle par défaut", index 1 is Qwen3 Coder (albert/qwen3-coder).
+			// Index 0 is "Modèle par défaut", index 1 is GPT-4o (openai-compatible/gpt-4o).
 			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 3:
@@ -634,7 +634,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 	}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil || after.Model != "albert/qwen3-coder" {
+	if err != nil || after.Model != "openai-compatible/gpt-4o" {
 		t.Fatalf("model edit lost: %+v, %v", after, err)
 	}
 }
@@ -644,7 +644,7 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != "albert/custom-model" {
+		if root != "/tmp/example" || model != "openai-compatible/custom-model" {
 			t.Fatalf("unexpected catalogue check: %q, %q", root, model)
 		}
 		return "", nil
@@ -662,7 +662,7 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 2:
 			// Move to the last option ("Saisir un identifiant personnalisé…").
-			for i := 0; i < len(codebox.CuratedAlbertModels())+1; i++ {
+			for i := 0; i < len(codebox.DefaultOpenAICompatibleModels())+1; i++ {
 				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			}
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -670,7 +670,7 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 			if _, ok := field.(*huh.Input); !ok {
 				t.Fatalf("expected custom model input, got %T", field)
 			}
-			for _, r := range "albert/custom-model" {
+			for _, r := range "openai-compatible/custom-model" {
 				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
 		case 4:
@@ -682,7 +682,7 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 	}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil || after.Model != "albert/custom-model" {
+	if err != nil || after.Model != "openai-compatible/custom-model" {
 		t.Fatalf("custom model edit lost: %+v, %v", after, err)
 	}
 }
@@ -691,7 +691,7 @@ func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	calls := 0
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
 		calls++
-		if root != "project" || model != "albert/qwen3-coder" {
+		if root != "project" || model != "openai-compatible/gpt-4o" {
 			t.Fatalf("unexpected catalogue arguments: %q, %q", root, model)
 		}
 		return "catalogue unavailable", nil
@@ -705,7 +705,7 @@ func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("inherited model should not validate an empty identifier")
 	}
-	warning, err := validateInitModelInput("project", " qwen3-coder ", codebox.HarnessOpenCode)
+	warning, err := validateInitModelInput("project", " gpt-4o ", codebox.HarnessOpenCode)
 	if err != nil || warning != "catalogue unavailable" || calls != 1 {
 		t.Fatalf("validation result: %s, %v, calls=%d", warning, err, calls)
 	}
@@ -717,7 +717,7 @@ func TestInitModelInputRefusesUnsupportedModelForPi(t *testing.T) {
 		calls++
 		return "", nil
 	})
-	_, err := validateInitModelInput("project", "albert/qwen3-coder", codebox.HarnessPi)
+	_, err := validateInitModelInput("project", "openai-compatible/qwen3-coder", codebox.HarnessPi)
 	if err == nil || !strings.Contains(err.Error(), "écarté pour Pi") {
 		t.Fatalf("Pi qwen3-coder validation error = %v, want a refusal naming the harness", err)
 	}
@@ -726,7 +726,7 @@ func TestInitModelInputRefusesUnsupportedModelForPi(t *testing.T) {
 	}
 	// The same identifier stays valid for OpenCode: the model is dropped for
 	// Pi only (#347).
-	if _, err := validateInitModelInput("project", "albert/qwen3-coder", codebox.HarnessOpenCode); err != nil {
+	if _, err := validateInitModelInput("project", "openai-compatible/qwen3-coder", codebox.HarnessOpenCode); err != nil {
 		t.Fatalf("OpenCode qwen3-coder validation = %v, want nil", err)
 	}
 	if calls != 1 {
@@ -1013,12 +1013,15 @@ func TestSeedInitAnswersLoadsStorageMode(t *testing.T) {
 
 func writeManifest(t *testing.T, root string, manifest codebox.ProjectManifest) {
 	t.Helper()
-	manifest.SchemaVersion = 4
+	coreManifest, err := manifest.ToCoreProjectManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, ".codebox")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(manifest)
+	data, err := json.Marshal(coreManifest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,4 +1152,27 @@ func TestInitHuhAbandonStages(t *testing.T) {
 			t.Fatalf("a successful run must not record an abandon: %v", stages)
 		}
 	})
+}
+
+func TestNewInitModelSelectPreservesCustomInstancePrefix(t *testing.T) {
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	var value string
+	sel := newInitModelSelect(codebox.InitAnswers{
+		Root:      t.TempDir(),
+		Providers: []codebox.ProviderSettings{openRouterPS},
+		Models:    []string{"openrouter/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
+		Model:     "openrouter/gpt-4.1",
+	}, &value)
+	rendered := sel.View()
+	if strings.Contains(rendered, "openai-compatible/openrouter/") {
+		t.Fatalf("newInitModelSelect corrupted custom instance prefix into openai-compatible/openrouter/: %s", rendered)
+	}
+	if !strings.Contains(rendered, "openrouter/gpt-4.1") {
+		t.Fatalf("newInitModelSelect missing openrouter/gpt-4.1 option: %s", rendered)
+	}
 }

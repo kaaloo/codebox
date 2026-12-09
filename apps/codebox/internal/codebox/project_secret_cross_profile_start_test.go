@@ -75,7 +75,7 @@ func TestTransientResolutionFailureStillStartsNoOp(t *testing.T) {
 	isolateHostState(t)
 	client := &fakeMSBClient{exists: true, status: "running"}
 	m := newTestMicrosandbox(t, client)
-	// The required Albert credential cannot be read: a transient condition —
+	// The required OpenAI-compatible credential cannot be read: a transient condition —
 	// the user simply has not stored it yet.
 	m.cfg.APIKey = ""
 	m.cfg.CredentialRef = ""

@@ -170,47 +170,65 @@ func TestPlanProjectUpdateRejectsIntegrityMismatch(t *testing.T) {
 	}
 }
 
-func TestPlanProjectUpdatePreservesUnknownFields(t *testing.T) {
+func TestPlanProjectUpdatePreservesPluginConfigAndLockUnknownFields(t *testing.T) {
 	root, _, oldLock := updateFixture(t, "official/rgaa")
-	for _, item := range []struct {
-		path  string
-		field string
-	}{
-		{ProjectManifestPath(root), "futureManifestField"},
-		{ProjectLockPath(root), "futureLockField"},
-	} {
-		data := readFileForTest(t, item.path)
-		var fields map[string]any
-		if err := json.Unmarshal(data, &fields); err != nil {
-			t.Fatal(err)
-		}
-		fields[item.field] = "preserve-me"
-		data, err := json.MarshalIndent(fields, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(item.path, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
+
+	// Inject an opaque plugin config field inside runtime.config in project.json.
+	manifestData := readFileForTest(t, ProjectManifestPath(root))
+	var manifestFields map[string]any
+	if err := json.Unmarshal(manifestData, &manifestFields); err != nil {
+		t.Fatal(err)
 	}
+	manifestFields["runtime"] = map[string]any{
+		"id":     "microsandbox",
+		"config": map[string]any{"guestImage": "custom:1", "pluginCustom": "preserve-me"},
+	}
+	manifestData, err := json.MarshalIndent(manifestFields, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ProjectManifestPath(root), manifestData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject a forward-compatible unknown field in lock.json.
+	lockData := readFileForTest(t, ProjectLockPath(root))
+	var lockFields map[string]any
+	if err := json.Unmarshal(lockData, &lockFields); err != nil {
+		t.Fatal(err)
+	}
+	lockFields["futureLockField"] = "preserve-me"
+	lockData, err = json.MarshalIndent(lockFields, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ProjectLockPath(root), lockData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	plan, err := PlanProjectUpdate(context.Background(), DefaultFS, root, nil, strings.Repeat("c", 40), updateResolver(oldLock.Skills))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct {
-		data  []byte
-		field string
-	}{
-		{plan.newManifest, "futureManifestField"},
-		{plan.newLock, "futureLockField"},
-	} {
-		var fields map[string]any
-		if err := json.Unmarshal(item.data, &fields); err != nil {
-			t.Fatal(err)
-		}
-		if fields[item.field] != "preserve-me" {
-			t.Errorf("update lost unknown field %s: %v", item.field, fields[item.field])
-		}
+	var updatedManifest struct {
+		Runtime struct {
+			ID     string         `json:"id"`
+			Config map[string]any `json:"config"`
+		} `json:"runtime"`
+	}
+	if err := json.Unmarshal(plan.newManifest, &updatedManifest); err != nil {
+		t.Fatal(err)
+	}
+	if updatedManifest.Runtime.Config["pluginCustom"] != "preserve-me" || updatedManifest.Runtime.Config["guestImage"] != "custom:1" {
+		t.Errorf("update lost runtime plugin config: %+v", updatedManifest.Runtime.Config)
+	}
+
+	var updatedLock map[string]any
+	if err := json.Unmarshal(plan.newLock, &updatedLock); err != nil {
+		t.Fatal(err)
+	}
+	if updatedLock["futureLockField"] != "preserve-me" {
+		t.Errorf("update lost unknown lock field: %v", updatedLock["futureLockField"])
 	}
 }
 

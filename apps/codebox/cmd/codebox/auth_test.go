@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -39,13 +41,13 @@ func TestParseArgsAuthStandalone(t *testing.T) {
 
 func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 	kind, stdin, fallback, err := parseAuthArgs(nil)
-	if err != nil || kind != codebox.CredentialAlbert || stdin || fallback {
+	if err != nil || kind != codebox.CredentialOpenAICompatible || stdin || fallback {
 		t.Fatalf("defaults = %q, %v, %v, %v", kind, stdin, fallback, err)
 	}
 	if _, _, _, err := parseAuthArgs([]string{"gitlab"}); err == nil {
 		t.Fatal("unknown kind accepted")
 	}
-	for _, known := range []string{"albert", "github", "context7"} {
+	for _, known := range []string{"openai-compatible", "mistral", "github", "context7"} {
 		kind, _, _, err := parseAuthArgs([]string{known})
 		if err != nil || kind != codebox.CredentialKind(known) {
 			t.Fatalf("known kind %q: %q, %v", known, kind, err)
@@ -62,17 +64,32 @@ func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 			t.Fatalf("malformed provider reference %q accepted", invalid)
 		}
 	}
-	if _, _, _, err := parseAuthArgs([]string{"albert", "--stdin", "--fallback"}); err != nil {
+	if _, _, _, err := parseAuthArgs([]string{"openai-compatible", "--stdin", "--fallback"}); err != nil {
 		t.Fatalf("valid flags: %v", err)
+	}
+	kind, stdin, fallback, storeID, err := parseAuthArgsWithStore([]string{"github", "--stdin", "--credential-store", "file"}, "")
+	if err != nil || kind != codebox.CredentialGithub || !stdin || !fallback || storeID != "file" {
+		t.Fatalf("--credential-store file = %q, %v, %v, %q, %v", kind, stdin, fallback, storeID, err)
+	}
+	if _, _, _, _, err := parseAuthArgsWithStore([]string{"github", "--credential-store=nonexistent"}, ""); err == nil {
+		t.Fatal("unknown --credential-store accepted")
+	}
+	if _, _, _, _, err := parseAuthArgsWithStore([]string{"github", "--fallback", "--credential-store", "secret-service"}, ""); err == nil {
+		t.Fatal("conflicting --fallback and non-file --credential-store accepted")
 	}
 }
 
-func TestResolveCredentialRefForAuthUsesAlbertProviderReference(t *testing.T) {
+func TestResolveCredentialRefForAuthUsesOpenAICompatibleProviderReference(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
 	t.Chdir(root)
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert, CredentialRef: "github"}},
+		Providers: []codebox.ProviderSettings{{
+			Kind:          codebox.ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +101,11 @@ func TestResolveCredentialRefForAuthUsesAlbertProviderReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
-	if got := resolveCredentialRefForAuth(); got != "github" {
+	if got := resolveCredentialRefForAuth(); got != "openai-compatible:openrouter.ai" {
 		t.Fatalf("provider reference was not visible to auth: %q", got)
 	}
-	t.Setenv("CODEBOX_CREDENTIAL_REF", "environment-albert")
-	if got := resolveCredentialRefForAuth(); got != "environment-albert" {
+	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:api.openai.com")
+	if got := resolveCredentialRefForAuth(); got != "openai-compatible:api.openai.com" {
 		t.Fatalf("environment precedence changed: %q", got)
 	}
 }
@@ -175,10 +192,10 @@ func TestAuthUseFallbackRecordsAnExistingValue(t *testing.T) {
 
 	// Nothing stored yet: recording would pin a store that holds nothing, so it
 	// must refuse and leave no record.
-	if code, err := authUseFallbackCmd([]string{"albert"}); code != 1 || err == nil {
+	if code, err := authUseFallbackCmd([]string{"openai-compatible"}); code != 1 || err == nil {
 		t.Fatalf("no stored value: code=%d err=%v", code, err)
 	}
-	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialAlbert); recorded != "" {
+	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible); recorded != "" {
 		t.Fatalf("a refused command recorded %q", recorded)
 	}
 
@@ -186,18 +203,18 @@ func TestAuthUseFallbackRecordsAnExistingValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const testValue = "not-a-real-albert-key"
-	if err := store.Put(context.Background(), codebox.CredentialAlbert, testValue); err != nil {
+	const testValue = "not-a-real-openai-compat-key"
+	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, testValue); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := authUseFallbackCmd([]string{"albert"}); code != 0 || err != nil {
+	if code, err := authUseFallbackCmd([]string{"openai-compatible"}); code != 0 || err != nil {
 		t.Fatalf("record existing fallback value: code=%d err=%v", code, err)
 	}
-	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialAlbert); recorded != "file" {
+	if recorded := codebox.RecordedCredentialStoreForKind(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible); recorded != "file" {
 		t.Fatalf("recorded store = %q, want file", recorded)
 	}
 	// Recording must not read or rewrite the value.
-	got, err := store.Get(context.Background(), codebox.CredentialAlbert)
+	got, err := store.Get(context.Background(), codebox.CredentialOpenAICompatible)
 	if err != nil || got != testValue {
 		t.Fatalf("the stored value changed: %q, %v", got, err)
 	}
@@ -219,7 +236,7 @@ func TestAuthStatusReportsTheRecordedStore(t *testing.T) {
 	if code, err := authStatusCmd(); code != 0 || err != nil {
 		t.Fatalf("status with no record: code=%d err=%v", code, err)
 	}
-	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), codebox.CredentialAlbert, "file"); err != nil {
+	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), codebox.CredentialOpenAICompatible, "file"); err != nil {
 		t.Fatal(err)
 	}
 	out := captureStdout(t, func() {
@@ -227,7 +244,7 @@ func TestAuthStatusReportsTheRecordedStore(t *testing.T) {
 			t.Fatalf("status: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "albert : lu depuis le magasin file") {
+	if !strings.Contains(out, "openai-compatible : lu depuis le magasin file") {
 		t.Fatalf("status did not report the recorded store:\n%s", out)
 	}
 }
@@ -250,4 +267,62 @@ func withAuthTestStdin(t *testing.T, input string) {
 		os.Stdin = previous
 		_ = reader.Close()
 	})
+}
+
+func TestAuthAndLaunchHonorConfiguredFileCredentialStorePath(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+
+	customPath := filepath.Join(t.TempDir(), "custom-creds.json")
+	cfgJSON, err := json.Marshal(map[string]string{"path": customPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion:         3,
+		CredentialStore:       "file",
+		CredentialStoreConfig: cfgJSON,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// authStoreFor must open and write to customPath, leaving the default path untouched.
+	store, storeKind, err := authStoreFor("", false)
+	if err != nil || storeKind != "file" {
+		t.Fatalf("authStoreFor = (%v, %q, %v), want file store", store, storeKind, err)
+	}
+	const wantSecret = "custom-path-secret-value"
+	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, wantSecret); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	if _, err := os.Stat(customPath); err != nil {
+		t.Fatalf("custom credential file was not created at %s: %v", customPath, err)
+	}
+	defaultDir, err := codebox.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(defaultDir, "credentials.json")); !os.IsNotExist(err) {
+		t.Fatalf("default credentials.json must not be created when custom path is configured, stat err=%v", err)
+	}
+
+	// Launch-time credential resolution (ResolveProviderKey with CredentialStore: "file")
+	// must read from customPath.
+	providers, err := codebox.ResolveProviders(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := codebox.ResolveProviderKey(context.Background(), codebox.Config{CredentialStore: "file"}, providers[0])
+	if err != nil || got != wantSecret {
+		t.Fatalf("ResolveProviderKey(file) = (%q, %v), want (%q, nil)", got, err, wantSecret)
+	}
+
+	// Removing from the configured file store must delete from customPath.
+	if err := store.Remove(context.Background(), codebox.CredentialOpenAICompatible); err != nil {
+		t.Fatalf("store.Remove: %v", err)
+	}
+	if _, err := codebox.ResolveProviderKey(context.Background(), codebox.Config{CredentialStore: "file"}, providers[0]); err == nil {
+		t.Fatal("credential must be absent after removal from configured custom file store")
+	}
 }

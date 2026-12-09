@@ -1,40 +1,44 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "providers": {
-    "albert": {
+    "openai-compatible": {
       "package": "@ai-sdk/openai-compatible",
-      "name": "Albert API (État)",
+      "name": "OpenAI Compatible",
       "settings": {
-        "baseURL": "https://albert.api.etalab.gouv.fr/v1",
-        "apiKey": "{env:ALBERT_API_KEY}"
+        "baseURL": "https://api.openai.com/v1",
+        "apiKey": "{env:OPENAI_COMPATIBLE_API_KEY}"
       },
       "models": {
-        "qwen3-coder": {
-          "name": "Qwen3 Coder",
-          "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "gpt-4.1": {
+          "name": "GPT-4.1",
+          "modelID": "gpt-4.1",
           "capabilities": {
             "tools": true,
-            "input": ["text"],
-            "output": ["text"]
-          }
-        },
-        "deepseek-v4-flash": {
-          "name": "DeepSeek V4 Flash",
-          "modelID": "deepseek-ai/DeepSeek-V4-Flash-0731",
-          "capabilities": {
-            "tools": true,
-            "input": ["text"],
+            "input": ["text", "image"],
             "output": ["text"]
           },
           "limit": {
-            "context": 131072,
-            "output": 65536
+            "context": 1047576,
+            "output": 32768
+          }
+        },
+        "gpt-4.1-mini": {
+          "name": "GPT-4.1 Mini",
+          "modelID": "gpt-4.1-mini",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 1047576,
+            "output": 32768
           }
         }
       }
     }
   },
-  "model": "albert/deepseek-v4-flash",
+  "model": "openai-compatible/gpt-4.1",
   "permissions": [
     { "action": "edit", "resource": "*", "effect": "allow" },
     { "action": "external_directory", "resource": "*", "effect": "allow" },
@@ -49,7 +53,7 @@
   ],
   "policies": [
     { "action": "provider.use", "resource": "*", "effect": "deny" },
-    { "action": "provider.use", "resource": "albert", "effect": "allow" },
+    { "action": "provider.use", "resource": "openai-compatible", "effect": "allow" },
     { "action": "integration.connect", "resource": "*", "effect": "deny" }
   ]
 }

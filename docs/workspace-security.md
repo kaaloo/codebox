@@ -37,7 +37,7 @@ produit un patch (fichiers suivis et nouveaux) écrit dans l'état du poste, à 
 
 ## Instances héritées et scan d'hygiène
 
-Une instance créée avant ce modèle porte un **montage lié** du poste : sa sandbox peut lire ton checkout. Elle n'est jamais convertie sur place — `codebox` refuse de la démarrer et indique la recréation explicite (`codebox clean --microsandbox` puis `start`).
+Une instance créée avant ce modèle porte un **montage lié** du poste : sa sandbox peut lire ton checkout. Elle n'est jamais convertie sur place — `codebox` refuse de la démarrer et indique la recréation explicite (`codebox clean --runtime microsandbox` puis `start`).
 
 Le scan de démarrage n'est plus une frontière de sécurité : il reste un **conseil d'hygiène** qui signale les fichiers ressemblant à des secrets dans le checkout. Sa détection est réutilisée à la frontière de transfert, où le refus est effectif.
 
@@ -49,8 +49,8 @@ Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les 
 
 Conformément aux recommandations ANSSI (`ANSSI-PA-119 R35` et `ANSSI-PA-114 §3.9.10`), la sandbox Microsandbox applique par défaut une politique de **refus par défaut en sortie (`--network strict`)** :
 
-- **`strict` (défaut)** : seuls le DNS de la passerelle, les endpoints des plateformes d'inférence configurées (Albert API, Mistral AI, ou serveur local sur son port dédié), les hôtes des liaisons explicitement approuvées (`github`, secrets de projet) et les MCP distants activés sont autorisés. Les outils OpenCode `webfetch` et `websearch` sont désactivés par défaut.
+- **`strict` (défaut)** : seuls le DNS de la passerelle, les endpoints des plateformes d'inférence configurées (plateforme compatible OpenAI, Mistral AI, ou serveur local sur son port dédié), les hôtes des liaisons explicitement approuvées (`github`, secrets de projet) et les MCP distants activés sont autorisés. Les outils OpenCode `webfetch` et `websearch` sont désactivés par défaut.
 - **`registries` (temporaire)** : `codebox --network registries` élargit temporairement la liste blanche aux principaux registres de paquets (`Go`, `npm`, `PyPI`, `Crates`, `Alpine`, `Debian`, `Node.js`, `GitHub releases`) pour installer des dépendances tout en laissant Internet général et `webfetch`/`websearch` bloqués.
 - **`open` (temporaire)** : `codebox --network open` autorise temporairement l'accès Internet public et active `webfetch`/`websearch` (par exemple pour une recherche web approfondie), tout en maintenant le blocage des réseaux privés (`RFC 1918`), loopback, link-local et métadonnées cloud (`169.254.169.254`).
 
-Le flag `--network` (ou `CODEBOX_NETWORK_MODE`) n'est pas enregistré dans `.codebox/project.json` : un lancement standard revient toujours en mode `strict`. La politique réseau étant figée à la création de la sandbox Microsandbox, un changement de mode ou de destinations autorisées signale la nécessité d'un `codebox recreate`. Pour les sandboxes créées avant ce changement, lancez `codebox recreate` une fois afin d'appliquer le filtrage `strict` par défaut.
+Le flag `--network` (ou `CODEBOX_NETWORK`) n'est pas enregistré dans `.codebox/project.json` : un lancement standard revient toujours en mode `strict`. La politique réseau étant figée à la création de la sandbox Microsandbox, un changement de mode ou de destinations autorisées signale la nécessité d'un `codebox recreate`. Pour les sandboxes créées avant ce changement, lancez `codebox recreate` une fois afin d'appliquer le filtrage `strict` par défaut.

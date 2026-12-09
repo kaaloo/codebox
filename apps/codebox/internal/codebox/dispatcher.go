@@ -49,7 +49,20 @@ func (d *Dispatcher) SetGatewayProjectSecrets(source ProjectSecretValueSource, m
 	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
 		m.ProjectSecretValues = source
 		m.ProjectSecretsManifest = manifest
-		m.ProjectSecretsDeclared = manifest != nil
+		m.ProjectSecretsDeclared = manifest.UsesRemoteSource()
+	}
+}
+
+// SetProjectSecretSourceOverride records an explicit secret-source override
+// (such as CODEBOX_SECRET_SOURCE=local) on the Microsandbox backend.
+func (d *Dispatcher) SetProjectSecretSourceOverride(sourceID string) {
+	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
+		m.ProjectSecretsSourceOverride = strings.TrimSpace(sourceID)
+		if m.ProjectSecretsSourceOverride == "local" {
+			m.ProjectSecretsManifest = nil
+			m.ProjectSecretValues = nil
+			m.ProjectSecretsDeclared = false
+		}
 	}
 }
 
@@ -210,9 +223,6 @@ type instanceConflict struct {
 // enumerates instances globally per backend (RunningInstances) and stops
 // each by name (StopInstance), not the dispatcher's own instance.
 func (d *Dispatcher) StopAll(ctx context.Context) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	var firstErr error
 	stoppedAny := false
 	for _, rt := range supportedRuntimes() {
@@ -259,9 +269,6 @@ func (d *Dispatcher) StopAll(ctx context.Context) error {
 // project B: each backend stops only the instance it was constructed with.
 // An explicit all-instance stop is StopAll (`stop --all`).
 func (d *Dispatcher) Stop(ctx context.Context) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	stopped := false
 	for _, rt := range supportedRuntimes() {
 		b, ok := d.backends[rt]
@@ -287,7 +294,6 @@ func (d *Dispatcher) Stop(ctx context.Context) error {
 }
 
 // Prepare resolves real conflicts before starting or restarting a runtime: it
-// migrates a host still carrying the removed Docker runtime's container, then
 // checks for instances that genuinely cannot coexist with this launch — either
 // the same project running on a different runtime, or another project's
 // running instance whose host-loopback port bindings overlap with this
@@ -306,9 +312,6 @@ func (d *Dispatcher) PrepareForRecreate(ctx context.Context, requested Runtime) 
 }
 
 func (d *Dispatcher) prepare(ctx context.Context, requested Runtime, recreating bool) error {
-	if err := d.clearLegacyDocker(ctx); err != nil {
-		return err
-	}
 	conflicts, err := d.otherRunningInstances(ctx, requested, recreating)
 	if err != nil {
 		return err
@@ -587,7 +590,7 @@ func (d *Dispatcher) ownInstanceName(rt Runtime) string {
 	return ""
 }
 
-// Check verifies the single running backend and reports its Albert provider
+// Check verifies the single running backend and reports its provider
 // status, mirroring `just check`. In isolation full there is no health
 // endpoint to probe: it reports the VM state and that the session runs
 // interactively inside the guest.
@@ -668,7 +671,7 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context) {
 			live = append(live, pm)
 			continue
 		}
-		fmt.Printf("port %d (sandbox %d) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --microsandbox' pour l'appliquer.\n", pm.Host, pm.Guest)
+		fmt.Printf("port %d (sandbox %d) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --runtime microsandbox' pour l'appliquer.\n", pm.Host, pm.Guest)
 	}
 	for _, pm := range applied {
 		// The OpenCode backend's own server forward is not a user

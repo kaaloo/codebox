@@ -79,7 +79,7 @@ func (a BindingApprovals) Approves(kind CredentialKind) bool {
 
 // ParseOptionalBindingKind validates a kind supplied on the command line as a
 // registered *optional* binding. It is the single gate for the CLI's approve
-// and revoke paths: an unvalidated string would let `bindings revoke albert`
+// and revoke paths: an unvalidated string would let `bindings revoke openai-compatible`
 // strip the mandatory proxy registration from a live sandbox, and an unknown
 // kind would record a name no runtime can bind.
 func ParseOptionalBindingKind(name string) (CredentialKind, error) {

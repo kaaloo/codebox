@@ -40,11 +40,9 @@ const (
 	msbBrowserNodeSHA256ARM64             = "08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050"
 	msbBrowserOpenCodeVersion             = OpenCodeVersion
 
-	// msbSandbox is the legacy singleton instance name, used before project
-	// identity (P05). It is kept only to recognize the legacy instance: an
-	// existing sandbox with this name is discovered as legacy, never renamed
-	// or deleted automatically, and never adopted for a project.
-	msbSandbox = "albert-opencode-sandbox"
+	// msbSandbox is the default singleton instance name used when no project
+	// identity is available.
+	msbSandbox = "codebox-sandbox"
 
 	// msbGuestEntrypoint is the container entrypoint inside the microVM. It is
 	// what launches `opencode serve`.
@@ -101,20 +99,20 @@ const (
 	msbLaunchRetryDelay = 2 * time.Second
 	msbDoctorTimeout    = 5 * time.Minute
 
-	// msbAllowHosts restricts where the ALBERT_API_KEY secret may be
-	// substituted: only the Albert API host ever sees the real value.
-	msbAllowHost = "albert.api.etalab.gouv.fr"
+	// msbAllowHost restricts where the default OpenAI-compatible secret may be
+	// substituted when no custom endpoint is configured.
+	msbAllowHost = DefaultOpenAICompatibleHost
 
 	// msbAPISecretEnv is the guest environment variable OpenCode reads for the
-	// Albert provider. Microsandbox exposes the secret *placeholder* under this
-	// name; the real key stays on the host and is swapped in at the network
-	// boundary for msbAllowHost only.
+	// OpenAI-compatible provider. Microsandbox exposes the secret *placeholder*
+	// under this name; the real key stays on the host and is swapped in at the
+	// network boundary for the provider's allowlisted host only.
 	//
 	// Earlier versions instead persisted the real key under this same name in
 	// isolation full, so the name doubles as the marker for a sandbox that must
 	// be recreated rather than booted (see rejectLegacyRawKey). Naming it is
 	// safe now: the guest only ever holds the placeholder.
-	msbAPISecretEnv = "ALBERT_API_KEY"
+	msbAPISecretEnv = OpenAICompatibleAPIKeyEnv
 
 	// msbAPISecretPlaceholder is the exact value the runtime substitutes for
 	// the secret in the guest. It mirrors the runtime's own
@@ -122,6 +120,14 @@ const (
 	// is treated as protected: matching the "$MSB_" prefix instead would let a
 	// real credential that happens to start that way pass as a placeholder.
 	msbAPISecretPlaceholder = "$MSB_" + msbAPISecretEnv
+
+	// legacyPreProxyAPIKeyEnv is the deprecated guest env var name written in
+	// plaintext by earlier versions before proxy secret injection and the
+	// provider rename. Current builds never emit it; it is retained solely so
+	// rejectLegacyRawKey refuses pre-proxy sandboxes and next-start scrubs any
+	// persisted legacy entry.
+	legacyPreProxyAPIKeyEnv         = "ALBERT_API_KEY"
+	legacyPreProxyAPIKeyPlaceholder = "$MSB_" + legacyPreProxyAPIKeyEnv
 )
 
 func msbGuestLogFor(harness Harness) string {
@@ -155,11 +161,11 @@ type wallToolchainClock struct{}
 func (wallToolchainClock) Now() time.Time                             { return time.Now() }
 func (wallToolchainClock) After(delay time.Duration) <-chan time.Time { return time.After(delay) }
 
-// MicrosandboxRuntime runs the OpenCode backend in a named Microsandbox
-// microVM through the embedded Microsandbox Go SDK. No `msb` CLI install is
-// required: the runtime downloads to ~/.microsandbox/ on first use. The real
-// ALBERT_API_KEY stays on the host; only the secret-proxy substitution enters
-// the microVM, and only for the Albert API host.
+// MicrosandboxRuntime runs the agent backend in a named Microsandbox microVM
+// through the embedded Microsandbox Go SDK. No `msb` CLI install is required:
+// the runtime downloads to ~/.microsandbox/ on first use. Real provider API
+// keys stay on the host; only the secret-proxy substitution enters the
+// microVM, and only for each provider's approved host.
 type MicrosandboxRuntime struct {
 	cfg Config
 	// instance is the sandbox name this backend operates on. It is the
@@ -220,6 +226,10 @@ type MicrosandboxRuntime struct {
 	// values. The flag is host state derived from the manifest, never a grant
 	// of access.
 	ProjectSecretsDeclared bool
+	// ProjectSecretsSourceOverride records an explicit launch-time secret
+	// source override (e.g. CODEBOX_SECRET_SOURCE=local or gateway) that takes
+	// precedence over the repository manifest's secrets.source declaration.
+	ProjectSecretsSourceOverride string
 	// ProjectSecretApprovalGate is checked only before creating a new
 	// instance. It is host state, never a grant of access. Existing
 	// instances must reconcile first so revoked bindings can be unregistered
@@ -291,6 +301,7 @@ func NewMicrosandboxRuntime(cfg Config) *MicrosandboxRuntime {
 	return &MicrosandboxRuntime{
 		cfg:                cfg,
 		instance:           msbSandbox,
+		CredentialStore:    cfg.CredentialStore,
 		Client:             sdkMSBClient{},
 		launchRetryDelay:   msbLaunchRetryDelay,
 		toolchainPollDelay: msbLaunchRetryDelay,
@@ -445,10 +456,12 @@ type msbSandboxSpec struct {
 	MemoryMB        int
 	Ports           []PortMapping
 	PortsConfigured bool
-	// LocalModelPort is the optional host loopback port of a local model
-	// server (ProviderLocal, #447); non-zero adds one narrow egress rule for
-	// host.microsandbox.internal:<port>.
-	LocalModelPort int
+	// LocalModelPort is the first configured host loopback port of a local model
+	// server (ProviderLocal, #447); LocalModelPorts carries every configured
+	// local-provider port so each gets a narrow host.microsandbox.internal:<port>
+	// egress rule.
+	LocalModelPort  int
+	LocalModelPorts []int
 	// DNSNameservers carries explicit opt-in DNS resolvers from
 	// CODEBOX_DNS_NAMESERVERS (#508).
 	DNSNameservers []string
@@ -528,9 +541,32 @@ func (m *MicrosandboxRuntime) appliedProjectBindings() []string {
 	return append([]string(nil), applied.Envs...)
 }
 
+// appliedCustomProviderBindings reads custom inference provider guest variables
+// (CODEBOX_PROVIDER_<ID>_API_KEY) recorded in the persisted instance state so
+// ModifyNextStart can explicitly drop obsolete custom-provider proxy
+// registrations when a custom provider is removed from the configuration.
+func (m *MicrosandboxRuntime) appliedCustomProviderBindings() []string {
+	stateDir := m.stateDirOrDefault()
+	st, err := ReadInstanceState(DefaultFS, instanceStatePath(stateDir, m.InstanceName()))
+	if (err != nil || st == nil) && m.StateDir != "" {
+		defaultDir := DefaultStateDir()
+		if defaultDir != stateDir {
+			st, _ = ReadInstanceState(DefaultFS, instanceStatePath(defaultDir, m.InstanceName()))
+		}
+	}
+	return appliedCustomProviderEnvsFromState(st)
+}
+
+// appliedRefreshBindings combines applied project-secret guest variables and
+// previously applied custom-provider guest variables for stale proxy-secret
+// cleanup during ModifyNextStart.
+func (m *MicrosandboxRuntime) appliedRefreshBindings() []string {
+	return unionSortedStrings(m.appliedProjectBindings(), m.appliedCustomProviderBindings())
+}
+
 // resolveBindings computes the binding set in effect for this instance right
-// now: the required Albert binding (credentialRef > legacy env > stored
-// albert) plus every optional binding that is both approved for this instance
+// now: the required provider bindings (credentialRef > env > stored entry)
+// plus every optional binding that is both approved for this instance
 // (host-local bindings.json) and stored. An approved-but-unstored optional
 // binding is skipped with a warning rather than blocking the start. Values
 // are resolved here, immediately before the runtime operation, and travel
@@ -547,7 +583,7 @@ func (m *MicrosandboxRuntime) resolveBindings(ctx context.Context) ([]resolvedBi
 	var out []resolvedBinding
 	for _, b := range registered {
 		if b.Provider {
-			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
+			provider, ok := providerForBinding(b, m.cfg.Providers)
 			if !ok {
 				return nil, fmt.Errorf("association de plateforme introuvable pour %s", b.GuestEnv)
 			}
@@ -952,7 +988,7 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			return err
 		}
 		// A sandbox created by an earlier version may still persist the real
-		// Albert key in its guest environment. Refuse to boot it: the key
+		// provider API key in its guest environment. Refuse to boot it: the key
 		// would stay readable inside the guest.
 		if err := m.rejectLegacyRawKey(ctx); err != nil {
 			return err
@@ -993,7 +1029,7 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 		// The composed OPENCODE_CONFIG_CONTENT (managed model selection over
 		// the base asset) rides the same modification, so a model change is
 		// effective on the next boot of a stopped sandbox.
-		if err := m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedProjectBindings()); err != nil {
+		if err := m.Client.ModifyNextStart(ctx, m.InstanceName(), m.nextStartEnv(), bindingsMetadata(bindings), m.appliedRefreshBindings()); err != nil {
 			return err
 		}
 		if err := m.Client.Start(ctx, m.InstanceName()); err != nil {
@@ -1099,13 +1135,13 @@ func (m *MicrosandboxRuntime) waitForToolchain(ctx context.Context) error {
 	inactivityError := func() error {
 		return fmt.Errorf("la chaîne d'outils de la sandbox est sans nouvelle activité depuis %s ; "+
 			"l'installation peut continuer en arrière-plan ; relancez 'codebox' pour reprendre l'attente sans recréer la sandbox ; "+
-			"lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox : %w",
+			"lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox : %w",
 			inactivity, logPath, context.DeadlineExceeded)
 	}
 	hardCapError := func(cause error) error {
 		return fmt.Errorf("la chaîne d'outils de la sandbox n'a pas été prête dans le délai maximal de %s ; "+
 			"l'installation peut continuer en arrière-plan ; relancez 'codebox' pour reprendre l'attente sans recréer la sandbox ; "+
-			"lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox : %w",
+			"lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox : %w",
 			hardCap, logPath, cause)
 	}
 	withRemainingTime := func() (context.Context, context.CancelFunc) {
@@ -1279,6 +1315,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 	harness := m.cfg.EffectiveHarness()
 	image := msbImageForConfig(m.cfg, mcpIDs)
 	bindingMeta := bindingsMetadata(bindings)
+	localPorts := localModelPortsFor(m.cfg.Providers)
 	return msbSandboxSpec{
 		Name:                m.InstanceName(),
 		Image:               image,
@@ -1290,6 +1327,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
 		PortsConfigured:     m.cfg.PortsConfigured,
 		LocalModelPort:      localModelPortFor(m.cfg.Providers),
+		LocalModelPorts:     localPorts,
 		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
 		NetworkMode:         m.cfg.NetworkMode.Effective(),
 		AllowedDestinations: msbStrictAllowedDestinations(image, m.cfg.Providers, bindingMeta, mcpIDs),
@@ -1307,9 +1345,37 @@ func localModelPortFor(providers []InferenceProvider) int {
 	return 0
 }
 
+func localModelPortsFor(providers []InferenceProvider) []int {
+	var raw []int
+	for _, p := range providers {
+		if p.Kind == ProviderLocal && p.LocalPort > 0 && p.LocalPort <= 65535 {
+			raw = append(raw, p.LocalPort)
+		}
+	}
+	return effectiveLocalModelPorts(0, raw)
+}
+
+func effectiveLocalModelPorts(single int, list []int) []int {
+	seen := make(map[int]bool, len(list)+1)
+	var out []int
+	add := func(port int) {
+		if port < 1 || port > 65535 || seen[port] {
+			return
+		}
+		seen[port] = true
+		out = append(out, port)
+	}
+	add(single)
+	for _, p := range list {
+		add(p)
+	}
+	sort.Ints(out)
+	return out
+}
+
 // nextStartEnv builds the guest env persisted for the next boot of an
-// existing stopped sandbox. The real ALBERT_API_KEY is deliberately absent:
-// it travels as the proxy secret passed to ModifyNextStart, and the guest
+// existing stopped sandbox. Real provider API keys are deliberately absent:
+// they travel as proxy secrets passed to ModifyNextStart, and the guest
 // reads the placeholder Microsandbox exposes under the same variable name.
 // ModifyNextStart merges, so only the fields that change need refreshing
 // here: the server credentials, and the composed OpenCode config (a managed
@@ -1346,7 +1412,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 }
 
 // sandboxEnv builds the guest environment for the sandbox. As with
-// nextStartEnv, the Albert key is provided by the secret proxy rather than
+// nextStartEnv, provider API keys are provided by the secret proxy rather than
 // the environment.
 func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
@@ -1485,8 +1551,8 @@ const (
 )
 
 // rejectLegacyRawKey refuses to boot a sandbox that persists a plaintext
-// Albert key in its guest environment. Versions before proxy secret injection
-// wrote the real ALBERT_API_KEY there in isolation full. The SDK cannot edit a
+// provider API key in its guest environment. Versions before proxy secret
+// injection wrote the real API key there in isolation full. The SDK cannot edit a
 // persisted secret value, and booting such a sandbox would keep serving the
 // plaintext key to the guest, so the only safe recovery is to recreate it.
 //
@@ -1502,23 +1568,35 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'environnement de la sandbox %s pour vérifier s'il contient un %s en clair ; "+
 			"refus de démarrer une sandbox dont les identifiants ne peuvent pas être vérifiés. "+
-			"Lancez 'codebox restart --microsandbox' pour la recréer avec la clé derrière le proxy de secrets : %w",
+			"Lancez 'codebox restart --runtime microsandbox' pour la recréer avec la clé derrière le proxy de secrets : %w",
 			m.InstanceName(), msbAPISecretEnv, err)
 	}
-	value, ok := env[msbAPISecretEnv]
-	if !ok {
-		return nil
+	// Check both the current variable name and the pre-rename legacy variable
+	// name so sandboxes created before proxy injection or before the rename
+	// cannot retain a guest-readable plaintext API key.
+	for _, marker := range []struct {
+		name        string
+		placeholder string
+	}{
+		{name: msbAPISecretEnv, placeholder: msbAPISecretPlaceholder},
+		{name: legacyPreProxyAPIKeyEnv, placeholder: legacyPreProxyAPIKeyPlaceholder},
+	} {
+		value, ok := env[marker.name]
+		if !ok {
+			continue
+		}
+		// Only the exact documented placeholder is the protected configuration
+		// and safe to reuse. Anything else is a value the guest can read,
+		// including a credential that merely looks like a runtime placeholder.
+		if value == marker.placeholder {
+			continue
+		}
+		return fmt.Errorf("%s a été créée avant l'injection des secrets par proxy et stocke un %s en clair dans l'environnement de la sandbox ; "+
+			"la valeur ne peut pas être remplacée sur place. "+
+			"Lancez 'codebox restart --runtime microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
+			m.InstanceName(), marker.name, errLegacyRawKeySandbox)
 	}
-	// Only the exact documented placeholder is the protected configuration and
-	// safe to reuse. Anything else is a value the guest can read, including a
-	// credential that merely looks like a runtime placeholder.
-	if value == msbAPISecretPlaceholder {
-		return nil
-	}
-	return fmt.Errorf("%s a été créée avant l'injection des secrets par proxy et stocke un %s en clair dans l'environnement de la sandbox ; "+
-		"la valeur ne peut pas être remplacée sur place. "+
-		"Lancez 'codebox restart --microsandbox' pour recréer la sandbox avec la clé derrière le proxy de secrets : %w",
-		m.InstanceName(), msbAPISecretEnv, errLegacyRawKeySandbox)
+	return nil
 }
 
 // warnUnprotectedRuntime tells the user that a runtime without a secret proxy
@@ -1528,7 +1606,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 func warnUnprotectedRuntime(runtimeName string) {
 	fmt.Fprintf(os.Stderr, "Avertissement : %s n'a pas d'injection de secrets ; les vrais identifiants d'inférence sont donc lisibles dans la sandbox "+
 		"(isolation backend comme complète). Tout processus dans la sandbox, y compris l'agent lui-même, peut les lire et les exfiltrer. "+
-		"Préférez --microsandbox pour du code non fiable et considérez la sandbox comme détenant un identifiant actif.\n", runtimeName)
+		"Préférez --runtime microsandbox pour du code non fiable et considérez la sandbox comme détenant un identifiant actif.\n", runtimeName)
 }
 
 // errLegacyRawKeySandbox marks the refusal to boot a sandbox that stores a
@@ -1610,24 +1688,24 @@ func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error 
 	mounted, err := m.Client.WorkspaceMount(ctx, m.InstanceName())
 	if err != nil {
 		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
-			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' : %w", m.InstanceName(), err)
 	}
 	if mounted != "" {
 		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox. "+
 			"Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--agent-vm) pour ce projet",
+			"lancez 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--runtime agent-vm) pour ce projet",
 			m.InstanceName(), mounted)
 	}
 	// No recognized bind source is not proof either: confirm owned storage.
 	owned, err := m.Client.WorkspaceOwned(ctx, m.InstanceName())
 	if err != nil {
 		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
-			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' : %w", m.InstanceName(), err)
 	}
 	if !owned {
 		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un workspace que ce runtime ne reconnaît pas comme isolé, "+
 			"la copie du poste peut donc être montée dans la sandbox. Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer", m.InstanceName())
+			"lancez 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox' pour la recréer", m.InstanceName())
 	}
 	return nil
 }
@@ -1718,12 +1796,12 @@ func (m *MicrosandboxRuntime) rejectIsolationMismatch(ctx context.Context, sandb
 	if createdFull == (m.cfg.Isolation == IsolationFull) {
 		if m.cfg.EffectiveHarness() == HarnessPi {
 			if !strings.Contains(script, "pi-coding-agent") {
-				return fmt.Errorf("%s a un script de démarrage incompatible avec Pi fixé à la création ; Pi nécessite 'codebox recreate --microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name)
+				return fmt.Errorf("%s a un script de démarrage incompatible avec Pi fixé à la création ; Pi nécessite 'codebox recreate --runtime microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name)
 			}
 			return nil
 		}
 		if !strings.Contains(script, "@opencode/cli@") {
-			return fmt.Errorf("%s a un script de démarrage OpenCode historique fixé à la création ; OpenCode v%s nécessite 'codebox recreate --microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name, OpenCodeVersion)
+			return fmt.Errorf("%s a un script de démarrage OpenCode historique fixé à la création ; OpenCode v%s nécessite 'codebox recreate --runtime microsandbox'. Exportez d'abord les sessions et modifications de la sandbox : la recréation supprime l'état propre à la sandbox", sandbox.Name, OpenCodeVersion)
 		}
 		return nil
 	}
@@ -1737,7 +1815,7 @@ func (m *MicrosandboxRuntime) rejectIsolationMismatch(ctx context.Context, sandb
 	}
 	return fmt.Errorf("%s a été créée en mode d'isolation %s et ne peut pas être basculée sur le mode %s sur place : "+
 		"le script de démarrage est fixé à la création de la sandbox. "+
-		"Lancez 'codebox recreate --microsandbox' pour la reconstruire en mode %s",
+		"Lancez 'codebox recreate --runtime microsandbox' pour la reconstruire en mode %s",
 		sandbox.Name, createdMode, requestedMode, requestedMode)
 }
 
@@ -1876,7 +1954,7 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 		return fmt.Errorf("impossible de rechercher %s pour la récupérer : %w", m.InstanceName(), err)
 	}
 	if !exists {
-		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --microsandbox' pour la créer", m.InstanceName())
+		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --runtime microsandbox' pour la créer", m.InstanceName())
 	}
 	// The sealed-workspace and legacy-plaintext-key guards stay fail-closed:
 	// recovery exists to reach guest changes, never to weaken the boundary
@@ -1913,7 +1991,7 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 	if err := m.waitForGuestShell(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --microsandbox' (qui supprime l'état propre à la sandbox).")
+	fmt.Fprintln(os.Stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --runtime microsandbox' (qui supprime l'état propre à la sandbox).")
 	return nil
 }
 
@@ -1952,7 +2030,7 @@ func (m *MicrosandboxRuntime) resolveRecoveryBindings(ctx context.Context) ([]re
 // variables the stopped sandbox's secret registrations actually reference,
 // mapped back through the binding registry to the platform each was created
 // for. Unlike resolveBindings it never consults the current provider
-// configuration, so a sandbox created with Albert is recovered with Albert's
+// configuration, so a sandbox created with OpenAI-compatible is recovered with its
 // transport variable even when the configuration now selects Mistral. A
 // provider binding that cannot resolve is a hard error, matching the start
 // path's contract; an optional binding (GitHub, Context7) whose credential is
@@ -2071,17 +2149,21 @@ func (m *MicrosandboxRuntime) resolvePersistedBindings(ctx context.Context, refs
 			if err := validatePersistedProviderCompatibility(ref, b, m.cfg.Providers); err != nil {
 				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer l'endpoint de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
 			}
-			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
+			provider, ok := providerForBinding(b, m.cfg.Providers)
 			if !ok {
 				// Recovery still owns the persisted binding when that provider is
 				// no longer configured. Restore its recorded store entry when one
 				// exists; otherwise retain the legacy fixed-entry contract.
-				provider = InferenceProvider{Kind: ProviderKind(b.Kind), CredentialKind: b.Kind, APIKeyEnv: b.GuestEnv}
+				provider = InferenceProvider{ID: b.ProviderID, Kind: ProviderKind(b.Kind), CredentialKind: b.Kind, APIKeyEnv: b.GuestEnv}
 				if len(ref.AllowedHosts) == 1 {
 					provider.Host = ref.AllowedHosts[0]
 				}
 				if applied, readErr := ReadInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName())); readErr == nil && applied != nil {
-					if entry := persistedEntryForBinding(applied.BoundCredentials, b.Kind); entry != "" && entry != string(b.Kind) {
+					entry := persistedEntryForBinding(applied.BoundCredentials, b.bindingID())
+					if entry == "" && b.bindingID() == b.Kind {
+						entry = persistedEntryForBinding(applied.BoundCredentials, b.Kind)
+					}
+					if entry != "" && entry != string(b.Kind) {
 						provider.CredentialRef = entry
 					}
 				}
@@ -2282,7 +2364,7 @@ func stringSetIsSubset(subset, set []string) bool {
 // registration pointed, which is the persisted allowlist, so a registration that
 // persisted none is left alone rather than guessed at. And it only applies when a
 // platform of that kind is currently configured: when the kind is not configured
-// at all, no value for it can be misrouted, and Albert-to-Mistral recovery — a
+// at all, no value for it can be misrouted, and OpenAI-compatible-to-Mistral recovery — a
 // sandbox created with one platform recovered under another — must keep working,
 // since those kinds map to fixed endpoints one-to-one and each resolves from its
 // own store entry.
@@ -2290,7 +2372,7 @@ func validatePersistedProviderCompatibility(ref persistedSecretRef, b msbSecretB
 	if len(ref.AllowedHosts) == 0 {
 		return nil
 	}
-	provider, ok := providerForKind(b.Kind, configured)
+	provider, ok := providerForBinding(b, configured)
 	if !ok {
 		// No platform of this kind is configured now. The credential still
 		// resolves from the same kind's store entry, which is the platform the
@@ -2301,6 +2383,39 @@ func validatePersistedProviderCompatibility(ref persistedSecretRef, b msbSecretB
 		return fmt.Errorf("les destinations persistées %v n'incluent plus l'hôte %s de la plateforme configurée", ref.AllowedHosts, provider.Host)
 	}
 	return nil
+}
+
+// providerForBinding returns the configured platform that owns a provider
+// binding, matching by instance ID or guest env variable first so multiple
+// instances of the same kind (e.g. two openai-compatible endpoints) resolve
+// independently without colliding.
+func providerForBinding(b msbSecretBinding, configured []InferenceProvider) (InferenceProvider, bool) {
+	providers := configured
+	if len(providers) == 0 {
+		resolved, err := ResolveProviders(nil)
+		if err != nil {
+			return InferenceProvider{}, false
+		}
+		providers = resolved
+	}
+	if b.ProviderID != "" {
+		for _, p := range providers {
+			if p.InstanceID() == b.ProviderID {
+				return p, true
+			}
+		}
+	}
+	if b.GuestEnv != "" {
+		for _, p := range providers {
+			if p.APIKeyEnv == b.GuestEnv {
+				return p, true
+			}
+		}
+	}
+	if b.ProviderID == "" && (b.GuestEnv == "" || b.GuestEnv == OpenAICompatibleAPIKeyEnv || b.GuestEnv == MistralAPIKeyEnv) {
+		return providerForKind(b.Kind, providers)
+	}
+	return InferenceProvider{}, false
 }
 
 // providerForKind returns the configured platform that owns a credential kind.
@@ -2352,7 +2467,7 @@ func (m *MicrosandboxRuntime) waitForGuestShell(ctx context.Context) error {
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
-			return fmt.Errorf("un shell dans la sandbox %s n'a pas été joignable dans %s (dernière sonde : %v) ; le script de démarrage a peut-être échoué. Lancez 'codebox logs --microsandbox' ou vérifiez %s dans la sandbox, puis recréez-la : %w",
+			return fmt.Errorf("un shell dans la sandbox %s n'a pas été joignable dans %s (dernière sonde : %v) ; le script de démarrage a peut-être échoué. Lancez 'codebox logs --runtime microsandbox' ou vérifiez %s dans la sandbox, puis recréez-la : %w",
 				m.InstanceName(), timeout, err, msbGuestLogFor(m.cfg.EffectiveHarness()), ctx.Err())
 		}
 	}
@@ -2372,7 +2487,7 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 		// reconcile path does with the same file: booting on a guess would be
 		// the silent case this guard exists to prevent.
 		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la taille de la sandbox ; refus de redémarrer sur un enregistrement non vérifiable. "+
-			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox recreate --runtime microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
 	}
 	if applied == nil {
 		return nil
@@ -2383,7 +2498,7 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 		return nil
 	}
 	return fmt.Errorf("%s a été créée avec %d CPU et %d Mio, et une microVM ne peut pas être redimensionnée après création (actuellement %d CPU et %d Mio). "+
-		"Lancez 'codebox recreate --microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
+		"Lancez 'codebox recreate --runtime microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
 		m.InstanceName(), applied.CPUs, applied.MemoryMB, m.cfg.CPUs, m.cfg.MemoryMB)
 }
 
@@ -2392,7 +2507,7 @@ func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(ctx context.Context, san
 	applied, err := ReadInstanceState(DefaultFS, statePath)
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la politique réseau ; refus de redémarrer sur un enregistrement non vérifiable. "+
-			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+			"Recréez-la avec 'codebox recreate --runtime microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
 	}
 	if applied == nil {
 		return nil

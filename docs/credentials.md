@@ -2,36 +2,36 @@
 
 ## Protection des identifiants par runtime
 
-Le niveau d'isolation ne détermine pas à lui seul ce qu'un agent peut lire : c'est le runtime qui décide si la clé Albert est substituée à la frontière réseau ou déposée en clair dans la sandbox.
+Le niveau d'isolation ne détermine pas à lui seul ce qu'un agent peut lire : c'est le runtime qui décide si la clé de la plateforme d'inférence est substituée à la frontière réseau ou déposée en clair dans la sandbox.
 
 
 | Runtime | Injection protégée | Portée |
 |---|---|---|
-| Microsandbox | Oui, en `backend` **et** en `full` | La clé n'existe que côté poste ; la sandbox reçoit le placeholder `$MSB_ALBERT_API_KEY`, remplacé par le proxy réseau uniquement vers `albert.api.etalab.gouv.fr` |
+| Microsandbox | Oui, en `backend` **et** en `full` | La clé n'existe que côté poste ; la sandbox reçoit un placeholder (`$MSB_OPENAI_COMPATIBLE_API_KEY`, `$MSB_MISTRAL_API_KEY`, …), remplacé par le proxy réseau uniquement vers l'hôte de la plateforme configurée |
 | agent-vm | Non | La clé est lisible dans la sandbox, en `backend` comme en `full` |
 
-Les clés Mistral AI et de la plateforme compatible OpenAI suivent la même règle
-par runtime : substituées par le proxy vers leur seul hôte sur Microsandbox,
-lisibles dans la sandbox sur agent-vm (l'acquittement
+Les clés de toutes les plateformes d'inférence (compatible OpenAI et Mistral AI)
+suivent la même règle par runtime : substituées par le proxy vers leur seul hôte
+sur Microsandbox, lisibles dans la sandbox sur agent-vm (l'acquittement
 `--acknowledge-guest-credentials` couvre l'ensemble des clés d'inférence).
 
 Sur Microsandbox, le secret est déclaré via l'API de secrets du runtime et la substitution réseau se fait à la frontière : passer en `full` place le TUI dans la microVM sans exposer la clé pour autant. Une sandbox créée par une version antérieure, qui persistait la clé en clair dans l'environnement de la sandbox, est refusée au démarrage avec la commande de recréation à lancer ; l'ancienne valeur ne peut pas être remplacée sur place. Si l'environnement de la sandbox ne peut pas être relu, le démarrage est refusé de la même façon : sans cette lecture, rien ne distingue une sandbox saine d'une sandbox qui expose encore la clé.
 
-Sur agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `full` ils sont transmis par un fichier `0600` copié dans la sandbox, et le TUI les lit depuis ce fichier. Le fichier porte aussi la configuration du provider Albert, sans quoi le TUI n'aurait pas de modèle à utiliser. Ce runtime n'a pas de proxy audité : la clé y est en clair dans la sandbox, quel que soit le niveau d'isolation. Le démarrage l'exige donc explicitement : sans `--acknowledge-guest-credentials`, `start` est refusé ; avec, l'avertissement reste affiché à chaque démarrage. Réservez-le aux travaux qui n'ont pas besoin de la clé, ou traitez la sandbox comme portant un identifiant vivant.
+Sur agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `full` ils sont transmis par un fichier `0600` copié dans la sandbox, et le TUI les lit depuis ce fichier. Le fichier porte aussi la configuration des providers d'inférence, sans quoi le TUI n'aurait pas de modèle à utiliser. Ce runtime n'a pas de proxy audité : la clé y est en clair dans la sandbox, quel que soit le niveau d'isolation. Le démarrage l'exige donc explicitement : sans `--acknowledge-guest-credentials`, `start` est refusé ; avec, l'avertissement reste affiché à chaque démarrage. Réservez-le aux travaux qui n'ont pas besoin de la clé, ou traitez la sandbox comme portant un identifiant vivant.
 
 
 ## Stockage global des identifiants (`auth`)
 
-`codebox auth` stocke les identifiants globaux dans le trousseau natif de l'OS — Keychain macOS, Gestionnaire d'identifiants Windows, Secret Service Linux — jamais dans un fichier projet ni un profil shell. Les commandes :
+`codebox auth` stocke les identifiants globaux dans le plugin de magasin d'identifiants actif (par défaut le trousseau natif de l'OS — `keychain` sur macOS, `wincred` sur Windows, `secret-service` sur Linux — ou le magasin `file`), jamais dans un fichier projet ni un profil shell. Le magasin peut être sélectionné explicitement via `--credential-store <id>`, `CODEBOX_CREDENTIAL_STORE` ou `credentialStore.id` dans `settings.json` (voir `codebox plugins`). Les commandes :
 
 ```bash
-codebox auth add [albert|mistral|openai-compatible|github|context7]   # saisie masquée interactive (ou --stdin pour un pipe)
+codebox auth add [openai-compatible|mistral|github|context7|<kind>:<host>]   # saisie masquée interactive (ou --stdin pour un pipe)
 codebox auth status                         # état du trousseau, jamais les valeurs
-codebox auth remove [albert|mistral|openai-compatible|github|context7] # révocation puis suppression
-codebox auth use-fallback [albert|mistral|openai-compatible|github|context7] # enregistre qu'une valeur déjà stockée vit dans le fichier
+codebox auth remove [openai-compatible|mistral|github|context7|<kind>:<host>] # révocation puis suppression
+codebox auth use-fallback [openai-compatible|mistral|github|context7|<kind>:<host>] # enregistre qu'une valeur déjà stockée vit dans le fichier
 ```
 
-Le secret ne passe jamais par la ligne de commande (argv) : la saisie interactive est masquée, `--stdin` lit une ligne sur l'entrée standard. Sur les postes sans trousseau natif (Linux headless sans Secret Service), le repli `--fallback` écrit un fichier JSON `0600` dans le répertoire de configuration — **jamais créé implicitement** : sans consentement explicite (`auth add --fallback`), toute écriture échoue.
+Le secret ne passe jamais par la ligne de commande (argv) : la saisie interactive est masquée, `--stdin` lit une ligne sur l'entrée standard. Sur les postes sans trousseau natif (Linux headless sans Secret Service), `--fallback` ou `--credential-store file` écrit un fichier JSON `0600` dans le répertoire de configuration — **jamais créé implicitement** : sans consentement explicite (`auth add --fallback`), toute écriture échoue.
 
 L'ordre de résolution de la clé au démarrage est détaillé plus bas. Les identifiants restent référencés par nom (`credentialRef`) dans la configuration gérée ; la valeur ne figure jamais dans `settings.json`, `project.json` ni les exports.
 
@@ -42,16 +42,16 @@ Pour que ce contrat ne rende pas inatteignable une valeur que vous avez délibé
 La rotation est détectée sans jamais toucher la valeur : `auth add` incrémente un compteur par identifiant (état du poste, non secret), et la synchronisation compare ce compteur — remplacer une clé sur une instance saine planifie un rafraîchissement au lieu du no-op.
 
 
-## Résolution de la clé Albert
+## Résolution des clés d'inférence
 
-Au démarrage d'un runtime, la clé Albert est résolue dans l'ordre :
+Au démarrage d'un runtime, la clé d'une plateforme compatible OpenAI par défaut est résolue dans l'ordre :
 
 1. `credentialRef` : `CODEBOX_CREDENTIAL_REF` > `credentialRef` du
    manifeste projet > celui des réglages utilisateur. Une référence qui ne
    nomme rien dans le trousseau est une erreur explicite, jamais un repli
    silencieux.
-2. La variable d'environnement `ALBERT_API_KEY`.
-3. L'identifiant `albert` du trousseau.
+2. La variable d'environnement `OPENAI_COMPATIBLE_API_KEY`.
+3. L'identifiant `openai-compatible` (ou `openai-compatible:<hôte>`) du trousseau.
 
 Sur Microsandbox, la valeur n'est jamais persistée : la liaison est une
 référence à une variable d'environnement du poste re-résolue à chaque démarrage
@@ -69,32 +69,31 @@ choisis, ce qui permet à deux projets d'utiliser des providers différents tout
 en réutilisant une clé déjà stockée sur le poste. La valeur reste toujours dans
 le trousseau.
 
-Pour Mistral AI et un provider compatible OpenAI, une nouvelle référence prend
-la forme `<kind>:<host>` : `mistral:api.mistral.ai`, ou par exemple
-`openai-compatible:openrouter.ai`. Ces références sont acceptées par
+Pour Mistral AI et toute plateforme compatible OpenAI, une référence prend
+la forme `<kind>:<host>` : `mistral:api.mistral.ai`, `openai-compatible:api.openai.com`
+ou par exemple `openai-compatible:openrouter.ai`. Ces références sont acceptées par
 `codebox auth add` et `codebox auth remove` pour faire tourner ou révoquer la clé
 réellement utilisée, avec la même révocation avant suppression que les entrées
 fixes. Le provider et l'hôte doivent correspondre à
 la référence ; sinon la résolution échoue avant de lire le moindre secret. Une
 référence explicite absente du trousseau échoue également, sans retomber sur une
-variable d'environnement ou une autre clé. Albert conserve ses références
-personnalisées historiques puisque son hôte est fixe.
+variable d'environnement ou une autre clé.
 
-Sans référence explicite, le comportement historique est inchangé pour les
-plateformes à hôte fixe (Albert, Mistral) et pour les réglages locaux du poste :
-variable d'environnement du provider, puis entrée fixe du trousseau. En revanche,
-une plateforme compatible OpenAI déclarée dans le manifeste d'un projet sans
-`credentialRef` est refusée avant toute lecture d'identifiant ou requête
-catalogue si les réglages locaux du poste n'utilisent pas déjà la chaîne
-héritée pour exactement le même hôte canonique : un repo ne peut donc jamais
-rediriger `OPENAI_COMPATIBLE_API_KEY` ni l'entrée héritée `openai-compatible`
-vers un hôte non approuvé. Aucune migration ne copie une clé vers une nouvelle
-entrée. La décision détaillée et les garanties de récupération sont décrites
-dans [Provider et références d'identifiants par projet](decisions/2026-11-20-provider-project-credentials.md).
+Sans référence explicite, la résolution suit pour les plateformes à hôte fixe
+(Mistral) et pour les réglages locaux du poste : variable d'environnement du
+provider, puis entrée fixe du trousseau. En revanche, une plateforme compatible
+OpenAI déclarée dans le manifeste d'un projet sans `credentialRef` est refusée
+avant toute lecture d'identifiant ou requête catalogue si les réglages locaux du
+poste n'utilisent pas déjà la chaîne héritée pour exactement le même hôte
+canonique : un repo ne peut donc jamais rediriger `OPENAI_COMPATIBLE_API_KEY` ni
+l'entrée héritée `openai-compatible` vers un hôte non approuvé. Aucune migration
+ne copie une clé vers une nouvelle entrée. La décision détaillée et les
+garanties de récupération sont décrites dans
+[Provider et références d'identifiants par projet](decisions/2026-11-20-provider-project-credentials.md).
 
 ## Liaisons d'identifiants (`bindings`)
 
-Sur Microsandbox, les identifiants sont injectés par le proxy de secrets : la valeur brute n'est jamais persistée (ni dans la base du runtime, ni dans l'environnement de la sandbox) — la liaison est une référence à une variable d'environnement du poste, re-résolue à chaque application et à chaque démarrage. Chaque plateforme connectée a une liaison obligatoire, limitée à son propre hôte : `ALBERT_API_KEY` vers `albert.api.etalab.gouv.fr`, `MISTRAL_API_KEY` vers `api.mistral.ai`, `OPENAI_COMPATIBLE_API_KEY` vers l'hôte de l'URL de base saisie. Ces hôtes sont disjoints : une clé ne peut jamais être substituée vers la destination d'une autre plateforme. `github` et `context7` restent **optionnelles et approuvées projet par projet** :
+Sur Microsandbox, les identifiants sont injectés par le proxy de secrets : la valeur brute n'est jamais persistée (ni dans la base du runtime, ni dans l'environnement de la sandbox) — la liaison est une référence à une variable d'environnement du poste, re-résolue à chaque application et à chaque démarrage. Chaque plateforme connectée a une liaison obligatoire, limitée à son propre hôte : `OPENAI_COMPATIBLE_API_KEY` vers l'hôte de l'URL de base configurée (par défaut `api.openai.com`), `MISTRAL_API_KEY` vers `api.mistral.ai`. Ces hôtes sont disjoints : une clé ne peut jamais être substituée vers la destination d'une autre plateforme. `github` et `context7` restent **optionnelles et approuvées projet par projet** :
 
 ```bash
 codebox bindings list              # liaisons connues, approbations, état du stockage
@@ -291,13 +290,14 @@ codebox secrets members add alice.martin@numerique.gouv.fr
 codebox secrets logout [--terminal]
 ```
 
-`secrets init` écrit dans `.codebox/project.json` un identifiant de projet et
-des indications de liaison. Ce fichier ne contient aucune valeur secrète et
-n'autorise aucun accès : l'approbation des destinations reste enregistrée sur
-le poste, dans `bindings.json`. Au démarrage, une déclaration nouvelle ou
-modifiée bloque le lancement jusqu'à une approbation explicite avec
-`codebox secrets bindings approve`. Un terminal affiche un seul écran de
-confirmation récapitulatif ; un script reçoit une erreur explicite.
+`secrets init` écrit dans `.codebox/project.json` le bloc `secrets` (`source: "gateway"`,
+configuration du projet distant et indications de liaison). Ce fichier ne contient aucune
+valeur secrète et n'autorise aucun accès : l'approbation des destinations reste enregistrée
+sur le poste, dans `bindings.json`. Si un manifeste déclare une source de secrets absente
+ou exclue à la compilation (par exemple `-tags no_gateway_secrets`), le lancement échoue
+fermé. Au démarrage, une déclaration nouvelle ou modifiée bloque le lancement jusqu'à une
+approbation explicite avec `codebox secrets bindings approve`. Un terminal affiche un seul
+écran de confirmation récapitulatif ; un script reçoit une erreur explicite.
 
 Le token de session ProConnect est conservé dans le trousseau natif de l'OS sous
 une entrée dédiée. `codebox auth` ne peut pas l'écrire. Les valeurs sont
@@ -341,9 +341,9 @@ l'autorisation reste propre à chaque liaison.
 
 La variable de la sandbox est dérivée du composant et du nom (`JC_API_KEY` pour
 `.env`, `JC_APPS_API_API_KEY` pour `apps/api/.env`), sauf `--guest-env`
-explicite. Les noms réservés aux liaisons système (`ALBERT_API_KEY`,
-`GITHUB_TOKEN`, `CONTEXT7_API_KEY`) sont refusés : deux liaisons ne doivent
-jamais se disputer une variable.
+explicite. Les noms réservés aux liaisons système (`OPENAI_COMPATIBLE_API_KEY`,
+`MISTRAL_API_KEY`, `GITHUB_TOKEN`, `CONTEXT7_API_KEY`) sont refusés : deux
+liaisons ne doivent jamais se disputer une variable.
 
 Dans la sandbox, la variable contient un marqueur opaque sans dollar
 (`__CODEBOX_SECRET_…__`), jamais la valeur. Le choix de ce marqueur est
@@ -486,7 +486,7 @@ approuvées. Un client qui signe localement le marqueur reste hors périmètre.
 
 ## Révocation
 
-`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : un `credentialRef` peut alimenter la liaison Albert depuis une entrée nommée autrement, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (variable `ALBERT_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Sur agent-vm, la clé est lisible en clair dans la sandbox : la suppression est **refusée** tant qu'une telle instance tourne — y compris lorsque l'entrée supprimée n'est pas nommée `albert` mais alimente la liaison Albert — car retirer la copie du stockage ne révoquerait rien.
+`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : une `credentialRef` liée à un hôte (par exemple `openai-compatible:openrouter.ai`) alimente la liaison correspondante, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (par exemple `OPENAI_COMPATIBLE_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Sur agent-vm, la clé est lisible en clair dans la sandbox : la suppression est **refusée** tant qu'une telle instance tourne — y compris lorsque l'entrée supprimée utilise une `credentialRef` spécifique — car retirer la copie du stockage ne révoquerait rien.
 
 ## Profils
 
@@ -533,22 +533,3 @@ demande un consentement explicite et son état est rappelé à chaque affichage.
 
 **Affichage.** Aucune commande codebox n'affiche une valeur : ni la preview
 d'import, ni la liste des liaisons, ni `config explain`.
-
-## Différence avec `config import-env`
-
-Les deux commandes importent un fichier `.env`, et rien d'autre ne les
-rapproche :
-
-| | `config import-env` | `secrets import` |
-| --- | --- | --- |
-| Objet | la configuration **de codebox** | les secrets **de l'application** |
-| Destination | les champs de configuration gérés | le trousseau |
-| Suite | rien n'est écrit : preview seule | stockage, puis approbation séparée pour la livraison |
-| Clés d'identifiants | jamais copiées ; signalées vers le trousseau | c'est précisément ce qui est importé |
-| Fichier source | jamais modifié | jamais modifié |
-
-`config import-env` sert donc à adopter un `.env` hérité qui portait la
-configuration de l'outil (`RUNTIME`, `ISOLATION`, chemins). `secrets import`
-sert à extraire les variables propres au projet pour que la sandbox puisse les
-recevoir. Un même fichier peut alimenter les deux, et c'est le cas courant d'un
-`.env` de projet qui contenait aussi des réglages de l'outil.

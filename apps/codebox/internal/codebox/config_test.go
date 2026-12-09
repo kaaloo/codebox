@@ -47,12 +47,12 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 func TestLoadConfigCustom(t *testing.T) {
 	cfg := LoadConfig(lookupFrom(map[string]string{
-		"OPENCODE_SERVER_USERNAME": "albert",
-		"OPENCODE_SERVER_PASSWORD": "s3cret",
-		"WORKSPACE_DIR":            "/tmp/proj",
-		"ALBERT_API_KEY":           "key123",
+		"OPENCODE_SERVER_USERNAME":  "codebox-user",
+		"OPENCODE_SERVER_PASSWORD":  "s3cret",
+		"WORKSPACE_DIR":             "/tmp/proj",
+		"OPENAI_COMPATIBLE_API_KEY": "key123",
 	}))
-	if cfg.Username != "albert" || cfg.Password != "s3cret" || !cfg.PasswordSet {
+	if cfg.Username != "codebox-user" || cfg.Password != "s3cret" || !cfg.PasswordSet {
 		t.Errorf("credentials wrong: %+v", cfg)
 	}
 	// WorkspaceDir is normalized to an absolute path; compare against the
@@ -63,16 +63,17 @@ func TestLoadConfigCustom(t *testing.T) {
 	}
 }
 
-// TestLoadConfigLegacyProjectDir covers the deprecated PROJECT_DIR fallback.
-func TestLoadConfigLegacyProjectDir(t *testing.T) {
+// TestLoadConfigIgnoresRemovedProjectDir verifies that the removed legacy
+// PROJECT_DIR alias is no longer read as a workspace override.
+func TestLoadConfigIgnoresRemovedProjectDir(t *testing.T) {
 	cfg := LoadConfig(lookupFrom(map[string]string{"PROJECT_DIR": "/tmp/legacy"}))
-	want, _ := filepath.Abs("/tmp/legacy")
-	if cfg.WorkspaceDir != want {
-		t.Errorf("WorkspaceDir = %q, want the legacy PROJECT_DIR value %q", cfg.WorkspaceDir, want)
+	wantDefault, _ := filepath.Abs("./workspace")
+	if cfg.WorkspaceDir != wantDefault || cfg.WorkspaceDirSet {
+		t.Errorf("PROJECT_DIR must be ignored; got WorkspaceDir=%q set=%v, want default %q", cfg.WorkspaceDir, cfg.WorkspaceDirSet, wantDefault)
 	}
 }
 
-// TestLoadConfigWorkspaceDirWins covers precedence when both are set.
+// TestLoadConfigWorkspaceDirWins verifies WORKSPACE_DIR sets WorkspaceDir even if PROJECT_DIR is present.
 func TestLoadConfigWorkspaceDirWins(t *testing.T) {
 	cfg := LoadConfig(lookupFrom(map[string]string{
 		"PROJECT_DIR":   "/tmp/legacy",
@@ -185,25 +186,6 @@ func TestAgentVMBaseTemplateSpecUsesConfigResources(t *testing.T) {
 	}
 }
 
-func TestParseDotenv(t *testing.T) {
-	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"albert-dev-pass\"\nRUNTIME=agent-vm\n")
-	if m["ALBERT_API_KEY"] != "" {
-		t.Errorf("empty value not preserved: %q", m["ALBERT_API_KEY"])
-	}
-	if m["OPENCODE_SERVER_USERNAME"] != "opencode" {
-		t.Errorf("username = %q", m["OPENCODE_SERVER_USERNAME"])
-	}
-	if m["OPENCODE_SERVER_PASSWORD"] != "albert-dev-pass" {
-		t.Errorf("quoted value not stripped: %q", m["OPENCODE_SERVER_PASSWORD"])
-	}
-	if m["RUNTIME"] != "agent-vm" {
-		t.Errorf("RUNTIME = %q", m["RUNTIME"])
-	}
-	if _, ok := m["comment"]; ok {
-		t.Error("comment parsed as a key")
-	}
-}
-
 func TestDotenvDirsSearchesCwdThenExecutable(t *testing.T) {
 	dirs := dotenvDirs()
 	if len(dirs) == 0 || dirs[0] != "." {
@@ -227,26 +209,9 @@ func TestDotenvDirsSearchesCwdThenExecutable(t *testing.T) {
 	}
 }
 
-func TestApplyDotenvDoesNotOverrideExisting(t *testing.T) {
-	t.Setenv("EXISTING", "os-wins")
-	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("EXISTING=dotenv-wins\nNEWKEY=newval\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := ApplyDotenv(path); err != nil {
-		t.Fatal(err)
-	}
-	if got := os.Getenv("EXISTING"); got != "os-wins" {
-		t.Errorf("EXISTING = %q, want os-wins (os env wins)", got)
-	}
-	if got := os.Getenv("NEWKEY"); got != "newval" {
-		t.Errorf("NEWKEY = %q, want newval", got)
-	}
-}
-
 // TestWorkspaceDirSetRecordsExplicitConfiguration pins the provenance the
-// launch path depends on: only an explicit WORKSPACE_DIR (or the legacy
-// PROJECT_DIR) may suppress the project-root default.
+// launch path depends on: only an explicit WORKSPACE_DIR may suppress the
+// project-root default.
 func TestWorkspaceDirSetRecordsExplicitConfiguration(t *testing.T) {
 	if LoadConfig(lookupFrom(nil)).WorkspaceDirSet {
 		t.Fatal("an unset WORKSPACE_DIR must not be reported as explicit")
@@ -254,8 +219,8 @@ func TestWorkspaceDirSetRecordsExplicitConfiguration(t *testing.T) {
 	if now := LoadConfig(lookupFrom(map[string]string{"WORKSPACE_DIR": "./w"})); !now.WorkspaceDirSet || now.WorkspaceDirEnv != "WORKSPACE_DIR" {
 		t.Fatalf("WORKSPACE_DIR must be recorded as explicit, got set=%v env=%q", now.WorkspaceDirSet, now.WorkspaceDirEnv)
 	}
-	if legacy := LoadConfig(lookupFrom(map[string]string{"PROJECT_DIR": "./w"})); !legacy.WorkspaceDirSet || legacy.WorkspaceDirEnv != "PROJECT_DIR" {
-		t.Fatalf("the legacy PROJECT_DIR must be recorded as explicit too, got set=%v env=%q", legacy.WorkspaceDirSet, legacy.WorkspaceDirEnv)
+	if legacy := LoadConfig(lookupFrom(map[string]string{"PROJECT_DIR": "./w"})); legacy.WorkspaceDirSet {
+		t.Fatalf("removed PROJECT_DIR must not be recorded as explicit, got set=%v env=%q", legacy.WorkspaceDirSet, legacy.WorkspaceDirEnv)
 	}
 	// An explicitly empty value has no meaning: it must not suppress the
 	// project-root default while also being unusable as a path.
@@ -294,7 +259,7 @@ func TestLoadConfigEnvDoesNotApplyDotenvImplicitly(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		_ = LoadConfigEnv()
 	})
-	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "config import-env") {
+	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "codebox auth add openai-compatible") {
 		t.Fatalf("the skipped .env must be reported with the adoption command: %q", stderr)
 	}
 	// The note names the file by absolute path. Accept either view of it: the
@@ -345,13 +310,13 @@ func TestLoadConfigEnvQuietDoesNotApplyDotenvOrWarn(t *testing.T) {
 	}
 }
 
-func TestLoadConfigEnvTrimsAlbertAPIKey(t *testing.T) {
-	t.Setenv("ALBERT_API_KEY", "  environment-secret \n")
+func TestLoadConfigEnvTrimsOpenAICompatibleAPIKey(t *testing.T) {
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "  environment-secret \n")
 	cfg := LoadConfigEnv()
 	if cfg.APIKey != "environment-secret" {
 		t.Fatalf("APIKey = %q, want the trimmed value", cfg.APIKey)
 	}
-	t.Setenv("ALBERT_API_KEY", " \n\t ")
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", " \n\t ")
 	cfg = LoadConfigEnv()
 	if cfg.APIKey != "" {
 		t.Fatalf("a whitespace-only APIKey must be empty, got %q", cfg.APIKey)

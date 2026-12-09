@@ -14,15 +14,15 @@ func TestGuestGitIdentityConfiguredAndDefault(t *testing.T) {
 		t.Fatalf("configured identity = %q <%s>", name, email)
 	}
 	name, email = guestGitIdentity("", "")
-	if name != "Albert Code Agent" || email != "albert-code@noreply.etalab.gouv.fr" {
+	if name != "Codebox Agent" || email != "codebox@noreply.localhost" {
 		t.Fatalf("default identity = %q <%s>", name, email)
 	}
 	name, email = guestGitIdentity("Luis", "")
-	if name != "Luis" || email != "albert-code@noreply.etalab.gouv.fr" {
+	if name != "Luis" || email != "codebox@noreply.localhost" {
 		t.Fatalf("partial identity = %q <%s>", name, email)
 	}
 	name, email = guestGitIdentity("", "luis@example.gouv.fr")
-	if name != "Albert Code Agent" || email != "luis@example.gouv.fr" {
+	if name != "Codebox Agent" || email != "luis@example.gouv.fr" {
 		t.Fatalf("email-only identity = %q <%s>", name, email)
 	}
 }

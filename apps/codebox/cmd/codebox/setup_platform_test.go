@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +15,8 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
-// TestSetupPlatformStageUnreachableRetryThenContinue pins the retry answer for a
-// non-Albert platform: C stores unvalidated, R re-asks.
+// TestSetupPlatformStageUnreachableRetryThenContinue pins the retry answer for
+// a keyed platform: C stores unvalidated, R re-asks.
 func TestSetupPlatformStageUnreachableRetryThenContinue(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
@@ -70,28 +71,28 @@ func TestSetupPlatformStageAbortsOnUnansweredRetry(t *testing.T) {
 
 func TestChooseSetupPlatformsTextMultiSelectAndEOF(t *testing.T) {
 	forceNonTTY(t)
-	chosen, err := chooseSetupPlatforms(nil, bufio.NewReader(strings.NewReader("2,3\n")))
+	chosen, err := chooseSetupPlatforms(nil, bufio.NewReader(strings.NewReader("1,2\n")))
 	if err != nil {
 		t.Fatalf("choose platforms: %v", err)
 	}
-	if len(chosen) != 2 || chosen[0].Kind != string(codebox.ProviderMistral) || chosen[1].Kind != string(codebox.ProviderOpenAICompatible) {
+	if len(chosen) != 2 || chosen[0].Kind != string(codebox.ProviderOpenAICompatible) || chosen[1].Kind != string(codebox.ProviderMistral) {
 		t.Fatalf("selection = %+v", chosen)
 	}
 	if _, err := chooseSetupPlatforms(nil, bufio.NewReader(strings.NewReader(""))); err == nil {
-		t.Fatal("EOF must cancel instead of accepting the fresh Albert default")
+		t.Fatal("EOF must cancel instead of accepting the fresh OpenAI-compatible default")
 	}
 }
 
-func TestChooseSetupPlatformsTextCanRemoveAlbert(t *testing.T) {
+func TestChooseSetupPlatformsTextCanRemoveOpenAICompatible(t *testing.T) {
 	forceNonTTY(t)
-	chosen, err := chooseSetupPlatforms([]codebox.SetupPlatform{{Kind: string(codebox.ProviderAlbert)}, {Kind: string(codebox.ProviderMistral), CredentialRef: "mistral:api.mistral.ai"}}, bufio.NewReader(strings.NewReader("2\n")))
+	chosen, err := chooseSetupPlatforms([]codebox.SetupPlatform{{Kind: string(codebox.ProviderOpenAICompatible)}, {Kind: string(codebox.ProviderMistral), CredentialRef: "mistral:api.mistral.ai"}}, bufio.NewReader(strings.NewReader("2\n")))
 	if err != nil {
 		t.Fatalf("choose platforms: %v", err)
 	}
 	if len(chosen) != 1 || chosen[0].Kind != string(codebox.ProviderMistral) || chosen[0].CredentialRef != "mistral:api.mistral.ai" {
-		t.Fatalf("Albert was not removed: %+v", chosen)
+		t.Fatalf("OpenAI-compatible was not removed: %+v", chosen)
 	}
-	if _, err := chooseSetupPlatforms([]codebox.SetupPlatform{{Kind: string(codebox.ProviderAlbert)}}, bufio.NewReader(strings.NewReader("\n"))); err != nil {
+	if _, err := chooseSetupPlatforms([]codebox.SetupPlatform{{Kind: string(codebox.ProviderOpenAICompatible)}}, bufio.NewReader(strings.NewReader("\n"))); err != nil {
 		t.Fatalf("an explicit empty-line confirmation should retain current choices: %v", err)
 	}
 }
@@ -112,7 +113,7 @@ func TestChooseSetupPlatformsHuhRunsMultiSelect(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("Huh selector: calls=%d err=%v", calls, err)
 	}
-	if len(chosen) != 1 || chosen[0].Kind != string(codebox.ProviderAlbert) {
+	if len(chosen) != 1 || chosen[0].Kind != string(codebox.ProviderOpenAICompatible) {
 		t.Fatalf("Huh default selection = %+v", chosen)
 	}
 }
@@ -139,6 +140,14 @@ func forcePipedWizard(t *testing.T) {
 	t.Cleanup(func() { stdinIsTTYFn, wizardHuhFn = origTTY, origHuh })
 }
 
+func defaultOpenAISetupPlatform() codebox.SetupPlatform {
+	return codebox.SetupPlatform{
+		Kind:    string(codebox.ProviderOpenAICompatible),
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+}
+
 func resumeTestJournal(platforms []codebox.SetupPlatform, kinds ...string) codebox.SetupJournal {
 	return codebox.SetupJournal{
 		SchemaVersion: 1, Stage: codebox.StageCredential,
@@ -162,7 +171,7 @@ func resumeTestWizard(stateDir string, store *fakeSetupStore) codebox.SetupWizar
 // pre-#305 behavior.
 func TestConfirmResumePlatformsTextAnswers(t *testing.T) {
 	forceLineWizard(t)
-	platforms := []codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}}
+	platforms := []codebox.SetupPlatform{defaultOpenAISetupPlatform(), {Kind: "mistral"}}
 	for _, tc := range []struct {
 		name, input string
 		want        bool
@@ -185,7 +194,7 @@ func TestConfirmResumePlatformsTextAnswers(t *testing.T) {
 					t.Fatalf("keep = %v, want %v", keep, tc.want)
 				}
 			})
-			if !strings.Contains(out, "Plateformes sélectionnées avant l'interruption : Albert API, Mistral AI.") {
+			if !strings.Contains(out, "Plateformes sélectionnées avant l'interruption : Compatible OpenAI, Mistral AI.") {
 				t.Errorf("selection line missing; output:\n%s", out)
 			}
 			if tc.name == "unknown then modify" && !strings.Contains(out, "Réponse non reconnue.") {
@@ -258,24 +267,24 @@ func TestConfirmResumePlatformsHuhAbortCancelsInFrench(t *testing.T) {
 }
 
 // TestSetupPlatformStageResumePipedAsksMissingKeys: a piped resume after an
-// interruption on the FIRST provider (Albert) skips the resume question and
-// reads the key line exactly as before #305.
+// interruption on the FIRST provider (OpenAI-compatible) skips the resume
+// question and reads the key line exactly as before #305.
 func TestSetupPlatformStageResumePipedAsksMissingKeys(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forcePipedWizard(t)
-	j := resumeTestJournal([]codebox.SetupPlatform{{Kind: "albert"}})
+	j := resumeTestJournal([]codebox.SetupPlatform{defaultOpenAISetupPlatform()})
 	store := &fakeSetupStore{}
 	w := resumeTestWizard(stateDir, store)
 	out := captureStdout(t, func() {
-		providers, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("albert-key\n")), true, &j, codebox.DefaultFS, stateDir)
+		providers, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("openai-key\n")), true, &j, codebox.DefaultFS, stateDir)
 		if err != nil {
 			t.Fatalf("stage: %v", err)
 		}
-		if len(providers) != 1 || providers[0].Kind != codebox.ProviderAlbert {
+		if len(providers) != 1 || providers[0].Kind != codebox.ProviderOpenAICompatible {
 			t.Fatalf("providers = %+v", providers)
 		}
 	})
-	if store.puts[codebox.CredentialAlbert] != "albert-key" || len(store.puts) != 1 {
+	if store.puts[codebox.CredentialKind("openai-compatible:api.openai.com")] != "openai-key" || len(store.puts) != 1 {
 		t.Fatalf("puts = %+v", store.puts)
 	}
 	if strings.Contains(out, "[C]ontinuer") {
@@ -301,13 +310,13 @@ func TestSetupPlatformStageResumePipedMistral(t *testing.T) {
 
 // TestSetupPlatformStageResumeModifyDeselectsMistral: interrupted on the
 // Mistral key, the user modifies the selection and drops Mistral. The stored
-// Albert key is kept and no new key is asked.
+// OpenAI-compatible key is kept and no new key is asked.
 func TestSetupPlatformStageResumeModifyDeselectsMistral(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	j := resumeTestJournal(
-		[]codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}},
-		string(codebox.CredentialAlbert),
+		[]codebox.SetupPlatform{defaultOpenAISetupPlatform(), {Kind: "mistral"}},
+		"openai-compatible:api.openai.com",
 	)
 	store := &fakeSetupStore{}
 	w := resumeTestWizard(stateDir, store)
@@ -316,29 +325,29 @@ func TestSetupPlatformStageResumeModifyDeselectsMistral(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stage: %v", err)
 		}
-		if len(providers) != 1 || providers[0].Kind != codebox.ProviderAlbert {
+		if len(providers) != 1 || providers[0].Kind != codebox.ProviderOpenAICompatible {
 			t.Fatalf("Mistral was not deselected: %+v", providers)
 		}
 	})
 	if len(store.puts) != 0 {
 		t.Fatalf("no new key may be stored: %+v", store.puts)
 	}
-	if len(j.Platforms) != 1 || j.Platforms[0].Kind != "albert" {
+	if len(j.Platforms) != 1 || j.Platforms[0].Kind != string(codebox.ProviderOpenAICompatible) {
 		t.Fatalf("journal platforms = %+v", j.Platforms)
 	}
-	if !strings.Contains(out, "Clé Albert API (État) déjà enregistrée.") {
-		t.Errorf("the stored Albert key must be kept without re-asking; output:\n%s", out)
+	if !strings.Contains(out, "Clé OpenAI Compatible déjà enregistrée.") {
+		t.Errorf("the stored OpenAI-compatible key must be kept without re-asking; output:\n%s", out)
 	}
 }
 
-// TestSetupPlatformStageResumeModifyDropsAlbert: the user drops Albert and
-// keeps only Mistral, whose key was already stored before the interruption;
-// no key is re-asked.
-func TestSetupPlatformStageResumeModifyDropsAlbert(t *testing.T) {
+// TestSetupPlatformStageResumeModifyDropsOpenAICompatible: the user drops
+// OpenAI-compatible and keeps only Mistral, whose key was already stored before
+// the interruption; no key is re-asked.
+func TestSetupPlatformStageResumeModifyDropsOpenAICompatible(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	j := resumeTestJournal(
-		[]codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}},
+		[]codebox.SetupPlatform{defaultOpenAISetupPlatform(), {Kind: "mistral"}},
 		string(codebox.CredentialMistral),
 	)
 	store := &fakeSetupStore{}
@@ -381,16 +390,16 @@ func TestSetupPlatformStageResumeOpenAICompatible(t *testing.T) {
 		stateDir, _ := setupTestEnv(t)
 		forceLineWizard(t)
 		j := resumeTestJournal(
-			[]codebox.SetupPlatform{{Kind: "albert"}, openAI},
-			string(codebox.CredentialAlbert),
+			[]codebox.SetupPlatform{openAI, {Kind: "mistral"}},
+			"mistral:api.mistral.ai",
 		)
 		store := &fakeSetupStore{}
 		w := resumeTestWizard(stateDir, store)
-		providers, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("m\n1\n")), true, &j, codebox.DefaultFS, stateDir)
+		providers, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("m\n2\n")), true, &j, codebox.DefaultFS, stateDir)
 		if err != nil {
 			t.Fatalf("stage: %v", err)
 		}
-		if len(providers) != 1 || providers[0].Kind != codebox.ProviderAlbert {
+		if len(providers) != 1 || providers[0].Kind != codebox.ProviderMistral {
 			t.Fatalf("providers = %+v", providers)
 		}
 		if len(store.puts) != 0 {
@@ -403,7 +412,8 @@ func TestSetupPlatformStageResumeOpenAICompatible(t *testing.T) {
 // interactive chooser with keyboard input: each provider can be removed after
 // "Modifier", while the retained provider's stored key is not re-asked (#305).
 func TestSetupPlatformStageResumeHuhModifyDeselectsProvider(t *testing.T) {
-	openAI := codebox.SetupPlatform{Kind: "openai-compatible", Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"}
+	openAI := defaultOpenAISetupPlatform()
+	local := codebox.SetupPlatform{Kind: "local", Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	for _, tc := range []struct {
 		name      string
 		platforms []codebox.SetupPlatform
@@ -411,9 +421,9 @@ func TestSetupPlatformStageResumeHuhModifyDeselectsProvider(t *testing.T) {
 		moves     int
 		want      codebox.ProviderKind
 	}{
-		{name: "drop Albert", platforms: []codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}}, stored: codebox.CredentialMistral, moves: 0, want: codebox.ProviderMistral},
-		{name: "drop Mistral", platforms: []codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}}, stored: codebox.CredentialAlbert, moves: 1, want: codebox.ProviderAlbert},
-		{name: "drop OpenAI-compatible", platforms: []codebox.SetupPlatform{{Kind: "albert"}, openAI}, stored: codebox.CredentialAlbert, moves: 2, want: codebox.ProviderAlbert},
+		{name: "drop OpenAI-compatible", platforms: []codebox.SetupPlatform{openAI, {Kind: "mistral"}}, stored: "mistral:api.mistral.ai", moves: 0, want: codebox.ProviderMistral},
+		{name: "drop Mistral", platforms: []codebox.SetupPlatform{openAI, {Kind: "mistral"}}, stored: "openai-compatible:api.openai.com", moves: 1, want: codebox.ProviderOpenAICompatible},
+		{name: "drop Local", platforms: []codebox.SetupPlatform{openAI, local}, stored: "openai-compatible:api.openai.com", moves: 2, want: codebox.ProviderOpenAICompatible},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stateDir, _ := setupTestEnv(t)
@@ -477,8 +487,8 @@ func TestSetupWizardResumeNeverRestoresWithdrawnStatsConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.Stage = codebox.StageCredential
-	j.Platforms = []codebox.SetupPlatform{{Kind: "albert"}}
-	j.CredentialKinds = []string{string(codebox.CredentialAlbert)}
+	j.Platforms = []codebox.SetupPlatform{defaultOpenAISetupPlatform()}
+	j.CredentialKinds = []string{"openai-compatible:api.openai.com"}
 	// Stale on purpose: the interrupted run had answered yes, and this
 	// journal was never re-synchronized. The withdrawal must still win.
 	j.StatsConsentAsked = true
@@ -546,17 +556,17 @@ func TestProviderKeyStagePresentsIncompatibleURLMessage(t *testing.T) {
 	}
 }
 
-// TestSetupWizardResumeDroppingAlbertRepairsModels covers the full text-rendered
-// resume: after Albert is removed, the old Albert model defaults cannot be
-// persisted with a Mistral-only provider set (#305).
-func TestSetupWizardResumeDroppingAlbertRepairsModels(t *testing.T) {
+// TestSetupWizardResumeDroppingOpenAICompatibleRepairsModels covers the full
+// text-rendered resume: after OpenAI-compatible is removed, its old model
+// defaults cannot be persisted with a Mistral-only provider set (#305).
+func TestSetupWizardResumeDroppingOpenAICompatibleRepairsModels(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceLineWizard(t)
 	previousPresent := setupCredentialPresentFn
 	setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return false }
 	t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
 	j := resumeTestJournal(
-		[]codebox.SetupPlatform{{Kind: "albert"}, {Kind: "mistral"}},
+		[]codebox.SetupPlatform{defaultOpenAISetupPlatform(), {Kind: "mistral"}},
 		string(codebox.CredentialMistral),
 	)
 	j.SkipGitHub = true
@@ -565,9 +575,9 @@ func TestSetupWizardResumeDroppingAlbertRepairsModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Modify the platforms, keep Mistral only, press Enter on the now-empty
-	// model state, then try a bare ID and an explicit Albert reference before
-	// providing a provider-valid model and applying.
-	input := "m\n2\n\nmistral-large-latest\nalbert/Qwen3-Coder-30B-A3B-Instruct\nmistral/mistral-large-latest\na\n"
+	// model state, then try a bare ID and an explicit OpenAI-compatible
+	// reference before providing a provider-valid model and applying.
+	input := "m\n2\n\nmistral-large-latest\nopenai-compatible/Qwen3-Coder-30B-A3B-Instruct\nmistral/mistral-large-latest\na\n"
 	out := captureStdout(t, func() {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 			nil, func(context.Context) error { return nil }, func(string) string { return "" })
@@ -594,5 +604,276 @@ func TestSetupWizardResumeDroppingAlbertRepairsModels(t *testing.T) {
 	}
 	if len(settings.Providers) != 1 || settings.Providers[0].Kind != codebox.ProviderMistral {
 		t.Fatalf("providers = %+v", settings.Providers)
+	}
+}
+
+func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
+	stateDir, settingsPath := setupTestEnv(t)
+	forceLineWizard(t)
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		Providers: []codebox.ProviderSettings{
+			{
+				ID:            "openai-compatible",
+				Kind:          codebox.ProviderOpenAICompatible,
+				Name:          "HostA",
+				BaseURL:       "https://host-a.example/v1",
+				CredentialRef: "openai-compatible:host-a.example",
+				Config:        json.RawMessage(`{"protocol":"openai-chat"}`),
+			},
+			{
+				ID:            "openrouter",
+				Kind:          codebox.ProviderOpenAICompatible,
+				Name:          "OpenRouter",
+				BaseURL:       "https://openrouter.ai/api/v1",
+				CredentialRef: "openai-compatible:openrouter.ai",
+				Config:        json.RawMessage(`{"protocol":"openai-chat","timeoutSeconds":60}`),
+			},
+		},
+		Models:       []string{"openai-compatible/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
+		DefaultModel: "openrouter/anthropic/claude-sonnet",
+	}); err != nil {
+		t.Fatalf("WriteUserSettings: %v", err)
+	}
+
+	previousPresent := setupCredentialPresentFn
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		return kind == "openai-compatible:host-a.example" || kind == "openai-compatible:openrouter.ai"
+	}
+	t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
+
+	j := codebox.SetupJournal{SchemaVersion: 1, Stage: codebox.StageCredential}
+	w := codebox.SetupWizard{FS: codebox.DefaultFS, StateDir: stateDir}
+	var providers []codebox.InferenceProvider
+	var err error
+	captureStdout(t, func() {
+		providers, err = setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("\n")), false, &j, codebox.DefaultFS, stateDir)
+	})
+	if err != nil {
+		t.Fatalf("setupPlatformStage: %v", err)
+	}
+	if len(providers) != 2 {
+		t.Fatalf("setupPlatformStage returned %d providers, want 2: %+v", len(providers), providers)
+	}
+	if providers[0].InstanceID() != "openai-compatible" || providers[1].InstanceID() != "openrouter" {
+		t.Fatalf("setupPlatformStage lost provider instance IDs: [%q, %q]", providers[0].InstanceID(), providers[1].InstanceID())
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(providers[1].Config, &cfg); err != nil || cfg["timeoutSeconds"] != float64(60) {
+		t.Fatalf("setupPlatformStage dropped openrouter Config: %q (err=%v)", string(providers[1].Config), err)
+	}
+
+	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	saved, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if len(saved.Providers) != 2 || saved.Providers[0].ID != "openai-compatible" || saved.Providers[1].ID != "openrouter" {
+		t.Fatalf("saved providers lost multi-instance IDs: %+v", saved.Providers)
+	}
+	var savedCfg map[string]any
+	if err := json.Unmarshal(saved.Providers[1].Config, &savedCfg); err != nil || savedCfg["timeoutSeconds"] != float64(60) {
+		t.Fatalf("saved openrouter lost plugin Config: %q (err=%v)", string(saved.Providers[1].Config), err)
+	}
+}
+
+func TestSetupModelPickerAndFirstRunPreserveProviderInstanceIDs(t *testing.T) {
+	setupTestEnv(t)
+
+	openRouter, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:            "openrouter",
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "OpenRouter",
+		BaseURL:       "https://openrouter.ai/api/v1",
+		CredentialRef: "openai-compatible:openrouter.ai",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultProv, err := codebox.ResolveProvider(codebox.DefaultProviderSettings()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origCat := setupProviderCatalogueFn
+	origOpenAICat := setupModelCatalogueFn
+	origPicker := setupModelPickerRun
+	t.Cleanup(func() {
+		setupProviderCatalogueFn = origCat
+		setupModelCatalogueFn = origOpenAICat
+		setupModelPickerRun = origPicker
+	})
+	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+		return codebox.Catalogue{
+			Models: []codebox.CatalogueModel{{ID: "gpt-4.1", Type: "text-generation"}},
+		}, true, nil
+	}
+	setupProviderCatalogueFn = func(p codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		if p.InstanceID() == "openrouter" {
+			return []codebox.CatalogueModel{
+				{ID: "anthropic/claude-sonnet", Type: "text-generation"},
+				{ID: "openai/gpt-4.1", Type: "text-generation"},
+			}, nil
+		}
+		return nil, errors.New("unexpected provider catalogue call")
+	}
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		initial.done = true
+		return initial, nil
+	}
+
+	// 1. Custom-only instance: fresh pick persists openrouter/<model> for both list and default.
+	models, defModel, answered, err := promptSetupModels([]codebox.InferenceProvider{openRouter}, nil, "")
+	if err != nil || !answered {
+		t.Fatalf("promptSetupModels(openrouter only): answered=%v err=%v", answered, err)
+	}
+	if len(models) != 1 || models[0] != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("promptSetupModels(openrouter only) models = %v, want [openrouter/anthropic/claude-sonnet]", models)
+	}
+	if defModel != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("promptSetupModels(openrouter only) default = %q, want openrouter/anthropic/claude-sonnet", defModel)
+	}
+
+	// 2. Both default + custom instance: saved selections match strictly by instance ID
+	// and never leak openrouter models into openai-compatible or overwrite the openrouter prefix.
+	savedModels := []string{"openai-compatible/gpt-4.1", "openrouter/openai/gpt-4.1"}
+	models, defModel, answered, err = promptSetupModels(
+		[]codebox.InferenceProvider{defaultProv, openRouter},
+		savedModels,
+		"openrouter/openai/gpt-4.1",
+	)
+	if err != nil || !answered {
+		t.Fatalf("promptSetupModels(mixed): answered=%v err=%v", answered, err)
+	}
+	wantModels := []string{"openai-compatible/gpt-4.1", "openrouter/openai/gpt-4.1"}
+	if len(models) != len(wantModels) || models[0] != wantModels[0] || models[1] != wantModels[1] {
+		t.Fatalf("promptSetupModels(mixed) models = %v, want %v", models, wantModels)
+	}
+	if defModel != "openrouter/openai/gpt-4.1" {
+		t.Fatalf("promptSetupModels(mixed) default = %q, want openrouter/openai/gpt-4.1", defModel)
+	}
+
+	// 3. firstRunDefaultModel for custom-only provider resolves openrouter/<model>.
+	gotDefault, err := firstRunDefaultModel(t.TempDir(), []codebox.InferenceProvider{openRouter})
+	if err != nil || gotDefault != "openrouter/anthropic/claude-sonnet" {
+		t.Fatalf("firstRunDefaultModel(openrouter) = (%q, %v), want (openrouter/anthropic/claude-sonnet, nil)", gotDefault, err)
+	}
+
+	// 4. providersHaveSavedModels requires each configured instance to have its own saved model.
+	if providersHaveSavedModels([]codebox.InferenceProvider{defaultProv, openRouter}, []string{"openai-compatible/gpt-4.1"}) {
+		t.Fatal("providersHaveSavedModels falsely accepted default openai-compatible model as satisfying custom openrouter instance")
+	}
+	if !providersHaveSavedModels([]codebox.InferenceProvider{defaultProv, openRouter}, savedModels) {
+		t.Fatal("providersHaveSavedModels rejected valid multi-instance saved models")
+	}
+}
+
+func TestSetupLineModePreservesCustomInstanceModelDefault(t *testing.T) {
+	defaultProv, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRouter, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. reconcileSetupModelsForProviders with both default openai-compatible and
+	// custom openrouter must keep openrouter/<model> without adding openai-compatible/.
+	models, def := reconcileSetupModelsForProviders(
+		[]codebox.InferenceProvider{defaultProv, openRouter},
+		[]string{"openrouter/gpt-4.1"},
+		"",
+	)
+	if len(models) != 1 || models[0] != "openrouter/gpt-4.1" || def != "openrouter/gpt-4.1" {
+		t.Fatalf("reconcileSetupModelsForProviders(mixed, openrouter/gpt-4.1) = (%v, %q), want ([openrouter/gpt-4.1], openrouter/gpt-4.1)", models, def)
+	}
+
+	// 2. Full line-mode setupWizardRun with custom openrouter instance preserves
+	// openrouter/gpt-4.1 as both saved model and default model.
+	for _, tc := range []struct {
+		name      string
+		platforms []codebox.SetupPlatform
+	}{
+		{
+			name: "custom-only openrouter",
+			platforms: []codebox.SetupPlatform{
+				{
+					ID:            "openrouter",
+					Kind:          string(codebox.ProviderOpenAICompatible),
+					Name:          "OpenRouter",
+					BaseURL:       "https://openrouter.ai/api/v1",
+					CredentialRef: "openai-compatible:openrouter.ai",
+				},
+			},
+		},
+		{
+			name: "mixed default and openrouter",
+			platforms: []codebox.SetupPlatform{
+				defaultOpenAISetupPlatform(),
+				{
+					ID:            "openrouter",
+					Kind:          string(codebox.ProviderOpenAICompatible),
+					Name:          "OpenRouter",
+					BaseURL:       "https://openrouter.ai/api/v1",
+					CredentialRef: "openai-compatible:openrouter.ai",
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateDir, settingsPath := setupTestEnv(t)
+			forceLineWizard(t)
+			previousPresent := setupCredentialPresentFn
+			setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return true }
+			t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
+
+			j := resumeTestJournal(tc.platforms, "openai-compatible:openrouter.ai")
+			j.CredentialKinds = []string{string(codebox.CredentialOpenAICompatible), "openai-compatible:openrouter.ai"}
+			j.SkipGitHub = true
+			j.GitName, j.GitEmail = "Test User", "test@example.test"
+			j.Models = nil
+			j.DefaultModel = ""
+			j.ModelChosen = false
+			if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+				t.Fatal(err)
+			}
+
+			var validated []string
+			// Keep platforms (Enter), enter openrouter/gpt-4.1, apply (a).
+			input := "\nopenrouter/gpt-4.1\na\n"
+			code, runErr := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
+				nil, func(context.Context) error { return nil }, func(ref string) string {
+					validated = append(validated, ref)
+					return ""
+				})
+			if code != 0 || runErr != nil {
+				t.Fatalf("setupWizardRun: code=%d err=%v", code, runErr)
+			}
+			settings, readErr := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(settings.Models) != 1 || settings.Models[0] != "openrouter/gpt-4.1" {
+				t.Fatalf("settings.Models = %v, want [openrouter/gpt-4.1]", settings.Models)
+			}
+			if settings.DefaultModel != "openrouter/gpt-4.1" {
+				t.Fatalf("settings.DefaultModel = %q, want openrouter/gpt-4.1", settings.DefaultModel)
+			}
+			if len(validated) != 1 || validated[0] != "openrouter/gpt-4.1" {
+				t.Fatalf("catalogue validated refs = %v, want [openrouter/gpt-4.1]", validated)
+			}
+		})
 	}
 }

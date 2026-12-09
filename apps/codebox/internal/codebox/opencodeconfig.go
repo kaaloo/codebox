@@ -30,18 +30,19 @@ type ManagedOverlay struct {
 	// Model is the effective model ("provider/model-id"). Empty keeps the
 	// embedded default.
 	Model string
-	// Models replaces the managed Albert provider model map when non-empty.
-	Models []AlbertModelConfig
-	// Providers describes the managed non-Albert inference platforms. Albert
-	// stays in Models so settings and overlays written before #180 keep their
-	// meaning; when both are empty the embedded Albert configuration is used
-	// unchanged.
+	// Models replaces the managed default OpenAI-compatible provider model map
+	// when non-empty.
+	Models []OpenAICompatibleModelConfig
+	// Providers describes explicit managed inference platforms (Mistral AI,
+	// custom OpenAI-compatible endpoints, or local servers). When both Models
+	// and Providers are empty, the embedded OpenAI-compatible configuration is
+	// used unchanged.
 	Providers []ProviderOverlay
-	// AlbertEnabled records that Albert API is one of the connected
-	// platforms. When another provider is present and this is false, the
-	// embedded Albert block is removed: advertising models whose key is not
-	// bound in the guest would produce broken choices.
-	AlbertEnabled bool
+	// OpenAICompatibleEnabled records that the default OpenAI-compatible
+	// platform is connected. When another provider is present and this is
+	// false, the embedded openai-compatible block is removed: advertising
+	// models whose key is not bound in the guest would produce broken choices.
+	OpenAICompatibleEnabled bool
 	// MCPConnectors selects managed remote and guest-local entries. User-owned
 	// entries with other names remain untouched.
 	MCPConnectors []string
@@ -50,9 +51,7 @@ type ManagedOverlay struct {
 	AllowWebTools bool
 }
 
-// ProviderModelConfig is one model exposed by a managed non-Albert provider.
-// Unlike an Albert choice it comes from the platform's raw catalogue, so it
-// carries no curated display description.
+// ProviderModelConfig is one model exposed by a managed provider overlay.
 type ProviderModelConfig struct {
 	ID      string `json:"id"`
 	ModelID string `json:"modelID,omitempty"`
@@ -69,11 +68,13 @@ type ProviderOverlay struct {
 	Name      string                `json:"name"`
 	BaseURL   string                `json:"baseURL"`
 	APIKeyEnv string                `json:"apiKeyEnv"`
+	NoKey     bool                  `json:"noKey,omitempty"`
 	Models    []ProviderModelConfig `json:"models"`
 }
 
-// AlbertModelConfig is one curated model exposed by the managed Albert provider.
-type AlbertModelConfig struct {
+// OpenAICompatibleModelConfig is one curated model exposed by the default
+// OpenAI-compatible provider.
+type OpenAICompatibleModelConfig struct {
 	ID          string         `json:"id"`
 	ModelID     string         `json:"modelID,omitempty"`
 	Name        string         `json:"name"`
@@ -81,6 +82,16 @@ type AlbertModelConfig struct {
 	Output      int            `json:"output,omitempty"`
 	RequestBody map[string]any `json:"requestBody,omitempty"`
 	Vision      bool           `json:"vision,omitempty"`
+}
+
+// overlayHasProvider reports whether providers explicitly declares kind.
+func overlayHasProvider(providers []ProviderOverlay, kind string) bool {
+	for _, p := range providers {
+		if p.Kind == kind && len(p.Models) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // opencodeManagedField describes one top-level field the overlay may set.
@@ -105,10 +116,10 @@ func (o ManagedOverlay) EffectiveOverlay() ManagedOverlay {
 }
 
 // firstProviderModel is the fallback model when nothing is selected: the
-// embedded Albert default while Albert is the managed provider, otherwise the
-// first model of the first configured platform.
+// embedded OpenAI-compatible default when default models are in use, otherwise
+// the first model of the first configured platform.
 func (o ManagedOverlay) firstProviderModel() string {
-	if len(o.Models) > 0 || len(o.Providers) == 0 {
+	if (len(o.Models) > 0 && !overlayHasProvider(o.Providers, string(ProviderOpenAICompatible))) || len(o.Providers) == 0 {
 		return defaultOpencodeModel
 	}
 	for _, p := range o.Providers {
@@ -121,9 +132,8 @@ func (o ManagedOverlay) firstProviderModel() string {
 
 // defaultOpencodeModel mirrors assets/opencode-config.json's "model" field.
 // The embedded asset stays the baseline; this constant is what the composer
-// writes when the user selected nothing. DeepSeek V4 Flash is the tool-call
-// reliable default; qwen3-coder stays available as an explicit choice (#347).
-const defaultOpencodeModel = "albert/deepseek-v4-flash"
+// writes when the user selected nothing.
+const defaultOpencodeModel = "openai-compatible/gpt-4.1"
 
 // ComposeConfigContent builds the full OPENCODE_CONFIG_CONTENT from the
 // embedded base and the managed overlay by deep-merging them host-side: the
@@ -145,19 +155,20 @@ func ComposeConfigContent(o ManagedOverlay) (string, error) {
 	if err := json.Unmarshal([]byte(overlayJSON), &overlay); err != nil {
 		return "", fmt.Errorf("analyse de la surcouche générée : %w", err)
 	}
-	// The embedded base always carries an Albert provider. When this run has
-	// no Albert models, the platform is not connected: leaving the base entry
-	// would advertise models whose key is not bound in the guest.
-	if !o.AlbertEnabled && len(o.Providers) > 0 {
+	// The embedded base always carries a default openai-compatible provider.
+	// Remove it whenever other providers are configured without default
+	// openai-compatible enabled, or whenever an explicit openai-compatible
+	// provider overlay replaces it (e.g. a custom endpoint such as Scaleway).
+	hasExplicitOpenAICompat := overlayHasProvider(o.Providers, string(ProviderOpenAICompatible))
+	if hasExplicitOpenAICompat || (!o.OpenAICompatibleEnabled && len(o.Providers) > 0) {
 		if provider, ok := base["providers"].(map[string]any); ok {
-			delete(provider, "albert")
+			delete(provider, string(ProviderOpenAICompatible))
 		}
-	}
-	if len(o.Models) > 0 {
+	} else if len(o.Models) > 0 {
 		provider, _ := base["providers"].(map[string]any)
-		albert, _ := provider["albert"].(map[string]any)
-		if albert != nil {
-			albert["models"] = map[string]any{}
+		openAICompat, _ := provider[string(ProviderOpenAICompatible)].(map[string]any)
+		if openAICompat != nil {
+			openAICompat["models"] = map[string]any{}
 		}
 	}
 	merged := deepMergeMaps(base, overlay)
@@ -285,7 +296,7 @@ func renderOverlayJSON(o ManagedOverlay) (string, error) {
 			fields[f.name] = v
 		}
 	}
-	if len(o.Models) > 0 {
+	if len(o.Models) > 0 && !overlayHasProvider(o.Providers, string(ProviderOpenAICompatible)) {
 		models := make(map[string]any, len(o.Models))
 		for _, model := range o.Models {
 			definition := map[string]any{"name": model.Name}
@@ -309,7 +320,7 @@ func renderOverlayJSON(o ManagedOverlay) (string, error) {
 			}
 			models[model.ID] = definition
 		}
-		fields["providers"] = map[string]any{"albert": map[string]any{"models": models}}
+		fields["providers"] = map[string]any{string(ProviderOpenAICompatible): map[string]any{"models": models}}
 	}
 	if len(o.Providers) > 0 {
 		providers, _ := fields["providers"].(map[string]any)

@@ -31,10 +31,10 @@ func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, 
 	hostGitIdentityFn = func() (string, string) { return "Test User", "test@example.test" }
 	wizard := wizardHuhFn
 	wizardHuhFn = func() bool { return true }
-	albertCatalogue := setupModelCatalogueFn
+	openAICatalogue := setupModelCatalogueFn
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		cat := codebox.Catalogue{}
-		for _, choice := range codebox.CuratedAlbertModels() {
+		for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 			cat.Models = append(cat.Models, codebox.CatalogueModel{ID: choice.ID, Type: "text-generation"})
 		}
 		return cat, true, nil
@@ -59,7 +59,7 @@ func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, 
 		setupCredentialPresentFn = credentialPresent
 		hostGitIdentityFn = identity
 		wizardHuhFn = wizard
-		setupModelCatalogueFn = albertCatalogue
+		setupModelCatalogueFn = openAICatalogue
 		huhRun = run
 		combinedFirstRunInitFn = initRun
 	})
@@ -88,14 +88,14 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 		!strings.Contains((*forms)[2], "[2/6] Modèle par défaut") {
 		t.Fatalf("first-run forms = %v", *forms)
 	}
-	if !initOpts.Combined || !initOpts.Set["providers"] || len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderAlbert {
+	if !initOpts.Combined || !initOpts.Set["providers"] || len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderOpenAICompatible {
 		t.Fatalf("init options = %+v", *initOpts)
 	}
-	if !initOpts.Set["models"] || len(initOpts.Models) != len(codebox.CuratedAlbertModels()) {
-		t.Fatalf("project models = %v, want all %d curated Albert models", initOpts.Models, len(codebox.CuratedAlbertModels()))
+	if !initOpts.Set["models"] || len(initOpts.Models) != len(codebox.DefaultOpenAICompatibleModels()) {
+		t.Fatalf("project models = %v, want all %d curated OpenAI-compatible models", initOpts.Models, len(codebox.DefaultOpenAICompatibleModels()))
 	}
-	if initOpts.DefaultModel != "albert/deepseek-v4-flash" {
-		t.Fatalf("project default model = %q, want albert/deepseek-v4-flash", initOpts.DefaultModel)
+	if initOpts.DefaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("project default model = %q, want openai-compatible/gpt-4.1", initOpts.DefaultModel)
 	}
 	if _, err := os.Stat(codebox.SetupJournalPath(stateDir)); !os.IsNotExist(err) {
 		t.Fatalf("completed combined run must remove the setup journal: %v", err)
@@ -108,7 +108,7 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(us.Providers) != 1 || us.Providers[0].Kind != codebox.ProviderAlbert || us.GitName != "Test User" {
+	if len(us.Providers) != 1 || us.Providers[0].Kind != codebox.ProviderOpenAICompatible || us.GitName != "Test User" {
 		t.Fatalf("machine settings = %+v", us)
 	}
 	complete, err := codebox.HasCompletedSetup(codebox.DefaultFS, stateDir, settingsPath)
@@ -129,7 +129,7 @@ func TestCombinedFirstRunProjectChoicePreservesOtherMachineProviders(t *testing.
 		DefaultModel:  "mistral/mistral-large-latest",
 		Models:        []string{"mistral/mistral-large-latest"},
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
 		},
 	}
@@ -139,11 +139,11 @@ func TestCombinedFirstRunProjectChoicePreservesOtherMachineProviders(t *testing.
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
 		for _, platform := range current {
-			if platform.Kind == string(codebox.ProviderAlbert) {
+			if platform.Kind == string(codebox.ProviderOpenAICompatible) {
 				return []codebox.SetupPlatform{platform}, nil
 			}
 		}
-		t.Fatal("Albert provider missing from defaults")
+		t.Fatal("OpenAI-compatible provider missing from defaults")
 		return nil, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
@@ -151,7 +151,7 @@ func TestCombinedFirstRunProjectChoicePreservesOtherMachineProviders(t *testing.
 	if err != nil || code != 0 {
 		t.Fatalf("combined returning run = %d, %v", code, err)
 	}
-	if len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderAlbert {
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderOpenAICompatible {
 		t.Fatalf("project providers = %+v", initOpts.Providers)
 	}
 	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
@@ -331,7 +331,7 @@ func TestPromptSetupModelsPreservesSavedDefaultWhenCatalogueUnavailable(t *testi
 	}
 }
 
-func TestPromptSetupModelsPreservesSavedCustomAlbertDefault(t *testing.T) {
+func TestPromptSetupModelsPreservesSavedCustomOpenAICompatibleDefault(t *testing.T) {
 	setupTestEnv(t)
 	oldCatalogue := setupModelCatalogueFn
 	oldPicker := setupModelPickerRun
@@ -340,7 +340,7 @@ func TestPromptSetupModelsPreservesSavedCustomAlbertDefault(t *testing.T) {
 		setupModelPickerRun = oldPicker
 	})
 
-	curated := codebox.CuratedAlbertModels()
+	curated := codebox.DefaultOpenAICompatibleModels()
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		cat := codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: "legacy-coder", Type: "text-generation"}}}
 		for _, choice := range curated {
@@ -364,23 +364,23 @@ func TestPromptSetupModelsPreservesSavedCustomAlbertDefault(t *testing.T) {
 				return initial, nil
 			}
 			models, defaultModel, _, err := promptSetupModelsWithPrefix(
-				albertProvidersForSetup(),
+				defaultProvidersForSetup(),
 				tc.current,
-				"albert/legacy-coder",
+				"openai-compatible/legacy-coder",
 				"[2/6]",
 				true,
 			)
 			if err != nil {
 				t.Fatalf("promptSetupModelsWithPrefix = %v", err)
 			}
-			if defaultModel != "albert/legacy-coder" {
-				t.Fatalf("defaultModel = %q, want albert/legacy-coder", defaultModel)
+			if defaultModel != "openai-compatible/legacy-coder" {
+				t.Fatalf("defaultModel = %q, want openai-compatible/legacy-coder", defaultModel)
 			}
-			if !seenPicker.selected["albert/legacy-coder"] || seenPicker.defaultModel != "albert/legacy-coder" {
-				t.Fatalf("picker did not preserve custom Albert default: selected=%v default=%q", seenPicker.selected, seenPicker.defaultModel)
+			if !seenPicker.selected["openai-compatible/legacy-coder"] || seenPicker.defaultModel != "openai-compatible/legacy-coder" {
+				t.Fatalf("picker did not preserve custom OpenAI-compatible default: selected=%v default=%q", seenPicker.selected, seenPicker.defaultModel)
 			}
-			if !containsString(models, "legacy-coder") {
-				t.Fatalf("models = %v, want legacy-coder included", models)
+			if !containsString(models, "openai-compatible/legacy-coder") {
+				t.Fatalf("models = %v, want openai-compatible/legacy-coder included", models)
 			}
 		})
 	}
@@ -393,7 +393,7 @@ func TestSeedInitAnswersReconcilesModelWithSelectedProvider(t *testing.T) {
 		inherited string
 		expected  string
 	}{
-		{name: "incompatible Albert model replaced", inherited: "albert/old-model", expected: "mistral/mistral-large-latest"},
+		{name: "incompatible OpenAI-compatible model replaced", inherited: "openai-compatible/old-model", expected: "mistral/mistral-large-latest"},
 		{name: "compatible Mistral model preserved", inherited: "mistral/mistral-small-latest", expected: "mistral/mistral-small-latest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,22 +423,22 @@ func TestInitRunPiUsesCompatibleFallbackForAutomaticDefault(t *testing.T) {
 		return "", nil
 	})
 	opts := initOptions{
-		Root: root, Harness: string(codebox.HarnessPi), DefaultModel: "albert/qwen3-coder",
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Root: root, Harness: string(codebox.HarnessPi), DefaultModel: "openai-compatible/qwen3-coder",
+		Providers: []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 		Set: map[string]bool{
 			"root": true, "harness": true, "runtime": true, "skills": true, "skills-storage": true, "mcps": true, "github": true,
 		},
 	}
 	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), true)
 	if err != nil || code != 0 {
-		t.Fatalf("Pi initialization with automatic Albert default = %d, %v", code, err)
+		t.Fatalf("Pi initialization with automatic OpenAI-compatible default = %d, %v", code, err)
 	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Model != "albert/deepseek-v4-flash" {
-		t.Fatalf("Pi fallback model = %q, want albert/deepseek-v4-flash", manifest.Model)
+	if manifest.Model != "openai-compatible/gpt-4.1" {
+		t.Fatalf("Pi fallback model = %q, want openai-compatible/gpt-4.1", manifest.Model)
 	}
 }
 
@@ -451,10 +451,10 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		DefaultModel:  "albert/deepseek-v4-flash",
-		Models:        []string{"albert/deepseek-v4-flash"},
+		DefaultModel:  "openai-compatible/deepseek-v4-flash",
+		Models:        []string{"openai-compatible/deepseek-v4-flash"},
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
 		},
 	}); err != nil {
@@ -483,7 +483,7 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.DefaultModel != "albert/deepseek-v4-flash" {
+	if us.DefaultModel != "openai-compatible/deepseek-v4-flash" {
 		t.Fatalf("flag-selected project changed machine default: %q", us.DefaultModel)
 	}
 }
@@ -590,7 +590,7 @@ func TestCombinedFirstRunReplaceUncheckingLocalServerRemovesHostApproval(t *test
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
 		Model:         "local/qwen2.5:3b",
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], local},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -600,18 +600,18 @@ func TestCombinedFirstRunReplaceUncheckingLocalServerRemovesHostApproval(t *test
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], local},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
 		for _, platform := range current {
-			if platform.Kind == string(codebox.ProviderAlbert) {
+			if platform.Kind == string(codebox.ProviderOpenAICompatible) {
 				return []codebox.SetupPlatform{platform}, nil
 			}
 		}
-		t.Fatal("Albert provider missing")
+		t.Fatal("OpenAI-compatible provider missing")
 		return nil, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
@@ -645,10 +645,10 @@ func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		DefaultModel:  "albert/deepseek-v4-flash",
-		Models:        []string{"albert/deepseek-v4-flash"},
+		DefaultModel:  "openai-compatible/deepseek-v4-flash",
+		Models:        []string{"openai-compatible/deepseek-v4-flash"},
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
 		},
 	}); err != nil {
@@ -681,7 +681,7 @@ func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.DefaultModel != "albert/deepseek-v4-flash" {
+	if us.DefaultModel != "openai-compatible/deepseek-v4-flash" {
 		t.Fatalf("scripted project changed machine default: %q", us.DefaultModel)
 	}
 }
@@ -698,7 +698,7 @@ func TestCombinedFirstRunLocalServerFlagRepairsInheritedApproval(t *testing.T) {
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
 		Model:         "local/old-model",
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, oldLocal},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], oldLocal},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +708,7 @@ func TestCombinedFirstRunLocalServerFlagRepairsInheritedApproval(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -738,7 +738,7 @@ func TestCombinedFirstRunLocalServerFlagRepairsInheritedApproval(t *testing.T) {
 	}
 }
 
-func TestMergeFirstRunMachineProvidersMaterializesImplicitAlbert(t *testing.T) {
+func TestMergeFirstRunMachineProvidersMaterializesImplicitOpenAICompatible(t *testing.T) {
 	setupTestEnv(t)
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -746,8 +746,8 @@ func TestMergeFirstRunMachineProvidersMaterializesImplicitAlbert(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		DefaultModel:  "albert/deepseek-v4-flash",
-		Models:        []string{"albert/deepseek-v4-flash"},
+		DefaultModel:  "openai-compatible/deepseek-v4-flash",
+		Models:        []string{"openai-compatible/deepseek-v4-flash"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -756,8 +756,8 @@ func TestMergeFirstRunMachineProvidersMaterializesImplicitAlbert(t *testing.T) {
 		t.Fatal(err)
 	}
 	merged := mergeFirstRunMachineProviders(selected)
-	if len(merged) != 2 || merged[0].Kind != codebox.ProviderAlbert || merged[1].Kind != codebox.ProviderMistral {
-		t.Fatalf("implicit Albert was not preserved: %+v", merged)
+	if len(merged) != 2 || merged[0].Kind != codebox.ProviderOpenAICompatible || merged[1].Kind != codebox.ProviderMistral {
+		t.Fatalf("implicit OpenAI-compatible provider was not preserved: %+v", merged)
 	}
 }
 
@@ -773,7 +773,7 @@ func TestCombinedFirstRunRetryPreservesLocalProviders(t *testing.T) {
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
 		Model:         "local/qwen2.5:3b",
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], local},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +783,7 @@ func TestCombinedFirstRunRetryPreservesLocalProviders(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], local},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -924,10 +924,10 @@ func TestFirstRunDefaultModelRequiresVerifiedChatModel(t *testing.T) {
 	}
 }
 
-func TestCatalogueWarningDoesNotValidateMistralAgainstAlbert(t *testing.T) {
+func TestCatalogueWarningDoesNotValidateMistralAgainstOpenAICompatible(t *testing.T) {
 	original := catalogueModelAPIKeyFn
 	catalogueModelAPIKeyFn = func(string) (string, error) {
-		t.Fatal("a Mistral model must not trigger an Albert credential lookup")
+		t.Fatal("a Mistral model must not trigger an OpenAI-compatible credential lookup")
 		return "", nil
 	}
 	t.Cleanup(func() { catalogueModelAPIKeyFn = original })
@@ -955,7 +955,7 @@ func TestCombinedFirstRunInterruptedProjectKeepsRecoveryJournal(t *testing.T) {
 	if readErr != nil {
 		t.Fatalf("recovery journal missing: %v", readErr)
 	}
-	if len(j.Platforms) != 1 || j.Platforms[0].Kind != string(codebox.ProviderAlbert) {
+	if len(j.Platforms) != 1 || j.Platforms[0].Kind != string(codebox.ProviderOpenAICompatible) {
 		t.Fatalf("journal platforms = %+v", j.Platforms)
 	}
 }
@@ -1078,7 +1078,7 @@ func TestFirstRunProviderDefaultsPreferExistingProject(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1104,7 +1104,7 @@ func TestProviderFlagSelectsMachineConnectionForProject(t *testing.T) {
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 2,
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
+			codebox.DefaultProviderSettings()[0],
 			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
 			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		},
@@ -1253,8 +1253,8 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 			Root:       root,
 			Combined:   true,
 			FromLaunch: true,
-			Model:      "albert/deepseek-v4-flash",
-			Providers:  []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+			Model:      "openai-compatible/deepseek-v4-flash",
+			Providers:  []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible}},
 			Set:        map[string]bool{"root": true, "providers": true, "model": true},
 		}
 		var code int
@@ -1292,7 +1292,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		opts := initOptions{
 			Root:      root,
 			Combined:  true,
-			Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+			Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible}},
 			Set:       map[string]bool{"root": true, "providers": true},
 		}
 		var code int
@@ -1320,7 +1320,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 			Root:      root,
 			Combined:  true,
 			Advanced:  true,
-			Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+			Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible}},
 			Set:       map[string]bool{"root": true, "providers": true},
 		}
 		var code int
@@ -1356,7 +1356,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 		return current, nil
 	}
 	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
-		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "albert/deepseek-v4-flash", nil
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "openai-compatible/deepseek-v4-flash", nil
 	}
 	store := &fakeSetupStore{}
 	newSetupWizardFn = func(fs codebox.FS, stateDir string, _ bool, _ func(context.Context, string) error, _ func(context.Context) error) codebox.SetupWizard {
@@ -1376,7 +1376,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 		view := ansi.Strip(form.View())
 		*forms = append(*forms, view)
-		if strings.Contains(view, "[2/6] Clé Albert API") {
+		if strings.Contains(view, "[2/6] Clé OpenAI Compatible") {
 			field := form.GetFocusedField()
 			field.Focus()
 			for _, r := range "synthetic-test-key" {
@@ -1397,14 +1397,14 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	// Key screen header and links must be rendered inside Huh (so they clear on submit), never left on stdout.
 	sawKeyForm := false
 	for _, view := range *forms {
-		if strings.Contains(view, "[2/6] Clé Albert API") && strings.Contains(view, "albert.playground.etalab.gouv.fr") {
+		if strings.Contains(view, "[2/6] Clé OpenAI Compatible") && strings.Contains(view, codebox.DefaultOpenAICompatibleBaseURL) {
 			sawKeyForm = true
 		}
 	}
 	if !sawKeyForm {
 		t.Fatalf("expected key screen header inside Huh form, forms=%v", *forms)
 	}
-	for _, leaked := range []string{"albert.playground.etalab.gouv.fr", "✅ Clé valide.", "déjà enregistrée"} {
+	for _, leaked := range []string{codebox.DefaultOpenAICompatibleBaseURL, "✅ Clé valide.", "déjà enregistrée"} {
 		if strings.Contains(stdout, leaked) {
 			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
 		}
@@ -1432,7 +1432,7 @@ func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testin
 	pickerCalls := 0
 	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
 		pickerCalls++
-		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "openai/gpt-oss-120b"}, "albert/gpt-oss-120b", nil
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "openai/gpt-oss-120b"}, "openai-compatible/gpt-oss-120b", nil
 	}
 
 	// Project 1 (fresh machine): asks models once and persists them to UserSettings.
@@ -1442,7 +1442,7 @@ func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testin
 	if pickerCalls != 1 {
 		t.Fatalf("project1 pickerCalls = %d, want 1", pickerCalls)
 	}
-	if len(initOpts1.Models) != 2 || initOpts1.DefaultModel != "albert/gpt-oss-120b" {
+	if len(initOpts1.Models) != 2 || initOpts1.DefaultModel != "openai-compatible/gpt-oss-120b" {
 		t.Fatalf("project1 initOpts models = %v default = %q", initOpts1.Models, initOpts1.DefaultModel)
 	}
 	settingsPath, err := codebox.UserSettingsPath()
@@ -1453,11 +1453,11 @@ func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(us.Models) != 2 || us.DefaultModel != "albert/gpt-oss-120b" {
+	if len(us.Models) != 2 || us.DefaultModel != "openai-compatible/gpt-oss-120b" {
 		t.Fatalf("fresh machine UserSettings did not save chosen models: %+v", us)
 	}
 
-	// Project 2 (reusing Albert key on same machine): skips model picker and inherits saved models.
+	// Project 2 (reusing OpenAI-compatible key on same machine): skips model picker and inherits saved models.
 	var initOpts2 initOptions
 	combinedFirstRunInitFn = func(opts initOptions, _ *bufio.Reader, _ bool) (int, error) {
 		initOpts2 = opts
@@ -1470,7 +1470,7 @@ func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testin
 	if pickerCalls != 1 {
 		t.Fatalf("project2 re-asked model picker when key and saved models were reused: pickerCalls=%d", pickerCalls)
 	}
-	if len(initOpts2.Models) != 2 || initOpts2.DefaultModel != "albert/gpt-oss-120b" {
+	if len(initOpts2.Models) != 2 || initOpts2.DefaultModel != "openai-compatible/gpt-oss-120b" {
 		t.Fatalf("project2 did not inherit saved models: models=%v default=%q", initOpts2.Models, initOpts2.DefaultModel)
 	}
 }
@@ -1721,4 +1721,146 @@ func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
 	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "dossier personnel") {
 		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
 	}
+}
+
+func TestOfferProjectInitAndFirstRunForwardCredentialStore(t *testing.T) {
+	setupTestEnv(t)
+
+	// 1. offerProjectInitWithReader must forward parsed.credentialStore to combinedFirstRunFn.
+	t.Run("offerProjectInit forwards parsed credentialStore", func(t *testing.T) {
+		root := initTestProject(t)
+		origCombined := combinedFirstRunFn
+		var seen initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			seen = opts
+			return 0, nil
+		}
+		t.Cleanup(func() { combinedFirstRunFn = origCombined })
+
+		configured, code, err := offerProjectInitWithReader(root, parsedArgs{
+			action:          "attach",
+			credentialStore: "file",
+		}, bufio.NewReader(strings.NewReader("")), true)
+		if !configured || code != 0 || err != nil {
+			t.Fatalf("offerProjectInitWithReader = (%v, %d, %v), want (true, 0, nil)", configured, code, err)
+		}
+		if seen.CredentialStore != "file" {
+			t.Fatalf("combinedFirstRunFn received CredentialStore = %q, want file", seen.CredentialStore)
+		}
+	})
+
+	// 2. forwardGlobalInitArgs + parseInitArgs preserve --credential-store and reject conflicts.
+	t.Run("forwardGlobalInitArgs preserves credential-store", func(t *testing.T) {
+		forwarded := forwardGlobalInitArgs(parsedArgs{credentialStore: "file", initArgs: []string{"--yes"}})
+		opts, err := parseInitArgs(forwarded)
+		if err != nil {
+			t.Fatalf("parseInitArgs(%v): %v", forwarded, err)
+		}
+		if opts.CredentialStore != "file" {
+			t.Fatalf("parsed CredentialStore = %q, want file", opts.CredentialStore)
+		}
+		if _, err := parseInitArgs([]string{"--credential-store", "file", "--credential-store", "keychain"}); err == nil {
+			t.Fatal("parseInitArgs must reject conflicting --credential-store values")
+		}
+	})
+
+	// 3. combinedFirstRun with CredentialStore="file" constructs the file store,
+	// scopes credential presence checks to "file", and writes the key to the file store.
+	t.Run("combinedFirstRun stores key in requested file store", func(t *testing.T) {
+		setupTestEnv(t)
+		root := initTestProject(t)
+		t.Setenv("OPENAI_COMPATIBLE_API_KEY", "")
+
+		origHuh := wizardHuhFn
+		origRun := huhRun
+		origPreflight := setupPreflightFn
+		origCompleted := setupCompletedFn
+		origChoose := firstRunChoosePlatformsFn
+		origChooseModels := firstRunChooseModelsFn
+		origInit := combinedFirstRunInitFn
+		origWithStore := newSetupWizardWithStoreFn
+		origPresent := setupCredentialPresentFn
+		origGit := hostGitIdentityFn
+		t.Cleanup(func() {
+			wizardHuhFn = origHuh
+			huhRun = origRun
+			setupPreflightFn = origPreflight
+			setupCompletedFn = origCompleted
+			firstRunChoosePlatformsFn = origChoose
+			firstRunChooseModelsFn = origChooseModels
+			combinedFirstRunInitFn = origInit
+			newSetupWizardWithStoreFn = origWithStore
+			setupCredentialPresentFn = origPresent
+			hostGitIdentityFn = origGit
+		})
+
+		wizardHuhFn = func() bool { return true }
+		huhRun = func(form *huh.Form) error {
+			form.Init()
+			_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+			view := ansi.Strip(form.View())
+			if strings.Contains(view, "[2/6] Clé OpenAI Compatible") {
+				field := form.GetFocusedField()
+				field.Focus()
+				for _, r := range "sk-first-run-file-key" {
+					field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+				}
+			}
+			return nil
+		}
+		setupPreflightFn = func(context.Context) codebox.SetupPreflight {
+			return codebox.SetupPreflight{VirtualizationOK: true, DiskOK: true}
+		}
+		setupCompletedFn = func() (bool, error) { return false, nil }
+		hostGitIdentityFn = func() (string, string) { return "Test User", "test@example.com" }
+		firstRunChoosePlatformsFn = func(_ []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+			return []codebox.SetupPlatform{{
+				ID:      "openai-compatible",
+				Kind:    string(codebox.ProviderOpenAICompatible),
+				Name:    codebox.DefaultOpenAICompatibleName,
+				BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+			}}, nil
+		}
+		firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+			return []string{"openai-compatible/gpt-4.1"}, "openai-compatible/gpt-4.1", nil
+		}
+		combinedFirstRunInitFn = func(initOptions, *bufio.Reader, bool) (int, error) { return 0, nil }
+
+		var seenScope string
+		setupCredentialPresentFn = func(ctx context.Context, _ codebox.CredentialKind) bool {
+			seenScope, _ = credentialStoreScopeFromContext(ctx)
+			return false
+		}
+		var seenStoreID string
+		var seenFallback bool
+		newSetupWizardWithStoreFn = func(fs codebox.FS, stateDir, storeID string, fallback bool, _ func(context.Context, string) error, ensure func(context.Context) error) codebox.SetupWizard {
+			seenStoreID = storeID
+			seenFallback = fallback
+			return newSetupWizardWithStore(fs, stateDir, storeID, fallback, func(context.Context, string) error { return nil }, ensure)
+		}
+
+		var code int
+		var err error
+		captureStdout(t, func() {
+			code, err = combinedFirstRun(initOptions{
+				Root:            root,
+				FromLaunch:      true,
+				CredentialStore: "file",
+				Set:             map[string]bool{"root": true, "credential-store": true},
+			}, bufio.NewReader(strings.NewReader("")))
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("combinedFirstRun(CredentialStore=file) = (%d, %v)", code, err)
+		}
+		if seenStoreID != "file" || !seenFallback {
+			t.Fatalf("newSetupWizardWithStoreFn got (storeID=%q, fallback=%v), want (file, true)", seenStoreID, seenFallback)
+		}
+		if seenScope != "file" {
+			t.Fatalf("setupCredentialPresentFn saw scope %q, want file", seenScope)
+		}
+		got, err := codebox.ReadStoredCredentialFrom(context.Background(), codebox.CredentialKind("openai-compatible:api.openai.com"), "file")
+		if err != nil || got != "sk-first-run-file-key" {
+			t.Fatalf("file store key = (%q, %v), want (sk-first-run-file-key, nil)", got, err)
+		}
+	})
 }

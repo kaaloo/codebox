@@ -18,8 +18,8 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
-// albertProvidersForSetup is the historical single-platform configuration.
-func albertProvidersForSetup() []codebox.InferenceProvider {
+// defaultProvidersForSetup is the default single-platform configuration.
+func defaultProvidersForSetup() []codebox.InferenceProvider {
 	providers, _ := codebox.ResolveProviders(nil)
 	return providers
 }
@@ -41,7 +41,7 @@ func (f *fakeSetupStore) Put(_ context.Context, kind codebox.CredentialKind, val
 	return nil
 }
 
-func TestSetupPlatformStageStoresAMistralKeyWithoutAlbert(t *testing.T) {
+func TestSetupPlatformStageStoresAMistralKeyWithoutOpenAICompatible(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
 	fs := codebox.DefaultFS
@@ -178,7 +178,7 @@ func TestPromptSetupModelsReplacesADisconnectedPlatformDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, defaultModel, ok, err := promptSetupModels(providers, []string{"albert/qwen3-coder"}, "albert/qwen3-coder")
+	selected, defaultModel, ok, err := promptSetupModels(providers, []string{"openai-compatible/qwen3-coder"}, "openai-compatible/qwen3-coder")
 	if err != nil || !ok {
 		t.Fatalf("prompt: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
@@ -211,7 +211,7 @@ func TestReconcileSetupModelsForProvidersReplacesRemovedManagedDefault(t *testin
 		t.Fatal(err)
 	}
 	selected := []string{"mistral/mistral-large-latest"}
-	_, defaultModel := reconcileSetupModelsForProviders(providers, selected, "albert/qwen3-coder")
+	_, defaultModel := reconcileSetupModelsForProviders(providers, selected, "openai-compatible/qwen3-coder")
 	if defaultModel != selected[0] {
 		t.Fatalf("a removed managed platform's default must be replaced: default=%q", defaultModel)
 	}
@@ -230,9 +230,9 @@ func TestSetupPlatformStageSeedsFromSavedSettings(t *testing.T) {
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 1,
 		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderAlbert},
 			{Kind: codebox.ProviderMistral},
 			{Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -255,8 +255,8 @@ func TestSetupPlatformStageSeedsFromSavedSettings(t *testing.T) {
 	if len(providers) != 3 {
 		t.Fatalf("saved platforms were not seeded: %+v", providers)
 	}
-	if providers[2].BaseURL != "https://api.scaleway.ai/v1" || providers[2].Name != "Scaleway" {
-		t.Fatalf("custom endpoint was not preserved: %+v", providers[2])
+	if providers[1].BaseURL != "https://api.scaleway.ai/v1" || providers[1].Name != "Scaleway" {
+		t.Fatalf("custom endpoint was not preserved: %+v", providers[1])
 	}
 	if len(store.puts) != 0 {
 		t.Fatalf("no key should be re-stored: %+v", store.puts)
@@ -268,7 +268,7 @@ func TestSetupPlatformStageReasksAMissingCredential(t *testing.T) {
 	forceNonTTY(t)
 	previousPresent := setupCredentialPresentFn
 	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
-		return kind == codebox.CredentialAlbert
+		return kind == codebox.CredentialOpenAICompatible
 	}
 	t.Cleanup(func() { setupCredentialPresentFn = previousPresent })
 	settingsPath, err := codebox.UserSettingsPath()
@@ -277,7 +277,7 @@ func TestSetupPlatformStageReasksAMissingCredential(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 1,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, {Kind: codebox.ProviderMistral}},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0], {Kind: codebox.ProviderMistral}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestSetupPlatformStageReasksAMissingCredential(t *testing.T) {
 // model. It runs the real setupModelPickerRun with huhRun stubbed to answer
 // the two forms in order, so the decision logic — not a terminal — is tested.
 func TestSetupModelPickerAcceptsDefaultsAndChangesDefault(t *testing.T) {
-	choices := albertSetupChoices()
+	choices := openAICompatibleSetupChoices()
 	initial := setupModelPicker{
 		choices: choices,
 		selected: map[string]bool{
@@ -353,7 +353,7 @@ func TestSetupModelPickerAcceptsDefaultsAndChangesDefault(t *testing.T) {
 // confirming the multi-select unchanged and accepting the default screen's
 // preselected value keeps the original selection and default.
 func TestSetupModelPickerKeepsPreselectedDefaults(t *testing.T) {
-	choices := albertSetupChoices()
+	choices := openAICompatibleSetupChoices()
 	initial := setupModelPicker{
 		choices: choices,
 		selected: map[string]bool{
@@ -403,7 +403,7 @@ func TestSetupModelPickerKeepsPreselectedDefaults(t *testing.T) {
 // Codex finding on #453 — the existing external-default test stubs
 // setupModelPickerRun and so never exercised this path.
 func TestSetupModelPickerKeepsExternalDefaultOnEnterThrough(t *testing.T) {
-	choices := albertSetupChoices()
+	choices := openAICompatibleSetupChoices()
 	initial := setupModelPicker{
 		choices:         choices,
 		selected:        map[string]bool{choices[0].Ref(): true},
@@ -451,7 +451,7 @@ func TestSetupModelPickerKeepsExternalDefaultOnEnterThrough(t *testing.T) {
 // is not offered by the rebuilt screen: it cannot be selected because it is
 // absent from the options, replacing the former greyed-out row + refusal.
 func TestSetupModelPickerOmitsUnavailableModels(t *testing.T) {
-	choices := albertSetupChoices()
+	choices := openAICompatibleSetupChoices()
 	picker := setupModelPicker{
 		choices: choices,
 		selected: map[string]bool{
@@ -482,7 +482,7 @@ func TestSetupModelPickerOmitsUnavailableModels(t *testing.T) {
 
 func TestPromptSetupModelsPreservesLegacyCustomDefault(t *testing.T) {
 	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		catalogue := codebox.Catalogue{}
 		for _, choice := range choices {
@@ -493,7 +493,7 @@ func TestPromptSetupModelsPreservesLegacyCustomDefault(t *testing.T) {
 	var sawLegacy bool
 	setupModelPickerRun = func(picker setupModelPicker) (setupModelPicker, error) {
 		for _, choice := range picker.choices {
-			if choice.Ref() == "albert/legacy-coder" {
+			if choice.Ref() == "openai-compatible/legacy-coder" {
 				sawLegacy = picker.selected[choice.Ref()] && picker.defaultModel == choice.Ref()
 			}
 		}
@@ -504,19 +504,19 @@ func TestPromptSetupModelsPreservesLegacyCustomDefault(t *testing.T) {
 		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
 	})
 
-	model := "albert/legacy-coder"
-	selected, defaultModel, ok, err := promptSetupModels(albertProvidersForSetup(), setupModelIDsWithLegacyDefault(model), model)
+	model := "openai-compatible/legacy-coder"
+	selected, defaultModel, ok, err := promptSetupModels(defaultProvidersForSetup(), setupModelIDsWithLegacyDefault(model), model)
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sawLegacy || !containsString(selected, "legacy-coder") || defaultModel != model {
+	if !sawLegacy || !containsString(selected, "openai-compatible/legacy-coder") || defaultModel != model {
 		t.Fatalf("legacy custom model was not preserved: selected=%v default=%q sawLegacy=%v", selected, defaultModel, sawLegacy)
 	}
 }
 
 func TestPromptSetupModelsPreservesExternalProviderDefault(t *testing.T) {
 	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		catalogue := codebox.Catalogue{}
 		for _, choice := range choices {
@@ -534,7 +534,7 @@ func TestPromptSetupModelsPreservesExternalProviderDefault(t *testing.T) {
 		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
 	})
 
-	selected, defaultModel, ok, err := promptSetupModels(albertProvidersForSetup(), defaultSetupModelIDs(), "anthropic/claude")
+	selected, defaultModel, ok, err := promptSetupModels(defaultProvidersForSetup(), defaultSetupModelIDs(), "anthropic/claude")
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
@@ -544,8 +544,8 @@ func TestPromptSetupModelsPreservesExternalProviderDefault(t *testing.T) {
 }
 
 func TestCanonicalSetupModelRefMapsLegacyCatalogueID(t *testing.T) {
-	choice := codebox.CuratedAlbertModels()[1]
-	legacyRef := "albert/" + choice.ID
+	choice := codebox.DefaultOpenAICompatibleModels()[1]
+	legacyRef := "openai-compatible/" + choice.ID
 	if got := canonicalSetupModelRef(legacyRef); got != choice.Ref() {
 		t.Fatalf("legacy reference %q mapped to %q, want %q", legacyRef, got, choice.Ref())
 	}
@@ -567,21 +567,142 @@ func TestPromptSetupModelsKeepsDefaultsWhenCatalogueIsUnavailable(t *testing.T) 
 		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
 	})
 
-	selected, defaultModel, ok, err := promptSetupModels(albertProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
+	selected, defaultModel, ok, err := promptSetupModels(defaultProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
 	if !sameStrings(selected, defaultSetupModelIDs()) {
 		t.Fatalf("catalogue outage changed default selections: %v", selected)
 	}
-	if defaultModel != "albert/deepseek-v4-flash" {
-		t.Fatalf("default model = %q, want albert/deepseek-v4-flash", defaultModel)
+	if defaultModel != "openai-compatible/gpt-4.1" {
+		t.Fatalf("default model = %q, want openai-compatible/gpt-4.1", defaultModel)
+	}
+}
+
+func TestPromptSetupModelsOffersLiveOpenAICatalogueChoices(t *testing.T) {
+	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
+	t.Cleanup(func() {
+		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
+	})
+
+	t.Run("curated OpenAI defaults and extra live models both offered", func(t *testing.T) {
+		setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+			// Standard OpenAI /v1/models entries carry no "type" field.
+			return codebox.Catalogue{Models: []codebox.CatalogueModel{
+				{ID: "gpt-4.1"},
+				{ID: "gpt-4.1-mini"},
+				{ID: "gpt-5.4"},
+			}}, true, nil
+		}
+		var seen setupModelPicker
+		setupModelPickerRun = func(picker setupModelPicker) (setupModelPicker, error) {
+			seen = picker
+			picker.done = true
+			return picker, nil
+		}
+		selected, defaultModel, ok, err := promptSetupModelsWithPrefix(defaultProvidersForSetup(), nil, "", "[2/6]", true)
+		if err != nil || !ok {
+			t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
+		}
+		if defaultModel != "openai-compatible/gpt-4.1" {
+			t.Fatalf("defaultModel = %q, want openai-compatible/gpt-4.1", defaultModel)
+		}
+		if !setupModelRefKnown("openai-compatible/gpt-5.4", seen.choices) {
+			t.Fatalf("live non-curated OpenAI model gpt-5.4 was omitted from choices: %+v", seen.choices)
+		}
+	})
+
+	t.Run("catalogue without any curated overlap still produces a selectable default", func(t *testing.T) {
+		setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+			return codebox.Catalogue{Models: []codebox.CatalogueModel{
+				{ID: "gpt-6-preview"},
+				{ID: "gpt-6-mini"},
+			}}, true, nil
+		}
+		setupModelPickerRun = func(picker setupModelPicker) (setupModelPicker, error) {
+			picker.done = true
+			return picker, nil
+		}
+		selected, defaultModel, ok, err := promptSetupModelsWithPrefix(defaultProvidersForSetup(), nil, defaultSetupModel(), "[2/6]", true)
+		if err != nil || !ok {
+			t.Fatalf("live catalogue without curated overlap failed: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
+		}
+		if !sameStrings(selected, []string{"openai-compatible/gpt-6-preview"}) || defaultModel != "openai-compatible/gpt-6-preview" {
+			t.Fatalf("selected=%v default=%q, want [openai-compatible/gpt-6-preview] / openai-compatible/gpt-6-preview", selected, defaultModel)
+		}
+	})
+}
+
+func TestValidateModelAgainstCatalogueTargetsConfiguredCustomProvider(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customPS := codebox.ProviderSettings{
+		Kind:          codebox.ProviderOpenAICompatible,
+		Name:          "CustomAPI",
+		BaseURL:       "https://custom.example/v1",
+		CredentialRef: "openai-compatible:custom.example",
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 3,
+		CredentialRef: customPS.CredentialRef,
+		Providers:     []codebox.ProviderSettings{customPS},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{customPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prevKey, prevFetch := modelsProviderKeyFn, catalogueModelFetchFn
+	t.Cleanup(func() {
+		modelsProviderKeyFn, catalogueModelFetchFn = prevKey, prevFetch
+	})
+
+	var keyHosts []string
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		keyHosts = append(keyHosts, p.Host)
+		if p.Host != "custom.example" {
+			t.Fatalf("requested credential for unexpected host %q", p.Host)
+		}
+		return "custom-host-token", nil
+	}
+	var fetchedURLs []string
+	var fetchedTokens []string
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		fetchedURLs = append(fetchedURLs, url)
+		fetchedTokens = append(fetchedTokens, apiKey)
+		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: "custom-model"}}}, nil
+	}
+
+	if warn := validateModelAgainstProviderCatalogue(providers[0], "openai-compatible/custom-model"); warn != "" {
+		t.Fatalf("valid custom model produced warning: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openai-compatible/missing-model"); warn == "" {
+		t.Fatal("absent custom model should warn")
+	}
+	if len(fetchedURLs) != 2 {
+		t.Fatalf("fetchedURLs = %v, want 2 custom fetches", fetchedURLs)
+	}
+	for i, u := range fetchedURLs {
+		if u != "https://custom.example/v1/models" {
+			t.Fatalf("fetch[%d] URL = %q, want https://custom.example/v1/models (must never send custom key to api.openai.com)", i, u)
+		}
+		if fetchedTokens[i] != "custom-host-token" {
+			t.Fatalf("fetch[%d] token = %q, want custom-host-token", i, fetchedTokens[i])
+		}
+	}
+	if len(keyHosts) != 2 || keyHosts[0] != "custom.example" || keyHosts[1] != "custom.example" {
+		t.Fatalf("keyHosts = %v", keyHosts)
 	}
 }
 
 func TestPromptSetupModelsDropsUnavailableDefaults(t *testing.T) {
 	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: choices[0].ID, Type: "text-generation"}}}, true, nil
 	}
@@ -593,18 +714,18 @@ func TestPromptSetupModelsDropsUnavailableDefaults(t *testing.T) {
 		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
 	})
 
-	selected, defaultModel, ok, err := promptSetupModels(albertProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
+	selected, defaultModel, ok, err := promptSetupModels(defaultProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sameStrings(selected, []string{choices[0].ID}) || defaultModel != choices[0].Ref() {
+	if !sameStrings(selected, []string{choices[0].Ref()}) || defaultModel != choices[0].Ref() {
 		t.Fatalf("unavailable default remained selected: selected=%v default=%q", selected, defaultModel)
 	}
 }
 
 func TestPromptSetupModelsKeepsSelectionWhenCatalogueCacheIsStale(t *testing.T) {
 	previousCatalogue, previousRun := setupModelCatalogueFn, setupModelPickerRun
-	choices := codebox.CuratedAlbertModels()
+	choices := codebox.DefaultOpenAICompatibleModels()
 	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
 		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: choices[0].ID, Type: "text-generation"}}}, false, nil
 	}
@@ -618,7 +739,7 @@ func TestPromptSetupModelsKeepsSelectionWhenCatalogueCacheIsStale(t *testing.T) 
 		setupModelCatalogueFn, setupModelPickerRun = previousCatalogue, previousRun
 	})
 
-	selected, _, ok, err := promptSetupModels(albertProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
+	selected, _, ok, err := promptSetupModels(defaultProvidersForSetup(), defaultSetupModelIDs(), defaultSetupModel())
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v ok=%v err=%v", selected, ok, err)
 	}
@@ -658,7 +779,11 @@ func setupTestEnv(t *testing.T) (stateDir, settingsPath string) {
 	})
 	// msbRuntimeHome reads HOME; an empty dir means "not installed", which
 	// keeps the primitive probe path deterministic.
-	return codebox.DefaultStateDir(), ""
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codebox.DefaultStateDir(), settingsPath
 }
 
 // forceNonTTY pins the wizard's TTY probe to false for the test (the piped
@@ -673,7 +798,11 @@ func forceNonTTY(t *testing.T) {
 		if len(current) > 0 {
 			return current, nil
 		}
-		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderAlbert)}}, nil
+		return []codebox.SetupPlatform{{
+			Kind:    string(codebox.ProviderOpenAICompatible),
+			Name:    codebox.DefaultOpenAICompatibleName,
+			BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+		}}, nil
 	}
 	// A journaled resume keeps its selection without consuming input, so the
 	// scripted tests below keep their pre-#305 prompt sequences.
@@ -749,8 +878,8 @@ func TestSetupDoctorPlainOutputSeparatesSections(t *testing.T) {
 				{Title: "Runtime et état de l'instance du projet", Items: []codebox.DiagnosticItem{
 					{Name: "Runtime Microsandbox géré", Value: "ok", Status: codebox.DiagnosticOK},
 				}},
-				{Title: "Vérification Albert", Items: []codebox.DiagnosticItem{
-					{Name: "Point d'accès Albert", Value: "validé", Status: codebox.DiagnosticOK},
+				{Title: "Vérification OpenAI-compatible", Items: []codebox.DiagnosticItem{
+					{Name: "Endpoint OpenAI-compatible", Value: "validé", Status: codebox.DiagnosticOK},
 				}},
 			},
 		}
@@ -765,7 +894,7 @@ func TestSetupDoctorPlainOutputSeparatesSections(t *testing.T) {
 			t.Fatalf("setup doctor: code=%d err=%v", code, err)
 		}
 	})
-	for _, want := range []string{"Capacité de l'hôte:", "Runtime et état de l'instance du projet:", "Vérification Albert:", "Résultat : aucun problème bloquant détecté"} {
+	for _, want := range []string{"Capacité de l'hôte:", "Runtime et état de l'instance du projet:", "Vérification OpenAI-compatible:", "Résultat : aucun problème bloquant détecté"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q: %q", want, out)
 		}
@@ -777,8 +906,8 @@ func TestSetupDoctorFailedItemReturnsNonZero(t *testing.T) {
 	origCollect := setupDoctorCollectFn
 	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
 		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Vérification Albert",
-			Items: []codebox.DiagnosticItem{{Name: "Point d'accès Albert", Value: "refusé", Status: codebox.DiagnosticFailed}},
+			Title: "Vérification OpenAI-compatible",
+			Items: []codebox.DiagnosticItem{{Name: "Endpoint OpenAI-compatible", Value: "refusé", Status: codebox.DiagnosticFailed}},
 		}}}
 	}
 	origRender := doctorRendererFn
@@ -874,7 +1003,7 @@ func readUserSettingsFile(t *testing.T) map[string]any {
 func TestSetupIntroScreenContent(t *testing.T) {
 	for _, want := range []string{
 		"___ ___   __| | ___| |__   _____  __",
-		"codebox : coder avec l'IA souveraine",
+		"codebox : coder avec l'IA dans une sandbox isolée.",
 		"Cette configuration se fait une seule fois sur ce poste.",
 		"Durée : quelques minutes pour répondre aux questions. Espace disque : au moins 1 Go libre pour la sandbox.",
 		"3 étapes :",
@@ -988,9 +1117,9 @@ func TestSetupWizardShowsIntroBeforeAnyPrompt(t *testing.T) {
 	if introAt < 0 {
 		t.Fatalf("fresh run did not print the intro screen; output:\n%s", out)
 	}
-	keyAt := strings.Index(out, "[1/3] Clé Albert API")
+	keyAt := strings.Index(out, "[1/3] Clé OpenAI Compatible")
 	if keyAt < 0 {
-		t.Fatalf("the Albert prompt never appeared; output:\n%s", out)
+		t.Fatalf("the OpenAI Compatible prompt never appeared; output:\n%s", out)
 	}
 	if introAt > keyAt {
 		t.Errorf("intro must precede the first prompt (intro at %d, prompt at %d)", introAt, keyAt)
@@ -1008,7 +1137,7 @@ func TestSetupWizardReconfigurationSkipsFirstRunIntro(t *testing.T) {
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
 		SchemaVersion: 1,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Providers:     []codebox.ProviderSettings{codebox.DefaultProviderSettings()[0]},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1138,7 +1267,7 @@ func TestSetupWizardRejectedKeyStoresNothing(t *testing.T) {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	if codebox.ContainsCredentialKind(j.CredentialKinds, "albert") {
+	if codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible") || codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible:api.openai.com") {
 		t.Fatal("a rejected key must not be journaled as stored")
 	}
 	// The file fallback store must not exist (no Put happened).
@@ -1227,11 +1356,12 @@ func TestSetupWizardUsesHostGitIdentity(t *testing.T) {
 	if m == nil {
 		t.Fatal("settings file must exist after a completed setup")
 	}
-	if got, _ := m["gitName"].(string); got != "Test User" {
-		t.Fatalf("git name = %q, want host identity", got)
+	gitObj, _ := m["git"].(map[string]any)
+	if got, _ := gitObj["name"].(string); got != "Test User" {
+		t.Fatalf("git.name = %q, want host identity (settings=%v)", got, m)
 	}
-	if got, _ := m["gitEmail"].(string); got != "test@example.test" {
-		t.Fatalf("git email = %q, want host identity", got)
+	if got, _ := gitObj["email"].(string); got != "test@example.test" {
+		t.Fatalf("git.email = %q, want host identity (settings=%v)", got, m)
 	}
 }
 
@@ -1260,8 +1390,8 @@ func TestSetupWizardApplyCancelsPendingGitHubReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j.CredentialKinds = []string{"albert", "github"}
-	j.AlbertVerified = &verified
+	j.CredentialKinds = []string{"openai-compatible", "github"}
+	j.OpenAICompatibleVerified = &verified
 	j.GitHubLogin = "old-account"
 	j.GitHubVerified = &verified
 	j.GitHubReplacePending = true
@@ -1304,7 +1434,7 @@ func TestLegacySetupJournalRecapReportsUnknownCredentialVerification(t *testing.
 		t.Fatal(err)
 	}
 	j.Stage = codebox.StageCredential
-	j.CredentialKinds = []string{"albert", "github"}
+	j.CredentialKinds = []string{"openai-compatible", "github"}
 	j.GitName, j.GitEmail = "Test User", "test@example.test"
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
@@ -1323,34 +1453,40 @@ func TestLegacySetupJournalRecapReportsUnknownCredentialVerification(t *testing.
 	}
 }
 
-// TestAlbertKeyScreenShowsStepAndLinks pins screen 3.2's content: the [1/3]
-// counter, what the key is for, that it goes to the keychain (not the
-// projects), and both links.
-func TestAlbertKeyScreenShowsStepAndLinks(t *testing.T) {
-	header := albertKeyScreenHeader(false)
+// TestProviderKeyScreenShowsStepAndStore pins screen 3.2's content: the [1/3]
+// counter, the platform name/URL, and that the key goes to the keychain (not
+// the projects).
+func TestProviderKeyScreenShowsStepAndStore(t *testing.T) {
+	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := providerKeyScreenHeader(provider, false)
 	for _, want := range []string{
-		"[1/3] Clé Albert API",
-		"L'agent utilise Albert API, l'API d'IA générative de l'État.",
+		"[1/3] Clé " + codebox.DefaultOpenAICompatibleName,
+		codebox.DefaultOpenAICompatibleBaseURL,
 		"La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets.",
-		"Vous n'avez pas encore de clé ?",
-		albertCreateKeyURL,
-		albertQuickstartURL,
 	} {
 		if !strings.Contains(header, want) {
-			t.Errorf("Albert key screen is missing %q", want)
+			t.Errorf("provider key screen is missing %q:\n%s", want, header)
 		}
 	}
-	if !strings.Contains(albertKeyPrompt, "elle ne s'affiche pas") {
-		t.Errorf("the key prompt must say the value is not displayed: %q", albertKeyPrompt)
+	prompt := providerKeyPrompt(provider)
+	if !strings.Contains(prompt, "elle ne s'affiche pas") {
+		t.Errorf("the key prompt must say the value is not displayed: %q", prompt)
 	}
 }
 
-// TestAlbertKeyScreenDescribesTheActualStore pins the fallback wording: with
+// TestProviderKeyScreenDescribesTheActualStore pins the fallback wording: with
 // --fallback the key goes to a consented owner-only file, not the keychain, so
 // the screen must not promise a keychain.
-func TestAlbertKeyScreenDescribesTheActualStore(t *testing.T) {
-	native := albertKeyScreenHeader(false)
-	fallback := albertKeyScreenHeader(true)
+func TestProviderKeyScreenDescribesTheActualStore(t *testing.T) {
+	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := providerKeyScreenHeader(provider, false)
+	fallback := providerKeyScreenHeader(provider, true)
 	if !strings.Contains(native, "trousseau") {
 		t.Errorf("the native store wording must name the keychain: %q", native)
 	}
@@ -1362,21 +1498,26 @@ func TestAlbertKeyScreenDescribesTheActualStore(t *testing.T) {
 	}
 }
 
-// TestAlbertRejectionMessageDistinguishesFromNetwork pins that a refusal names
-// the key page and never reads like the network message.
-func TestAlbertRejectionMessageDistinguishesFromNetwork(t *testing.T) {
-	msg := albertRejectedMessage("HTTP 401")
-	if !strings.Contains(msg, albertCreateKeyURL) {
-		t.Errorf("a rejected key must point at the key page: %q", msg)
+// TestProviderRejectionMessageDistinguishesFromNetwork pins that a refusal
+// says it was refused and never reads like the network message.
+func TestProviderRejectionMessageDistinguishesFromNetwork(t *testing.T) {
+	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := providerRejectedMessage(provider, "HTTP 401")
+	if !strings.Contains(msg, provider.Name) {
+		t.Errorf("a rejected key must name the provider: %q", msg)
 	}
 	if !strings.Contains(msg, "refusé") {
 		t.Errorf("a rejected key must say it was refused: %q", msg)
 	}
-	if msg == albertUnreachableMessage || albertUnreachableMessage == albertRejectedMessage("x") {
+	unreachable := providerUnreachableMessage(provider)
+	if msg == unreachable || unreachable == providerRejectedMessage(provider, "x") {
 		t.Error("refusal and unreachable must be distinct messages")
 	}
-	if !strings.Contains(albertUnreachableMessage, "proxy") {
-		t.Errorf("the unreachable message must mention the administration proxy: %q", albertUnreachableMessage)
+	if !strings.Contains(unreachable, "proxy") {
+		t.Errorf("the unreachable message must mention proxy: %q", unreachable)
 	}
 }
 
@@ -1431,7 +1572,7 @@ func TestSetupWizardUnreachableOffersRetryAndContinue(t *testing.T) {
 			func(context.Context, string) error {
 				calls++
 				if calls == 1 {
-					return fmt.Errorf("could not reach the Albert endpoint: HTTP 503")
+					return fmt.Errorf("could not reach the provider endpoint: HTTP 503")
 				}
 				return nil
 			},
@@ -1444,7 +1585,11 @@ func TestSetupWizardUnreachableOffersRetryAndContinue(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("R must re-validate the key; validation calls=%d", calls)
 	}
-	if !strings.Contains(out, albertUnreachableMessage) {
+	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, providerUnreachableMessage(provider)) {
 		t.Errorf("the unreachable message must be shown; output:\n%s", out)
 	}
 }
@@ -1463,7 +1608,7 @@ func TestSetupWizardUnreachableContinueStoresUnvalidated(t *testing.T) {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 			func(context.Context, string) error {
 				calls++
-				return fmt.Errorf("could not reach the Albert endpoint: HTTP 503")
+				return fmt.Errorf("could not reach the OpenAI-compatible endpoint: HTTP 503")
 			},
 			func(context.Context) error { return nil },
 			func(string) string { return "" })
@@ -1488,8 +1633,8 @@ func TestSetupWizardUnreachableContinueStoresUnvalidated(t *testing.T) {
 }
 
 // TestSetupWizardFlowIsKeyThenModelsThenGitHub pins the epic's announced order:
-// clé Albert API -> modèles -> GitHub. The [n/3] counters and the intro's
-// "3 étapes" are only truthful in that order.
+// clé OpenAI Compatible -> modèles -> GitHub. The [n/3] counters and the
+// intro's "3 étapes" are only truthful in that order.
 func TestSetupWizardFlowIsKeyThenModelsThenGitHub(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
@@ -1505,7 +1650,7 @@ func TestSetupWizardFlowIsKeyThenModelsThenGitHub(t *testing.T) {
 			t.Fatalf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	keyAt := strings.Index(out, "[1/3] Clé Albert API")
+	keyAt := strings.Index(out, "[1/3] Clé OpenAI Compatible")
 	modelAt := strings.Index(out, "Modèles (références séparées")
 	githubAt := strings.Index(out, "[3/3] GitHub (facultatif)")
 	if keyAt < 0 || modelAt < 0 || githubAt < 0 {
@@ -1539,7 +1684,7 @@ func TestExplicitDefaultModelSurvivesAnAbortAndAnUnansweredResume(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	us.DefaultModel = "albert/old"
+	us.DefaultModel = "openai-compatible/old"
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, us); err != nil {
 		t.Fatal(err)
 	}
@@ -1556,8 +1701,8 @@ func TestExplicitDefaultModelSurvivesAnAbortAndAnUnansweredResume(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defaultModel := "albert/old"
-	if !j.ModelChosen || j.DefaultModel != defaultModel || len(j.Models) != 2 || !containsString(j.Models, "old") {
+	defaultModel := "openai-compatible/old"
+	if !j.ModelChosen || j.DefaultModel != defaultModel || len(j.Models) != 2 || !containsString(j.Models, defaultModel) {
 		t.Fatalf("run 1 must journal the default model set: chosen=%v model=%q models=%v", j.ModelChosen, j.DefaultModel, j.Models)
 	}
 
@@ -1595,7 +1740,7 @@ func TestUnansweredModelPromptKeepsTheSavedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	us.DefaultModel = "albert/keep-me"
+	us.DefaultModel = "openai-compatible/keep-me"
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, path, us); err != nil {
 		t.Fatal(err)
 	}
@@ -1611,7 +1756,7 @@ func TestUnansweredModelPromptKeepsTheSavedModel(t *testing.T) {
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
-	if after.DefaultModel != "albert/keep-me" {
+	if after.DefaultModel != "openai-compatible/keep-me" {
 		t.Fatalf("an unanswered model prompt must keep the saved model; got %q", after.DefaultModel)
 	}
 }
@@ -1627,7 +1772,7 @@ func TestEmptyModelAnswerPreservesLegacyCustomChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j.DefaultModel = "albert/previous-choice"
+	j.DefaultModel = "openai-compatible/previous-choice"
 	j.ModelChosen = true
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
@@ -1644,7 +1789,7 @@ func TestEmptyModelAnswerPreservesLegacyCustomChoice(t *testing.T) {
 			t.Fatalf("run: code=%d err=%v", code, rerr)
 		}
 	})
-	defaultModel := "albert/previous-choice"
+	defaultModel := "openai-compatible/previous-choice"
 	path, perr := codebox.UserSettingsPath()
 	if perr != nil {
 		t.Fatal(perr)
@@ -1653,7 +1798,7 @@ func TestEmptyModelAnswerPreservesLegacyCustomChoice(t *testing.T) {
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
-	if us.DefaultModel != defaultModel || len(us.Models) != 2 || !containsString(us.Models, "previous-choice") {
+	if us.DefaultModel != defaultModel || len(us.Models) != 2 || !containsString(us.Models, defaultModel) {
 		t.Fatalf("Enter must preserve the legacy model and enable it; got model=%q models=%v", us.DefaultModel, us.Models)
 	}
 }
@@ -1668,7 +1813,7 @@ func TestModelChoiceSurvivesAbortAfterTheModelStage(t *testing.T) {
 	journalPastPreflight(t, stateDir)
 	// key -> model -> skip GitHub (empty) -> default identity (two empties)
 	// -> refuse at the recap, which aborts after the model stage.
-	input := "the-key\nalbert/some-model\n\n\n\nn\n"
+	input := "the-key\nopenai-compatible/some-model\n\n\n\nn\n"
 	_ = captureStdout(t, func() {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 			func(context.Context, string) error { return nil },
@@ -1682,14 +1827,14 @@ func TestModelChoiceSurvivesAbortAfterTheModelStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.DefaultModel != "albert/some-model" {
+	if j.DefaultModel != "openai-compatible/some-model" {
 		t.Fatalf("the model chosen before the abort must be journaled; got %q", j.DefaultModel)
 	}
 	// The settings write must still be deferred to Apply.
 	path, perr := codebox.UserSettingsPath()
 	if perr == nil {
 		us, rerr := codebox.ReadUserSettings(codebox.DefaultFS, path)
-		if rerr == nil && us.DefaultModel == "albert/some-model" {
+		if rerr == nil && us.DefaultModel == "openai-compatible/some-model" {
 			t.Fatal("an aborted run must not write the model into user settings")
 		}
 	}
@@ -1707,7 +1852,7 @@ func TestSetupUnreachableTypoReasksInsteadOfExiting(t *testing.T) {
 	out := captureStdout(t, func() {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 			func(context.Context, string) error {
-				return fmt.Errorf("could not reach the Albert endpoint: HTTP 503")
+				return fmt.Errorf("could not reach the OpenAI-compatible endpoint: HTTP 503")
 			},
 			func(context.Context) error { return nil },
 			func(string) string { return "" })
@@ -1734,7 +1879,7 @@ func TestSetupUnreachableUnansweredPromptStoresNothing(t *testing.T) {
 	input := "only-key\n"
 	code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 		func(context.Context, string) error {
-			return fmt.Errorf("could not reach the Albert endpoint: HTTP 503")
+			return fmt.Errorf("could not reach the OpenAI-compatible endpoint: HTTP 503")
 		},
 		func(context.Context) error { return nil },
 		func(string) string { return "" })
@@ -1750,8 +1895,8 @@ func TestSetupUnreachableUnansweredPromptStoresNothing(t *testing.T) {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	if codebox.ContainsCredentialKind(j.CredentialKinds, "albert") {
-		t.Fatal("an unanswered retry prompt must not journal albert as stored")
+	if codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible") || codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible:api.openai.com") {
+		t.Fatal("an unanswered retry prompt must not journal openai-compatible as stored")
 	}
 }
 
@@ -1770,7 +1915,7 @@ func TestSetupUnreachableRetryThenAbandonStoresNothing(t *testing.T) {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
 			func(context.Context, string) error {
 				negativeCalls++
-				return fmt.Errorf("could not reach the Albert endpoint: HTTP 503")
+				return fmt.Errorf("could not reach the OpenAI-compatible endpoint: HTTP 503")
 			},
 			func(context.Context) error { return nil },
 			func(string) string { return "" })
@@ -1789,8 +1934,8 @@ func TestSetupUnreachableRetryThenAbandonStoresNothing(t *testing.T) {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	if codebox.ContainsCredentialKind(j.CredentialKinds, "albert") {
-		t.Fatal("a retry that was abandoned must not journal albert as stored")
+	if codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible") || codebox.ContainsCredentialKind(j.CredentialKinds, "openai-compatible:api.openai.com") {
+		t.Fatal("a retry that was abandoned must not journal openai-compatible as stored")
 	}
 	if negativeCalls == 0 {
 		t.Fatal("precondition: the endpoint was never probed")
@@ -1933,7 +2078,7 @@ func TestSetupWizardGitHubValidFineGrainedToken(t *testing.T) {
 	if strings.Contains(out, "github_pat_secretvalue") {
 		t.Errorf("the token must never be displayed; output:\n%s", out)
 	}
-	for _, want := range []string{"Clé Albert API      enregistrée dans un fichier protégé (vérifiée)", "GitHub              token vérifié, compte @moncompte", "téléchargement, installation, puis démarrage"} {
+	for _, want := range []string{"Clé OpenAI Compatible enregistrée dans un fichier protégé (vérifiée)", "GitHub              token vérifié, compte @moncompte", "téléchargement, installation, puis démarrage"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("recap is missing %q; output:\n%s", want, out)
 		}
@@ -2121,5 +2266,136 @@ func TestSetupPlatformStageRejectsACorrectedEndpointSharingAHost(t *testing.T) {
 	_, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader(input)), true, &j, fs, stateDir)
 	if err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
 		t.Fatalf("a corrected endpoint sharing a host must be refused: %v", err)
+	}
+}
+
+func TestSetupExplicitCredentialStoreOverridesEnvInWizard(t *testing.T) {
+	stateDir, _ := setupTestEnv(t)
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := ""
+	for _, store := range reg.CredentialStores() {
+		if store.Capabilities().Native {
+			nativeID = store.Meta().ID
+			break
+		}
+	}
+	if nativeID == "" {
+		t.Skip("no native credential store registered on this platform")
+	}
+
+	// Ambient CODEBOX_CREDENTIAL_STORE=file must NOT override an explicit native
+	// store ID passed into newSetupWizardWithStore.
+	t.Setenv("CODEBOX_CREDENTIAL_STORE", "file")
+	w := newSetupWizardWithStore(codebox.DefaultFS, stateDir, nativeID, false, nil, nil)
+	store, err := w.Store(context.Background())
+	if err != nil {
+		t.Fatalf("newSetupWizardWithStore(%q).Store failed: %v", nativeID, err)
+	}
+	if store.Kind() == "file" {
+		t.Fatalf("explicit --credential-store %s fell back to file store despite explicit override", nativeID)
+	}
+
+	// Incompatible --fallback + native --credential-store must be rejected.
+	if code, err := setupCmdWithStore([]string{"--fallback", "--credential-store", nativeID}, ""); code != 2 || err == nil {
+		t.Fatalf("setupCmdWithStore(--fallback --credential-store %s) = (%d, %v), want exit 2", nativeID, code, err)
+	}
+}
+
+func TestValidateModelAgainstCatalogueCustomInstancePrefix(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultPS := codebox.ProviderSettings{
+		ID:      "openai-compatible",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    codebox.DefaultOpenAICompatibleName,
+		BaseURL: codebox.DefaultOpenAICompatibleBaseURL,
+	}
+	openRouterPS := codebox.ProviderSettings{
+		ID:      "openrouter",
+		Kind:    codebox.ProviderOpenAICompatible,
+		Name:    "OpenRouter",
+		BaseURL: "https://openrouter.ai/api/v1",
+	}
+	ollamaPS := codebox.ProviderSettings{
+		ID:      "ollama",
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://127.0.0.1:11434/v1",
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 3,
+		Providers:     []codebox.ProviderSettings{defaultPS, openRouterPS, ollamaPS},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{defaultPS, openRouterPS, ollamaPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRouter := providers[1]
+
+	prevKey, prevFetch := modelsProviderKeyFn, catalogueModelFetchFn
+	t.Cleanup(func() {
+		modelsProviderKeyFn, catalogueModelFetchFn = prevKey, prevFetch
+	})
+
+	var keyInstanceIDs []string
+	modelsProviderKeyFn = func(p codebox.InferenceProvider) (string, error) {
+		keyInstanceIDs = append(keyInstanceIDs, p.InstanceID())
+		return p.InstanceID() + "-token", nil
+	}
+	var fetchedURLs []string
+	catalogueModelFetchFn = func(_ context.Context, _ *http.Client, apiKey, url string) (codebox.Catalogue, error) {
+		fetchedURLs = append(fetchedURLs, url)
+		if url == "https://openrouter.ai/api/v1/models" {
+			if apiKey != "openrouter-token" {
+				t.Errorf("openrouter fetch received wrong token %q", apiKey)
+			}
+			return codebox.Catalogue{
+				Models: []codebox.CatalogueModel{
+					{ID: "gpt-4.1"},
+					{ID: "anthropic/claude-sonnet"},
+				},
+			}, nil
+		}
+		return codebox.Catalogue{Models: []codebox.CatalogueModel{{ID: "gpt-4o"}}}, nil
+	}
+
+	if warn := validateModelAgainstProviderCatalogue(openRouter, "openrouter/gpt-4.1"); warn != "" {
+		t.Fatalf("validateModelAgainstProviderCatalogue(openrouter/gpt-4.1) warned: %s", warn)
+	}
+	if warn := validateModelAgainstProviderCatalogue(openRouter, "openrouter/anthropic/claude-sonnet"); warn != "" {
+		t.Fatalf("validateModelAgainstProviderCatalogue(openrouter/anthropic/claude-sonnet) warned: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openrouter/gpt-4.1"); warn != "" {
+		t.Fatalf("validateModelAgainstCatalogue(openrouter/gpt-4.1) warned: %s", warn)
+	}
+	if warn := validateModelAgainstCatalogue("openrouter/missing"); warn == "" {
+		t.Fatal("validateModelAgainstCatalogue(openrouter/missing) should warn")
+	}
+	for i, u := range fetchedURLs {
+		if u != "https://openrouter.ai/api/v1/models" {
+			t.Fatalf("fetch[%d] URL = %q, want openrouter models URL", i, u)
+		}
+	}
+	for i, id := range keyInstanceIDs {
+		if id != "openrouter" {
+			t.Fatalf("key[%d] instance = %q, want openrouter", i, id)
+		}
+	}
+
+	// Custom local instance must not trigger OpenAI-compatible catalogue fetch.
+	fetchedURLs = nil
+	if warn := validateModelAgainstCatalogue("ollama/qwen2.5:3b"); warn != "" {
+		t.Fatalf("validateModelAgainstCatalogue(ollama/qwen2.5:3b) warned: %s", warn)
+	}
+	if len(fetchedURLs) != 0 {
+		t.Fatalf("custom local model triggered OpenAI-compatible fetch: %v", fetchedURLs)
 	}
 }

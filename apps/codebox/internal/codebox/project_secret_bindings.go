@@ -244,7 +244,7 @@ func validateProjectSecretBindingSet(set projectSecretBindingSet, namespace stri
 		if b.GuestEnv == "" || !isGuestEnvName(b.GuestEnv) {
 			return fmt.Errorf("la liaison de secret de projet %s a un nom de variable de sandbox invalide", b.Name)
 		}
-		if reserved[b.GuestEnv] {
+		if reserved[b.GuestEnv] || IsProviderAPIKeyEnv(b.GuestEnv) {
 			return fmt.Errorf("la liaison de secret de projet %s masquerait la variable de sandbox réservée %s", b.Name, b.GuestEnv)
 		}
 		if prev, dup := byGuestEnv[b.GuestEnv]; dup {
@@ -379,6 +379,13 @@ func (m *MicrosandboxRuntime) projectSecretStore() (*ProjectSecretStore, error) 
 	root := m.cfg.WorkspaceDir
 	if root == "" {
 		return nil, ErrProjectSecretNoScope
+	}
+	if storeScope := NormalizeCredentialStoreScope(m.CredentialStore); storeScope != "" {
+		store, err := credentialStoreForKind(storeScope)
+		if err != nil {
+			return nil, err
+		}
+		return NewProjectSecretStore(root, m.stateDirOrDefault(), store)
 	}
 	return projectSecretStoreFor(root, m.stateDirOrDefault())
 }

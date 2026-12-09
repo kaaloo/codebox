@@ -110,6 +110,12 @@ func MSBSDKVersion() string {
 	return msb.SDKVersion()
 }
 
+// EnsureMSBRuntime verifies or installs the pinned managed Microsandbox
+// runtime (or validates explicit MSB_PATH/MSB_LIBKRUNFW_PATH overrides).
+func EnsureMSBRuntime(ctx context.Context) error {
+	return ensureMSBRuntime(ctx, nil)
+}
+
 func ensureMSBRuntime(ctx context.Context, client *http.Client) error {
 	if msb.SDKVersion() != msbRuntimeVersion {
 		return fmt.Errorf("incompatibilité de version Microsandbox SDK/runtime : SDK %s, runtime hébergé %s", msb.SDKVersion(), msbRuntimeVersion)
@@ -196,7 +202,7 @@ func validateInstalledMSBRuntime(ctx context.Context) error {
 		return err
 	}
 	if !managedMSBRuntimeTrusted(home, artifact) {
-		return fmt.Errorf("le runtime Microsandbox géré est absent ou a échoué aux contrôles d'intégrité ; lancez 'codebox start --microsandbox' pour l'installer ou le réparer")
+		return fmt.Errorf("le runtime Microsandbox géré est absent ou a échoué aux contrôles d'intégrité ; lancez 'codebox start --runtime microsandbox' pour l'installer ou le réparer")
 	}
 	return nil
 }

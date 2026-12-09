@@ -2,23 +2,13 @@ import { Plugin } from "@opencode/plugin/tui";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import {
   buildStatusLines,
   estimateTokens,
-  fetchAlbertLimits,
-  fetchAlbertUsage,
-  isAlbertProvider,
-  pruneWindow,
-  type AccountModelLimits,
-  type DailyUsage,
-  type RequestSample,
   type SegmentTone,
   type StatusBarConfig,
 } from "./status-core.ts";
-
-const POLL_INTERVAL_MS = 10_000;
-const WINDOW_TICK_MS = 5_000;
 
 function loadConfig(): StatusBarConfig {
   try {
@@ -79,97 +69,15 @@ export default Plugin.define({
   id: "codebox.status",
   setup(context) {
     const config = loadConfig();
-
-    const [requests, setRequests] = createSignal<RequestSample[]>([]);
-    const [now, setNow] = createSignal(Date.now());
     const [lastDispatchContextBySession, setLastDispatchContextBySession] = createSignal<Record<string, number>>({});
-    const [accountLimits, setAccountLimits] = createSignal<AccountModelLimits | undefined>(undefined);
-    const [limitsChecked, setLimitsChecked] = createSignal(false);
-    const [dailyUsage, setDailyUsage] = createSignal<DailyUsage | undefined>(undefined);
-    const [usageUnavailable, setUsageUnavailable] = createSignal(false);
-
-    let pollSeq = 0;
-    let lastTargetKey = "";
-    let currentTarget: {
-      providerID?: string;
-      baseURL?: string;
-      apiKey?: string;
-      apiModelID?: string;
-      aliasModelID?: string;
-    } = {};
-
-    async function pollAlbert() {
-      const target = currentTarget;
-      const seq = ++pollSeq;
-      if (!isAlbertProvider(target.providerID, target.baseURL)) {
-        setAccountLimits(undefined);
-        setLimitsChecked(false);
-        setDailyUsage(undefined);
-        setUsageUnavailable(false);
-        return;
-      }
-
-      const baseURL = target.baseURL || "https://albert.api.etalab.gouv.fr/v1";
-      const apiKey = target.apiKey || process.env.ALBERT_API_KEY;
-      const keyId = process.env.ALBERT_KEY_ID || undefined;
-      const nowMs = Date.now();
-
-      const [limitsRes, usageRes] = await Promise.allSettled([
-        fetchAlbertLimits(baseURL, apiKey, [target.apiModelID, target.aliasModelID], nowMs),
-        fetchAlbertUsage(baseURL, apiKey, nowMs, { keyId }),
-      ]);
-
-      if (seq !== pollSeq) return;
-
-      if (limitsRes.status === "fulfilled") {
-        setAccountLimits(limitsRes.value);
-      } else {
-        setAccountLimits(undefined);
-      }
-      setLimitsChecked(true);
-
-      if (usageRes.status === "fulfilled") {
-        setDailyUsage(usageRes.value);
-        setUsageUnavailable(false);
-      } else {
-        setUsageUnavailable(true);
-      }
-      setNow(Date.now());
-    }
 
     const unsubStepStarted = context.data.on("session.step.started", (event: any) => {
       const sessionID: string | undefined = event?.data?.sessionID;
       const messages = sessionID ? context.data.session.message.list(sessionID) : [];
       const est = Math.max(1, estimateTokens(messages));
-      const ts = Date.now();
-      const evModel = event?.data?.model;
-      const listedModels = context.data.location.model.list(context.location) ?? [];
-      const listedProviders = context.data.location.provider.list(context.location) ?? [];
-      const resolvedModel =
-        evModel?.providerID && evModel?.modelID
-          ? listedModels.find(
-              (m) => m.providerID === evModel.providerID && (m.id === evModel.modelID || m.modelID === evModel.modelID),
-            )
-          : undefined;
-      const evProviderID: string | undefined = evModel?.providerID ?? currentTarget.providerID;
-      const resolvedProvider = evProviderID ? listedProviders.find((p) => p.id === evProviderID) : undefined;
-      const resolvedSettings = (resolvedModel?.settings ?? resolvedProvider?.settings) as
-        | { readonly baseURL?: string }
-        | undefined;
-      const evBaseURL =
-        resolvedSettings?.baseURL ?? (evProviderID === currentTarget.providerID ? currentTarget.baseURL : undefined);
-      const modelKey =
-        resolvedModel?.modelID ?? evModel?.modelID ?? currentTarget.apiModelID ?? currentTarget.aliasModelID;
       if (sessionID) {
         setLastDispatchContextBySession((prev) => ({ ...prev, [sessionID]: est }));
       }
-      if (isAlbertProvider(evProviderID, evBaseURL)) {
-        setRequests((prev) => [
-          ...pruneWindow(prev, ts),
-          { t: ts, tokens: est, model: modelKey, provider: evProviderID, baseURL: evBaseURL },
-        ]);
-      }
-      setNow(ts);
     });
 
     const unsubStepEnded = context.data.on("session.step.ended", (event: any) => {
@@ -182,20 +90,7 @@ export default Plugin.define({
       if (sessionID && reportedInput > 0) {
         setLastDispatchContextBySession((prev) => ({ ...prev, [sessionID]: reportedInput }));
       }
-      void pollAlbert();
     });
-
-    const pollTimer = setInterval(() => {
-      void pollAlbert();
-    }, POLL_INTERVAL_MS);
-
-    const windowTimer = setInterval(() => {
-      if (requests().length > 0) {
-        const ts = Date.now();
-        setRequests((prev) => pruneWindow(prev, ts));
-        setNow(ts);
-      }
-    }, WINDOW_TICK_MS);
 
     const unslot = context.ui.slot({
       replace: "prompt.footer",
@@ -215,31 +110,6 @@ export default Plugin.define({
           const sel = currentSelection();
           if (!sel) return undefined;
           return models().find((m) => m.providerID === sel.providerID && m.id === sel.modelID);
-        });
-
-        createEffect(() => {
-          const sel = currentSelection();
-          const prov = activeProvider();
-          const mod = activeModel();
-          const settings = (mod?.settings ?? prov?.settings) as
-            | { readonly baseURL?: string; readonly apiKey?: string }
-            | undefined;
-          const next = {
-            providerID: sel?.providerID,
-            baseURL: settings?.baseURL,
-            apiKey: settings?.apiKey,
-            apiModelID: mod?.modelID ?? sel?.modelID,
-            aliasModelID: sel?.modelID,
-          };
-          const key = `${next.providerID ?? ""}|${next.apiModelID ?? ""}|${next.baseURL ?? ""}`;
-          currentTarget = next;
-          if (key !== lastTargetKey) {
-            lastTargetKey = key;
-            setAccountLimits(undefined);
-            setLimitsChecked(false);
-            setUsageUnavailable(false);
-            void pollAlbert();
-          }
         });
 
         const sessionTotals = createMemo<SessionTokenTotals>(() => {
@@ -280,14 +150,7 @@ export default Plugin.define({
             lastContextTokens: lastCtx,
             sessionInputTokens: totals.sessionInputTokens,
             sessionOutputTokens: totals.sessionOutputTokens,
-            requests: requests(),
-            now: now(),
-            accountLimits: accountLimits(),
-            limitsChecked: limitsChecked(),
-            dailyUsage: dailyUsage(),
-            usageUnavailable: usageUnavailable(),
             config,
-            env: process.env,
           });
         });
 
@@ -312,7 +175,7 @@ export default Plugin.define({
         };
 
         onCleanup(() => {
-          // Slot unmounted; intervals stay owned by plugin cleanup.
+          // Slot unmounted; event subscriptions stay owned by plugin cleanup.
         });
 
         return (
@@ -360,8 +223,6 @@ export default Plugin.define({
     });
 
     return () => {
-      clearInterval(pollTimer);
-      clearInterval(windowTimer);
       unsubStepStarted();
       unsubStepEnded();
       unslot();

@@ -463,12 +463,12 @@ func TestReconcileBackendRestartInstallsSkillsBeforeRelaunch(t *testing.T) {
 func TestGitHubOriginParticipatesOnlyForResolvedBinding(t *testing.T) {
 	isolateHostState(t)
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
-	albert := testBindings(m.cfg.APIKey)
-	github := append(append([]resolvedBinding{}, albert...), resolvedBinding{
+	primary := testBindings(m.cfg.APIKey)
+	github := append(append([]resolvedBinding{}, primary...), resolvedBinding{
 		msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"},
 	})
 	m.cfg.GitHubRemote = GitHubRemote{URL: "https://github.com/owner/one.git", Repo: "owner/one"}
-	without := m.desiredState(true, albert, nil)
+	without := m.desiredState(true, primary, nil)
 	legacyHash := sha256.New()
 	for _, part := range []string{"cb-state-v1", without.Instance, string(without.Isolation), without.Image, without.Username,
 		"rev:" + without.CredentialRev, "gen:" + without.CredentialGeneration} {
@@ -485,15 +485,15 @@ func TestGitHubOriginParticipatesOnlyForResolvedBinding(t *testing.T) {
 	if before.ConfigRevision() == after.ConfigRevision() {
 		t.Fatal("approved origin changes must not reconcile as a no-op")
 	}
-	revoked := m.desiredState(true, albert, &applied)
-	if revoked.GitHubOrigin != before.GitHubOrigin || bindingsRevision(github) == bindingsRevision(albert) {
+	revoked := m.desiredState(true, primary, &applied)
+	if revoked.GitHubOrigin != before.GitHubOrigin || bindingsRevision(github) == bindingsRevision(primary) {
 		t.Fatal("revoking GitHub must remove its credential binding but retain the initialized origin")
 	}
 	revokedState := revoked.toState()
 	if err := m.validateAppliedGitHubOrigin(github, &revokedState); err == nil {
 		t.Fatal("reapproval against a changed repository must still be refused after revocation")
 	}
-	if without.ConfigRevision() != m.desiredState(true, albert, nil).ConfigRevision() {
+	if without.ConfigRevision() != m.desiredState(true, primary, nil).ConfigRevision() {
 		t.Fatal("origin changes must not affect projects without a GitHub binding")
 	}
 	if got := m.desiredState(false, nil, &applied); got.ConfigRevision() != before.ConfigRevision() {
@@ -647,7 +647,7 @@ func TestReconcileSurfacesRecreateAsError(t *testing.T) {
 	if err == nil || !errorsAs(err, &need) {
 		t.Fatalf("Reconcile must refuse with ErrRecreateNeeded, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "DESTROYS") && !strings.Contains(err.Error(), "recreate --microsandbox") {
+	if !strings.Contains(err.Error(), "DESTROYS") && !strings.Contains(err.Error(), "recreate --runtime microsandbox") {
 		t.Fatalf("error must name the loss and the explicit command: %v", err)
 	}
 	for _, call := range client.calls {
@@ -731,7 +731,7 @@ func TestReconcileRefusesCredentialOpsWhenUnresolved(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	// No resolvable credential: neither the env key nor a stored entry.
 	m.cfg.APIKey = ""
-	m.cfg.CredentialRef = "missing-ref"
+	m.cfg.CredentialRef = "openai-compatible:api.openai.com"
 	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
 	}
@@ -760,7 +760,7 @@ func TestReconcileRefusesCredentialOpsWhenUnresolved(t *testing.T) {
 	if strings.Contains(err.Error(), "(<nil>)") {
 		t.Fatalf("the refusal must name the resolution cause, not <nil>: %v", err)
 	}
-	if !strings.Contains(err.Error(), "missing-ref") && !strings.Contains(err.Error(), "credential") {
+	if !strings.Contains(err.Error(), "openai-compatible:api.openai.com") && !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("the refusal must name what could not be resolved: %v", err)
 	}
 	for _, call := range client.calls {
@@ -806,12 +806,12 @@ func TestInstanceStateReadsLegacyNumericCredentialGen(t *testing.T) {
 		t.Fatalf("the legacy number maps to the empty marker: %q", st.CredentialGen)
 	}
 	// The current string composite round-trips.
-	st.CredentialGen = credentialGenJSON("albert@native:2;github@file:1")
+	st.CredentialGen = credentialGenJSON("openai-compatible@native:2;github@file:1")
 	if err := WriteInstanceState(DefaultFS, path, *st); err != nil {
 		t.Fatal(err)
 	}
 	again, err := ReadInstanceState(DefaultFS, path)
-	if err != nil || string(again.CredentialGen) != "albert@native:2;github@file:1" {
+	if err != nil || string(again.CredentialGen) != "openai-compatible@native:2;github@file:1" {
 		t.Fatalf("string composite round trip: %+v, %v", again, err)
 	}
 }
@@ -980,7 +980,7 @@ func TestReconcileNamesExactCreationFixedCauses(t *testing.T) {
 		client := &fakeMSBClient{exists: true, status: "running"}
 		m := newTestMicrosandbox(t, client)
 		m.cfg.Providers = []InferenceProvider{
-			{Kind: ProviderAlbert, Host: msbAllowHost, APIKeyEnv: msbAPISecretEnv, CredentialKind: CredentialAlbert},
+			{Kind: ProviderOpenAICompatible, Host: msbAllowHost, APIKeyEnv: msbAPISecretEnv, CredentialKind: CredentialOpenAICompatible},
 			{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1", LocalPort: 11434, NoKey: true},
 		}
 		m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
@@ -1062,4 +1062,175 @@ func TestRecreateClearsStaleApplyRecord(t *testing.T) {
 	if _, err := os.Stat(recordPath); !os.IsNotExist(err) {
 		t.Fatalf("Recreate must remove stale applied-guest-changes.json: err=%v", err)
 	}
+}
+
+func TestReconcileRemovesObsoleteCustomProviderRegistrationOnRefresh(t *testing.T) {
+	t.Run("store-sourced custom provider removed during refresh and restart", func(t *testing.T) {
+		isolateHostState(t)
+		client := &fakeMSBClient{
+			exists:      true,
+			status:      "running",
+			execDefault: &fakeMSBExecResult{code: msbPrepareReady},
+		}
+		m := newTestMicrosandbox(t, client)
+		m.cfg.NetworkMode = NetworkModeOpen
+		m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
+
+		openRouter, err := ResolveProvider(ProviderSettings{
+			ID:            "openrouter",
+			Kind:          ProviderOpenAICompatible,
+			Name:          "OpenRouter",
+			BaseURL:       "https://openrouter.ai/api/v1",
+			CredentialRef: "openai-compatible:openrouter.ai",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defaultProv, err := ResolveProvider(DefaultProviderSettings()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.cfg.Providers = []InferenceProvider{defaultProv, openRouter}
+		m.credentialRead = func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
+			switch kind {
+			case CredentialOpenAICompatible:
+				return "default-key", "native", nil
+			case CredentialKind("openai-compatible:openrouter.ai"):
+				return "openrouter-key", "native", nil
+			default:
+				return "", "", ErrCredentialNotFound
+			}
+		}
+
+		// Record initial applied state containing both default + openrouter.
+		initialBindings, err := m.resolveBindings(context.Background())
+		if err != nil {
+			t.Fatalf("resolveBindings(initial): %v", err)
+		}
+		statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+		initialState := m.desiredState(true, initialBindings, nil).toState()
+		if err := WriteInstanceState(DefaultFS, statePath, initialState); err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(filepath.Dir(statePath))
+
+		// Now remove openrouter from the effective provider configuration.
+		m.cfg.Providers = []InferenceProvider{defaultProv}
+		if err := m.Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile(remove openrouter): %v", err)
+		}
+		opts := msbNextStartOptions(client.modifiedEnv, client.modifiedBindings, client.modifiedPreviouslyApplied)
+		found := false
+		for _, env := range opts.SecretsRemove {
+			if env == "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("SecretsRemove = %v (previouslyApplied = %v), must include CODEBOX_PROVIDER_OPENROUTER_API_KEY", opts.SecretsRemove, client.modifiedPreviouslyApplied)
+		}
+	})
+
+	t.Run("env-sourced custom provider removed during refresh", func(t *testing.T) {
+		isolateHostState(t)
+		t.Setenv("CODEBOX_PROVIDER_OPENROUTER_API_KEY", "env-openrouter-key")
+		client := &fakeMSBClient{
+			exists:      true,
+			status:      "running",
+			execDefault: &fakeMSBExecResult{code: msbPrepareReady},
+		}
+		m := newTestMicrosandbox(t, client)
+		m.cfg.NetworkMode = NetworkModeOpen
+		m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
+
+		openRouter, err := ResolveProvider(ProviderSettings{
+			ID:      "openrouter",
+			Kind:    ProviderOpenAICompatible,
+			Name:    "OpenRouter",
+			BaseURL: "https://openrouter.ai/api/v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defaultProv, err := ResolveProvider(DefaultProviderSettings()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.cfg.Providers = []InferenceProvider{defaultProv, openRouter}
+		initialBindings, err := m.resolveBindings(context.Background())
+		if err != nil {
+			t.Fatalf("resolveBindings(initial): %v", err)
+		}
+		statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+		if err := WriteInstanceState(DefaultFS, statePath, m.desiredState(true, initialBindings, nil).toState()); err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(filepath.Dir(statePath))
+
+		m.cfg.Providers = []InferenceProvider{defaultProv}
+		if err := m.Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile(remove env openrouter): %v", err)
+		}
+		opts := msbNextStartOptions(client.modifiedEnv, client.modifiedBindings, client.modifiedPreviouslyApplied)
+		found := false
+		for _, env := range opts.SecretsRemove {
+			if env == "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("SecretsRemove = %v (previouslyApplied = %v), must include env-sourced CODEBOX_PROVIDER_OPENROUTER_API_KEY", opts.SecretsRemove, client.modifiedPreviouslyApplied)
+		}
+	})
+
+	t.Run("legacy BoundCredentials without AppliedProviderEnvs still unregisters custom provider", func(t *testing.T) {
+		isolateHostState(t)
+		client := &fakeMSBClient{
+			exists:      true,
+			status:      "running",
+			execDefault: &fakeMSBExecResult{code: msbPrepareReady},
+		}
+		m := newTestMicrosandbox(t, client)
+		m.cfg.NetworkMode = NetworkModeOpen
+		m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
+
+		defaultProv, err := ResolveProvider(DefaultProviderSettings()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.cfg.Providers = []InferenceProvider{defaultProv}
+		statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+		legacyState := InstanceState{
+			SchemaVersion:    instanceStateSchemaVersion,
+			Instance:         m.InstanceName(),
+			Isolation:        string(m.cfg.Isolation),
+			Image:            msbImageForConfig(m.cfg, nil),
+			Harness:          string(m.cfg.EffectiveHarness()),
+			NetworkMode:      string(NetworkModeOpen),
+			ConfigRevision:   "stale-rev",
+			CredentialRev:    "stale-cred",
+			BoundCredentials: []string{"openai-compatible:openrouter.ai@native#CODEBOX_PROVIDER_OPENROUTER_API_KEY"},
+		}
+		if err := WriteInstanceState(DefaultFS, statePath, legacyState); err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(filepath.Dir(statePath))
+
+		if err := m.Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile(legacy BoundCredentials): %v", err)
+		}
+		opts := msbNextStartOptions(client.modifiedEnv, client.modifiedBindings, client.modifiedPreviouslyApplied)
+		found := false
+		for _, env := range opts.SecretsRemove {
+			if env == "CODEBOX_PROVIDER_OPENROUTER_API_KEY" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("SecretsRemove = %v (previouslyApplied = %v), must derive CODEBOX_PROVIDER_OPENROUTER_API_KEY from legacy BoundCredentials", opts.SecretsRemove, client.modifiedPreviouslyApplied)
+		}
+	})
 }

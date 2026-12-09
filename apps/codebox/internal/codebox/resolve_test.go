@@ -124,17 +124,17 @@ func TestResolvePrecedence(t *testing.T) {
 			name:    "project wins over user",
 			key:     "model",
 			def:     "",
-			project: map[string]string{"model": "albert/x"},
-			user:    map[string]string{"model": "albert/y"},
-			want:    "albert/x",
+			project: map[string]string{"model": "openai-compatible/x"},
+			user:    map[string]string{"model": "openai-compatible/y"},
+			want:    "openai-compatible/x",
 			src:     SourceProject,
 		},
 		{
 			name: "user wins over default",
 			key:  "model",
-			def:  "albert/default",
-			user: map[string]string{"model": "albert/y"},
-			want: "albert/y",
+			def:  "openai-compatible/default",
+			user: map[string]string{"model": "openai-compatible/y"},
+			want: "openai-compatible/y",
 			src:  SourceUser,
 		},
 		{
@@ -164,7 +164,7 @@ func TestResolvePrecedenceValues(t *testing.T) {
 	s := Settings{
 		Flag:    map[string]string{"runtime": "agent-vm"},
 		Env:     map[string]string{"isolation": "full"},
-		Project: map[string]string{"model": "albert/x"},
+		Project: map[string]string{"model": "openai-compatible/x"},
 		User:    map[string]string{"credential_ref": "main"},
 	}
 	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "agent-vm" || !got.Set {
@@ -173,8 +173,8 @@ func TestResolvePrecedenceValues(t *testing.T) {
 	if got := s.resolveValue("isolation", "backend"); got.Value != "full" {
 		t.Errorf("isolation = %+v, want full", got)
 	}
-	if got := s.resolveValue("model", ""); got.Value != "albert/x" || got.Source != SourceProject {
-		t.Errorf("model = %+v, want albert/x from project", got)
+	if got := s.resolveValue("model", ""); got.Value != "openai-compatible/x" || got.Source != SourceProject {
+		t.Errorf("model = %+v, want openai-compatible/x from project", got)
 	}
 	if got := s.resolveValue("credential_ref", ""); got.Value != "main" || got.Source != SourceUser {
 		t.Errorf("credential_ref = %+v, want main from user", got)
@@ -190,10 +190,10 @@ func TestResolveExplicitEmptyWins(t *testing.T) {
 	// password.
 	s := Settings{
 		Env:     map[string]string{"model": ""},
-		Project: map[string]string{"model": "albert/x"},
-		User:    map[string]string{"model": "albert/y"},
+		Project: map[string]string{"model": "openai-compatible/x"},
+		User:    map[string]string{"model": "openai-compatible/y"},
 	}
-	got := s.resolveValue("model", "albert/default")
+	got := s.resolveValue("model", "openai-compatible/default")
 	if !got.Set || got.Value != "" {
 		t.Errorf("model = %+v, want explicit empty (Set=true, Value=\"\")", got)
 	}
@@ -204,7 +204,7 @@ func TestResolveExplicitEmptyWins(t *testing.T) {
 
 func TestResolveUnsetVsExplicitEmptyDistinct(t *testing.T) {
 	s := Settings{}
-	got := s.resolveValue("model", "albert/default")
+	got := s.resolveValue("model", "openai-compatible/default")
 	if got.Set {
 		t.Error("Set = true for unset field, want false")
 	}
@@ -249,7 +249,7 @@ func TestReadUserSettingsMissingFileIsDefaults(t *testing.T) {
 func TestReadUserSettingsRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/x/settings.json"
-	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "albert/x", CredentialRef: "main"}
+	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "openai-compatible/x", CredentialRef: "main"}
 	if err := WriteUserSettings(fs, path, in); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "albert/x" || us.CredentialRef != "main" {
+	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "openai-compatible/x" || us.CredentialRef != "main" {
 		t.Errorf("round trip = %+v", us)
 	}
 	if us.SchemaVersion != userSettingsSchemaVersion {
@@ -283,9 +283,20 @@ func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 	}
 }
 
+func TestReadUserSettingsLegacySchemaRejected(t *testing.T) {
+	for _, ver := range []string{"1", "2"} {
+		fs := newMapFS()
+		fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": `+ver+`, "defaultRuntime": "agent-vm"}`), 0o600)
+		_, err := ReadUserSettings(fs, "/x/settings.json")
+		if err == nil || !strings.Contains(err.Error(), "codebox setup") {
+			t.Fatalf("v%s err = %v, want clean-break legacy rejection pointing at codebox setup", ver, err)
+		}
+	}
+}
+
 func TestReadUserSettingsSecretFieldRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 1, "apiKey": "sk-literal"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 3, "apiKey": "sk-literal"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "credentialRef") {
 		t.Fatalf("err = %v, want secret-field rejection pointing at credentialRef", err)
@@ -294,7 +305,7 @@ func TestReadUserSettingsSecretFieldRejected(t *testing.T) {
 
 func TestReadProjectManifestSecretFieldRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.files["/root/.codebox/project.json"] = []byte(`{"schemaVersion": 1, "token": "ghp_literal"}`)
+	fs.files["/root/.codebox/project.json"] = []byte(`{"schemaVersion": 9, "token": "ghp_literal"}`)
 	_, err := ReadProjectManifest(fs, "/root/.codebox/project.json")
 	if err == nil || !strings.Contains(err.Error(), "token") {
 		t.Fatalf("err = %v, want secret-field rejection naming token", err)
@@ -310,27 +321,42 @@ func TestReadLockfileSecretFieldRejected(t *testing.T) {
 	}
 }
 
-func TestProjectManifestMCPSelectionBumpsSchemaAndReadsPreviousVersion(t *testing.T) {
+func TestProjectManifestV9CleanBreakAndRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/root/.codebox/project.json"
-	fs.files[path] = []byte(`{"schemaVersion":2,"mcpConnectors":["context7"]}`)
+	// Legacy versions v2, v7, v8 must fail closed under clean-break v9.
+	for _, raw := range []string{
+		`{"schemaVersion":2,"mcpConnectors":["context7"]}`,
+		`{"schemaVersion":7,"secrets":{"projectId":"22222222-2222-4222-8222-222222222222","bindings":[]}}`,
+		`{"schemaVersion":8,"runtime":"microsandbox"}`,
+	} {
+		fs.files[path] = []byte(raw)
+		if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "codebox init") {
+			t.Fatalf("legacy manifest %s err = %v, want rejection pointing at codebox init", raw, err)
+		}
+	}
+
+	// Valid v9 manifest with mcp and plugin-scoped secrets block round-trips cleanly.
+	fs.files[path] = []byte(`{"schemaVersion":9,"mcp":["context7"],"secrets":{"source":"gateway","config":{"projectId":"22222222-2222-4222-8222-222222222222"},"bindings":[]}}`)
 	manifest, err := ReadProjectManifest(fs, path)
-	if err != nil || manifest.SchemaVersion != 2 || len(manifest.MCPConnectors) != 1 || manifest.MCPConnectors[0] != "context7" {
-		t.Fatalf("previous schema selection = %+v, %v", manifest, err)
+	if err != nil || manifest.SchemaVersion != 9 || len(manifest.MCPConnectors) != 1 || manifest.MCPConnectors[0] != "context7" {
+		t.Fatalf("v9 manifest = %+v, %v", manifest, err)
+	}
+	if manifest.Secrets == nil || manifest.Secrets.Source != "gateway" || manifest.Secrets.ProjectID != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("v9 secrets = %+v", manifest.Secrets)
 	}
 	if err := WriteProjectManifest(fs, path, manifest); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(fs.files[path]), `"schemaVersion": 8`) {
-		t.Fatalf("updated manifest did not write schema version 8: %s", fs.files[path])
+	written := string(fs.files[path])
+	for _, want := range []string{`"schemaVersion": 9`, `"mcp"`, `"context7"`, `"source": "gateway"`, `"22222222-2222-4222-8222-222222222222"`} {
+		if !strings.Contains(written, want) {
+			t.Fatalf("written v9 manifest missing %q: %s", want, written)
+		}
 	}
-	// A schemaVersion 7 manifest with the optional secrets block is readable.
-	fs.files[path] = []byte(`{"schemaVersion":7,"secrets":{"projectId":"22222222-2222-4222-8222-222222222222","bindings":[]}}`)
-	manifest, err = ReadProjectManifest(fs, path)
-	if err != nil || manifest.Secrets == nil || manifest.Secrets.ProjectID != "22222222-2222-4222-8222-222222222222" {
-		t.Fatalf("schema 7 secrets manifest = %+v, %v", manifest, err)
-	}
-	fs.files[path] = []byte(`{"schemaVersion":9}`)
+
+	// Future schema v10 is rejected.
+	fs.files[path] = []byte(`{"schemaVersion":10}`)
 	if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
 		t.Fatalf("unsupported future manifest schema error = %v", err)
 	}
@@ -416,7 +442,7 @@ func TestExplainRedactsNothingBecauseItNeverSeesSecrets(t *testing.T) {
 func TestExplainShowsSourcePerField(t *testing.T) {
 	s := Settings{
 		Env:     map[string]string{"isolation": "full"},
-		Project: map[string]string{"model": "albert/x"},
+		Project: map[string]string{"model": "openai-compatible/x"},
 	}
 	out := FormatExplain(Explain(s))
 	if !strings.Contains(out, "isolation") || !strings.Contains(out, "full") {
@@ -424,78 +450,6 @@ func TestExplainShowsSourcePerField(t *testing.T) {
 	}
 	if !strings.Contains(out, "model") {
 		t.Errorf("explain missing model: %q", out)
-	}
-}
-
-func TestImportLegacyDotenvMapsRecognizedKeys(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nISOLATION=full\nWORKSPACE_DIR=/tmp/p\n")
-	if imp.Mapped["runtime"] != "agent-vm" {
-		t.Errorf("runtime = %q, want agent-vm", imp.Mapped["runtime"])
-	}
-	if imp.Mapped["isolation"] != "full" {
-		t.Errorf("isolation = %q, want full", imp.Mapped["isolation"])
-	}
-	if imp.Mapped["workspace_dir"] != "/tmp/p" {
-		t.Errorf("workspace_dir = %q, want /tmp/p", imp.Mapped["workspace_dir"])
-	}
-	if len(imp.Unrecognized) != 0 {
-		t.Errorf("Unrecognized = %v, want empty", imp.Unrecognized)
-	}
-}
-
-func TestImportLegacyDotenvListsVariableNamesWithoutValues(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nCONTEXT7_API_KEY=context-secret\nUNKNOWN=value\nRUNTIME=other\n")
-	if got, want := strings.Join(imp.Keys, ","), "CONTEXT7_API_KEY,RUNTIME,UNKNOWN"; got != want {
-		t.Fatalf("Keys = %q, want %q", got, want)
-	}
-	if strings.Contains(strings.Join(imp.Keys, " "), "secret") || strings.Contains(strings.Join(imp.Keys, " "), "value") {
-		t.Fatal("legacy key summary contains dotenv values")
-	}
-}
-
-func TestImportLegacyDotenvCredentialIsAdviceNotValue(t *testing.T) {
-	imp := ImportLegacyDotenv("ALBERT_API_KEY=sk-super-secret\nSOME_TOKEN=abc\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty (credentials never mapped)", imp.Mapped)
-	}
-	out := imp.FormatLegacyImport()
-	if strings.Contains(out, "sk-super-secret") || strings.Contains(out, "abc") {
-		t.Errorf("preview leaked secret bytes: %q", out)
-	}
-	if !strings.Contains(out, "trousseau") {
-		t.Errorf("preview missing credential advice: %q", out)
-	}
-}
-
-func TestImportLegacyDotenvUnrecognizedReported(t *testing.T) {
-	imp := ImportLegacyDotenv("SOME_RANDOM_FLAG=1\nANOTHER=2\nTART_IMAGE=ghcr.io/example/macos:latest\nTART_MTU=1400\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty", imp.Mapped)
-	}
-	if len(imp.Unrecognized) != 4 {
-		t.Errorf("Unrecognized = %v, want 4 entries (including removed Tart keys)", imp.Unrecognized)
-	}
-}
-
-func TestImportLegacyDotenvCredentialShapedUnknownKeyIsAdvice(t *testing.T) {
-	// An unknown variable whose name looks like a credential must not be
-	// mapped or echoed, only advised.
-	imp := ImportLegacyDotenv("MY_SERVICE_SECRET=hunter2\n")
-	if len(imp.Mapped) != 0 {
-		t.Errorf("Mapped = %v, want empty", imp.Mapped)
-	}
-	if len(imp.Unrecognized) != 0 {
-		t.Errorf("Unrecognized = %v, want empty (credential-shaped keys are advice, not unrecognized)", imp.Unrecognized)
-	}
-	if strings.Contains(imp.FormatLegacyImport(), "hunter2") {
-		t.Error("preview leaked credential-shaped value")
-	}
-}
-
-func TestImportLegacyDotenvDuplicateFirstWins(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=microsandbox\nRUNTIME=agent-vm\n")
-	if imp.Mapped["runtime"] != "microsandbox" {
-		t.Errorf("runtime = %q, want first definition (microsandbox)", imp.Mapped["runtime"])
 	}
 }
 
@@ -531,5 +485,76 @@ func TestExplainFlagIsHighestPrecedence(t *testing.T) {
 	}
 	if got := s.setting("runtime"); got.Value != "agent-vm" || got.source != SourceFlag {
 		t.Errorf("flag must win: %+v", got)
+	}
+}
+
+func TestCustomProviderCredentialRefDoesNotPolluteDefaultMirror(t *testing.T) {
+	fs := newMapFS()
+	userPath := "/home/u/.config/codebox/settings.json"
+	usIn := UserSettings{
+		SchemaVersion: 3,
+		Providers: []ProviderSettings{
+			{
+				ID:      "openai-compatible",
+				Kind:    ProviderOpenAICompatible,
+				Name:    DefaultOpenAICompatibleName,
+				BaseURL: DefaultOpenAICompatibleBaseURL,
+			},
+			{
+				ID:            "openrouter",
+				Kind:          ProviderOpenAICompatible,
+				Name:          "OpenRouter",
+				BaseURL:       "https://openrouter.ai/api/v1",
+				CredentialRef: "openai-compatible:openrouter.ai",
+			},
+		},
+	}
+	if err := WriteUserSettings(fs, userPath, usIn); err != nil {
+		t.Fatalf("WriteUserSettings: %v", err)
+	}
+	usOut, err := ReadUserSettings(fs, userPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if usOut.CredentialRef != "" {
+		t.Fatalf("custom instance credentialRef leaked into UserSettings.CredentialRef: %q", usOut.CredentialRef)
+	}
+	// Round-tripping again (e.g. WriteStatsConsent) must not copy openrouter's ref onto the default provider.
+	if err := WriteUserSettings(fs, userPath, usOut); err != nil {
+		t.Fatalf("second WriteUserSettings: %v", err)
+	}
+	usAgain, err := ReadUserSettings(fs, userPath)
+	if err != nil {
+		t.Fatalf("second ReadUserSettings: %v", err)
+	}
+	if len(usAgain.Providers) != 2 || usAgain.Providers[0].CredentialRef != "" || usAgain.Providers[1].CredentialRef != "openai-compatible:openrouter.ai" {
+		t.Fatalf("round-trip corrupted provider credentialRefs: %+v", usAgain.Providers)
+	}
+
+	// Same isolation for ProjectManifest.
+	projPath := "/proj/.codebox/project.json"
+	pmIn := ProjectManifest{
+		SchemaVersion: 9,
+		Providers:     usIn.Providers,
+	}
+	if err := WriteProjectManifest(fs, projPath, pmIn); err != nil {
+		t.Fatalf("WriteProjectManifest: %v", err)
+	}
+	pmOut, err := ReadProjectManifest(fs, projPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if pmOut.CredentialRef != "" {
+		t.Fatalf("custom instance credentialRef leaked into ProjectManifest.CredentialRef: %q", pmOut.CredentialRef)
+	}
+	if err := WriteProjectManifest(fs, projPath, pmOut); err != nil {
+		t.Fatalf("second WriteProjectManifest: %v", err)
+	}
+	pmAgain, err := ReadProjectManifest(fs, projPath)
+	if err != nil {
+		t.Fatalf("second ReadProjectManifest: %v", err)
+	}
+	if len(pmAgain.Providers) != 2 || pmAgain.Providers[0].CredentialRef != "" || pmAgain.Providers[1].CredentialRef != "openai-compatible:openrouter.ai" {
+		t.Fatalf("project manifest round-trip corrupted provider credentialRefs: %+v", pmAgain.Providers)
 	}
 }
