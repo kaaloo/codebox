@@ -163,6 +163,13 @@ func (f *fakeMSBClient) Start(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.startCalls++
+	for _, ref := range f.persistedSecretRefs[name] {
+		if ref.HostEnv != "" {
+			if val, ok := os.LookupEnv(ref.HostEnv); ok {
+				f.seenHostEnv[ref.HostEnv] = val
+			}
+		}
+	}
 	sb := f.sandboxes[name]
 	sb.Name = name
 	sb.Status = "running"
@@ -2755,11 +2762,19 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
 		}
 		placeholder := "$MSB_DB_URL"
-		client.persistedSecretRefs["proj-rec"] = []plugin.PersistedSecretRef{{
-			HostEnv:      "CODEBOX_PROJECT_SECRET_DB_URL",
-			AllowedHosts: []string{"db.example.com"},
-			Placeholder:  &placeholder,
-		}}
+		revokedPH := "$MSB_REVOKED"
+		client.persistedSecretRefs["proj-rec"] = []plugin.PersistedSecretRef{
+			{
+				HostEnv:      "CODEBOX_PROJECT_SECRET_DB_URL",
+				AllowedHosts: []string{"db.example.com"},
+				Placeholder:  &placeholder,
+			},
+			{
+				HostEnv:      "CODEBOX_PROJECT_SECRET_REVOKED",
+				AllowedHosts: []string{"revoked.example.com"},
+				Placeholder:  &revokedPH,
+			},
+		}
 		p := microsandbox.New(
 			microsandbox.WithClient(client),
 			microsandbox.WithOutput(io.Discard, io.Discard),
@@ -2774,33 +2789,61 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 			StateDir:     t.TempDir(),
 			ResolveRecoveryBindings: func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
 				receivedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
-				return []plugin.ResolvedSecretBinding{{
-					Binding: plugin.SecretBinding{
-						GuestEnv:    "DB_URL",
-						HostEnv:     "CODEBOX_PROJECT_SECRET_DB_URL",
-						Placeholder: "$MSB_DB_URL",
-						AllowHosts:  []string{"db.example.com"},
+				return []plugin.ResolvedSecretBinding{
+					{
+						Binding: plugin.SecretBinding{
+							GuestEnv:    "DB_URL",
+							HostEnv:     "CODEBOX_PROJECT_SECRET_DB_URL",
+							Placeholder: "$MSB_DB_URL",
+							AllowHosts:  []string{"db.example.com"},
+						},
+						Value: "recovered-secret-value",
 					},
-					Value: "recovered-secret-value",
-				}}, nil
+					// Host-only inert binding (GuestEnv deliberately empty) for a
+					// revoked persisted project secret: WithHostSecrets must still
+					// publish HostEnv so the SDK can boot the sandbox for recovery.
+					{
+						Binding: plugin.SecretBinding{
+							HostEnv: "CODEBOX_PROJECT_SECRET_REVOKED",
+						},
+						Value: "codebox-revoked-inert-placeholder",
+					},
+					// Empty binding must be ignored cleanly without publishing "CODEBOX_HOST_".
+					{},
+				}, nil
 			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Check HostEnvForBinding honors custom HostEnv override.
+		// Check HostEnvForBinding honors custom HostEnv override and returns "" when both are empty.
 		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{
 			GuestEnv: "DB_URL",
 			HostEnv:  "CODEBOX_PROJECT_SECRET_DB_URL",
 		}); got != "CODEBOX_PROJECT_SECRET_DB_URL" {
 			t.Fatalf("HostEnvForBinding(override) = %q, want CODEBOX_PROJECT_SECRET_DB_URL", got)
 		}
+		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{HostEnv: "CODEBOX_PROJECT_SECRET_REVOKED"}); got != "CODEBOX_PROJECT_SECRET_REVOKED" {
+			t.Fatalf("HostEnvForBinding(host-only) = %q, want CODEBOX_PROJECT_SECRET_REVOKED", got)
+		}
+		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{}); got != "" {
+			t.Fatalf("HostEnvForBinding(empty) = %q, want empty", got)
+		}
 
 		if err := inst.(plugin.RecoverableInstance).Recover(ctx); err != nil {
 			t.Fatalf("Recover(): %v", err)
 		}
-		if len(receivedRefs) != 1 || receivedRefs[0].HostEnv != "CODEBOX_PROJECT_SECRET_DB_URL" {
+		if len(receivedRefs) != 2 || receivedRefs[0].HostEnv != "CODEBOX_PROJECT_SECRET_DB_URL" || receivedRefs[1].HostEnv != "CODEBOX_PROJECT_SECRET_REVOKED" {
 			t.Fatalf("ResolveRecoveryBindings received %+v", receivedRefs)
+		}
+		if got := client.seenHostEnv["CODEBOX_PROJECT_SECRET_DB_URL"]; got != "recovered-secret-value" {
+			t.Fatalf("Start saw CODEBOX_PROJECT_SECRET_DB_URL = %q, want recovered-secret-value", got)
+		}
+		if got := client.seenHostEnv["CODEBOX_PROJECT_SECRET_REVOKED"]; got != "codebox-revoked-inert-placeholder" {
+			t.Fatalf("Start saw host-only inert CODEBOX_PROJECT_SECRET_REVOKED = %q, want codebox-revoked-inert-placeholder", got)
+		}
+		if _, stillSet := os.LookupEnv("CODEBOX_PROJECT_SECRET_REVOKED"); stillSet {
+			t.Fatal("CODEBOX_PROJECT_SECRET_REVOKED leaked into process env after Recover returned")
 		}
 		if len(client.modifiedCalls) != 0 {
 			t.Fatalf("Recover must never call ModifyNextStart, got %+v", client.modifiedCalls)

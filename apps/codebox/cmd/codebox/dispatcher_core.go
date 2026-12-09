@@ -469,6 +469,50 @@ func buildCoreDispatcher(
 	return core.NewDispatcher(inv.Registry, launchCtx, opts...)
 }
 
+// validateLaunchDeferredConfig surfaces deferred environment configuration
+// errors recorded by LoadConfigEnvQuiet before any runtime launch or
+// destructive recreate runs, preserving the contract that read-only/non-launch
+// commands remain unblocked by typos in start-only variables while launch
+// commands (start, restart, recreate, attach, acp) fail closed.
+func validateLaunchDeferredConfig(cfg codebox.Config, rtPlugin plugin.RuntimePlugin) error {
+	if cfg.IsolationErr != nil {
+		return cfg.IsolationErr
+	}
+	if cfg.StartTimeoutErr != nil {
+		return cfg.StartTimeoutErr
+	}
+	if rtPlugin == nil {
+		return nil
+	}
+	id := rtPlugin.Meta().ID
+	caps := rtPlugin.Capabilities()
+	if id == string(codebox.RuntimeMicrosandbox) {
+		if cfg.SandboxResourcesErr != nil {
+			return cfg.SandboxResourcesErr
+		}
+		if cfg.DNSNameserversErr != nil {
+			return cfg.DNSNameserversErr
+		}
+		if cfg.GuestImageErr != nil {
+			return cfg.GuestImageErr
+		}
+	}
+	if caps.SupportsEgressPolicy || id == string(codebox.RuntimeMicrosandbox) {
+		if cfg.NetworkModeErr != nil {
+			return cfg.NetworkModeErr
+		}
+	}
+	if id == string(codebox.RuntimeAgentVM) {
+		tpl := strings.TrimSpace(cfg.AgentVMTemplate)
+		if tpl == "" || tpl == codebox.DefaultAgentVMTemplate {
+			if cfg.AgentVMResourcesErr != nil {
+				return cfg.AgentVMResourcesErr
+			}
+		}
+	}
+	return nil
+}
+
 // buildCoreLaunchDispatcher constructs the plugin-driven core.Dispatcher and
 // optional SealedGuestHost bridge used by launch actions (start, restart,
 // recreate, attach, acp), resolving secret bindings and wiring create-time
@@ -494,6 +538,9 @@ func buildCoreLaunchDispatcher(
 	}
 	rtPlugin, err := inv.Registry.ResolveRuntime(strings.TrimSpace(runtimeID))
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := validateLaunchDeferredConfig(cfg, rtPlugin); err != nil {
 		return nil, nil, err
 	}
 	caps := rtPlugin.Capabilities()

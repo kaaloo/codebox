@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -156,11 +157,51 @@ func TestOpenCodeBuildGuestSpecMultiInstanceIRAndSecurityPolicies(t *testing.T) 
 	if spec.BootEnv[BrowserMCPNoUpdateChecksEnv] != "1" || spec.BootEnv[BrowserMCPPackagesEnv] != "chrome-devtools-mcp@1.10.1" {
 		t.Fatalf("unexpected browser BootEnv: %v", spec.BootEnv)
 	}
+	for _, key := range []string{
+		"CODEBOX_APT_SNAPSHOT",
+		"CODEBOX_CHROMIUM_PACKAGE_VERSION_AMD64",
+		"CODEBOX_CHROMIUM_PACKAGE_VERSION_ARM64",
+		"CODEBOX_CHROMIUM_VERSION_AMD64",
+		"CODEBOX_CHROMIUM_VERSION_ARM64",
+		"CODEBOX_FONTS_LIBERATION_VERSION",
+		"CODEBOX_NODE_VERSION",
+		"CODEBOX_NODE_NPM_VERSION",
+		"CODEBOX_NODE_SHA256_AMD64",
+		"CODEBOX_NODE_SHA256_ARM64",
+		"CODEBOX_BROWSER_PROFILE",
+	} {
+		if strings.TrimSpace(spec.BootEnv[key]) == "" {
+			t.Fatalf("missing pinned browser BootEnv[%q]: %v", key, spec.BootEnv)
+		}
+	}
+	for _, fragment := range []string{
+		"codebox_install_gh",
+		"codebox_import_browser_cas",
+		"chromium --headless --no-sandbox",
+		"--remote-debugging-port=9222",
+		"http://127.0.0.1:9222/json/version",
+	} {
+		if !strings.Contains(spec.PrepScript, fragment) {
+			t.Fatalf("browser PrepScript missing %q", fragment)
+		}
+	}
 	if spec.ConfigDigest == "" || len(spec.StatusBarFiles["tui.tsx"]) == 0 {
 		t.Fatalf("missing ConfigDigest or StatusBarFiles")
 	}
-	if !strings.Contains(spec.ReadinessProbe, "opencode v"+Version) || !strings.Contains(spec.ReadinessProbe, guestBrowserMCPMarker) {
+	if !strings.Contains(spec.ReadinessProbe, "opencode v"+Version) || !strings.Contains(spec.ReadinessProbe, guestBrowserMCPMarker) || !strings.Contains(spec.ReadinessProbe, "http://127.0.0.1:9222/json/version") {
 		t.Fatalf("unexpected ReadinessProbe: %s", spec.ReadinessProbe)
+	}
+	if shPath, err := exec.LookPath("sh"); err == nil {
+		cmdPrep := exec.Command(shPath, "-n")
+		cmdPrep.Stdin = strings.NewReader(spec.PrepScript + "exec sleep infinity\n")
+		if out, err := cmdPrep.CombinedOutput(); err != nil {
+			t.Fatalf("browser PrepScript failed sh -n: %v\n%s", err, string(out))
+		}
+		cmdProbe := exec.Command(shPath, "-n")
+		cmdProbe.Stdin = strings.NewReader("if ( " + spec.ReadinessProbe + " ); then exit 0; fi\n")
+		if out, err := cmdProbe.CombinedOutput(); err != nil {
+			t.Fatalf("browser ReadinessProbe failed sh -n: %v\n%s", err, string(out))
+		}
 	}
 
 	var doc map[string]any

@@ -770,3 +770,104 @@ func TestAttachOverlayModelsToEndpoints(t *testing.T) {
 		}
 	})
 }
+
+func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testing.T) {
+	setupTestEnv(t)
+
+	origConfirmRecreate := confirmRecreateFn
+	t.Cleanup(func() { confirmRecreateFn = origConfirmRecreate })
+	confirmRecreateFn = func(codebox.Runtime) (int, error) { return 0, nil }
+
+	projectDir := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectDir), codebox.ProjectManifest{
+		SchemaVersion: 9,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(projectDir)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")
+
+	msbRT := newSyntheticRuntimePlugin(string(codebox.RuntimeMicrosandbox), plugin.SecretTransportProxy)
+	avmRT := newSyntheticRuntimePlugin(string(codebox.RuntimeAgentVM), plugin.SecretTransportPlaintext)
+	avmRT.workspaceMode = plugin.WorkspaceMounted
+	reg := buildSyntheticRegistry(t, msbRT, avmRT)
+	inv := InvocationContext{Registry: reg}
+
+	cases := []struct {
+		name      string
+		runtimeID string
+		args      []string
+		env       map[string]string
+		wantSub   string
+	}{
+		{
+			name:      "full-mode-invalid-start-timeout-blocks-start",
+			runtimeID: string(codebox.RuntimeMicrosandbox),
+			args:      []string{"start", "--runtime", "microsandbox"},
+			env:       map[string]string{"CODEBOX_START_TIMEOUT": "oops", "CODEBOX_ISOLATION": "full"},
+			wantSub:   "CODEBOX_START_TIMEOUT",
+		},
+		{
+			name:      "invalid-dns-nameservers-blocks-recreate-before-destruction",
+			runtimeID: string(codebox.RuntimeMicrosandbox),
+			args:      []string{"recreate", "--runtime", "microsandbox"},
+			env:       map[string]string{"CODEBOX_DNS_NAMESERVERS": "not-an-ip"},
+			wantSub:   "CODEBOX_DNS_NAMESERVERS",
+		},
+		{
+			name:      "invalid-cpus-blocks-start",
+			runtimeID: string(codebox.RuntimeMicrosandbox),
+			args:      []string{"start", "--runtime", "microsandbox"},
+			env:       map[string]string{"CODEBOX_CPUS": "0"},
+			wantSub:   "CODEBOX_CPUS",
+		},
+		{
+			name:      "invalid-guest-image-blocks-start",
+			runtimeID: string(codebox.RuntimeMicrosandbox),
+			args:      []string{"start", "--runtime", "microsandbox"},
+			env:       map[string]string{"CODEBOX_GUEST_IMAGE": "alpine:latest"},
+			wantSub:   "CODEBOX_GUEST_IMAGE",
+		},
+		{
+			name:      "invalid-network-mode-blocks-start",
+			runtimeID: string(codebox.RuntimeMicrosandbox),
+			args:      []string{"start", "--runtime", "microsandbox"},
+			env:       map[string]string{"CODEBOX_NETWORK": "invalid-mode"},
+			wantSub:   "CODEBOX_NETWORK",
+		},
+		{
+			name:      "invalid-agentvm-memory-blocks-agentvm-start",
+			runtimeID: string(codebox.RuntimeAgentVM),
+			args:      []string{"start", "--runtime", "agent-vm", "--acknowledge-guest-credentials"},
+			env:       map[string]string{"AGENT_VM_MEMORY_GB": "oops"},
+			wantSub:   "AGENT_VM_MEMORY_GB",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			msbRT.started = nil
+			msbRT.recreated = nil
+			avmRT.started = nil
+			avmRT.recreated = nil
+			code, err := runWithInvocation(inv, tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("runWithInvocation(%v) = (%d, %v), want error mentioning %q", tc.args, code, err, tc.wantSub)
+			}
+			if len(msbRT.started) != 0 || len(msbRT.recreated) != 0 || len(avmRT.started) != 0 || len(avmRT.recreated) != 0 {
+				t.Fatalf("runtime must not start or recreate on deferred config error: msb=(%v,%v) avm=(%v,%v)",
+					msbRT.started, msbRT.recreated, avmRT.started, avmRT.recreated)
+			}
+		})
+	}
+
+	// Non-launch read-only commands must remain unblocked by typos in start-only env vars.
+	t.Setenv("CODEBOX_START_TIMEOUT", "oops")
+	t.Setenv("CODEBOX_DNS_NAMESERVERS", "not-an-ip")
+	if code, err := runWithInvocation(inv, []string{"doctor", "--runtime", "microsandbox"}); err != nil || code != 0 {
+		t.Fatalf("doctor with invalid start-only env = (%d, %v), want (0, nil)", code, err)
+	}
+}

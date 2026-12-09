@@ -206,7 +206,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 	)
 
 	if needsBrowser {
-		prepScript = string(browserGuestPrep)
+		prepScript = string(browserGuestPrep) + githubCLIInstallScript() + browserDevToolsStartScript()
 		sortedBrowsers := append([]plugin.BrowserMCP(nil), input.BrowserMCPs...)
 		sort.Slice(sortedBrowsers, func(i, j int) bool { return sortedBrowsers[i].ID < sortedBrowsers[j].ID })
 
@@ -218,15 +218,27 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 			pkgs = append(pkgs, b.Package+"@"+b.Version)
 			bins = append(bins, b.Command)
 		}
-		browserFingerprint = browserMCPFingerprint(prepScript, ids, pkgs, bins)
+		profileRev := browserGuestProfileRevision(prepScript, ids, pkgs, bins)
+		browserFingerprint = browserMCPFingerprint(profileRev, ids, pkgs, bins)
+		bootEnv["CODEBOX_APT_SNAPSHOT"] = browserAptSnapshot
+		bootEnv["CODEBOX_CHROMIUM_PACKAGE_VERSION_AMD64"] = browserChromiumPackageVersionAMD64
+		bootEnv["CODEBOX_CHROMIUM_PACKAGE_VERSION_ARM64"] = browserChromiumPackageVersionARM64
+		bootEnv["CODEBOX_CHROMIUM_VERSION_AMD64"] = browserChromiumVersionAMD64
+		bootEnv["CODEBOX_CHROMIUM_VERSION_ARM64"] = browserChromiumVersionARM64
+		bootEnv["CODEBOX_FONTS_LIBERATION_VERSION"] = browserFontsLiberationVersion
+		bootEnv["CODEBOX_NODE_VERSION"] = browserNodeVersion
+		bootEnv["CODEBOX_NODE_NPM_VERSION"] = browserNodeNPMVersion
+		bootEnv["CODEBOX_NODE_SHA256_AMD64"] = browserNodeSHA256AMD64
+		bootEnv["CODEBOX_NODE_SHA256_ARM64"] = browserNodeSHA256ARM64
+		bootEnv["CODEBOX_BROWSER_PROFILE"] = profileRev
 		bootEnv[BrowserMCPIDsEnv] = strings.Join(ids, ",")
 		bootEnv[BrowserMCPPackagesEnv] = strings.Join(pkgs, " ")
 		bootEnv[BrowserMCPBinariesEnv] = strings.Join(bins, " ")
 		bootEnv[BrowserMCPFingerprintEnv] = browserFingerprint
 		bootEnv[BrowserMCPNoUpdateChecksEnv] = "1"
 		readinessProbe = fmt.Sprintf(
-			`[ -f %s ] && [ "$(opencode --version 2>/dev/null)" = "opencode v%s" ] && [ "$(cat %s 2>/dev/null)" = "${%s:-}" ]`,
-			guestToolchainMarker, Version, guestBrowserMCPMarker, BrowserMCPFingerprintEnv,
+			`[ -f %s ] && [ "$(opencode --version 2>/dev/null)" = "opencode v%s" ] && [ "$(cat %s 2>/dev/null)" = "${%s:-}" ] && { case ",${%s:-}," in *,chrome-devtools,*) curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1 ;; *) true ;; esac; }`,
+			guestToolchainMarker, Version, guestBrowserMCPMarker, BrowserMCPFingerprintEnv, BrowserMCPIDsEnv,
 		)
 	}
 
@@ -311,10 +323,101 @@ func (p *Plugin) ACPCommand(input plugin.AgentRenderInput) (string, []string, er
 	return "opencode", []string{"acp"}, nil
 }
 
-func browserMCPFingerprint(prepScript string, ids, pkgs, bins []string) string {
+const (
+	browserAptSnapshot                 = "20261002T000000Z"
+	browserChromiumPackageVersionAMD64 = "154.0.8037.92-1~deb12u1"
+	browserChromiumPackageVersionARM64 = "154.0.8037.57-1~deb12u1"
+	browserChromiumVersionAMD64        = "154.0.8037.92"
+	browserChromiumVersionARM64        = "154.0.8037.57"
+	browserFontsLiberationVersion      = "1:1.07.4-11"
+	browserNodeVersion                 = "22.14.0"
+	browserNodeNPMVersion              = "10.9.2"
+	browserNodeSHA256AMD64             = "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec"
+	browserNodeSHA256ARM64             = "08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050"
+
+	githubCLIVersion  = "2.100.0"
+	githubCLIAMD64SHA = "e4d4bb4498e8d007abe545b6568926793ace1b6447da598294a610018cb164be"
+	githubCLIARM64SHA = "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
+)
+
+func githubCLIInstallScript() string {
+	return fmt.Sprintf(`
+codebox_install_gh() (
+  set -eu
+version=%s
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64; digest=%s ;;
+  aarch64|arm64) arch=arm64; digest=%s ;;
+  *) echo "GitHub CLI %s indisponible pour l'architecture de la sandbox $(uname -m)" >&2; exit 1 ;;
+esac
+binary=/usr/local/bin/gh
+if [ -x "$binary" ] && "$binary" --version 2>/dev/null | grep -q "^gh version $version"; then
+  exit 0
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+archive="$tmp/gh.tar.gz"
+asset="gh_${version}_linux_${arch}.tar.gz"
+curl -fsSL "https://github.com/cli/cli/releases/download/v${version}/${asset}" -o "$archive"
+printf '%%s  %%s\n' "$digest" "$archive" | sha256sum -c - >/dev/null
+tar -xzf "$archive" -C "$tmp"
+mkdir -p /usr/local/bin
+cp "$tmp/gh_${version}_linux_${arch}/bin/gh" "$tmp/gh"
+chmod 0755 "$tmp/gh"
+mv "$tmp/gh" "$binary"
+"$binary" --version | grep -q "^gh version $version"
+)
+codebox_install_gh
+`, githubCLIVersion, githubCLIAMD64SHA, githubCLIARM64SHA, githubCLIVersion)
+}
+
+func browserDevToolsStartScript() string {
+	// The start script is persisted at creation, so inspect the current guest
+	// env at every boot rather than baking in the initial connector selection.
+	// Import the sandbox interception CA (and optional host CA bundle) into
+	// Chromium's NSS database before launching headless Chromium on guest
+	// loopback port 9222, then wait up to 30 seconds until DevTools answers.
+	return "case \",${" + BrowserMCPIDsEnv + ":-},\" in\n" +
+		"  *,chrome-devtools,*)\n" +
+		"    mkdir -p /var/log/codebox\n" +
+		string(browserNSSTrust) +
+		"    codebox_import_browser_cas /.msb/tls/ca.pem /.msb/tls/host-cas.pem \"${HOME:-/root}/.pki/nssdb\"\n" +
+		"    if ! curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1; then\n" +
+		"      chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --no-default-browser-check --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=/var/lib/codebox/chromium-profile >/var/log/codebox/chromium.log 2>&1 &\n" +
+		"    fi\n" +
+		"    attempt=0\n" +
+		"    until curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1; do\n" +
+		"      attempt=$((attempt + 1))\n" +
+		"      if [ \"$attempt\" -ge 30 ]; then echo \"l'endpoint DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
+		"      sleep 1\n" +
+		"    done\n" +
+		"    ;;\n" +
+		"esac\n"
+}
+
+func browserGuestProfileRevision(prepScript string, ids, pkgs, bins []string) string {
 	parts := []string{
-		Version,
 		prepScript,
+		browserAptSnapshot,
+		browserChromiumPackageVersionAMD64,
+		browserChromiumPackageVersionARM64,
+		browserFontsLiberationVersion,
+		browserNodeVersion,
+		browserNodeNPMVersion,
+		browserNodeSHA256AMD64,
+		browserNodeSHA256ARM64,
+		Version,
+		strings.Join(ids, ","),
+		strings.Join(pkgs, "\x00"),
+		strings.Join(bins, "\x00"),
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func browserMCPFingerprint(profileRevision string, ids, pkgs, bins []string) string {
+	parts := []string{
+		profileRevision,
 		strings.Join(ids, ","),
 		strings.Join(pkgs, "\x00"),
 		strings.Join(bins, "\x00"),

@@ -151,12 +151,16 @@ type Client interface {
 }
 
 // HostEnvForBinding returns the namespaced transient host transport variable
-// read by Microsandbox's env-reference secret proxy.
+// read by Microsandbox's env-reference secret proxy. Explicit HostEnv takes
+// precedence even when GuestEnv is empty (for inert recovery bindings).
 func HostEnvForBinding(b plugin.SecretBinding) string {
 	if hostEnv := strings.TrimSpace(b.HostEnv); hostEnv != "" {
 		return hostEnv
 	}
-	return HostEnvPrefix + b.GuestEnv
+	if guestEnv := strings.TrimSpace(b.GuestEnv); guestEnv != "" {
+		return HostEnvPrefix + guestEnv
+	}
+	return ""
 }
 
 // PlaceholderFor returns the exact guest placeholder value exposed by
@@ -193,8 +197,11 @@ func SecretBindingSpecs(resolved []plugin.ResolvedSecretBinding) []SecretBinding
 var hostSecretsMu sync.Mutex
 
 // WithHostSecrets transiently exposes resolved secret values in dedicated
-// CODEBOX_HOST_* process environment variables only for the duration of fn,
-// restoring prior environment state on exit.
+// host transport environment variables only for the duration of fn, restoring
+// prior environment state on exit. Bindings carrying an explicit HostEnv are
+// published even when GuestEnv is empty so workspace recovery can satisfy
+// persisted env-reference registrations with inert values without restoring
+// revoked credentials.
 func WithHostSecrets(bindings []plugin.ResolvedSecretBinding, fn func() error) error {
 	if len(bindings) == 0 {
 		return fn()
@@ -209,10 +216,10 @@ func WithHostSecrets(bindings []plugin.ResolvedSecretBinding, fn func() error) e
 	}
 	saved := make([]savedEnv, 0, len(bindings))
 	for _, b := range bindings {
-		if strings.TrimSpace(b.Binding.GuestEnv) == "" {
+		key := HostEnvForBinding(b.Binding)
+		if key == "" {
 			continue
 		}
-		key := HostEnvForBinding(b.Binding)
 		prev, existed := os.LookupEnv(key)
 		saved = append(saved, savedEnv{key: key, val: prev, existed: existed})
 		if err := os.Setenv(key, b.Value); err != nil {
