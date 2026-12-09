@@ -39,6 +39,10 @@ def parse_release_please_job(workflow_text: str):
             in_outputs = False
             in_steps = True
             continue
+        if re.match(r"^    [a-zA-Z0-9_-]+:", line):
+            in_outputs = False
+            in_steps = False
+            continue
 
         if in_outputs:
             m = re.match(r"^      ([a-zA-Z0-9_]+):\s*(.+?)\s*$", line)
@@ -82,6 +86,75 @@ def parse_release_please_job(workflow_text: str):
     return outputs, steps
 
 
+def parse_workflow_permissions(workflow_text: str):
+    """Extract top-level permissions and per-job permissions from a workflow file."""
+    top_permissions = None
+    job_permissions = {}
+    in_top_perms = False
+    in_jobs = False
+    current_job = None
+    in_job_perms = False
+
+    for line in workflow_text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+
+        if not line.startswith(" "):
+            in_top_perms = False
+            in_job_perms = False
+            current_job = None
+            if line == "permissions: {}":
+                top_permissions = {}
+                in_jobs = False
+            elif line == "permissions:":
+                top_permissions = {}
+                in_top_perms = True
+                in_jobs = False
+            elif line == "jobs:":
+                in_jobs = True
+            else:
+                in_jobs = False
+            continue
+
+        if in_top_perms:
+            kv = re.match(r"^  ([a-zA-Z0-9_-]+):\s*(.+?)\s*$", line)
+            if kv:
+                top_permissions[kv.group(1)] = kv.group(2)
+            continue
+
+        if not in_jobs:
+            continue
+
+        job_match = re.match(r"^  ([a-zA-Z0-9_-]+):\s*$", line)
+        if job_match:
+            current_job = job_match.group(1)
+            job_permissions[current_job] = None
+            in_job_perms = False
+            continue
+
+        if current_job is None:
+            continue
+
+        if line == "    permissions: {}":
+            job_permissions[current_job] = {}
+            in_job_perms = False
+            continue
+        if line == "    permissions:":
+            job_permissions[current_job] = {}
+            in_job_perms = True
+            continue
+        if re.match(r"^    [a-zA-Z0-9_-]+:", line):
+            in_job_perms = False
+            continue
+
+        if in_job_perms:
+            kv = re.match(r"^      ([a-zA-Z0-9_-]+):\s*(.+?)\s*$", line)
+            if kv:
+                job_permissions[current_job][kv.group(1)] = kv.group(2)
+
+    return top_permissions, job_permissions
+
+
 def parse_release_please_steps(workflow_text: str):
     """Extract release-please-action steps and job outputs from the release-please job."""
     outputs, steps = parse_release_please_job(workflow_text)
@@ -97,6 +170,29 @@ class ReleasePleaseConfigTest(unittest.TestCase):
     def test_no_legacy_root_files_remain(self):
         self.assertFalse((REPO_ROOT / "release-please-config.json").exists())
         self.assertFalse((REPO_ROOT / ".release-please-manifest.json").exists())
+
+    def test_workflow_uses_empty_top_level_permissions_and_least_privilege_jobs(self):
+        top_perms, job_perms = parse_workflow_permissions(
+            WORKFLOW_PATH.read_text(encoding="utf-8")
+        )
+        self.assertEqual(top_perms, {}, "release-please.yml must declare top-level permissions: {}")
+        self.assertEqual(
+            job_perms,
+            {
+                "release-please": {
+                    "contents": "write",
+                    "issues": "write",
+                    "pull-requests": "write",
+                },
+                "build-linux": {"contents": "read"},
+                "build-desktop": {"contents": "read"},
+                "publish": {"contents": "write", "actions": "read"},
+                "publish-server-release": {"contents": "write"},
+                "build-codebox-server-container": {"contents": "read"},
+                "deploy-codebox-server": {"contents": "read"},
+                "notify-codebox-server-deployment-failure": {"issues": "write"},
+            },
+        )
 
     def test_workflow_mints_least_privilege_app_token_with_fallback(self):
         _, steps = parse_release_please_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
@@ -208,6 +304,12 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             # separate-pull-requests keeps component-scoped branch names so
             # separate invocations do not collide on release-please--branches--main.
             self.assertIs(cfg.get("separate-pull-requests"), True)
+            # always-update ensures release branches are always rebuilt cleanly
+            # onto current main (required under signed-commit enforcement).
+            self.assertIs(cfg.get("always-update"), True)
+            self.assertRegex(cfg.get("bootstrap-sha", ""), r"^[0-9a-f]{40}$")
+            self.assertNotIn("release-as", cfg)
+            self.assertFalse(cfg.get("bump-patch-for-minor-pre-major"))
 
             packages = cfg.get("packages", {})
             self.assertEqual(len(packages), 1, f"{cfg_rel} must own exactly 1 package")
@@ -216,7 +318,13 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             pkg_path, pkg_cfg = next(iter(packages.items()))
             version = man[pkg_path]
             self.assertRegex(version, SEMVER_RE)
+            self.assertEqual(pkg_cfg.get("versioning"), "default")
+            self.assertIs(pkg_cfg.get("bump-minor-pre-major"), True)
+            self.assertFalse(pkg_cfg.get("bump-patch-for-minor-pre-major"))
+            self.assertEqual(pkg_cfg.get("initial-version"), "0.1.0")
+            self.assertNotIn("release-as", pkg_cfg)
             self.assertIs(pkg_cfg.get("include-component-in-tag"), True)
+            self.assertTrue((REPO_ROOT / pkg_path / pkg_cfg["changelog-path"]).is_file())
             component = pkg_cfg.get("component")
             self.assertTrue(component)
             self.assertNotIn(component, components)

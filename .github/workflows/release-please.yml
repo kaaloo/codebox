@@ -11,10 +11,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+permissions: {}
 
 # Serialize release runs: two release-please merges in quick succession must
 # not build and publish concurrently, or the older release could finish last
@@ -27,6 +24,10 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     outputs:
       codebox_release_created: ${{ steps.release_codebox.outputs['apps/codebox--release_created'] || steps.dispatch.outputs.codebox_release_created }}
       codebox_tag_name: ${{ steps.release_codebox.outputs['apps/codebox--tag_name'] || steps.dispatch.outputs.codebox_tag_name }}
@@ -142,6 +143,8 @@ jobs:
             asset: linux-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     container:
       image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
       # Explicit resolvers: the runner's embedded container DNS intermittently
@@ -156,6 +159,7 @@ jobs:
           # Build the exact release tag, not HEAD of main at job start time.
           ref: ${{ needs.release-please.outputs.codebox_tag_name }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Trust the mounted workspace
         # VCS stamping shells out to git, and the container user does not own the
         # mounted checkout. Writing the exception to the system config makes it
@@ -243,12 +247,15 @@ jobs:
             ext: .exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Build the exact release tag, not HEAD of main at job start time.
           ref: ${{ needs.release-please.outputs.codebox_tag_name }}
           fetch-depth: 0
+          persist-credentials: false
       # A manual workflow_dispatch rebuild checks out an existing tag, which may
       # predate the apps/codebox move. Resolve paths from the checked-out tree.
       - name: Resolve checked-out CLI module layout
@@ -347,6 +354,8 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Wait for all release artifacts to become visible
         env:
           GH_TOKEN: ${{ github.token }}
@@ -423,6 +432,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Publish server release without claiming Latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -443,6 +454,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.codebox_server_tag_name }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Scaleway Container Registry login uses the fixed username `nologin`
       # and an API secret key as the password (verified in Scaleway docs).
