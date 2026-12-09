@@ -11,6 +11,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // combinedFirstRunInitFn is the project plan/apply seam. Tests replace it to
@@ -118,11 +119,19 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			return 1, err
 		}
 		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+		var chosen []codebox.SetupPlatform
+		if isDefaultFunc(firstRunChoosePlatformsFn, chooseSetupPlatformsWithTitle) {
+			chosen, err = chooseSetupPlatformsWithRegistry(inv.Registry, current, in, "[2/6] Provider et clé")
+		} else {
+			chosen, err = firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+		}
 		if err != nil {
 			return 1, err
 		}
-		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
+		keyHeader := func(provider codebox.InferenceProvider, fb bool) string {
+			return firstRunProviderKeyScreenHeaderWithRegistry(inv.Registry, provider, fb)
+		}
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, &j, fs, stateDir, chosen, keyHeader, true)
 		if err != nil {
 			return 1, err
 		}
@@ -137,7 +146,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		dropLocal = (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) ||
 			(opts.Replace && hadLocal && !providersContain(providers, codebox.ProviderLocal))
 		machineProviders := mergeFirstRunMachineProvidersWithOptions(providers, dropLocal)
-		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
+		resolvedMachineProviders, err = resolveWizardProviders(inv.Registry, machineProviders)
 		if err != nil {
 			return 1, err
 		}
@@ -156,7 +165,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		return 1, err
 	}
 	opts.Providers = providerAnswers.Providers
-	defaultProviders, err := codebox.ResolveProviders(opts.Providers)
+	defaultProviders, err := resolveWizardProviders(inv.Registry, opts.Providers)
 	if err != nil {
 		return 1, err
 	}
@@ -458,7 +467,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 				settings = append(filteredSettings, local)
 			}
 		}
-		if err := codebox.ValidateProjectProviders(settings, userProviders); err != nil {
+		if err := validateWizardProjectProviders(opts.registry(), settings, userProviders); err != nil {
 			return nil, fmt.Errorf("la plateforme du projet ne peut pas être approuvée avant de réutiliser un identifiant : %w", err)
 		}
 	}
@@ -467,7 +476,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 			settings = append(settings, us.Providers...)
 		}
 	}
-	providers, err := codebox.ResolveProviders(settings)
+	providers, err := resolveWizardProviders(opts.registry(), settings)
 	if err != nil {
 		return nil, err
 	}
@@ -624,8 +633,8 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 	return merged
 }
 
-func firstRunProviderKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
-	return strings.Replace(providerKeyScreenHeader(provider, fallback), "[1/3]", "[2/6]", 1)
+func firstRunProviderKeyScreenHeaderWithRegistry(reg *plugin.Registry, provider codebox.InferenceProvider, fallback bool) string {
+	return strings.Replace(providerKeyScreenHeaderWithRegistry(reg, provider, fallback), "[1/3]", "[2/6]", 1)
 }
 
 func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs codebox.FS, stateDir string) error {

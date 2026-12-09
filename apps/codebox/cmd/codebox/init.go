@@ -3,17 +3,20 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -437,12 +440,11 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			if err := ensureReg(); err != nil {
 				return opts, err
 			}
-			if _, err := inv.Registry.ResolveAgent(v); err != nil {
+			ag, err := inv.Registry.ResolveAgent(v)
+			if err != nil {
 				return opts, err
 			}
-			if _, err := codebox.ResolveHarness(v); err != nil {
-				return opts, err
-			}
+			v = ag.Meta().ID
 			if opts.Set["harness"] && opts.Harness != v {
 				return opts, fmt.Errorf("Sélectionnez exactement un agent.")
 			}
@@ -549,7 +551,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		return 1, err
 	}
 	if !opts.Combined && !opts.Set["model"] && opts.DefaultModel == "" && (opts.Set["providers"] || (answers.LocalServerCleared && answers.Model == "")) {
-		providers, err := codebox.ResolveProviders(answers.Providers)
+		providers, err := resolveWizardProviders(opts.registry(), answers.Providers)
 		if err != nil {
 			return 1, err
 		}
@@ -594,6 +596,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	conciseCombined := opts.Combined && !opts.Advanced && tty && !opts.Yes
 	wizardHostResources := codebox.HostResources{}
 	wizard := codebox.InitWizard{
+		Registry:      opts.registry(),
 		HostResources: &wizardHostResources,
 		ResolveSkills: resolveInitProjectSkillsFn,
 		VerifySkills:  verifyInitProjectSkillsFn,
@@ -836,14 +839,21 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 		}
 	}
+	reg := opts.registry()
 	hasLocalProvider := false
+	hasLoopbackProvider := false
 	for _, p := range plan.Answers.Providers {
 		if p.Kind == codebox.ProviderLocal {
 			hasLocalProvider = true
-			break
+		}
+		if wizardProviderRequiresHostLoopback(reg, string(p.Kind)) {
+			hasLoopbackProvider = true
 		}
 	}
-	if hasLocalProvider && plan.Answers.Runtime != "" && plan.Answers.Runtime != codebox.RuntimeMicrosandbox {
+	if hasLoopbackProvider && plan.Answers.Runtime != "" && !wizardRuntimeSupportsHostLoopback(reg, plan.Answers.Runtime) {
+		if plan.Answers.Runtime != codebox.RuntimeAgentVM {
+			return 1, fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, plan.Answers.Runtime))
+		}
 		return 1, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
 	}
 	if plan.Answers.Model != "" && modelRefIsLocal(plan.Answers.Model, plan.Answers.Providers) && !hasLocalProvider {
@@ -984,8 +994,9 @@ func initHarnessStatsValue(harness string) string {
 // repair: "runtime" reopens the VM step, anything else opens the expert
 // settings screen (#333).
 func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) (string, error) {
+	reg := opts.registry()
 	if !opts.Set["runtime"] {
-		if _, err := codebox.ResolveRuntime("", string(answers.Runtime)); err != nil {
+		if _, err := wizardValidateRuntimeID(reg, string(answers.Runtime)); err != nil {
 			return "runtime", err
 		}
 	}
@@ -996,7 +1007,7 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		return "memory-mb", fmt.Errorf("mémoire demandée : %s. Maximum sur ce poste : %s", codebox.FormatMemorySize(answers.MemoryMB), codebox.FormatMemorySize(opts.maxMemoryMB))
 	}
 	if !opts.Set["model"] && strings.TrimSpace(answers.Model) != "" {
-		if _, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answers.Model, initHarnessValue(answers)); err != nil {
+		if _, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, answers.Model, effectiveInitHarnessWithRegistry(reg, answers)); err != nil {
 			return "model", err
 		}
 	}
@@ -1004,11 +1015,12 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 }
 
 // reconcileInitDefaultModelWithHarness keeps automatic defaults distinct from
-// explicit answers. If the provider-resolved default cannot run on Pi, clear it
-// so InitWizard applies its existing Pi-compatible fallback instead of rejecting
-// a model the user never explicitly chose.
+// explicit answers. If the provider-resolved default cannot run on an agent
+// requiring reliable tool streams, clear it so InitWizard applies its fallback
+// instead of rejecting a model the user never explicitly chose.
 func reconcileInitDefaultModelWithHarness(opts initOptions, answers codebox.InitAnswers) codebox.InitAnswers {
-	if opts.DefaultModel != "" && answers.Model == opts.DefaultModel && initHarnessValue(answers) == codebox.HarnessPi && codebox.PiUnsupportedModelReason(answers.Model) != "" {
+	reg := opts.registry()
+	if opts.DefaultModel != "" && answers.Model == opts.DefaultModel && wizardAgentRequiresReliableToolStream(reg, effectiveInitHarnessWithRegistry(reg, answers)) && codebox.PiUnsupportedModelReason(answers.Model) != "" {
 		answers.Model = ""
 	}
 	return answers
@@ -1024,6 +1036,10 @@ func initProviderKindSelected(providers []codebox.ProviderSettings, kind codebox
 }
 
 func initModelCompatibleWithProviders(model string, providerSettings []codebox.ProviderSettings) bool {
+	return initModelCompatibleWithProvidersWithRegistry(nil, model, providerSettings)
+}
+
+func initModelCompatibleWithProvidersWithRegistry(reg *plugin.Registry, model string, providerSettings []codebox.ProviderSettings) bool {
 	if len(providerSettings) == 0 {
 		return false
 	}
@@ -1043,7 +1059,7 @@ func initModelCompatibleWithProviders(model string, providerSettings []codebox.P
 	if allKindOnly {
 		return initProviderKindSelected(providerSettings, fallbackKind())
 	}
-	resolved, err := codebox.ResolveProviders(providerSettings)
+	resolved, err := resolveWizardProviders(reg, providerSettings)
 	if err != nil {
 		return initProviderKindSelected(providerSettings, fallbackKind())
 	}
@@ -1058,12 +1074,14 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	// choices.
 	if !opts.Set["runtime"] {
 		answers.Runtime = ""
+		answers.RuntimeConfig = nil
 	}
 	if !opts.Set["isolation"] {
 		answers.Isolation = ""
 	}
 	if !opts.Set["harness"] {
 		answers.Harness = ""
+		answers.AgentConfig = nil
 	}
 	if !opts.Set["model"] {
 		answers.Model = opts.DefaultModel
@@ -1110,6 +1128,9 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	}
 	if !opts.Set["runtime"] {
 		answers.Runtime = codebox.Runtime(manifest.Runtime)
+		if len(manifest.RuntimeConfig) > 0 && manifest.Runtime != "" && !isBuiltinRuntimeID(manifest.Runtime) {
+			answers.RuntimeConfig = append(json.RawMessage(nil), manifest.RuntimeConfig...)
+		}
 	}
 	if !opts.Set["isolation"] {
 		answers.Isolation = codebox.Isolation(manifest.Isolation)
@@ -1119,12 +1140,16 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	// which is exactly what a non-interactive `init --replace --yes` would do.
 	if !opts.Set["harness"] {
 		answers.Harness = manifest.Harness
+		if len(manifest.AgentConfig) > 0 && manifest.Harness != "" && !isBuiltinAgentID(manifest.Harness) {
+			answers.AgentConfig = append(json.RawMessage(nil), manifest.AgentConfig...)
+		}
 	}
+	reg := opts.registry()
 	if !opts.Set["model"] {
 		if opts.Set["models"] && opts.DefaultModel != "" {
 			answers.Model = opts.DefaultModel
 		} else if opts.DefaultModel != "" {
-			compatible := initModelCompatibleWithProviders(manifest.Model, opts.Providers)
+			compatible := initModelCompatibleWithProvidersWithRegistry(reg, manifest.Model, opts.Providers)
 			if manifest.Model != "" && compatible {
 				answers.Model = manifest.Model
 			} else {
@@ -1137,7 +1162,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["models"] && len(manifest.Models) > 0 {
 		if opts.Set["providers"] {
 			for _, raw := range manifest.Models {
-				if initModelCompatibleWithProviders(raw, opts.Providers) {
+				if initModelCompatibleWithProvidersWithRegistry(reg, raw, opts.Providers) {
 					answers.Models = append(answers.Models, raw)
 				}
 			}
@@ -1255,7 +1280,7 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		answers.Providers = selected
 	}
 	if len(answers.Providers) == 0 {
-		providers, err := codebox.ResolveProviders(effectiveUserSettings)
+		providers, err := resolveWizardProviders(opts.registry(), effectiveUserSettings)
 		if err != nil {
 			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
 		}
@@ -1296,7 +1321,7 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 			answers.Providers[i].CredentialRef = legacyRef
 		}
 	}
-	if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
+	if err := validateWizardProjectProviders(opts.registry(), answers.Providers, effectiveUserSettings); err != nil {
 		return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
 	}
 	return answers, nil
@@ -1509,21 +1534,37 @@ func currentProjectSkillSelection(root string, allowLegacy bool) ([]string, erro
 // engine validates everything again; this is only about failing early with the
 // message a command-line user expects.
 func validateInitOptions(opts initOptions) error {
+	reg := opts.registry()
 	if opts.Set["skills"] {
 		if err := codebox.ValidateProjectSkillIDs(opts.Skills); err != nil {
 			return err
 		}
 	}
 	if opts.Set["runtime"] {
-		rt, err := codebox.ResolveRuntime(opts.Runtime, "")
+		rt, err := wizardValidateRuntimeID(reg, opts.Runtime)
 		if err != nil {
 			return err
 		}
-		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && rt != codebox.RuntimeMicrosandbox {
+		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && !wizardRuntimeSupportsHostLoopback(reg, rt) {
+			if rt != codebox.RuntimeAgentVM {
+				return fmt.Errorf("--local-server nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, rt))
+			}
 			return fmt.Errorf("--local-server n'est pris en charge qu'avec Microsandbox")
 		}
-		if opts.Set["providers"] && initProviderKindSelected(opts.Providers, codebox.ProviderLocal) && rt != codebox.RuntimeMicrosandbox {
-			return fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+		if opts.Set["providers"] {
+			hasLoopback := false
+			for _, p := range opts.Providers {
+				if wizardProviderRequiresHostLoopback(reg, string(p.Kind)) {
+					hasLoopback = true
+					break
+				}
+			}
+			if hasLoopback && !wizardRuntimeSupportsHostLoopback(reg, rt) {
+				if rt != codebox.RuntimeAgentVM {
+					return fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, rt))
+				}
+				return fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+			}
 		}
 	}
 	if opts.Set["local-server"] {
@@ -1564,66 +1605,132 @@ func validateInitOptions(opts initOptions) error {
 	return nil
 }
 
-// askHarnessStepLine is the line-mode twin of askHarnessStepHuh (#333):
-// OpenCode is the historical harness and the recommended default; Pi is the
-// lighter terminal agent, installed in the same isolated machine (#176). A
-// blank answer keeps the current choice.
+// askHarnessStepLine is the line-mode twin of askHarnessStepHuh (#333): it
+// lists every registered AgentPlugin from opts.registry(), validates via the
+// registry, and collects non-secret ConfigFields for custom agent plugins.
 func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
+	reg := opts.registry()
+	agents := wizardAgentOrder(reg)
+	agentIDs := make([]string, 0, len(agents))
+	for _, ag := range agents {
+		agentIDs = append(agentIDs, ag.Meta().ID)
+	}
+	if len(agentIDs) == 0 {
+		agentIDs = []string{string(codebox.HarnessOpenCode), string(codebox.HarnessPi)}
+	}
 	fmt.Printf("\n%s\n", initHarnessStepTitle(opts))
-	fmt.Println("OpenCode : agent historique, avec ses greffons et ses MCP. Pi : agent en terminal plus léger, dans la même sandbox.")
-	current := effectiveInitHarness(answers)
+	if len(agents) == 2 && agents[0].Meta().ID == string(codebox.HarnessOpenCode) && agents[1].Meta().ID == string(codebox.HarnessPi) {
+		fmt.Println("OpenCode : agent historique, avec ses greffons et ses MCP. Pi : agent en terminal plus léger, dans la même sandbox.")
+	} else {
+		for _, ag := range agents {
+			desc := strings.TrimSpace(ag.Meta().Description)
+			if desc != "" {
+				fmt.Printf("  %s : %s\n", ag.Meta().DisplayName, desc)
+			} else {
+				fmt.Printf("  %s\n", ag.Meta().DisplayName)
+			}
+		}
+	}
+	current := effectiveInitHarnessWithRegistry(reg, answers)
+	if resolved, err := wizardValidateAgentID(reg, current); err == nil {
+		current = resolved
+	} else {
+		current = wizardDefaultAgentID(reg)
+	}
 	for {
-		answer, ok := promptLine(in, "  agent ["+current+"] (opencode/pi) : ")
+		answer, ok := promptLine(in, "  agent ["+current+"] ("+strings.Join(agentIDs, "/")+") : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
-		if strings.TrimSpace(answer) == "" {
-			answers.Harness = current
-			return answers, nil
+		chosen := current
+		if strings.TrimSpace(answer) != "" {
+			resolved, err := wizardValidateAgentID(reg, answer)
+			if err != nil {
+				fmt.Printf("  Répondez parmi : %s.\n", strings.Join(agentIDs, ", "))
+				continue
+			}
+			chosen = resolved
 		}
-		value := strings.ToLower(strings.TrimSpace(answer))
-		resolved, err := codebox.ResolveHarness(value)
-		if err != nil {
-			fmt.Println("  Répondez opencode ou pi.")
-			continue
+		answers.Harness = chosen
+		if reg != nil && !isBuiltinAgentID(chosen) {
+			if ag, err := reg.Agent(chosen); err == nil {
+				cfg, cerr := promptInitPluginConfigFields(context.Background(), ag.Meta(), ag.ConfigFields(), answers.AgentConfig, in)
+				if cerr != nil {
+					return answers, cerr
+				}
+				answers.AgentConfig = cfg
+			}
 		}
-		answers.Harness = string(resolved)
 		return answers, nil
 	}
 }
 
-// askVMStepLine is the line-mode twin of askVMStepHuh (#333): Microsandbox is
-// recommended, agent-vm shares the project folder with the VM. It is
-// skipped when --runtime came from the command line, and a blank answer keeps
-// the current choice.
+// askVMStepLine is the line-mode twin of askVMStepHuh (#333): it enumerates
+// OS-compatible RuntimePlugins from opts.registry(), prints plugin trust/install
+// notices, and collects non-secret ConfigFields for custom runtime plugins.
 func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	if opts.Set["runtime"] {
 		return answers, nil
 	}
-	fmt.Printf("\n%s\n", initVMStepTitle(opts))
-	fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM.")
-	current := effectiveInitRuntime(answers)
-	if _, err := codebox.ResolveRuntime("", string(current)); err != nil {
-		current = codebox.RuntimeMicrosandbox
+	reg := opts.registry()
+	goos := goruntime.GOOS
+	if reg != nil && reg.GOOS() != "" {
+		goos = reg.GOOS()
 	}
-	if notice := initRuntimeNotice(current); notice != "" {
+	runtimes := wizardRuntimeOrderForOS(reg, goos)
+	runtimeIDs := make([]string, 0, len(runtimes))
+	for _, rt := range runtimes {
+		runtimeIDs = append(runtimeIDs, rt.Meta().ID)
+	}
+	if len(runtimeIDs) == 0 {
+		runtimeIDs = []string{string(codebox.RuntimeMicrosandbox), string(codebox.RuntimeAgentVM)}
+	}
+	fmt.Printf("\n%s\n", initVMStepTitle(opts))
+	if len(runtimes) == 2 && runtimeIDs[0] == string(codebox.RuntimeMicrosandbox) && runtimeIDs[1] == string(codebox.RuntimeAgentVM) {
+		fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM.")
+	} else {
+		for _, rt := range runtimes {
+			desc := strings.TrimSpace(rt.Meta().Description)
+			if desc != "" {
+				fmt.Printf("  %s : %s\n", rt.Meta().DisplayName, desc)
+			} else {
+				fmt.Printf("  %s\n", rt.Meta().DisplayName)
+			}
+		}
+	}
+	current := effectiveInitRuntimeWithRegistry(reg, answers)
+	if resolved, err := wizardValidateRuntimeID(reg, string(current)); err == nil {
+		current = resolved
+	} else {
+		current = wizardDefaultRuntime(reg)
+	}
+	if notice := wizardRuntimeNotice(context.Background(), reg, current); notice != "" {
 		fmt.Println(notice)
 	}
 	for {
-		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] (microsandbox/agent-vm) : ")
+		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] ("+strings.Join(runtimeIDs, "/")+") : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
-		if strings.TrimSpace(answer) == "" {
-			answers.Runtime = current
-			return answers, nil
+		chosen := current
+		if strings.TrimSpace(answer) != "" {
+			resolved, err := wizardValidateRuntimeID(reg, answer)
+			if err != nil {
+				fmt.Printf("  %v.\n", err)
+				continue
+			}
+			chosen = resolved
 		}
-		resolved, err := codebox.ResolveRuntime(strings.TrimSpace(answer), "")
-		if err != nil {
-			fmt.Printf("  %v.\n", err)
-			continue
+		answers.Runtime = chosen
+		if reg != nil && !isBuiltinRuntimeID(string(chosen)) {
+			if rt, err := reg.Runtime(string(chosen)); err == nil {
+				cfg, cerr := promptInitPluginConfigFields(context.Background(), rt.Meta(), rt.ConfigFields(), answers.RuntimeConfig, in)
+				if cerr != nil {
+					return answers, cerr
+				}
+				answers.RuntimeConfig = cfg
+			}
 		}
-		answers.Runtime = resolved
 		return answers, nil
 	}
 }
@@ -1848,12 +1955,11 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		for {
 			probe := githubInitProbeFn(answers.Root)
 			switch {
-			case !gitHubAvailableForRuntime(answers.Runtime):
-				// The Guest GitHub workflow is Microsandbox-only. Offering the
-				// approval under agent-vm would only fail at the end,
-				// after every other answer, which is the #155 symptom. Say so
-				// on this screen and keep the run going.
-				fmt.Println(gitHubRuntimeScreen(answers.Runtime, initGitHubStepTitle(opts)))
+			case !wizardRuntimeSupportsGitHubWorkflow(opts.registry(), answers.Runtime):
+				// The Guest GitHub workflow requires a sealed workspace and proxy
+				// secret transport. Offering approval otherwise would only fail at
+				// the end, after every other answer (#155). Say so here instead.
+				fmt.Println(gitHubRuntimeScreenWithRegistry(opts.registry(), answers.Runtime, initGitHubStepTitle(opts)))
 				quit, err := gitHubContinueLoop(in)
 				if err != nil {
 					return answers, err
@@ -1951,6 +2057,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 // already given. Blank keeps the current value; `default` resets to the
 // built-in default.
 func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
+	reg := opts.registry()
 	fmt.Println()
 	fmt.Println("Réglages avancés")
 	fmt.Println("Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.")
@@ -1978,9 +2085,8 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			case "complet", "full":
 				answers.Isolation = codebox.IsolationFull
 			case "partiel", "backend":
-				if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) {
-					fmt.Println("  Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste.")
-					fmt.Println("  Choisissez « complet », ou revenez à l'agent OpenCode.")
+				if err := wizardValidateIsolationChoice(reg, "backend", answers); err != nil {
+					fmt.Printf("  %v\n", err)
 					continue
 				}
 				answers.Isolation = codebox.IsolationBackend
@@ -2058,7 +2164,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 		}
 	}
 
-	if notice := initRuntimeNotice(effectiveInitRuntime(answers)); notice != "" {
+	if notice := wizardRuntimeNotice(context.Background(), reg, effectiveInitRuntimeWithRegistry(reg, answers)); notice != "" {
 		fmt.Println(notice)
 	}
 	if !opts.Set["model"] {
@@ -2070,7 +2176,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			if strings.TrimSpace(answer) == "" {
 				break
 			}
-			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, answer, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, answer, effectiveInitHarnessWithRegistry(reg, answers))
 			if err != nil {
 				fmt.Printf("  %s\n", err)
 				continue
@@ -2291,21 +2397,30 @@ dans votre dossier, vous les relirez puis les appliquerez avec : codebox workspa
 `
 }
 
-// gitHubAvailableForRuntime reports whether the chosen runtime can support the
-// GitHub workflow at all. Only Microsandbox seals the workspace and hands the
-// guest a proxied credential; agent-vm mounts the project, so there is
-// no branch to push from a sealed copy.
+// gitHubAvailableForRuntime reports whether the chosen runtime supports the
+// GitHub workflow (sealed workspace plus proxy secret transport).
 func gitHubAvailableForRuntime(runtime codebox.Runtime) bool {
-	if runtime == "" {
-		return true
-	}
-	return runtime == codebox.RuntimeMicrosandbox
+	return wizardRuntimeSupportsGitHubWorkflow(nil, runtime)
 }
 
 func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
+	return gitHubRuntimeScreenWithRegistry(nil, runtime, title)
+}
+
+func gitHubRuntimeScreenWithRegistry(reg *plugin.Registry, runtime codebox.Runtime, title string) string {
 	name := string(runtime)
 	if name == "" {
-		name = string(codebox.RuntimeMicrosandbox)
+		name = string(wizardDefaultRuntime(reg))
+	}
+	if runtime != "" && runtime != codebox.RuntimeAgentVM {
+		return fmt.Sprintf(`%s
+
+Le partage de modifications par GitHub n'est pas disponible avec %s.
+Il exige une sandbox à espace de travail scellé et proxy de secrets (comme Microsandbox).
+
+  > Continuer sans GitHub
+    Quitter, choisir une autre sandbox dans les questions précédentes, puis relancer
+`, title, wizardRuntimeDisplayName(reg, runtime))
 	}
 	return fmt.Sprintf(`%s
 
@@ -2653,7 +2768,7 @@ func catalogueModelWarningForRootWithContext(ctx context.Context, projectRoot, m
 func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, providerSettings []codebox.ProviderSettings, model string) (string, error) {
 	var providers []codebox.InferenceProvider
 	if len(providerSettings) > 0 {
-		if resolved, err := codebox.ResolveProviders(providerSettings); err == nil {
+		if resolved, err := resolveWizardProviders(wizardRegistryFromContext(ctx), providerSettings); err == nil {
 			providers = resolved
 		}
 	}

@@ -516,7 +516,7 @@ func TestResolveInitProvidersPreservesMultiInstanceIDsAndConfig(t *testing.T) {
 				Kind:    codebox.ProviderOpenAICompatible,
 				Name:    "OpenRouter",
 				BaseURL: "https://openrouter.ai/api/v1",
-				Config:  json.RawMessage(`{"protocol":"openai-chat"}`),
+				Config:  json.RawMessage(`{"protocol":"openai-responses"}`),
 			},
 		},
 	}); err != nil {
@@ -543,7 +543,7 @@ func TestResolveInitProvidersPreservesMultiInstanceIDsAndConfig(t *testing.T) {
 		t.Fatalf("legacy CredentialRef leaked onto sibling openrouter instance: %+v", answers.Providers[1])
 	}
 	var cfg map[string]any
-	if err := json.Unmarshal(answers.Providers[1].Config, &cfg); err != nil || cfg["protocol"] != "openai-chat" {
+	if err := json.Unmarshal(answers.Providers[1].Config, &cfg); err != nil || cfg["protocol"] != "openai-responses" {
 		t.Fatalf("second provider lost plugin Config: %q (err=%v)", string(answers.Providers[1].Config), err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	lipglosstable "charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"golang.org/x/term"
 )
 
@@ -571,6 +572,7 @@ var runtimeInstallHintFn = codebox.RuntimeInstallCheck
 // Each submitted editor commits one valid answer. Escape closes the editor
 // without discarding previously accepted edits.
 func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
+	reg := opts.registry()
 	choice := "isolation"
 	modelWarning := ""
 	for {
@@ -600,7 +602,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			}
 			options = append(options, huh.NewOption("Stockage des skills : "+storage, "skills-storage"))
 		}
-		if !opts.Set["local-server"] && effectiveInitRuntime(answers) == codebox.RuntimeMicrosandbox {
+		if !opts.Set["local-server"] && wizardRuntimeSupportsHostLoopback(reg, effectiveInitRuntimeWithRegistry(reg, answers)) {
 			options = append(options, huh.NewOption("Serveur de modèles local : "+initLocalServerDisplayName(answers.Providers), "local-server"))
 		}
 		options = append(options, huh.NewOption("Terminer", "back"))
@@ -632,7 +634,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			field = huh.NewSelect[string]().Title("Mode d'isolation").
 				Description("complet : l'agent et son interface tournent dans la sandbox. partiel : l'interface tourne sur votre poste, l'agent dans la sandbox.").
 				Options(huh.NewOption("complet (recommandé)", "full"), huh.NewOption("partiel", "backend")).
-				Validate(func(value string) error { return validateInitIsolationChoice(value, answers) }).
+				Validate(func(value string) error { return wizardValidateIsolationChoice(reg, value, answers) }).
 				Value(&input)
 		case "cpus":
 			input = strconv.Itoa(cpus)
@@ -646,7 +648,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				Validate(func(s string) error { _, _, err := parseGuestMemoryInput(s, opts.maxMemoryMB); return err }).Value(&input)
 		case "model":
 			input = canonicalOpenAICompatibleModelRef(answers.Model)
-			field = newInitModelSelect(answers, &input)
+			field = newInitModelSelectWithRegistry(reg, answers, &input)
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
 				Title("Où enregistrer les skills ?").
@@ -677,7 +679,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
 				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
 				Validate(func(s string) error {
-					_, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, s, initHarnessValue(answers))
+					_, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, s, effectiveInitHarnessWithRegistry(reg, answers))
 					return err
 				}).Value(&customInput)
 			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
@@ -729,7 +731,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				answers.MemoryMB = n
 			}
 		case "model":
-			warning, err := validateInitModelInputForProviders(initCatalogueContext(opts), answers.Root, answers.Providers, input, initHarnessValue(answers))
+			warning, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, input, effectiveInitHarnessWithRegistry(reg, answers))
 			if err != nil {
 				return answers, err
 			}
@@ -828,6 +830,10 @@ func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []c
 const initCustomModelSentinel = "__codebox_custom_model__"
 
 func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[string] {
+	return newInitModelSelectWithRegistry(nil, answers, value)
+}
+
+func newInitModelSelectWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers, value *string) *huh.Select[string] {
 	options := []huh.Option[string]{
 		huh.NewOption("Modèle par défaut", ""),
 	}
@@ -841,7 +847,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 	}
 	var resolvedProviders []codebox.InferenceProvider
 	if len(answers.Providers) > 0 {
-		if resolved, err := codebox.ResolveProviders(answers.Providers); err == nil {
+		if resolved, err := resolveWizardProviders(reg, answers.Providers); err == nil {
 			resolvedProviders = resolved
 		}
 	}
@@ -890,7 +896,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 			if s == initCustomModelSentinel {
 				return nil
 			}
-			_, err := validateInitModelInputForProviders(context.Background(), answers.Root, answers.Providers, s, initHarnessValue(answers))
+			_, err := validateInitModelInputForProvidersWithRegistry(context.Background(), reg, answers.Root, answers.Providers, s, effectiveInitHarnessWithRegistry(reg, answers))
 			return err
 		}).
 		Value(value)
@@ -909,16 +915,22 @@ func validateInitModelInput(root, value string, harness codebox.Harness) (string
 }
 
 func validateInitModelInputForProviders(ctx context.Context, root string, providers []codebox.ProviderSettings, value string, harness codebox.Harness) (string, error) {
+	return validateInitModelInputForProvidersWithRegistry(ctx, nil, root, providers, value, string(harness))
+}
+
+func validateInitModelInputForProvidersWithRegistry(ctx context.Context, reg *plugin.Registry, root string, providers []codebox.ProviderSettings, value, agentID string) (string, error) {
 	model := normalizeInitModelInput(value)
 	if model == "" {
 		return "", nil
 	}
-	// A model the chosen harness cannot run is refused as it is typed, not at
-	// the recap (#347): the answer would otherwise look accepted and then come
-	// back as an error after the whole flow.
-	if harness == codebox.HarnessPi {
+	// A model the chosen agent cannot reliably stream tool calls with is refused
+	// as it is typed, not at the recap (#347).
+	if wizardAgentRequiresReliableToolStream(reg, agentID) {
 		if reason := codebox.PiUnsupportedModelReason(model); reason != "" {
-			return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+			if agentID == string(codebox.HarnessPi) {
+				return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+			}
+			return "", fmt.Errorf("%s. Ce modèle est écarté pour %s : choisissez un autre modèle principal", reason, wizardAgentDisplayName(reg, agentID))
 		}
 	}
 	return validateCatalogueModelForInit(ctx, root, providers, model)
@@ -940,65 +952,62 @@ var runInitAdvancedForm = func(form *huh.Form) (back bool, err error) {
 }
 
 func effectiveInitRuntime(answers codebox.InitAnswers) codebox.Runtime {
-	if answers.Runtime == "" {
-		return codebox.RuntimeMicrosandbox
-	}
-	return answers.Runtime
+	return effectiveInitRuntimeWithRegistry(nil, answers)
 }
 
 func initRuntimeNotice(rt codebox.Runtime) string {
-	var notice string
-	if rt == codebox.RuntimeAgentVM {
-		notice = "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.\n"
-	}
-	if installed, hint := runtimeInstallHintFn(rt); !installed && hint != "" {
-		notice += fmt.Sprintf("La sandbox choisie (%s) n'est pas installée. Installez-la : %s", rt, hint)
-	}
-	return strings.TrimSpace(notice)
+	return wizardRuntimeNotice(context.Background(), nil, rt)
 }
 
 func effectiveInitHarness(answers codebox.InitAnswers) string {
-	if answers.Harness == "" {
-		return string(codebox.DefaultHarness)
-	}
-	return answers.Harness
+	return effectiveInitHarnessWithRegistry(nil, answers)
 }
 
-// askHarnessStepHuh asks which agent harness to configure (#333, #176). Both
-// harnesses are supported; OpenCode is the recommended choice because it is
-// the historical one and the only one that can also run with partial
-// isolation. The step has no flag: it is the wizard's first decision and
-// always runs interactively.
+// askHarnessStepHuh asks which registered coding agent plugin to configure
+// (#333, #176), then collects any non-secret, non-advanced ConfigFields for
+// custom agent plugins.
 func askHarnessStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
-	harness := effectiveInitHarness(answers)
+	reg := opts.registry()
+	harness := effectiveInitHarnessWithRegistry(reg, answers)
+	if resolved, err := wizardValidateAgentID(reg, harness); err == nil {
+		harness = resolved
+	} else {
+		harness = wizardDefaultAgentID(reg)
+	}
+	agents := wizardAgentOrder(reg)
+	description := "OpenCode (complet) ou Pi (léger). Détails : https://github.com/etalab-ia/codebox#agent"
+	if len(agents) != 2 || agents[0].Meta().ID != string(codebox.HarnessOpenCode) || agents[1].Meta().ID != string(codebox.HarnessPi) {
+		names := make([]string, 0, len(agents))
+		for _, ag := range agents {
+			names = append(names, wizardAgentDisplayName(reg, ag.Meta().ID))
+		}
+		description = "Choisissez l'agent de codage (" + strings.Join(names, ", ") + "). Détails : https://github.com/etalab-ia/codebox#agent"
+	}
 	field := huh.NewSelect[string]().
 		Title(initHarnessStepTitle(opts)).
-		Description("OpenCode (complet) ou Pi (léger). Détails : https://github.com/etalab-ia/codebox#agent").
-		Options(
-			huh.NewOption("OpenCode (recommandé)", string(codebox.HarnessOpenCode)),
-			huh.NewOption("Pi", string(codebox.HarnessPi)),
-		).
+		Description(description).
+		Options(wizardAgentOptions(reg)...).
 		Value(&harness)
 	if err := huhRun(huh.NewForm(huh.NewGroup(field))); err != nil {
 		return answers, err
 	}
 	answers.Harness = harness
+	if reg != nil && !isBuiltinAgentID(harness) {
+		if ag, err := reg.Agent(harness); err == nil {
+			cfg, cerr := promptInitPluginConfigFields(context.Background(), ag.Meta(), ag.ConfigFields(), answers.AgentConfig, nil)
+			if cerr != nil {
+				return answers, cerr
+			}
+			answers.AgentConfig = cfg
+		}
+	}
 	return answers, nil
 }
 
-// validateInitIsolationChoice refuses an isolation mode the chosen harness
-// cannot run: Pi has no server mode, so partial isolation would leave the
-// interface on the host with nothing to attach to (#176). The message names
-// both values, because the user is choosing one of them right now.
+// validateInitIsolationChoice refuses an isolation mode the chosen agent or
+// runtime capabilities cannot support (#176).
 func validateInitIsolationChoice(value string, answers codebox.InitAnswers) error {
-	iso, err := codebox.ResolveIsolation(value, "")
-	if err != nil {
-		return err
-	}
-	if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) && iso == codebox.IsolationBackend {
-		return fmt.Errorf("Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste. Choisissez « complet » ou OpenCode")
-	}
-	return nil
+	return wizardValidateIsolationChoice(nil, value, answers)
 }
 
 // initHarnessValue resolves the wizard's harness answer to the typed value.
@@ -1013,40 +1022,55 @@ func initHarnessValue(answers codebox.InitAnswers) codebox.Harness {
 }
 
 func initRuntimeOptionsForOS(goos string) []huh.Option[string] {
-	options := []huh.Option[string]{huh.NewOption("Microsandbox (recommandé)", string(codebox.RuntimeMicrosandbox))}
-	if goos == "darwin" || goos == "linux" {
-		options = append(options, huh.NewOption("agent-vm : VM Lima (expérimental)", string(codebox.RuntimeAgentVM)))
-	}
-	return options
+	return wizardRuntimeOptionsForOS(nil, goos)
 }
 
-// askVMStepHuh asks which isolated machine runs the agent (#333). It is
-// skipped when --runtime came from the command line. Microsandbox is
-// recommended: it copies the project with .env and secrets excluded;
-// agent-vm shares the whole project folder with the VM. The GitHub step adapts
-// to the choice at runtime, so no cross-step validation runs here.
+// askVMStepHuh asks which registered sandbox runtime executes the agent (#333),
+// then collects any non-secret, non-advanced ConfigFields declared by custom
+// runtime plugins. It is skipped when --runtime came from the command line.
 func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	if opts.Set["runtime"] {
 		return answers, nil
 	}
-	current := effectiveInitRuntime(answers)
-	if _, err := codebox.ResolveRuntime("", string(current)); err != nil {
-		current = codebox.RuntimeMicrosandbox
+	reg := opts.registry()
+	current := effectiveInitRuntimeWithRegistry(reg, answers)
+	if resolved, err := wizardValidateRuntimeID(reg, string(current)); err == nil {
+		current = resolved
+	} else {
+		current = wizardDefaultRuntime(reg)
 	}
-	runtime := string(current)
+	goos := goruntime.GOOS
+	if reg != nil && reg.GOOS() != "" {
+		goos = reg.GOOS()
+	}
+	selectedRuntime := string(current)
 	description := "Microsandbox : copie filtrée du projet, démarrage rapide. Détails : https://github.com/etalab-ia/codebox#sandbox"
-	if notice := initRuntimeNotice(current); notice != "" {
+	if reg != nil {
+		if p, err := reg.Runtime(string(current)); err == nil && !isBuiltinRuntimeID(p.Meta().ID) && strings.TrimSpace(p.Meta().Description) != "" {
+			description = p.Meta().DisplayName + " : " + strings.TrimSpace(p.Meta().Description) + ". Détails : https://github.com/etalab-ia/codebox#sandbox"
+		}
+	}
+	if notice := wizardRuntimeNotice(context.Background(), reg, current); notice != "" {
 		description += "\n" + notice
 	}
 	field := huh.NewSelect[string]().
 		Title(initVMStepTitle(opts)).
 		Description(description).
-		Options(initRuntimeOptionsForOS(goruntime.GOOS)...).
-		Value(&runtime)
+		Options(wizardRuntimeOptionsForOS(reg, goos)...).
+		Value(&selectedRuntime)
 	if err := huhRun(huh.NewForm(huh.NewGroup(field))); err != nil {
 		return answers, err
 	}
-	answers.Runtime = codebox.Runtime(runtime)
+	answers.Runtime = codebox.Runtime(selectedRuntime)
+	if reg != nil && !isBuiltinRuntimeID(selectedRuntime) {
+		if rt, err := reg.Runtime(selectedRuntime); err == nil {
+			cfg, cerr := promptInitPluginConfigFields(context.Background(), rt.Meta(), rt.ConfigFields(), answers.RuntimeConfig, nil)
+			if cerr != nil {
+				return answers, cerr
+			}
+			answers.RuntimeConfig = cfg
+		}
+	}
 	return answers, nil
 }
 
@@ -1190,7 +1214,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			return answers, stepErr
 		}
 		if showStepLines && !step3Printed {
-			fmt.Printf("[3/6] Agent : %s ✅\n", initHarnessDisplayName(answers.Harness))
+			fmt.Printf("[3/6] Agent : %s ✅\n", wizardAgentDisplayName(opts.registry(), answers.Harness))
 			step3Printed = true
 		}
 		answers, stepErr = askVMStepHuh(opts, answers)
@@ -1199,7 +1223,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			return answers, stepErr
 		}
 		if showStepLines && !step4Printed {
-			fmt.Printf("[4/6] Sandbox : %s ✅\n", initRuntimeDisplayName(answers.Runtime))
+			fmt.Printf("[4/6] Sandbox : %s ✅\n", wizardRuntimeDisplayName(opts.registry(), answers.Runtime))
 			step4Printed = true
 		}
 		// Local copies the form binds to; written back to answers on success.
@@ -1374,7 +1398,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 				answers.GitHubRemote = codebox.GitHubRemote{}
 			} else {
 				var err error
-				answers, err = askGitHubStepHuh(answers, initGitHubStepTitle(opts))
+				answers, err = askGitHubStepHuhWithRegistry(opts.registry(), answers, initGitHubStepTitle(opts))
 				if err != nil {
 					recordInitAbandon(answers.Root, "github")
 					return answers, err
@@ -1386,21 +1410,11 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 }
 
 func initHarnessDisplayName(harness string) string {
-	switch codebox.Harness(strings.TrimSpace(harness)) {
-	case codebox.HarnessPi:
-		return "Pi"
-	default:
-		return "OpenCode"
-	}
+	return wizardAgentDisplayName(nil, harness)
 }
 
 func initRuntimeDisplayName(rt codebox.Runtime) string {
-	switch rt {
-	case codebox.RuntimeAgentVM:
-		return "agent-vm"
-	default:
-		return "Microsandbox"
-	}
+	return wizardRuntimeDisplayName(nil, rt)
 }
 
 func formatInitSelectionSummary(items []string, emptyLabel string) string {
@@ -1455,19 +1469,27 @@ func shouldSkipSkillsField(opts initOptions, catalogueErr error) bool {
 // distinct form per situation (#169). It verifies on that screen, so a
 // refusal or a re-verify never throws away the other answers (#155).
 func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAnswers, error) {
+	return askGitHubStepHuhWithRegistry(nil, answers, title)
+}
+
+func askGitHubStepHuhWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers, title string) (codebox.InitAnswers, error) {
 	for {
 		probe := githubInitProbeFn(answers.Root)
 		switch {
-		case !gitHubAvailableForRuntime(answers.Runtime):
-			// Same rule as the line wizard: Microsandbox-only capability, so
-			// the screen states it rather than letting the review fail after
-			// every other answer (#155).
+		case !wizardRuntimeSupportsGitHubWorkflow(reg, answers.Runtime):
+			// Same rule as the line wizard: requires a sealed workspace with
+			// proxy secret transport, so the screen states it rather than
+			// letting the review fail after every other answer (#155).
 			choice := "continue"
+			desc := fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))
+			if answers.Runtime != codebox.RuntimeAgentVM {
+				desc = fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl exige une sandbox à espace de travail scellé et proxy de secrets (comme Microsandbox).", wizardRuntimeDisplayName(reg, answers.Runtime))
+			}
 			err := huhRun(huh.NewForm(
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))),
+						Description(desc),
 					huh.NewSelect[string]().
 						Title("GitHub").
 						Options(

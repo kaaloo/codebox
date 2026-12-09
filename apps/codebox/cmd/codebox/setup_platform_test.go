@@ -618,7 +618,7 @@ func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
 				Name:          "HostA",
 				BaseURL:       "https://host-a.example/v1",
 				CredentialRef: "openai-compatible:host-a.example",
-				Config:        json.RawMessage(`{"protocol":"openai-chat"}`),
+				Config:        json.RawMessage(`{"protocol":"openai-completions"}`),
 			},
 			{
 				ID:            "openrouter",
@@ -626,7 +626,7 @@ func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
 				Name:          "OpenRouter",
 				BaseURL:       "https://openrouter.ai/api/v1",
 				CredentialRef: "openai-compatible:openrouter.ai",
-				Config:        json.RawMessage(`{"protocol":"openai-chat","timeoutSeconds":60}`),
+				Config:        json.RawMessage(`{"protocol":"openai-responses"}`),
 			},
 		},
 		Models:       []string{"openai-compatible/gpt-4.1", "openrouter/anthropic/claude-sonnet"},
@@ -658,7 +658,7 @@ func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
 		t.Fatalf("setupPlatformStage lost provider instance IDs: [%q, %q]", providers[0].InstanceID(), providers[1].InstanceID())
 	}
 	var cfg map[string]any
-	if err := json.Unmarshal(providers[1].Config, &cfg); err != nil || cfg["timeoutSeconds"] != float64(60) {
+	if err := json.Unmarshal(providers[1].Config, &cfg); err != nil || cfg["protocol"] != "openai-responses" {
 		t.Fatalf("setupPlatformStage dropped openrouter Config: %q (err=%v)", string(providers[1].Config), err)
 	}
 
@@ -673,7 +673,7 @@ func TestSetupPlatformStagePreservesMultiInstanceIDsAndConfig(t *testing.T) {
 		t.Fatalf("saved providers lost multi-instance IDs: %+v", saved.Providers)
 	}
 	var savedCfg map[string]any
-	if err := json.Unmarshal(saved.Providers[1].Config, &savedCfg); err != nil || savedCfg["timeoutSeconds"] != float64(60) {
+	if err := json.Unmarshal(saved.Providers[1].Config, &savedCfg); err != nil || savedCfg["protocol"] != "openai-responses" {
 		t.Fatalf("saved openrouter lost plugin Config: %q (err=%v)", string(saved.Providers[1].Config), err)
 	}
 }

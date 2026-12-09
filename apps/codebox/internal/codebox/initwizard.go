@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 )
 
 // The minimal project setup (P12b). This file owns the decisions and the
@@ -35,6 +37,9 @@ type InitAnswers struct {
 	// built-in default (Microsandbox, full) rather than "unset in the file".
 	Runtime   Runtime
 	Isolation Isolation
+	// RuntimeConfig carries optional non-secret runtime-plugin JSON settings
+	// collected from RuntimePlugin.ConfigFields.
+	RuntimeConfig json.RawMessage
 	// Model is the OpenCode model id. Empty keeps the built-in default.
 	Model string
 	// Models is the set of enabled models for this project. ModelsSet
@@ -81,9 +86,11 @@ type InitAnswers struct {
 	// GitHubCase records which of the four #169 situations applied (1..4).
 	// Zero means "unknown" (non-interactive flags, unsupported runtime).
 	GitHubCase int
-	// Harness records the agent harness chosen in the wizard. Only
-	// "opencode" is supported today; Pi is tracked by #176.
+	// Harness records the coding agent plugin ID chosen in the wizard.
 	Harness string
+	// AgentConfig carries optional non-secret agent-plugin JSON settings
+	// collected from AgentPlugin.ConfigFields.
+	AgentConfig json.RawMessage
 	// Advanced records that the user opened the advanced settings.
 	Advanced bool
 	// Replace records explicit caller consent (`codebox init --replace`) to
@@ -102,6 +109,10 @@ type InitAnswers struct {
 // catalogue, the file system, and the review screen.
 type InitWizard struct {
 	FS FS
+	// Registry optionally supplies the compiled/injected plugin registry so
+	// Plan validates runtime, agent, isolation, loopback, GitHub, and skill
+	// compatibility strictly via plugin capabilities instead of hardcoded IDs.
+	Registry *plugin.Registry
 	// HostResources enforces the detected host capacity ceiling and adds
 	// interactive review warnings for allocations that leave little headroom.
 	// Nil leaves the pure planner usable without host-dependent policy.
@@ -198,6 +209,12 @@ type InitPlan struct {
 	// DefaultModelName is the display name of the model that applies when no
 	// model was chosen: the setup default, or the embedded default (#312).
 	DefaultModelName string
+	// RuntimeDisplayName, AgentDisplayName, and RuntimeWorkspaceSealed carry
+	// plugin-supplied labels and workspace isolation capability for review
+	// screens when InitWizard.Registry is configured.
+	RuntimeDisplayName     string
+	AgentDisplayName       string
+	RuntimeWorkspaceSealed bool
 	// Expert keeps technical detail in the interactive review for invocations
 	// that provided an init flag (#312).
 	Expert bool
@@ -371,20 +388,54 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		}
 	}
 
-	runtimeName := answers.Runtime
-	if runtimeName == "" {
-		runtimeName = RuntimeMicrosandbox
-	}
-	rt, err := parseRuntimeName(string(runtimeName))
-	if err != nil {
-		return plan, err
+	var (
+		rtPlugin              plugin.RuntimePlugin
+		agPlugin              plugin.AgentPlugin
+		rt                    Runtime
+		supportsHostLoopback  bool
+		supportsGitHub        bool
+		sealedWorkspace       bool
+		requiresReliableTools bool
+	)
+	if w.Registry != nil {
+		var rerr error
+		rtPlugin, rerr = w.Registry.ResolveRuntime(string(answers.Runtime))
+		if rerr != nil {
+			return plan, rerr
+		}
+		rt = Runtime(rtPlugin.Meta().ID)
+		plan.RuntimeDisplayName = rtPlugin.Meta().DisplayName
+		caps := rtPlugin.Capabilities()
+		supportsHostLoopback = caps.SupportsHostLoopback
+		supportsGitHub = caps.WorkspaceMode == plugin.WorkspaceSealed && caps.SecretTransport == plugin.SecretTransportProxy
+		sealedWorkspace = caps.WorkspaceMode == plugin.WorkspaceSealed
+	} else {
+		runtimeName := answers.Runtime
+		if runtimeName == "" {
+			runtimeName = RuntimeMicrosandbox
+		}
+		var rerr error
+		rt, rerr = parseRuntimeName(string(runtimeName))
+		if rerr != nil {
+			return plan, rerr
+		}
+		supportsHostLoopback = rt == RuntimeMicrosandbox
+		supportsGitHub = rt == RuntimeMicrosandbox
+		sealedWorkspace = rt == RuntimeMicrosandbox
 	}
 	plan.Answers.Runtime = rt
-	if rt != RuntimeMicrosandbox && localProviderBaseURL(answers.Providers) != "" {
+	plan.RuntimeWorkspaceSealed = sealedWorkspace
+	if !supportsHostLoopback && w.hasHostLoopbackProvider(answers.Providers) {
+		if rtPlugin != nil && rt != RuntimeAgentVM {
+			return plan, fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", rtPlugin.Meta().DisplayName)
+		}
 		return plan, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
 	}
 	if answers.GitHubWorkflow {
-		if rt != RuntimeMicrosandbox {
+		if !supportsGitHub {
+			if rtPlugin != nil && rt != RuntimeAgentVM {
+				return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige un runtime avec workspace scellé et proxy de secrets (%s ne le prend pas en charge)", rtPlugin.Meta().DisplayName)
+			}
 			return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige le runtime microsandbox")
 		}
 		remote, err := ParseGitHubRemote(answers.GitHubRemote.URL)
@@ -404,31 +455,58 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	}
 	plan.Answers.Isolation = iso
 
-	// The harness (#176). An empty answer means the default, and the pair
-	// harness/isolation is validated here so the wizard refuses a combination
-	// the guest cannot run before it writes anything.
-	harness, err := ResolveHarness(string(answers.Harness))
-	if err != nil {
-		return plan, err
-	}
-	if err := ValidateHarnessIsolation(harness, iso); err != nil {
-		return plan, err
+	var harness Harness
+	if w.Registry != nil {
+		var aerr error
+		agPlugin, aerr = w.Registry.ResolveAgent(string(answers.Harness))
+		if aerr != nil {
+			return plan, aerr
+		}
+		harness = Harness(agPlugin.Meta().ID)
+		plan.AgentDisplayName = agPlugin.Meta().DisplayName
+		requiresReliableTools = agPlugin.Capabilities().RequiresReliableToolStream
+		if iso == IsolationBackend && agPlugin.Capabilities().RequiresFullIsolation {
+			if harness == HarnessPi {
+				return plan, ValidateHarnessIsolation(harness, iso)
+			}
+			return plan, fmt.Errorf("%s exige l'isolation complète : choisissez l'isolation full ou un autre agent", agPlugin.Meta().DisplayName)
+		}
+		if rtPlugin != nil {
+			if cerr := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+				Runtime:   rtPlugin,
+				Agent:     agPlugin,
+				Isolation: plugin.Isolation(iso),
+			}); cerr != nil {
+				return plan, cerr
+			}
+		}
+	} else {
+		var herr error
+		harness, herr = ResolveHarness(string(answers.Harness))
+		if herr != nil {
+			return plan, herr
+		}
+		if err := ValidateHarnessIsolation(harness, iso); err != nil {
+			return plan, err
+		}
+		requiresReliableTools = harness == HarnessPi
 	}
 	plan.Answers.Harness = string(harness)
 	// The recap names the model a project with no model answer will launch
-	// with, and that fallback depends on the harness: OpenCode takes the
-	// embedded asset's model, Pi takes the first curated default it can run.
-	resolvedDefault := w.resolveDefaultModel(harness)
+	// with, and that fallback depends on the agent's tool-stream capability.
+	resolvedDefault := w.resolveDefaultModel(requiresReliableTools)
 	plan.DefaultModelName = initReviewModelName(resolvedDefault)
 
 	if model := strings.TrimSpace(answers.Model); model != "" {
 		plan.Answers.Model = model
-		// A model Pi cannot run is refused before anything is written: the
-		// project must not record a selection its own launch would reject
-		// (#347).
-		if harness == HarnessPi {
+		// A model the chosen agent cannot reliably stream tool calls with is
+		// refused before anything is written (#347).
+		if requiresReliableTools {
 			if reason := PiUnsupportedModelReason(model); reason != "" {
-				return plan, fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+				if harness == HarnessPi || agPlugin == nil {
+					return plan, fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+				}
+				return plan, fmt.Errorf("%s. Ce modèle est écarté pour %s : choisissez un autre modèle principal", reason, agPlugin.Meta().DisplayName)
 			}
 		}
 		if w.ValidateModel != nil {
@@ -440,18 +518,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 				plan.Warnings = append(plan.Warnings, warning)
 			}
 		}
-	} else if harness == HarnessPi && resolvedDefault != "" {
-		// A Pi project must not be left with an empty model the way an
-		// OpenCode project can. Empty means the launch resolves the model from
-		// the user settings, which is OpenCode's (openai-compatible/deepseek-v4-flash by
-		// default) — one Pi refuses, so the project the recap just described
-		// could not launch (#347 review). Recording the model the recap showed
-		// is also what makes the recap a promise rather than a hint.
-		//
-		// The fallback skips the validation an explicit answer gets: it is a
-		// curated model already checked against Pi's refusals, and the
-		// catalogue check warns rather than refuses, so running it here would
-		// add a warning about a model the user never chose.
+	} else if requiresReliableTools && resolvedDefault != "" {
 		plan.Answers.Model = resolvedDefault
 	}
 
@@ -592,8 +659,10 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 			resolvable = subtractSkillIDs(selected, answers.RetainedSkills)
 		}
 		if len(resolvable) > 0 {
-			if err := validateProjectSkillRuntime(plan.Answers.Runtime, resolvable); err != nil {
-				return plan, err
+			if !sealedWorkspace {
+				if err := validateProjectSkillRuntime(plan.Answers.Runtime, resolvable); err != nil {
+					return plan, err
+				}
 			}
 			resolve := w.ResolveSkills
 			if resolve == nil {
@@ -621,8 +690,10 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	plan.Answers.SkillsSet = answers.SkillsSet
 	plan.Answers.SkillsLocalOnly = localOnly
 	plan.Answers.SkillsLocalOnlySet = answers.SkillsLocalOnlySet
-	if err := validateProjectSkillRuntime(plan.Answers.Runtime, selected); err != nil {
-		return plan, err
+	if !sealedWorkspace {
+		if err := validateProjectSkillRuntime(plan.Answers.Runtime, selected); err != nil {
+			return plan, err
+		}
 	}
 	if len(selected) > 0 && len(plan.SkillLocks) == 0 {
 		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage pinnée")
@@ -650,12 +721,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	// The managed zone is claimed only when this plan can change it: a
 	// selection with pins or the Microsandbox standing guidance rewrites
 	// the zone, and so does a stale zone left by an earlier versioned
-	// setup (a local-only strip removes it, a merge refreshes it). A
-	// local-only plan never merges, so it claims only for an actual stale
-	// zone. A pin-less agent-vm project without a zone renders
-	// nothing to change, so its AGENTS.md is neither validated nor
-	// claimed — a symlinked AGENTS.md must not block an init that touches
-	// nothing.
+	// setup (a local-only strip removes it, a merge refreshes it).
 	instructionsPath := filepath.Join(pc.Root, "AGENTS.md")
 	needsZone := !localOnly && (len(selected) > 0 || plan.Answers.Runtime == RuntimeMicrosandbox)
 	if !needsZone {
@@ -722,13 +788,29 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	return plan, nil
 }
 
+func (w InitWizard) hasHostLoopbackProvider(providers []ProviderSettings) bool {
+	if w.Registry != nil {
+		for _, ps := range providers {
+			if p, err := w.Registry.Provider(strings.TrimSpace(string(ps.Kind))); err == nil {
+				if p.Capabilities().RequiresHostLoop {
+					return true
+				}
+				continue
+			}
+			if ps.Kind == ProviderLocal && strings.TrimSpace(ps.BaseURL) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	return localProviderBaseURL(providers) != ""
+}
+
 // resolveDefaultModel is the model a project with no model answer launches
 // with: the caller-provided setup default, or the embedded default when the
-// seam is unset or empty. The setup default is harness-independent and may name
-// a model Pi refuses, so a Pi project falls back to the first curated default
-// Pi can run instead of inheriting a model that would only fail at launch
-// (#347).
-func (w InitWizard) resolveDefaultModel(harness Harness) string {
+// seam is unset or empty. Agents requiring reliable tool streaming fall back
+// to the first curated default that satisfies that contract (#347).
+func (w InitWizard) resolveDefaultModel(requiresReliableTools bool) string {
 	model := ""
 	if w.ResolveDefaultModel != nil {
 		model = strings.TrimSpace(w.ResolveDefaultModel())
@@ -736,7 +818,7 @@ func (w InitWizard) resolveDefaultModel(harness Harness) string {
 	if model != "" && PiUnsupportedModelReason(model) == "" {
 		return model
 	}
-	if harness == HarnessPi {
+	if requiresReliableTools {
 		if piDefault := piDefaultModelRef(); piDefault != "" {
 			return piDefault
 		}
@@ -834,20 +916,29 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	if plan.GuestCPUs == 1 {
 		cpuLabel = "processeur"
 	}
-	runtimeName := string(a.Runtime)
-	if a.Runtime == RuntimeMicrosandbox {
-		runtimeName = "Microsandbox"
+	runtimeName := plan.RuntimeDisplayName
+	if runtimeName == "" {
+		runtimeName = string(a.Runtime)
+		if a.Runtime == RuntimeMicrosandbox {
+			runtimeName = "Microsandbox"
+		}
 	}
 	row("Sandbox", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
 	model := initReviewModelName(a.Model)
 	if a.Model == "" && plan.DefaultModelName != "" {
 		model = plan.DefaultModelName
 	}
-	harness := DefaultHarness
-	if resolved, err := ResolveHarness(a.Harness); err == nil {
-		harness = resolved
+	agentLabel := plan.AgentDisplayName
+	if agentLabel == "" {
+		if resolved, err := ResolveHarness(a.Harness); err == nil {
+			agentLabel = resolved.DisplayName()
+		} else if trimmed := strings.TrimSpace(a.Harness); trimmed != "" {
+			agentLabel = trimmed
+		} else {
+			agentLabel = DefaultHarness.DisplayName()
+		}
 	}
-	row("Agent", harness.DisplayName()+", modèle "+model)
+	row("Agent", agentLabel+", modèle "+model)
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		row("Serveur local", localSummary)
 	}
@@ -1175,7 +1266,7 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		b.WriteString("  Les changements de MCP gérés prennent effet au prochain lancement, ce qui peut redémarrer la sandbox sans effacer son contenu.\n")
 	}
-	if a.Runtime == RuntimeMicrosandbox {
+	if plan.RuntimeWorkspaceSealed || (plan.RuntimeDisplayName == "" && a.Runtime == RuntimeMicrosandbox) {
 		b.WriteString("\nLa sandbox reçoit une copie filtrée du projet : fichiers .env, fichiers ignorés,\n" +
 			"liens symboliques et fichiers signalés par la détection de secrets sont exclus par défaut ('codebox workspace status').\n")
 	} else {
@@ -1392,6 +1483,12 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		MCPConnectors:   append([]string(nil), plan.Answers.MCPConnectors...),
 		DependencySetID: dependencySetID,
 	}
+	if len(plan.Answers.RuntimeConfig) > 0 {
+		pm.RuntimeConfig = cloneRawJSON(plan.Answers.RuntimeConfig)
+	}
+	if len(plan.Answers.AgentConfig) > 0 {
+		pm.AgentConfig = cloneRawJSON(plan.Answers.AgentConfig)
+	}
 	if readErr == nil {
 		existingRT := strings.TrimSpace(existingManifest.Runtime)
 		if existingRT == "" {
@@ -1401,7 +1498,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		if targetRT == "" {
 			targetRT = string(RuntimeMicrosandbox)
 		}
-		if existingRT == targetRT && len(existingManifest.RuntimeConfig) > 0 {
+		if len(pm.RuntimeConfig) == 0 && existingRT == targetRT && len(existingManifest.RuntimeConfig) > 0 {
 			if targetRT == string(RuntimeMicrosandbox) {
 				pm.RuntimeConfig = stripRuntimeConfigKeys(existingManifest.RuntimeConfig, "cpus", "memoryMB", "ports")
 			} else {
@@ -1416,7 +1513,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		if targetAgent == "" {
 			targetAgent = string(HarnessOpenCode)
 		}
-		if existingAgent == targetAgent && len(existingManifest.AgentConfig) > 0 {
+		if len(pm.AgentConfig) == 0 && existingAgent == targetAgent && len(existingManifest.AgentConfig) > 0 {
 			pm.AgentConfig = cloneRawJSON(existingManifest.AgentConfig)
 		}
 		if targetRT == string(RuntimeMicrosandbox) && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {

@@ -16,6 +16,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"golang.org/x/term"
 )
 
@@ -855,7 +856,7 @@ func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback b
 				}
 				return codebox.CredentialProbe{}
 			}
-			return codebox.ValidateProviderKey(ctx, nil, provider, key)
+			return validateWizardProviderKey(ctx, wizardRegistryFromContext(ctx), provider, key)
 		},
 		ValidateGitHub: githubTokenProbeFn,
 		EnsureRuntime:  ensure,
@@ -935,6 +936,7 @@ func setupProviderStoreKind(provider codebox.InferenceProvider) codebox.Credenti
 }
 
 func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string) ([]codebox.InferenceProvider, error) {
+	reg := wizardRegistryFromContext(ctx)
 	platforms := j.Platforms
 	selectPlatforms := len(platforms) == 0 && len(j.CredentialKinds) == 0
 	if len(platforms) == 0 && len(j.CredentialKinds) == 0 {
@@ -943,10 +945,11 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 		// configuration instead of silently replacing it with the default.
 		if us, ok := currentUserSettings(); ok && len(us.Providers) > 0 {
 			for _, settings := range us.Providers {
-				provider, err := codebox.ResolveProvider(settings)
-				if err != nil {
+				resolved, err := resolveWizardProviders(reg, []codebox.ProviderSettings{settings})
+				if err != nil || len(resolved) == 0 {
 					continue
 				}
+				provider := resolved[0]
 				platforms = append(platforms, setupPlatformOf(provider))
 				// Only mark a credential as already stored when it actually
 				// exists: a removed key (or an import that never stored one)
@@ -965,10 +968,14 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 		// A journal written before #180 carries credential kinds but no
 		// platform list: infer the platforms it already connected instead of
 		// asking again on resume.
-		for _, kind := range []codebox.ProviderKind{codebox.ProviderOpenAICompatible, codebox.ProviderMistral} {
-			if codebox.ContainsCredentialKind(j.CredentialKinds, string(kind)) {
-				entry := codebox.SetupPlatform{Kind: string(kind)}
-				if kind == codebox.ProviderOpenAICompatible {
+		for _, p := range wizardProviderOrder(reg) {
+			if !p.Capabilities().RequiresAPIKey {
+				continue
+			}
+			kind := p.Meta().ID
+			if codebox.ContainsCredentialKind(j.CredentialKinds, kind) {
+				entry := codebox.SetupPlatform{Kind: kind}
+				if kind == string(codebox.ProviderOpenAICompatible) {
 					entry.Name = codebox.DefaultOpenAICompatibleName
 					entry.BaseURL = codebox.DefaultOpenAICompatibleBaseURL
 				}
@@ -976,8 +983,14 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 			}
 		}
 	}
+	choosePlatforms := func(cur []codebox.SetupPlatform) ([]codebox.SetupPlatform, error) {
+		if isDefaultFunc(setupChoosePlatformsFn, chooseSetupPlatforms) {
+			return chooseSetupPlatformsWithRegistry(reg, cur, in, "[1/3] Plateformes d'inférence")
+		}
+		return setupChoosePlatformsFn(cur, in)
+	}
 	if selectPlatforms {
-		chosen, err := setupChoosePlatformsFn(platforms, in)
+		chosen, err := choosePlatforms(platforms)
 		if err != nil {
 			return nil, err
 		}
@@ -987,19 +1000,28 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 		// (#305): an interruption on a platform key must not lock the user
 		// into that platform. Stored keys and the other journaled answers
 		// stay untouched either way.
-		keep, err := setupResumePlatformsFn(platforms, in, stateDir)
+		var keep bool
+		var err error
+		if isDefaultFunc(setupResumePlatformsFn, confirmResumePlatforms) {
+			keep, err = confirmResumePlatformsWithRegistry(reg, platforms, in, stateDir)
+		} else {
+			keep, err = setupResumePlatformsFn(platforms, in, stateDir)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if !keep {
-			chosen, err := setupChoosePlatformsFn(platforms, in)
+			chosen, err := choosePlatforms(platforms)
 			if err != nil {
 				return nil, err
 			}
 			platforms = chosen
 		}
 	}
-	return setupSelectedPlatformStage(ctx, w, in, fallback, j, fs, stateDir, platforms, providerKeyScreenHeader)
+	header := func(provider codebox.InferenceProvider, fb bool) string {
+		return providerKeyScreenHeaderWithRegistry(reg, provider, fb)
+	}
+	return setupSelectedPlatformStage(ctx, w, in, fallback, j, fs, stateDir, platforms, header)
 }
 
 // setupSelectedPlatformStage collects endpoints and missing keys for an already
@@ -1011,8 +1033,9 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 }
 
 func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string, quietStatus bool) ([]codebox.InferenceProvider, bool, error) {
-	// OpenAI-compatible and local server platforms may need an endpoint before
-	// the resolver can validate the set.
+	reg := wizardRegistryFromContext(ctx)
+	// Providers with dynamic endpoints or plugin-declared ConfigFields collect
+	// their non-secret configuration before core resolves and validates the set.
 	for i := range platforms {
 		switch platforms[i].Kind {
 		case string(codebox.ProviderOpenAICompatible):
@@ -1042,10 +1065,20 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			}
 			platforms[i].Name = resolved.Name
 			platforms[i].BaseURL = resolved.BaseURL
+		default:
+			if reg != nil {
+				if p, perr := reg.Provider(platforms[i].Kind); perr == nil && wizardPlatformNeedsConfig(p, platforms[i]) {
+					updated, cerr := promptSetupPluginConfig(ctx, p, in, platforms[i])
+					if cerr != nil {
+						return nil, false, cerr
+					}
+					platforms[i] = updated
+				}
+			}
 		}
 	}
 	j.Platforms = platforms
-	providers, err := codebox.ResolveProviders(j.PlatformSettings())
+	providers, err := resolveWizardProviders(reg, j.PlatformSettings())
 	if err != nil {
 		return nil, false, err
 	}
@@ -1083,7 +1116,7 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		providers[index] = provider
 		// Revalidate the whole set: a corrected endpoint may collide with
 		// another platform's host, which would make every later launch fail.
-		if _, err := codebox.ResolveProviders(providerSettingsOf(providers)); err != nil {
+		if _, err := resolveWizardProviders(reg, providerSettingsOf(providers)); err != nil {
 			return nil, anyKeyAdded, err
 		}
 		j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
@@ -1234,22 +1267,43 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 	}
 }
 
-// chooseSetupPlatforms renders the platform selection. OpenAI-compatible is
-// listed first and pre-checked but can be unchecked; at least one platform is
-// required.
+// chooseSetupPlatforms renders the platform selection from the registered
+// ProviderPlugins. The build default (OpenAI-compatible) is listed first and
+// pre-checked when current is empty; at least one platform is required.
 func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]codebox.SetupPlatform, error) {
-	return chooseSetupPlatformsWithTitle(current, in, "[1/3] Plateformes d'inférence")
+	return chooseSetupPlatformsWithRegistry(nil, current, in, "[1/3] Plateformes d'inférence")
 }
 
 func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
-	detectedLocal := detectSetupLocalServers(context.Background())
-	order := []codebox.ProviderKind{codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal}
-	labels := map[codebox.ProviderKind]string{
-		codebox.ProviderOpenAICompatible: "Compatible OpenAI          toute plateforme compatible OpenAI (OpenAI, Scaleway, OpenRouter…)",
-		codebox.ProviderMistral:          "Mistral AI                 modèles de Mistral AI",
-		codebox.ProviderLocal:            formatSetupLocalPlatformLabel(detectedLocal),
+	return chooseSetupPlatformsWithRegistry(nil, current, in, title)
+}
+
+func chooseSetupPlatformsWithRegistry(reg *plugin.Registry, current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
+	plugins := wizardProviderOrder(reg)
+	if len(plugins) == 0 {
+		return nil, fmt.Errorf("aucune plateforme d'inférence n'est enregistrée dans cette version de codebox")
 	}
-	defaultKinds := []string{string(codebox.ProviderOpenAICompatible)}
+	hasLocalPlugin := false
+	for _, p := range plugins {
+		if p.Meta().ID == string(codebox.ProviderLocal) {
+			hasLocalPlugin = true
+			break
+		}
+	}
+	var detectedLocal []codebox.LocalServerCandidate
+	if hasLocalPlugin {
+		detectedLocal = detectSetupLocalServers(context.Background())
+	}
+	order := make([]string, 0, len(plugins))
+	labels := make(map[string]string, len(plugins))
+	byID := make(map[string]plugin.ProviderPlugin, len(plugins))
+	for _, p := range plugins {
+		id := p.Meta().ID
+		order = append(order, id)
+		labels[id] = wizardProviderOptionLabel(p, detectedLocal)
+		byID[id] = p
+	}
+	defaultKinds := []string{wizardDefaultProviderID(reg)}
 	if len(current) > 0 {
 		defaultKinds = defaultKinds[:0]
 		for _, p := range current {
@@ -1266,7 +1320,7 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 		fmt.Println()
 		for i, kind := range order {
 			mark := " "
-			if slices.Contains(defaultKinds, string(kind)) {
+			if slices.Contains(defaultKinds, kind) {
 				mark = "x"
 			}
 			fmt.Printf("  %d. [%s] %s\n", i+1, mark, labels[kind])
@@ -1280,11 +1334,18 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 			selected = nil
 			seen := map[string]bool{}
 			for _, part := range strings.Split(answer, ",") {
-				n, err := strconv.Atoi(strings.TrimSpace(part))
-				if err != nil || n < 1 || n > len(order) {
-					return nil, fmt.Errorf("choix invalide %q ; entrez un ou plusieurs numéros de 1 à %d", strings.TrimSpace(part), len(order))
+				token := strings.TrimSpace(part)
+				var kind string
+				if n, err := strconv.Atoi(token); err == nil {
+					if n < 1 || n > len(order) {
+						return nil, fmt.Errorf("choix invalide %q ; entrez un ou plusieurs numéros de 1 à %d", token, len(order))
+					}
+					kind = order[n-1]
+				} else if _, ok := byID[strings.ToLower(token)]; ok {
+					kind = strings.ToLower(token)
+				} else {
+					return nil, fmt.Errorf("choix invalide %q ; entrez un ou plusieurs numéros de 1 à %d", token, len(order))
 				}
-				kind := string(order[n-1])
 				if !seen[kind] {
 					selected = append(selected, kind)
 					seen[kind] = true
@@ -1294,7 +1355,7 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 	} else {
 		var options []huh.Option[string]
 		for _, kind := range order {
-			options = append(options, huh.NewOption(labels[kind], string(kind)))
+			options = append(options, huh.NewOption(labels[kind], kind))
 		}
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
@@ -1324,13 +1385,13 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 	seen := map[string]bool{}
 	for _, kind := range order {
 		for _, chosen := range selected {
-			if chosen != string(kind) || seen[chosen] {
+			if chosen != kind || seen[chosen] {
 				continue
 			}
 			seen[chosen] = true
 			matched := false
 			for _, old := range current {
-				if old.Kind != string(kind) {
+				if old.Kind != kind {
 					continue
 				}
 				matched = true
@@ -1338,15 +1399,15 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 				if len(old.Config) > 0 {
 					entry.Config = append(json.RawMessage(nil), old.Config...)
 				}
-				if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
+				if kind == string(codebox.ProviderLocal) && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
 					entry.Name = detectedLocal[0].Name
 					entry.BaseURL = detectedLocal[0].BaseURL
 				}
 				out = append(out, entry)
 			}
 			if !matched {
-				entry := codebox.SetupPlatform{Kind: string(kind)}
-				if kind == codebox.ProviderLocal && len(detectedLocal) == 1 {
+				entry := codebox.SetupPlatform{Kind: kind}
+				if kind == string(codebox.ProviderLocal) && len(detectedLocal) == 1 {
 					entry.Name = detectedLocal[0].Name
 					entry.BaseURL = detectedLocal[0].BaseURL
 				}
@@ -1355,7 +1416,7 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("plateforme inconnue ; choisissez openai-compatible, mistral ou local")
+		return nil, fmt.Errorf("plateforme inconnue ; choisissez parmi : %s", strings.Join(order, ", "))
 	}
 	return out, nil
 }
@@ -1364,16 +1425,11 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 // resume wording. An unknown kind falls back to its raw value so the message
 // stays truthful.
 func setupPlatformDisplayName(kind string) string {
-	switch codebox.ProviderKind(kind) {
-	case codebox.ProviderMistral:
-		return "Mistral AI"
-	case codebox.ProviderOpenAICompatible:
-		return "Compatible OpenAI"
-	case codebox.ProviderLocal:
-		return "Serveur local"
-	default:
-		return kind
-	}
+	return setupPlatformDisplayNameWithRegistry(nil, kind)
+}
+
+func setupPlatformDisplayNameWithRegistry(reg *plugin.Registry, kind string) string {
+	return wizardProviderDisplayName(reg, kind)
 }
 
 // confirmResumePlatforms asks, on a resumed run, whether to keep the platforms
@@ -1383,12 +1439,16 @@ func setupPlatformDisplayName(kind string) string {
 // pre-#305 scripts keep working. EOF on the line prompt also keeps the
 // selection; an explicit huh abort cancels the setup.
 func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader, stateDir string) (bool, error) {
+	return confirmResumePlatformsWithRegistry(nil, platforms, in, stateDir)
+}
+
+func confirmResumePlatformsWithRegistry(reg *plugin.Registry, platforms []codebox.SetupPlatform, in *bufio.Reader, stateDir string) (bool, error) {
 	if !stdinIsTTYFn() {
 		return true, nil
 	}
 	names := make([]string, 0, len(platforms))
 	for _, p := range platforms {
-		names = append(names, setupPlatformDisplayName(p.Kind))
+		names = append(names, setupPlatformDisplayNameWithRegistry(reg, p.Kind))
 	}
 	selection := strings.Join(names, ", ")
 	if !wizardHuhFn() {
@@ -1493,29 +1553,7 @@ func providerStoreLine(fallback bool) string {
 
 // providerKeyScreenHeader is the [1/3] screen for one platform.
 func providerKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
-	switch provider.Kind {
-	case codebox.ProviderMistral:
-		return fmt.Sprintf(`[1/3] Clé Mistral AI
-
-L'agent peut utiliser les modèles de Mistral AI.
-%s
-Vous n'avez pas encore de clé ?
-  Créez-la ici : https://console.mistral.ai
-`, providerStoreLine(fallback))
-	case codebox.ProviderOpenAICompatible:
-		return fmt.Sprintf(`[1/3] Clé %s
-
-Plateforme : %s
-URL de base : %s
-%s
-Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécution.
-`, provider.Name, provider.Name, provider.BaseURL, providerStoreLine(fallback))
-	default:
-		return fmt.Sprintf(`[1/3] Clé %s
-
-%s
-`, provider.Name, providerStoreLine(fallback))
-	}
+	return providerKeyScreenHeaderWithRegistry(nil, provider, fallback)
 }
 
 // providerKeyPrompt labels the masked input; the typed value is never echoed.
@@ -2679,7 +2717,7 @@ func containsString(values []string, want string) bool {
 func validateModelAgainstCatalogue(model string) string {
 	var resolved []codebox.InferenceProvider
 	if settings, err := resolveProviderSettingsAt(resolveProjectRootForAux()); err == nil {
-		if providers, rerr := codebox.ResolveProviders(settings); rerr == nil {
+		if providers, rerr := resolveWizardProviders(nil, settings); rerr == nil {
 			resolved = providers
 		}
 	}
