@@ -62,28 +62,32 @@ func run(args []string) (int, error) {
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = acpOutput }()
 	}
+	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
 	if parsed.action == "mcp" {
 		return mcpCommand(parsed.mcpArgs)
 	}
 
 	if parsed.action == "config" {
-		return configCmd(parsed)
+		return configCmdWithInvocation(inv, parsed)
 	}
 	if parsed.action == "ports" {
 		return portsCommand(parsed.portsArgs)
 	}
 	if parsed.action == "secrets" {
-		return secretsCmd(parsed.secretsArgs)
+		return secretsCmdWithInvocation(inv, parsed.secretsArgs)
 	}
 	// auth runs before any config load: credential operations must not
 	// depend on a workspace or a resolved runtime.
 	if parsed.action == "auth" {
-		return authCmdWithStore(parsed.authArgs, parsed.credentialStore)
+		return authCmdWithInvocation(inv, parsed.authArgs)
 	}
 	// setup runs before any config load: a first-run wizard must not depend
 	// on a resolved runtime (P11).
 	if parsed.action == "setup" {
-		return setupCmdWithStore(parsed.setupArgs, parsed.credentialStore)
+		return setupCmdWithInvocation(inv, parsed.setupArgs)
 	}
 	// stats manages the product-statistics consent and the local queue. It
 	// needs no project config and must work before any credential resolves.
@@ -93,7 +97,7 @@ func run(args []string) (int, error) {
 	// plugins prints the compiled-in plugin inventory and defaults without
 	// requiring a project or credentials.
 	if parsed.action == "plugins" {
-		return pluginsCmd(parsed.pluginsArgs)
+		return pluginsCmdWithInvocation(inv, parsed.pluginsArgs)
 	}
 
 	cfg := codebox.LoadConfigEnvQuiet()
@@ -153,7 +157,7 @@ func run(args []string) (int, error) {
 	if projErr == nil && isLaunchAction(parsed.action) {
 		// configured is belt-and-braces: every false path also returns an
 		// error, but a future caller must not read "no error" as "go ahead".
-		configured, code, err := offerProjectInit(projectRoot, parsed)
+		configured, code, err := offerProjectInitWithInvocation(inv, projectRoot, parsed)
 		if err != nil || !configured {
 			return code, err
 		}
@@ -179,10 +183,7 @@ func run(args []string) (int, error) {
 			cfg.GitHubRemote = remote
 		}
 	}
-	reg, err := newPluginRegistry()
-	if err != nil {
-		return 1, err
-	}
+	reg := inv.Registry
 	// The project manifest's runtime and isolation choices (P12b). They are
 	// applied here, after discovery, because they are resolved from the
 	// discovered root; the flag and the exported CODEBOX_* variables still win,
@@ -242,13 +243,13 @@ func run(args []string) (int, error) {
 		}
 	}
 	cfg.CredentialRef = resolveCredentialRef(projectRoot)
-	launchStore, storeErr := resolveLaunchCredentialStore(reg, parsed.credentialStore)
-	if storeErr != nil {
+	if resolvedInv, storeErr := inv.ResolveCredentialStore(); storeErr != nil {
 		if parsed.credentialStore != "" || isLaunchAction(parsed.action) || parsed.action == "check" || parsed.action == "doctor" {
 			return 2, storeErr
 		}
 	} else {
-		cfg.CredentialStore = launchStore
+		inv = resolvedInv
+		cfg.CredentialStore = inv.StoreScope
 	}
 
 	// Managed OpenCode configuration (P10): the model selection from the
@@ -358,7 +359,7 @@ func run(args []string) (int, error) {
 	// models shows the validated provider model catalogues (P10). It runs
 	// before any runtime is constructed and needs no project.
 	if parsed.action == "models" {
-		return modelsCmdWithStore(parsed.modelsArgs, parsed.credentialStore)
+		return modelsCmdWithInvocation(inv, parsed.modelsArgs)
 	}
 
 	// trust manages the host-local approval of execution-relevant project
@@ -374,7 +375,7 @@ func run(args []string) (int, error) {
 	// any runtime is constructed and needs only a directory, so a machine that
 	// cannot run a guest yet can still be configured.
 	if parsed.action == "init" {
-		return initCmd(forwardGlobalInitArgs(parsed))
+		return initCmdWithInvocation(inv, forwardGlobalInitArgs(parsed))
 	}
 
 	// workspace manages the sealed guest workspace (P22): the transfer
@@ -410,7 +411,7 @@ func run(args []string) (int, error) {
 		// unregistered even if the manifest still declares it.
 		root := projectRoot
 		d.SetProjectSecretApprovalGate(func() error { return ensureDeclaredBindingApprovals(root) })
-		if err := configureGatewayProjectSecrets(d, reg, projectRoot); err != nil {
+		if err := configureGatewayProjectSecretsWithInvocation(inv, d, projectRoot); err != nil {
 			if isLaunchAction(parsed.action) {
 				return 1, err
 			}
@@ -421,7 +422,7 @@ func run(args []string) (int, error) {
 		d.SetLaunchUX(launch)
 		launch.RecordModel(modelSelection)
 		for _, model := range overlay.Models {
-			if modelSelection == string(codebox.ProviderOpenAICompatible)+"/"+model.ID {
+			if modelSelection == core.FormatModelRef(string(codebox.ProviderOpenAICompatible), model.ID) {
 				launch.RecordModel(model.Name)
 			}
 		}
@@ -484,7 +485,7 @@ func run(args []string) (int, error) {
 
 	switch parsed.action {
 	case "acp":
-		return acpCmd(d, cfg, rt, os.Stdin, acpOutput, os.Stderr)
+		return acpCmdWithInvocation(inv, d, cfg, rt, os.Stdin, acpOutput, os.Stderr)
 	case "attach":
 		return attachCmd(d, cfg, rt, instance, projectRoot, overlay)
 	case "doctor":
@@ -527,37 +528,15 @@ func forwardGlobalInitArgs(parsed parsedArgs) []string {
 // plugin config block) and normalized to the internal store scope ("native" or
 // "file").
 func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
-	selected := strings.TrimSpace(flagValue)
-	if selected == "" {
-		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
-			selected = envStore
-		} else if us, ok := currentUserSettings(); ok && strings.TrimSpace(us.CredentialStore) != "" {
-			selected = strings.TrimSpace(us.CredentialStore)
-		}
-	}
-	if selected == "" {
-		return "", nil
-	}
-	if reg == nil {
-		var err error
-		reg, err = newPluginRegistry()
-		if err != nil {
-			return "", err
-		}
-	}
-	p, err := reg.CredentialStore(selected)
+	inv, err := newInvocation(reg, flagValue, false)
 	if err != nil {
 		return "", err
 	}
-	if storeCfg := configuredCredentialStoreConfig(selected); len(storeCfg) > 0 {
-		if _, oerr := p.Open(storeCfg); oerr != nil {
-			return "", oerr
-		}
+	resolved, err := inv.ResolveCredentialStore()
+	if err != nil {
+		return "", err
 	}
-	if p.Capabilities().Native {
-		return "native", nil
-	}
-	return codebox.NormalizeCredentialStoreScope(selected), nil
+	return resolved.StoreScope, nil
 }
 
 // resolveProviderPluginEndpoints resolves each configured provider through its
@@ -707,7 +686,18 @@ func sameWorkspacePath(a, b string) bool {
 // propagates any explicit override to the Microsandbox backend, and injects the
 // remote value source when the gateway source is selected.
 func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry, projectRoot string) error {
-	envSource := strings.TrimSpace(os.Getenv(core.EnvSecretSource))
+	inv, err := newInvocation(reg, "", false)
+	if err != nil {
+		return err
+	}
+	return configureGatewayProjectSecretsWithInvocation(inv, d, projectRoot)
+}
+
+func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, d *codebox.Dispatcher, projectRoot string) error {
+	envSource := strings.TrimSpace(inv.SecretSource)
+	if envSource == "" {
+		envSource = strings.TrimSpace(os.Getenv(core.EnvSecretSource))
+	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -730,13 +720,11 @@ func configureGatewayProjectSecrets(d *codebox.Dispatcher, reg *plugin.Registry,
 	if effective == "" {
 		return nil
 	}
-	if reg == nil {
-		reg, err = newPluginRegistry()
-		if err != nil {
-			return err
-		}
+	inv, err = inv.EnsureRegistry()
+	if err != nil {
+		return err
 	}
-	srcPlugin, serr := reg.SecretSource(effective)
+	srcPlugin, serr := inv.Registry.SecretSource(effective)
 	if serr != nil {
 		return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
 	}
@@ -1536,6 +1524,14 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 // its winning source (flags > CODEBOX_* env > project > user > default),
 // secrets never included.
 func configCmd(parsed parsedArgs) (int, error) {
+	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
+	return configCmdWithInvocation(inv, parsed)
+}
+
+func configCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
@@ -1543,7 +1539,7 @@ func configCmd(parsed parsedArgs) (int, error) {
 	}
 	switch args[0] {
 	case "explain":
-		return configExplainCmd(parsed)
+		return configExplainCmdWithInvocation(inv, parsed)
 	default:
 		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
 	}
@@ -1553,11 +1549,19 @@ func configCmd(parsed parsedArgs) (int, error) {
 // scalar settings through core.ConfigResolver and prints secret-free
 // provenance (flags > CODEBOX_* env > project > user > defaults).
 func configExplainCmd(parsed parsedArgs) (int, error) {
-	reg, err := newPluginRegistry()
+	inv, err := newInvocation(nil, parsed.credentialStore, false)
+	if err != nil {
+		return 2, err
+	}
+	return configExplainCmdWithInvocation(inv, parsed)
+}
+
+func configExplainCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
+	inv, err := inv.EnsureRegistry()
 	if err != nil {
 		return 1, err
 	}
-	resolver, err := core.NewConfigResolver(reg)
+	resolver, err := core.NewConfigResolver(inv.Registry)
 	if err != nil {
 		return 1, err
 	}

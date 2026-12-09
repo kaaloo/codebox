@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 // This file implements the P09 binding model: named credentials bound into a
@@ -947,14 +949,6 @@ func checkLaunchProviderKeyWith(
 	read credentialReader,
 	probe func(context.Context, InferenceProvider, string) CredentialProbe,
 ) error {
-	targetInstance := ""
-	targetKind := ProviderOpenAICompatible
-	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
-		if prefix, _, ok := strings.Cut(trimmed, "/"); ok && prefix != "" {
-			targetInstance = prefix
-		}
-		targetKind = ModelRefProvider(trimmed)
-	}
 	providers := cfg.Providers
 	if len(providers) == 0 {
 		resolved, err := ResolveProviders(nil)
@@ -965,21 +959,38 @@ func checkLaunchProviderKeyWith(
 	}
 	var target InferenceProvider
 	found := false
-	if targetInstance != "" {
-		for _, p := range providers {
-			if p.InstanceID() == targetInstance {
-				target = p
-				found = true
-				break
+	if trimmed := strings.TrimSpace(activeModel); trimmed != "" {
+		if ref, ok := core.ResolveModelRef(trimmed, ProviderTargets(providers)); ok {
+			for _, p := range providers {
+				if p.InstanceID() == ref.InstanceID {
+					target = p
+					found = true
+					break
+				}
+			}
+		} else if builtin, ok := core.ParseBuiltinModelRef(trimmed); ok {
+			if ProviderKind(builtin.ProviderKind) == ProviderLocal {
+				return nil
+			}
+			for _, p := range providers {
+				if p.Kind == ProviderKind(builtin.ProviderKind) {
+					target = p
+					found = true
+					break
+				}
+			}
+		} else {
+			for _, p := range providers {
+				if p.Kind == ProviderOpenAICompatible {
+					target = p
+					found = true
+					break
+				}
 			}
 		}
-	}
-	if !found {
-		if targetKind == ProviderLocal {
-			return nil
-		}
+	} else {
 		for _, p := range providers {
-			if p.Kind == targetKind {
+			if p.Kind == ProviderOpenAICompatible {
 				target = p
 				found = true
 				break

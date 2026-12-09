@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 )
 
 const (
@@ -274,26 +276,35 @@ func (m *MicrosandboxRuntime) dnsProbeHost() string {
 		return msbAllowHost
 	}
 	if model != "" {
-		if prefix, _, ok := strings.Cut(model, "/"); ok && prefix != "" {
+		if ref, ok := core.ResolveModelRef(model, ProviderTargets(providers)); ok {
 			for _, p := range providers {
-				if p.InstanceID() == prefix {
+				if p.InstanceID() == ref.InstanceID {
 					if p.NoKey {
 						return ""
 					}
 					return p.Host
 				}
 			}
-		}
-		targetKind := ModelRefProvider(model)
-		if targetKind == ProviderLocal {
-			return ""
-		}
-		for _, p := range providers {
-			if p.Kind == targetKind {
-				if p.NoKey {
-					return ""
+		} else if builtin, ok := core.ParseBuiltinModelRef(model); ok {
+			if ProviderKind(builtin.ProviderKind) == ProviderLocal {
+				return ""
+			}
+			for _, p := range providers {
+				if p.Kind == ProviderKind(builtin.ProviderKind) {
+					if p.NoKey {
+						return ""
+					}
+					return p.Host
 				}
-				return p.Host
+			}
+		} else {
+			for _, p := range providers {
+				if p.Kind == ProviderOpenAICompatible {
+					if p.NoKey {
+						return ""
+					}
+					return p.Host
+				}
 			}
 		}
 	}

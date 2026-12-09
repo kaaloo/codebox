@@ -740,6 +740,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			answers.SkillsLocalOnlySet = true
 		case "local-server":
 			if input == initLocalServerNoneSentinel {
+				previousProviders := answers.Providers
 				filtered := make([]codebox.ProviderSettings, 0, len(answers.Providers))
 				for _, p := range answers.Providers {
 					if p.Kind == codebox.ProviderLocal {
@@ -748,7 +749,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 					filtered = append(filtered, p)
 				}
 				answers.Providers = filtered
-				answers.Models, answers.Model, _ = reconcileUserModelsWithoutLocal(answers.Models, answers.Model, answers.Providers)
+				answers.Models, answers.Model, _ = reconcileUserModelsWithoutLocalWithPrevious(answers.Models, answers.Model, previousProviders, answers.Providers)
 				answers.LocalServerCleared = true
 				answers.LocalServerApproved = false
 			} else {
@@ -874,20 +875,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 		}
 	}
 	for _, raw := range answers.Models {
-		ref := canonicalOpenAICompatibleModelRef(raw)
-		matchedInstance := false
-		for _, p := range resolvedProviders {
-			if id, ok := providerInstanceModelID(ref, p, resolvedProviders); ok {
-				ref = providerInstanceModelRef(p, id)
-				matchedInstance = true
-				break
-			}
-		}
-		if !matchedInstance {
-			if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
-				ref = codebox.ProviderModelRef(kind, id)
-			}
-		}
+		ref := canonicalModelOptionRef(raw, resolvedProviders)
 		addOption(initModelDisplayName(ref), ref)
 	}
 	if cur := canonicalOpenAICompatibleModelRef(answers.Model); cur != "" {

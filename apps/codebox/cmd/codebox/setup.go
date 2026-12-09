@@ -42,10 +42,18 @@ func setupCmd(args []string) (int, error) {
 }
 
 func setupCmdWithStore(args []string, globalStore string) (int, error) {
+	inv, err := newInvocation(nil, globalStore, false)
+	if err != nil {
+		return 2, err
+	}
+	return setupCmdWithInvocation(inv, args)
+}
+
+func setupCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	sub := ""
 	fallback, noColor, jsonOutput := false, false, false
 	checkComplete := false
-	storeID := strings.TrimSpace(globalStore)
+	storeID := strings.TrimSpace(inv.ExplicitStore)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -91,28 +99,30 @@ func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	if jsonOutput && sub != "doctor" {
 		return 2, fmt.Errorf("--json n'est valable qu'avec 'codebox setup doctor'")
 	}
-	if fallback && storeID != "" && storeID != "file" {
-		return 2, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", storeID)
+	var err error
+	inv, err = inv.WithCredentialStore(storeID, fallback)
+	if err != nil {
+		return 2, err
 	}
-	explicitStoreID := storeID
-	if fallback && explicitStoreID == "" {
-		explicitStoreID = "file"
+	explicitStoreID := inv.ExplicitStore
+	inv, err = inv.EnsureRegistry()
+	if err != nil {
+		return 1, err
 	}
-	if storeID == "" && !fallback {
-		if envStore := strings.TrimSpace(os.Getenv(core.EnvCredentialStore)); envStore != "" {
-			storeID = envStore
-		}
+	checkStore := explicitStoreID
+	if checkStore == "" {
+		checkStore = strings.TrimSpace(os.Getenv(core.EnvCredentialStore))
 	}
-	if storeID != "" {
-		reg, err := newPluginRegistry()
-		if err != nil {
-			return 1, err
-		}
-		if _, err := reg.CredentialStore(storeID); err != nil {
+	if checkStore != "" {
+		if _, err := inv.Registry.CredentialStore(checkStore); err != nil {
 			return 2, err
 		}
-		if storeID == "file" {
+		if checkStore == "file" {
 			fallback = true
+			inv.Fallback = true
+			if inv.ExplicitStore == "" {
+				inv.ExplicitStore = "file"
+			}
 		}
 	}
 	if noColor {
@@ -128,7 +138,7 @@ func setupCmdWithStore(args []string, globalStore string) (int, error) {
 	if isTTY() && !stdoutIsTTY() {
 		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
 	}
-	return setupRunCmdWithStore(explicitStoreID, fallback)
+	return setupRunCmdWithInvocation(inv, fallback)
 }
 
 // setupDoctorCmd prints the read-only diagnosis. Its probes are injectable so
@@ -246,7 +256,15 @@ func setupRunCmd(fallback bool) (int, error) {
 }
 
 func setupRunCmdWithStore(storeID string, fallback bool) (int, error) {
-	return setupWizardRunWithStore(storeID, fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
+	inv, err := newInvocation(nil, storeID, fallback)
+	if err != nil {
+		return 2, err
+	}
+	return setupRunCmdWithInvocation(inv, fallback)
+}
+
+func setupRunCmdWithInvocation(inv InvocationContext, fallback bool) (int, error) {
+	return setupWizardRunWithInvocation(inv, fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
 }
 
 // setupIntroScreen is the first thing a fresh `codebox setup` shows. It is
@@ -343,7 +361,20 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 }
 
 func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
-	ctx := context.Background()
+	inv, err := newInvocation(nil, storeID, fallback)
+	if err != nil {
+		return 2, err
+	}
+	return setupWizardRunWithInvocation(inv, fallback, in, validate, ensure, catalogue)
+}
+
+func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufio.Reader, validate func(context.Context, string) error, ensure func(context.Context) error, catalogue func(model string) string) (int, error) {
+	inv, err := inv.EnsureRegistry()
+	if err != nil {
+		return 1, err
+	}
+	storeID := inv.ExplicitStore
+	fallback = fallback || inv.Fallback
 	stateDir := codebox.DefaultStateDir()
 	fs := codebox.DefaultFS
 
@@ -356,14 +387,17 @@ func setupWizardRunWithStore(storeID string, fallback bool, in *bufio.Reader, va
 	// --credential-store or --fallback flag still wins.
 	if storeID == "" && !fallback && j.StoreKind == "file" {
 		fallback = true
+		inv.Fallback = true
+		inv.ExplicitStore = "file"
 	}
 	if storeID != "" || fallback {
 		if scope := codebox.NormalizeCredentialStoreScope(storeID); fallback {
-			ctx = withCredentialStoreScope(ctx, "file")
+			inv.StoreScope = "file"
 		} else if scope != "" {
-			ctx = withCredentialStoreScope(ctx, scope)
+			inv.StoreScope = scope
 		}
 	}
+	ctx := inv.Context(context.Background())
 	if j.Stage == codebox.StagePreflight && len(j.CredentialKinds) == 0 && j.GitName == "" {
 		// Fresh start: preflight first, so a fatal blocker surfaces before
 		// any prompt.
@@ -798,6 +832,14 @@ func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback b
 		FS:       fs,
 		StateDir: stateDir,
 		Store: func(ctx context.Context) (codebox.SetupStore, error) {
+			if inv, ok := invocationFromContext(ctx); ok {
+				merged, err := inv.WithCredentialStore(storeID, fallback)
+				if err != nil {
+					return nil, err
+				}
+				store, _, err := merged.OpenAuthStore()
+				return store, err
+			}
 			store, _, err := authStoreFor(storeID, fallback)
 			return store, err
 		},
@@ -1838,9 +1880,12 @@ func hostGitIdentity() (string, string) {
 var hostGitIdentityFn = hostGitIdentity
 
 func setupModelLabel(ref string) string {
-	kind, id := codebox.ProviderModelID(ref)
-	if kind != codebox.ProviderOpenAICompatible {
-		return id
+	id := ref
+	if builtin, ok := core.ParseBuiltinModelRef(ref); ok {
+		if codebox.ProviderKind(builtin.ProviderKind) != codebox.ProviderOpenAICompatible {
+			return builtin.ModelID
+		}
+		id = builtin.ModelID
 	}
 	prefix := string(codebox.ProviderOpenAICompatible) + "/"
 	for _, model := range codebox.DefaultOpenAICompatibleModels() {
@@ -1898,8 +1943,7 @@ func defaultSetupModel() string {
 // an explicit model answer; it must never be persisted as a stale provider
 // configuration alongside other providers (#305).
 func providerInstanceModelRef(provider codebox.InferenceProvider, modelID string) string {
-	id := provider.InstanceID()
-	return id + "/" + strings.TrimPrefix(modelID, id+"/")
+	return core.FormatModelRef(provider.InstanceID(), modelID)
 }
 
 // providerInstanceModelID extracts the model ID from raw when raw belongs to
@@ -1908,30 +1952,28 @@ func providerInstanceModelRef(provider codebox.InferenceProvider, modelID string
 // that do not start with any other configured instance's prefix.
 func providerInstanceModelID(raw string, provider codebox.InferenceProvider, allProviders []codebox.InferenceProvider) (string, bool) {
 	instID := provider.InstanceID()
-	prefix := instID + "/"
-	if strings.HasPrefix(raw, prefix) {
-		modelID := strings.TrimPrefix(raw, prefix)
-		return modelID, modelID != ""
+	target := core.ProviderTarget{
+		InstanceID:  instID,
+		Kind:        string(provider.Kind),
+		AcceptsBare: provider.Kind == codebox.ProviderOpenAICompatible && instID == string(codebox.ProviderOpenAICompatible),
 	}
-	if provider.Kind == codebox.ProviderOpenAICompatible && instID == string(codebox.ProviderOpenAICompatible) {
-		for _, other := range allProviders {
-			if otherID := other.InstanceID(); otherID != "" && otherID != instID && strings.HasPrefix(raw, otherID+"/") {
-				return "", false
-			}
-		}
-		if kind, id := codebox.ProviderModelID(raw); kind == codebox.ProviderOpenAICompatible && id != "" {
-			return id, true
-		}
+	ref, ok := core.MatchModelRefForInstance(raw, target, providerTargets(allProviders))
+	if !ok {
+		return "", false
 	}
-	return "", false
+	return ref.ModelID, true
 }
 
 func setupModelRefManagedForProviders(model string, providers []codebox.InferenceProvider) bool {
 	if setupModelRefManaged(model) {
 		return true
 	}
+	parsed, err := core.ParseStrictModelRef(model)
+	if err != nil {
+		return false
+	}
 	for _, p := range providers {
-		if id := p.InstanceID(); id != "" && strings.HasPrefix(model, id+"/") {
+		if id := p.InstanceID(); id != "" && parsed.InstanceID == id {
 			return true
 		}
 	}
@@ -1939,13 +1981,11 @@ func setupModelRefManagedForProviders(model string, providers []codebox.Inferenc
 }
 
 func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string) {
+	targets := providerTargets(providers)
 	models := make([]string, 0, len(current))
 	for _, ref := range current {
-		for _, provider := range providers {
-			if _, ok := providerInstanceModelID(ref, provider, providers); ok {
-				models = append(models, ref)
-				break
-			}
+		if _, ok := core.ResolveModelRef(ref, targets); ok {
+			models = append(models, ref)
 		}
 	}
 	if len(models) == 0 {
@@ -1970,9 +2010,8 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 }
 
 func setupModelRefManaged(model string) bool {
-	return strings.HasPrefix(model, "openai-compatible/") ||
-		strings.HasPrefix(model, "mistral/") ||
-		strings.HasPrefix(model, "local/")
+	_, ok := core.ParseBuiltinModelRef(model)
+	return ok
 }
 
 func setupModelEnabled(model string, ids []string) bool {
@@ -1980,16 +2019,19 @@ func setupModelEnabled(model string, ids []string) bool {
 		return true
 	}
 	model = canonicalSetupModelRef(model)
-	kind, id := codebox.ProviderModelID(model)
-	if kind != codebox.ProviderOpenAICompatible {
-		return containsString(ids, model) || containsString(ids, id)
+	id := model
+	if builtin, ok := core.ParseBuiltinModelRef(model); ok {
+		if codebox.ProviderKind(builtin.ProviderKind) != codebox.ProviderOpenAICompatible {
+			return containsString(ids, model) || containsString(ids, builtin.ModelID)
+		}
+		id = builtin.ModelID
 	}
 	for _, choice := range codebox.DefaultOpenAICompatibleModels() {
 		if choice.Ref() == model && (containsString(ids, choice.Ref()) || containsString(ids, choice.ID)) {
 			return true
 		}
 	}
-	return containsString(ids, id) || containsString(ids, string(codebox.ProviderOpenAICompatible)+"/"+id)
+	return containsString(ids, id) || containsString(ids, core.FormatModelRef(string(codebox.ProviderOpenAICompatible), id))
 }
 
 func canonicalSetupModelRef(model string) string {
@@ -2021,7 +2063,7 @@ func setupModelRef(id string) string {
 			return choice.Ref()
 		}
 	}
-	return string(codebox.ProviderOpenAICompatible) + "/" + id
+	return core.FormatModelRef(string(codebox.ProviderOpenAICompatible), id)
 }
 
 // setupModelRefForSelectedWithProviders returns the reference to store as
@@ -2029,30 +2071,25 @@ func setupModelRef(id string) string {
 // instance prefixes (e.g. "openrouter/gpt-4.1") while canonicalizing bare
 // entries for the default OpenAI-compatible provider.
 func setupModelRefForSelectedWithProviders(providers []codebox.InferenceProvider, id string) string {
-	for _, provider := range providers {
-		if modelID, ok := providerInstanceModelID(id, provider, providers); ok {
-			ref := providerInstanceModelRef(provider, modelID)
-			if isDefaultOpenAICompatibleProvider(provider) {
+	if parsed, ok := core.ResolveModelRef(id, providerTargets(providers)); ok {
+		ref := parsed.String()
+		for _, provider := range providers {
+			if provider.InstanceID() == parsed.InstanceID && isDefaultOpenAICompatibleProvider(provider) {
 				return canonicalSetupModelRef(ref)
 			}
-			return ref
 		}
+		return ref
 	}
-	if kind, _ := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
-		return canonicalSetupModelRef(id)
+	if builtin, ok := core.ParseBuiltinModelRef(id); ok {
+		if codebox.ProviderKind(builtin.ProviderKind) == codebox.ProviderOpenAICompatible {
+			return canonicalSetupModelRef(builtin.String())
+		}
+		return builtin.String()
 	}
 	if hasDefaultOpenAICompatibleProvider(providers) {
 		return setupModelRef(id)
 	}
-	return string(codebox.ProviderOpenAICompatible) + "/" + id
-}
-
-func isSetupProviderKind(kind codebox.ProviderKind) bool {
-	switch kind {
-	case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
-		return true
-	}
-	return false
+	return core.FormatModelRef(string(codebox.ProviderOpenAICompatible), id)
 }
 
 func parseSetupModelIDs(input string) []string {
@@ -2063,11 +2100,11 @@ func parseSetupModelIDs(input string) []string {
 		if id == "" {
 			continue
 		}
-		if kind, rest := codebox.SplitModelRef(id); isSetupProviderKind(kind) {
-			if kind == codebox.ProviderOpenAICompatible {
-				id = canonicalSetupModelRef(string(codebox.ProviderOpenAICompatible) + "/" + rest)
+		if builtin, ok := core.ParseBuiltinModelRef(id); ok {
+			if codebox.ProviderKind(builtin.ProviderKind) == codebox.ProviderOpenAICompatible {
+				id = canonicalSetupModelRef(builtin.String())
 			} else {
-				id = string(kind) + "/" + rest
+				id = builtin.String()
 			}
 		} else {
 			id = canonicalSetupModelRef(id)

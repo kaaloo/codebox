@@ -30,6 +30,14 @@ import (
 // waits. It fails and names exactly which inputs are missing, so a script can
 // supply them on the next run.
 func initCmd(args []string) (int, error) {
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		return 1, err
+	}
+	return initCmdWithInvocation(inv, args)
+}
+
+func initCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	// Help wins wherever it appears, and needs no terminal.
 	for _, a := range args {
 		if a == "--help" || a == "-h" {
@@ -37,7 +45,7 @@ func initCmd(args []string) (int, error) {
 			return 0, nil
 		}
 	}
-	opts, err := parseInitArgs(args)
+	opts, err := parseInitArgsWithInvocation(inv, args)
 	if err != nil {
 		return 2, err
 	}
@@ -257,6 +265,10 @@ type initOptions struct {
 	hostMemoryMB int
 	maxCPUs      int
 	maxMemoryMB  int
+	// Invocation carries the CLI InvocationContext (plugin registry and
+	// credential-store selection) across offerProjectInit, combinedFirstRun,
+	// and initRun without rebuilding registries or consulting ambient globals.
+	Invocation *InvocationContext
 	// Set records which fields came from the command line, so the interactive
 	// flow only asks for what is missing and the non-TTY flow knows what to
 	// report.
@@ -264,7 +276,28 @@ type initOptions struct {
 }
 
 func parseInitArgs(args []string) (initOptions, error) {
+	return parseInitArgsWithInvocation(InvocationContext{}, args)
+}
+
+func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOptions, error) {
 	opts := initOptions{Set: map[string]bool{}}
+	if inv.Registry != nil || inv.ExplicitStore != "" || inv.StoreScope != "" || inv.SecretSource != "" || inv.Fallback {
+		invCopy := inv
+		opts.Invocation = &invCopy
+	}
+	ensureReg := func() error {
+		if inv.Registry != nil {
+			return nil
+		}
+		var err error
+		inv, err = inv.EnsureRegistry()
+		if err != nil {
+			return err
+		}
+		invCopy := inv
+		opts.Invocation = &invCopy
+		return nil
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		value := func() (string, error) {
@@ -401,11 +434,10 @@ func parseInitArgs(args []string) (initOptions, error) {
 					return opts, fmt.Errorf("--agent exige une valeur")
 				}
 			}
-			reg, err := newPluginRegistry()
-			if err != nil {
+			if err := ensureReg(); err != nil {
 				return opts, err
 			}
-			if _, err := reg.ResolveAgent(v); err != nil {
+			if _, err := inv.Registry.ResolveAgent(v); err != nil {
 				return opts, err
 			}
 			if _, err := codebox.ResolveHarness(v); err != nil {
@@ -432,11 +464,10 @@ func parseInitArgs(args []string) (initOptions, error) {
 			if err != nil {
 				return opts, err
 			}
-			reg, err := newPluginRegistry()
-			if err != nil {
+			if err := ensureReg(); err != nil {
 				return opts, err
 			}
-			if _, err := reg.Provider(v); err != nil {
+			if _, err := inv.Registry.Provider(v); err != nil {
 				return opts, fmt.Errorf("--provider : %w", err)
 			}
 			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: codebox.ProviderKind(v)})
@@ -526,8 +557,9 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if needDefault {
 			var defaultModel string
 			if answers.LocalServerCleared {
+				targets := providerTargets(providers)
 				for _, m := range answers.Models {
-					if providersContain(providers, codebox.ModelRefProvider(m)) {
+					if _, ok := core.ResolveModelRef(m, targets); ok {
 						defaultModel = m
 						break
 					}
@@ -814,7 +846,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	if hasLocalProvider && plan.Answers.Runtime != "" && plan.Answers.Runtime != codebox.RuntimeMicrosandbox {
 		return 1, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
 	}
-	if plan.Answers.Model != "" && codebox.ModelRefProvider(plan.Answers.Model) == codebox.ProviderLocal && !hasLocalProvider {
+	if plan.Answers.Model != "" && modelRefIsLocal(plan.Answers.Model, plan.Answers.Providers) && !hasLocalProvider {
 		return 1, fmt.Errorf("le modèle %q exige un serveur local (--local-server)", plan.Answers.Model)
 	}
 	allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
@@ -1002,21 +1034,21 @@ func initModelCompatibleWithProviders(model string, providerSettings []codebox.P
 			break
 		}
 	}
+	fallbackKind := func() codebox.ProviderKind {
+		if builtin, ok := core.ParseBuiltinModelRef(model); ok {
+			return codebox.ProviderKind(builtin.ProviderKind)
+		}
+		return codebox.ProviderOpenAICompatible
+	}
 	if allKindOnly {
-		kind, _ := codebox.ProviderModelID(model)
-		return initProviderKindSelected(providerSettings, kind)
+		return initProviderKindSelected(providerSettings, fallbackKind())
 	}
 	resolved, err := codebox.ResolveProviders(providerSettings)
 	if err != nil {
-		kind, _ := codebox.ProviderModelID(model)
-		return initProviderKindSelected(providerSettings, kind)
+		return initProviderKindSelected(providerSettings, fallbackKind())
 	}
-	for _, provider := range resolved {
-		if _, ok := providerInstanceModelID(model, provider, resolved); ok {
-			return true
-		}
-	}
-	return false
+	_, ok := core.ResolveModelRef(model, providerTargets(resolved))
+	return ok
 }
 
 func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) codebox.InitAnswers {
@@ -1155,13 +1187,13 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		}
 		effectiveUserSettings = filteredUser
 		answers.LocalServerCleared = true
-		if answers.Model != "" && codebox.ModelRefProvider(answers.Model) == codebox.ProviderLocal {
+		if answers.Model != "" && modelRefIsLocal(answers.Model, userSettings) {
 			answers.Model = ""
 		}
 		if len(answers.Models) > 0 {
 			filteredModels := make([]string, 0, len(answers.Models))
 			for _, raw := range answers.Models {
-				if kind, _ := codebox.ProviderModelID(raw); kind == codebox.ProviderLocal {
+				if modelRefIsLocal(raw, userSettings) {
 					continue
 				}
 				filteredModels = append(filteredModels, raw)
@@ -1348,33 +1380,34 @@ func approveLocalServerInUserSettings(localPS codebox.ProviderSettings) error {
 	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
-// reconcileUserModelsWithoutLocal drops local/* entries from machine-wide
-// saved models and replaces a dangling local/* default model with the first
-// remaining model belonging to a remaining provider (or empty so the caller
-// falls back cleanly).
+// reconcileUserModelsWithoutLocal drops local provider entries from
+// machine-wide saved models and replaces a dangling local default model with
+// the first remaining model belonging to a remaining provider (or empty so the
+// caller falls back cleanly).
 func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remaining []codebox.ProviderSettings) ([]string, string, bool) {
+	return reconcileUserModelsWithoutLocalWithPrevious(models, defaultModel, nil, remaining)
+}
+
+func reconcileUserModelsWithoutLocalWithPrevious(models []string, defaultModel string, previous, remaining []codebox.ProviderSettings) ([]string, string, bool) {
 	changed := false
 	filtered := make([]string, 0, len(models))
 	for _, raw := range models {
-		if codebox.ModelRefProvider(raw) == codebox.ProviderLocal {
+		if modelRefIsLocal(raw, previous) {
 			changed = true
 			continue
 		}
 		filtered = append(filtered, raw)
 	}
 	resolvedDefault := defaultModel
-	if resolvedDefault != "" && codebox.ModelRefProvider(resolvedDefault) == codebox.ProviderLocal {
+	if resolvedDefault != "" && modelRefIsLocal(resolvedDefault, previous) {
 		changed = true
 		resolvedDefault = ""
-		remainingKinds := map[codebox.ProviderKind]bool{}
-		for _, p := range remaining {
-			remainingKinds[p.Kind] = true
-		}
-		if len(remainingKinds) == 0 {
-			remainingKinds[codebox.ProviderOpenAICompatible] = true
+		effectiveRemaining := remaining
+		if len(effectiveRemaining) == 0 {
+			effectiveRemaining = codebox.DefaultProviderSettings()
 		}
 		for _, raw := range filtered {
-			if remainingKinds[codebox.ModelRefProvider(raw)] {
+			if initModelCompatibleWithProviders(raw, effectiveRemaining) {
 				resolvedDefault = raw
 				break
 			}
@@ -1404,7 +1437,7 @@ func removeLocalServerFromUserSettings() error {
 		}
 		updated = append(updated, p)
 	}
-	filteredModels, reconciledDefault, modelsChanged := reconcileUserModelsWithoutLocal(us.Models, us.DefaultModel, updated)
+	filteredModels, reconciledDefault, modelsChanged := reconcileUserModelsWithoutLocalWithPrevious(us.Models, us.DefaultModel, us.Providers, updated)
 	if !removed && !modelsChanged {
 		return nil
 	}
@@ -1495,7 +1528,13 @@ func validateInitOptions(opts initOptions) error {
 	}
 	if opts.Set["local-server"] {
 		if isClearLocalServerValue(opts.LocalServer) {
-			if opts.Set["model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.Model)) == codebox.ProviderLocal {
+			providersForLocalCheck := opts.Providers
+			if len(providersForLocalCheck) == 0 {
+				if us, ok := currentUserSettings(); ok {
+					providersForLocalCheck = us.Providers
+				}
+			}
+			if opts.Set["model"] && modelRefIsLocal(normalizeInitModelInput(opts.Model), providersForLocalCheck) {
 				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un modèle local (--model)")
 			}
 		} else if !strings.EqualFold(strings.TrimSpace(opts.LocalServer), "auto") {
@@ -2514,6 +2553,18 @@ var catalogueModelProviderKeyFn = resolveCatalogueProviderKeyAt
 
 func initCatalogueContext(opts initOptions) context.Context {
 	ctx := context.Background()
+	if opts.Invocation != nil {
+		inv := *opts.Invocation
+		if strings.TrimSpace(opts.CredentialStore) != "" {
+			if merged, err := inv.WithCredentialStore(opts.CredentialStore, false); err == nil {
+				inv = merged
+			}
+		}
+		if resolved, err := inv.ResolveCredentialStore(); err == nil {
+			return resolved.Context(ctx)
+		}
+		return inv.Context(ctx)
+	}
 	if strings.TrimSpace(opts.CredentialStore) != "" {
 		if storeScope, err := resolveLaunchCredentialStore(nil, opts.CredentialStore); err == nil && storeScope != "" {
 			ctx = withCredentialStoreScope(ctx, storeScope)
@@ -2541,37 +2592,35 @@ func resolveCatalogueModelAPIKey(ctx context.Context, projectRoot string, provid
 // the instance prefix removed). It returns ok=false when the model belongs to
 // a non-OpenAI-compatible provider (built-in or custom instance).
 func resolveCatalogueProviderForModel(providers []codebox.InferenceProvider, model string) (provider codebox.InferenceProvider, lookupID string, ok bool) {
-	for _, p := range providers {
-		instID := p.InstanceID()
-		if instID == "" || !strings.HasPrefix(model, instID+"/") {
-			continue
-		}
-		if p.Kind != codebox.ProviderOpenAICompatible {
+	if ref, matched := core.ResolveModelRef(model, providerTargets(providers)); matched {
+		if codebox.ProviderKind(ref.ProviderKind) != codebox.ProviderOpenAICompatible {
 			return codebox.InferenceProvider{}, "", false
 		}
-		id := strings.TrimPrefix(model, instID+"/")
-		if isDefaultOpenAICompatibleProvider(p) {
-			id = canonicalOpenAICompatibleModelID(id)
+		for _, p := range providers {
+			if p.InstanceID() == ref.InstanceID {
+				id := ref.ModelID
+				if isDefaultOpenAICompatibleProvider(p) {
+					id = canonicalOpenAICompatibleModelID(id)
+				}
+				return p, id, true
+			}
 		}
-		return p, id, true
 	}
-	if kind, _ := codebox.ProviderModelID(model); kind != codebox.ProviderOpenAICompatible {
-		return codebox.InferenceProvider{}, "", false
+	if builtin, isBuiltin := core.ParseBuiltinModelRef(model); isBuiltin {
+		if codebox.ProviderKind(builtin.ProviderKind) != codebox.ProviderOpenAICompatible {
+			return codebox.InferenceProvider{}, "", false
+		}
+		return defaultOpenAICompatibleProvider(), canonicalOpenAICompatibleModelID(builtin.ModelID), true
+	}
+	if prefix, rest, hasSlash := strings.Cut(strings.TrimSpace(model), "/"); hasSlash && rest == "" && core.IsBuiltinProviderKind(prefix) {
+		if codebox.ProviderKind(prefix) != codebox.ProviderOpenAICompatible {
+			return codebox.InferenceProvider{}, "", false
+		}
+		return defaultOpenAICompatibleProvider(), "", true
 	}
 	for _, p := range providers {
-		if p.Kind == codebox.ProviderOpenAICompatible && p.InstanceID() == string(codebox.ProviderOpenAICompatible) {
-			id := strings.TrimPrefix(model, string(codebox.ProviderOpenAICompatible)+"/")
-			if isDefaultOpenAICompatibleProvider(p) {
-				id = canonicalOpenAICompatibleModelID(id)
-			}
-			return p, id, true
-		}
-	}
-	if !strings.HasPrefix(model, string(codebox.ProviderOpenAICompatible)+"/") {
-		for _, p := range providers {
-			if p.Kind == codebox.ProviderOpenAICompatible {
-				return p, model, true
-			}
+		if p.Kind == codebox.ProviderOpenAICompatible {
+			return p, model, true
 		}
 	}
 	return defaultOpenAICompatibleProvider(), canonicalOpenAICompatibleModelID(model), true
@@ -2727,9 +2776,17 @@ func offerProjectInit(projectRoot string, parsed parsedArgs) (configured bool, c
 	return offerProjectInitWithReader(projectRoot, parsed, nil, isTTY())
 }
 
+func offerProjectInitWithInvocation(inv InvocationContext, projectRoot string, parsed parsedArgs) (configured bool, code int, err error) {
+	return offerProjectInitWithInvocationAndReader(&inv, projectRoot, parsed, nil, isTTY())
+}
+
 // offerProjectInitWithReader is the testable core: the reader and the TTY
 // verdict are supplied so the offer can be exercised without a terminal.
 func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bufio.Reader, tty bool) (configured bool, code int, err error) {
+	return offerProjectInitWithInvocationAndReader(nil, projectRoot, parsed, given, tty)
+}
+
+func offerProjectInitWithInvocationAndReader(inv *InvocationContext, projectRoot string, parsed parsedArgs, given *bufio.Reader, tty bool) (configured bool, code int, err error) {
 	if _, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil {
 		return true, 0, nil
 	} else if !os.IsNotExist(err) {
@@ -2773,6 +2830,7 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 		Root:            projectRoot,
 		FromLaunch:      true,
 		CredentialStore: parsed.credentialStore,
+		Invocation:      inv,
 		Set:             map[string]bool{"root": true},
 	}
 	if parsed.credentialStore != "" {

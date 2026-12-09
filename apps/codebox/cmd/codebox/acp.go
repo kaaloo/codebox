@@ -17,10 +17,19 @@ type acpRuntime interface {
 // acpCmd starts the prepared guest and exposes only the policy-mediated ACP
 // stream. Setup output is redirected to stderr by run before reaching here.
 func acpCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, input io.ReadCloser, output, diagnostics io.Writer) (int, error) {
-	reg, err := newPluginRegistry()
+	inv, err := newDefaultInvocation()
 	if err != nil {
 		return 1, err
 	}
+	return acpCmdWithInvocation(inv, d, cfg, rt, input, output, diagnostics)
+}
+
+func acpCmdWithInvocation(inv InvocationContext, d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, input io.ReadCloser, output, diagnostics io.Writer) (int, error) {
+	inv, err := inv.EnsureRegistry()
+	if err != nil {
+		return 1, err
+	}
+	reg := inv.Registry
 	rtPlugin, err := reg.ResolveRuntime(string(rt))
 	if err != nil {
 		return 2, err

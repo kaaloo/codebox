@@ -38,20 +38,34 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
 	}
 	storeID := strings.TrimSpace(opts.CredentialStore)
-	reg, err := newPluginRegistry()
-	if err != nil {
-		return 1, err
+	var inv InvocationContext
+	var err error
+	if opts.Invocation != nil {
+		inv, err = opts.Invocation.WithCredentialStore(storeID, false)
+		if err != nil {
+			return 2, err
+		}
+	} else {
+		inv, err = newInvocation(nil, storeID, false)
+		if err != nil {
+			return 2, err
+		}
 	}
-	storeScope, storeErr := resolveLaunchCredentialStore(reg, storeID)
+	inv, storeErr := inv.ResolveCredentialStore()
 	if storeErr != nil {
 		return 2, storeErr
 	}
+	opts.Invocation = &inv
+	if storeID == "" {
+		storeID = inv.ExplicitStore
+	}
+	storeScope := inv.StoreScope
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
 	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
 
-	ctx := context.Background()
+	ctx := inv.Context(context.Background())
 	fs := codebox.DefaultFS
 	stateDir := codebox.DefaultStateDir()
 	j, err := codebox.ReadSetupJournal(fs, stateDir)
@@ -61,12 +75,12 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	fallback := j.StoreKind == "file"
 	if storeScope != "" {
 		fallback = storeScope == "file"
-		ctx = withCredentialStoreScope(ctx, storeScope)
 		if j.StoreKind != "" && j.StoreKind != storeScope {
 			j.StoreKind = ""
 		}
 	} else if fallback {
-		ctx = withCredentialStoreScope(ctx, "file")
+		inv.StoreScope = "file"
+		ctx = inv.Context(ctx)
 	}
 	completed, err := setupCompletedFn()
 	if err != nil {
@@ -192,7 +206,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			saveDefault = opts.DefaultModel
 			saveList = opts.Models
 		} else if dropLocal {
-			filtered, reconciledDefault, changed := reconcileUserModelsWithoutLocal(existingUS.Models, existingUS.DefaultModel, providerSettingsOf(resolvedMachineProviders))
+			filtered, reconciledDefault, changed := reconcileUserModelsWithoutLocalWithPrevious(existingUS.Models, existingUS.DefaultModel, existingUS.Providers, providerSettingsOf(resolvedMachineProviders))
 			if changed {
 				saveModels = true
 				saveList = filtered

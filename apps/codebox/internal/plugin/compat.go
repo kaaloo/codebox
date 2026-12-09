@@ -139,10 +139,11 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 	}
 
 	if sel := strings.TrimSpace(req.SelectedModel); sel != "" {
-		instanceID, modelID, ok := strings.Cut(sel, "/")
-		if !ok || instanceID == "" || modelID == "" {
-			return fmt.Errorf("référence de modèle invalide %q : format attendu <fournisseur>/<modèle>", sel)
+		parsed, err := ParseStrictModelRef(sel)
+		if err != nil {
+			return err
 		}
+		instanceID, modelID := parsed.InstanceID, parsed.ModelID
 		if len(req.Endpoints) > 0 {
 			var matched *InferenceEndpoint
 			configured := make([]string, 0, len(req.Endpoints))
