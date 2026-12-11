@@ -18,8 +18,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 const (
@@ -30,8 +30,8 @@ const (
 )
 
 var (
-	_ plugin.CredentialStorePlugin = (*Plugin)(nil)
-	_ plugin.CredentialStore       = (*Store)(nil)
+	_ plugins.CredentialStorePlugin = (*Plugin)(nil)
+	_ plugins.CredentialStore       = (*Store)(nil)
 )
 
 // Config holds the optional JSON configuration accepted by Plugin.Open.
@@ -46,8 +46,8 @@ type Plugin struct{}
 // New returns a new file CredentialStorePlugin.
 func New() *Plugin { return &Plugin{} }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Fichier d'identifiants (secours)",
 		Description: "Stockage local dans un fichier JSON réservé à votre utilisateur (permissions 0600), créé uniquement sur consentement explicite.",
@@ -55,31 +55,31 @@ func (p *Plugin) Meta() plugin.PluginMeta {
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.CredentialStoreCapabilities {
-	return plugin.CredentialStoreCapabilities{
+func (p *Plugin) Capabilities() plugins.CredentialStoreCapabilities {
+	return plugins.CredentialStoreCapabilities{
 		Native:          false,
 		RequiresConsent: true,
 	}
 }
 
 func (p *Plugin) Priority() int {
-	return plugin.StorePriorityFallback
+	return plugins.StorePriorityFallback
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p *Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:         "path",
 			Label:       "Chemin du fichier d'identifiants",
 			Description: "Emplacement personnalisé du fichier JSON réservé à votre utilisateur.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
 		{
 			Key:         "createOnConsent",
 			Label:       "Autoriser la création sur consentement",
 			Description: "Permet de créer le fichier lors d'une écriture après consentement explicite.",
-			Kind:        plugin.FieldBool,
+			Kind:        plugins.FieldBool,
 			Advanced:    true,
 			Default:     false,
 		},
@@ -87,7 +87,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 }
 
 // Open opens a file-backed CredentialStore without touching the filesystem.
-func (p *Plugin) Open(rawCfg json.RawMessage) (plugin.CredentialStore, error) {
+func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var cfg Config
 	if err := storeutil.DecodeStrictJSON(rawCfg, &cfg); err != nil {
 		return nil, fmt.Errorf("configuration du trousseau fichier invalide : %w", err)
@@ -120,11 +120,11 @@ type fileStoreData struct {
 
 func (s *Store) Kind() string { return PluginID }
 
-func (s *Store) Put(ctx context.Context, kind plugin.CredentialKind, value string) error {
+func (s *Store) Put(ctx context.Context, kind plugins.CredentialKind, value string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return err
 	}
 	if value == "" {
@@ -139,11 +139,11 @@ func (s *Store) Put(ctx context.Context, kind plugin.CredentialKind, value strin
 
 	data, err := s.read()
 	if err != nil {
-		if !errors.Is(err, plugin.ErrFileStoreNotConsented) {
+		if !errors.Is(err, plugins.ErrFileStoreNotConsented) {
 			return err
 		}
 		if !s.CreateOnConsent {
-			return plugin.ErrFileStoreNotConsented
+			return plugins.ErrFileStoreNotConsented
 		}
 		data = fileStoreData{
 			SchemaVersion: fileStoreSchemaVersion,
@@ -159,11 +159,11 @@ func (s *Store) Put(ctx context.Context, kind plugin.CredentialKind, value strin
 	return s.write(data)
 }
 
-func (s *Store) Get(ctx context.Context, kind plugin.CredentialKind) (string, error) {
+func (s *Store) Get(ctx context.Context, kind plugins.CredentialKind) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return "", err
 	}
 	data, err := s.read()
@@ -172,22 +172,22 @@ func (s *Store) Get(ctx context.Context, kind plugin.CredentialKind) (string, er
 	}
 	v, ok := data.Credentials[string(kind)]
 	if !ok || v == "" {
-		return "", plugin.ErrCredentialNotFound
+		return "", plugins.ErrCredentialNotFound
 	}
 	return v, nil
 }
 
-func (s *Store) Remove(ctx context.Context, kind plugin.CredentialKind) error {
+func (s *Store) Remove(ctx context.Context, kind plugins.CredentialKind) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return err
 	}
 	release, err := s.mutationLock(false)
 	if err != nil {
-		if errors.Is(err, plugin.ErrFileStoreNotConsented) {
-			return plugin.ErrCredentialNotFound
+		if errors.Is(err, plugins.ErrFileStoreNotConsented) {
+			return plugins.ErrCredentialNotFound
 		}
 		return err
 	}
@@ -195,13 +195,13 @@ func (s *Store) Remove(ctx context.Context, kind plugin.CredentialKind) error {
 
 	data, err := s.read()
 	if err != nil {
-		if errors.Is(err, plugin.ErrFileStoreNotConsented) {
-			return plugin.ErrCredentialNotFound
+		if errors.Is(err, plugins.ErrFileStoreNotConsented) {
+			return plugins.ErrCredentialNotFound
 		}
 		return err
 	}
 	if _, ok := data.Credentials[string(kind)]; !ok {
-		return plugin.ErrCredentialNotFound
+		return plugins.ErrCredentialNotFound
 	}
 	delete(data.Credentials, string(kind))
 	return s.write(data)
@@ -212,22 +212,22 @@ func (s *Store) Verify(ctx context.Context) error {
 		return err
 	}
 	_, err := s.read()
-	if errors.Is(err, plugin.ErrFileStoreNotConsented) {
-		return plugin.ErrFileStoreAbsent
+	if errors.Is(err, plugins.ErrFileStoreNotConsented) {
+		return plugins.ErrFileStoreAbsent
 	}
 	return err
 }
 
-func (s *Store) Generation(ctx context.Context, kind plugin.CredentialKind) (string, error) {
+func (s *Store) Generation(ctx context.Context, kind plugins.CredentialKind) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return "", err
 	}
 	data, err := s.read()
 	if err != nil {
-		if errors.Is(err, plugin.ErrFileStoreNotConsented) {
+		if errors.Is(err, plugins.ErrFileStoreNotConsented) {
 			return "", nil
 		}
 		return "", err
@@ -258,58 +258,58 @@ func (s *Store) readOnce() (fileStoreData, error) {
 	dirInfo, err := os.Lstat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return data, plugin.ErrFileStoreNotConsented
+			return data, plugins.ErrFileStoreNotConsented
 		}
-		return data, &plugin.StoreError{Op: "get", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return data, &plugins.StoreError{Op: "get", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-		return data, &plugin.StoreError{
+		return data, &plugins.StoreError{
 			Op:    "get",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("%s est un lien symbolique ou n'est pas un dossier ; refus de l'utiliser", dir),
 		}
 	}
 	fi, err := os.Lstat(s.Path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return data, plugin.ErrFileStoreNotConsented
+			return data, plugins.ErrFileStoreNotConsented
 		}
-		return data, &plugin.StoreError{Op: "get", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return data, &plugins.StoreError{Op: "get", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		return data, &plugin.StoreError{
+		return data, &plugins.StoreError{
 			Op:    "get",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("%s est un lien symbolique ; refus de l'utiliser", s.Path),
 		}
 	}
 	if !fi.Mode().IsRegular() {
-		return data, &plugin.StoreError{
+		return data, &plugins.StoreError{
 			Op:    "get",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("%s n'est pas un fichier régulier ; refus de l'utiliser", s.Path),
 		}
 	}
 	raw, err := os.ReadFile(s.Path)
 	if err != nil {
-		return data, &plugin.StoreError{Op: "get", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return data, &plugins.StoreError{Op: "get", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return data, &plugin.StoreError{
+		return data, &plugins.StoreError{
 			Op:    "get",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("JSON invalide dans %s : %w", s.Path, err),
 		}
 	}
 	if data.SchemaVersion < 1 || data.SchemaVersion > fileStoreSchemaVersion {
-		return data, &plugin.StoreError{
+		return data, &plugins.StoreError{
 			Op:    "get",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("version de schéma du magasin %d non prise en charge (attendue : %d) ; mettez codebox à jour", data.SchemaVersion, fileStoreSchemaVersion),
 		}
 	}
@@ -324,55 +324,55 @@ func (s *Store) write(data fileStoreData) error {
 	dirFi, err := os.Lstat(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+			return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 		}
 		if !s.CreateOnConsent {
-			return plugin.ErrFileStoreNotConsented
+			return plugins.ErrFileStoreNotConsented
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+			return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 		}
 	} else if dirFi.Mode()&os.ModeSymlink != 0 || !dirFi.IsDir() {
-		return &plugin.StoreError{
+		return &plugins.StoreError{
 			Op:    "add",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   fmt.Errorf("%s est un lien symbolique ou n'est pas un dossier ; refus d'écrire à travers", dir),
 		}
 	}
 
 	if fi, err := os.Lstat(s.Path); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return &plugin.StoreError{
+			return &plugins.StoreError{
 				Op:    "add",
 				Kind:  PluginID,
-				State: plugin.StoreStateCorrupt,
+				State: plugins.StoreStateCorrupt,
 				Err:   fmt.Errorf("%s est un lien symbolique ; refus d'écrire à travers", s.Path),
 			}
 		}
 		if !fi.Mode().IsRegular() {
-			return &plugin.StoreError{
+			return &plugins.StoreError{
 				Op:    "add",
 				Kind:  PluginID,
-				State: plugin.StoreStateCorrupt,
+				State: plugins.StoreStateCorrupt,
 				Err:   fmt.Errorf("%s n'est pas un fichier régulier ; refus d'écrire dessus", s.Path),
 			}
 		}
 		if fi.Mode().Perm() != 0o600 {
 			if err := os.Chmod(s.Path, 0o600); err != nil {
-				return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateDenied, Err: err}
+				return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateDenied, Err: err}
 			}
 		}
 	} else if !os.IsNotExist(err) {
-		return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 
 	raw, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
-		return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateCorrupt, Err: err}
+		return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateCorrupt, Err: err}
 	}
 	if err := storeutil.AtomicWriteOwnerOnly(s.Path, ".credentials.json.tmp-*", raw); err != nil {
-		return &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 	return nil
 }
@@ -382,25 +382,25 @@ func (s *Store) mutationLock(create bool) (func(), error) {
 	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
 		if !create {
-			return nil, plugin.ErrFileStoreNotConsented
+			return nil, plugins.ErrFileStoreNotConsented
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+			return nil, &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 		}
 	} else if err != nil {
-		return nil, &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return nil, &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, &plugin.StoreError{
+		return nil, &plugins.StoreError{
 			Op:    "add",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   errors.New("le dossier du fichier d'identifiants doit être un vrai dossier, sans lien symbolique"),
 		}
 	}
 
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return nil, &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 	lockPath := filepath.Join(canonical, filepath.Base(s.Path)+".lock")
 	var lockInfo os.FileInfo
@@ -410,14 +410,14 @@ func (s *Store) mutationLock(create bool) (func(), error) {
 		return lerr
 	}, storeutil.IsTransientFilesystemError)
 	if err == nil && lockInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, &plugin.StoreError{
+		return nil, &plugins.StoreError{
 			Op:    "add",
 			Kind:  PluginID,
-			State: plugin.StoreStateCorrupt,
+			State: plugins.StoreStateCorrupt,
 			Err:   errors.New("le verrou du fichier d'identifiants ne doit pas être un lien symbolique"),
 		}
 	} else if err != nil && !os.IsNotExist(err) {
-		return nil, &plugin.StoreError{Op: "add", Kind: PluginID, State: plugin.StoreStateUnavailable, Err: err}
+		return nil, &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}
 	}
 
 	return (&storeutil.FileLock{Path: lockPath}).Acquire()

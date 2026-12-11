@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/etalab-ia/codebox/packages/secrets"
 )
 
@@ -29,7 +29,7 @@ func secretsInitCmdWithInvocation(inv InvocationContext, args []string) (int, er
 		return 1, err
 	}
 	if _, err := inv.Registry.SecretSource("gateway"); err != nil {
-		return 1, fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, err)
+		return 1, fmt.Errorf("%w : %w", plugins.ErrSecretSourceUnconfigured, err)
 	}
 	root, err := os.Getwd()
 	if err != nil {

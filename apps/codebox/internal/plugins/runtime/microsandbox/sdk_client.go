@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -195,9 +195,9 @@ func workspaceMounts(sealed bool) map[string]msb.MountConfig {
 	}
 }
 
-func buildPortBindings(configured []plugin.PortMapping, portsConfigured bool, iso plugin.Isolation, backendPort uint16) []msb.PortBinding {
+func buildPortBindings(configured []plugins.PortMapping, portsConfigured bool, iso plugins.Isolation, backendPort uint16) []msb.PortBinding {
 	bindings := make([]msb.PortBinding, 0, len(configured)+1)
-	if iso == plugin.IsolationBackend {
+	if iso == plugins.IsolationBackend {
 		bp := rtutil.EffectiveBackendPort(int(backendPort))
 		bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: bp, GuestPort: bp})
 	}
@@ -211,10 +211,10 @@ func buildPortBindings(configured []plugin.PortMapping, portsConfigured bool, is
 
 // BuildNetworkConfig renders the Microsandbox egress policy for mode,
 // allowlisted destinations, optional host loopback ports, and DNS resolvers.
-func BuildNetworkConfig(mode plugin.NetworkMode, destinations []plugin.EgressDestination, localModelPorts []int, dnsNameservers []string) *msb.NetworkConfig {
+func BuildNetworkConfig(mode plugins.NetworkMode, destinations []plugins.EgressDestination, localModelPorts []int, dnsNameservers []string) *msb.NetworkConfig {
 	var cfg *msb.NetworkConfig
 	switch mode.Effective() {
-	case plugin.NetworkModeOpen:
+	case plugins.NetworkModeOpen:
 		cfg = msb.NetworkPolicy.FromProfiles(msb.NetworkProfilePublic)
 	default:
 		cfg = &msb.NetworkConfig{
@@ -223,9 +223,9 @@ func BuildNetworkConfig(mode plugin.NetworkMode, destinations []plugin.EgressDes
 			Rules:          []msb.PolicyRule{msb.Rule.AllowDNS()},
 		}
 		combined := destinations
-		if mode.Effective() == plugin.NetworkModeRegistries {
-			seen := make(map[plugin.EgressDestination]struct{}, len(destinations)+len(curatedRegistryDestinations))
-			merged := make([]plugin.EgressDestination, 0, len(destinations)+len(curatedRegistryDestinations))
+		if mode.Effective() == plugins.NetworkModeRegistries {
+			seen := make(map[plugins.EgressDestination]struct{}, len(destinations)+len(curatedRegistryDestinations))
+			merged := make([]plugins.EgressDestination, 0, len(destinations)+len(curatedRegistryDestinations))
 			for _, d := range destinations {
 				if _, dup := seen[d]; !dup {
 					seen[d] = struct{}{}
@@ -411,50 +411,50 @@ func connectRunningSandbox(ctx context.Context, name string) (*msb.Sandbox, erro
 	return sb, nil
 }
 
-func (SDKClient) Exec(ctx context.Context, name, command string) (res plugin.ExecResult, err error) {
+func (SDKClient) Exec(ctx context.Context, name, command string) (res plugins.ExecResult, err error) {
 	sb, err := connectRunningSandbox(ctx, name)
 	if err != nil {
-		return plugin.ExecResult{}, err
+		return plugins.ExecResult{}, err
 	}
 	defer func() { err = errors.Join(err, sb.Close()) }()
 	out, err := sb.Shell(ctx, command)
 	if err != nil {
-		return plugin.ExecResult{}, err
+		return plugins.ExecResult{}, err
 	}
-	return plugin.ExecResult{
+	return plugins.ExecResult{
 		ExitCode: out.ExitCode(),
 		Stdout:   out.Stdout(),
 		Stderr:   out.Stderr(),
 	}, nil
 }
 
-func (SDKClient) ExecStdin(ctx context.Context, name, command string, stdin []byte) (res plugin.ExecResult, err error) {
+func (SDKClient) ExecStdin(ctx context.Context, name, command string, stdin []byte) (res plugins.ExecResult, err error) {
 	sb, err := connectRunningSandbox(ctx, name)
 	if err != nil {
-		return plugin.ExecResult{}, err
+		return plugins.ExecResult{}, err
 	}
 	defer func() { err = errors.Join(err, sb.Close()) }()
 	h, err := sb.ShellStream(ctx, command, msb.WithExecStdinPipe(), msb.WithExecTimeout(execStdinTimeout))
 	if err != nil {
-		return plugin.ExecResult{}, err
+		return plugins.ExecResult{}, err
 	}
 	defer func() { err = errors.Join(err, h.Close()) }()
 	sink := h.TakeStdin()
 	if sink == nil {
-		return plugin.ExecResult{}, errors.New("la session d'exécution n'a pas fourni de tube stdin")
+		return plugins.ExecResult{}, errors.New("la session d'exécution n'a pas fourni de tube stdin")
 	}
 	if _, err := sink.Write(stdin); err != nil {
 		_ = sink.Close()
-		return plugin.ExecResult{}, fmt.Errorf("écriture sur l'entrée standard de la commande dans la sandbox : %w", err)
+		return plugins.ExecResult{}, fmt.Errorf("écriture sur l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	if err := sink.Close(); err != nil {
-		return plugin.ExecResult{}, fmt.Errorf("fermeture de l'entrée standard de la commande dans la sandbox : %w", err)
+		return plugins.ExecResult{}, fmt.Errorf("fermeture de l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	out, err := h.Collect(ctx)
 	if err != nil {
-		return plugin.ExecResult{}, err
+		return plugins.ExecResult{}, err
 	}
-	return plugin.ExecResult{
+	return plugins.ExecResult{
 		ExitCode: out.ExitCode(),
 		Stdout:   out.Stdout(),
 		Stderr:   out.Stderr(),
@@ -495,7 +495,7 @@ func (SDKClient) AttachInteractive(ctx context.Context, name, cmd string, args [
 	return sb.AttachWith(ctx, cmd, args, msb.WithAttachCwd(cwd))
 }
 
-func (SDKClient) ExecStream(ctx context.Context, name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error) {
+func (SDKClient) ExecStream(ctx context.Context, name, cmd string, args []string, cwd string) (plugins.BidirectionalStream, error) {
 	sb, err := connectRunningSandbox(ctx, name)
 	if err != nil {
 		return nil, err
@@ -532,7 +532,7 @@ func (SDKClient) Remove(ctx context.Context, name string) error {
 	return h.Destroy(ctx, msb.WithDestroyForce())
 }
 
-func (SDKClient) AppliedPortMappings(ctx context.Context, name string) ([]plugin.PortMapping, error) {
+func (SDKClient) AppliedPortMappings(ctx context.Context, name string) ([]plugins.PortMapping, error) {
 	raw, err := readConfigJSON(ctx, name)
 	if err != nil {
 		return nil, err
@@ -599,7 +599,7 @@ func (SDKClient) PersistedSecretEnvs(ctx context.Context, name string) ([]string
 	return ParsePersistedSecretEnvs(raw)
 }
 
-func (SDKClient) PersistedSecretRefs(ctx context.Context, name string) ([]plugin.PersistedSecretRef, error) {
+func (SDKClient) PersistedSecretRefs(ctx context.Context, name string) ([]plugins.PersistedSecretRef, error) {
 	raw, err := readConfigJSON(ctx, name)
 	if err != nil {
 		return nil, err
@@ -730,7 +730,7 @@ func ParseOwnedWorkspace(configJSON, guestPath string) (bool, error) {
 }
 
 // ParseAppliedPortMappings returns the port mappings persisted in ConfigJSON.
-func ParseAppliedPortMappings(configJSON string) ([]plugin.PortMapping, error) {
+func ParseAppliedPortMappings(configJSON string) ([]plugins.PortMapping, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
 		return nil, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
@@ -749,9 +749,9 @@ func ParseAppliedPortMappings(configJSON string) ([]plugin.PortMapping, error) {
 	if raw.Network == nil || raw.Network.Ports == nil {
 		return nil, errors.New("la configuration persistée de la sandbox n'a pas de liste de ports réseau lisible")
 	}
-	mappings := make([]plugin.PortMapping, 0, len(*raw.Network.Ports))
+	mappings := make([]plugins.PortMapping, 0, len(*raw.Network.Ports))
 	for _, port := range *raw.Network.Ports {
-		mappings = append(mappings, plugin.PortMapping{Host: port.HostPort, Guest: port.GuestPort})
+		mappings = append(mappings, plugins.PortMapping{Host: port.HostPort, Guest: port.GuestPort})
 	}
 	return mappings, nil
 }
@@ -893,7 +893,7 @@ func (p persistedHostPattern) host() string {
 // kind "env") from a persisted local ConfigJSON document, preserving the
 // creation-fixed destination allowlist and placeholder so recovery can verify
 // compatibility before republishing host transport variables.
-func ParsePersistedSecretRefs(configJSON string) ([]plugin.PersistedSecretRef, error) {
+func ParsePersistedSecretRefs(configJSON string) ([]plugins.PersistedSecretRef, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
 		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
@@ -914,7 +914,7 @@ func ParsePersistedSecretRefs(configJSON string) ([]plugin.PersistedSecretRef, e
 		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
 	}
 	seen := make(map[string]struct{}, len(raw.Network.Secrets.Secrets))
-	var out []plugin.PersistedSecretRef
+	var out []plugins.PersistedSecretRef
 	for _, s := range raw.Network.Secrets.Secrets {
 		if s.Source.Kind != "env" || s.Source.Var == "" {
 			continue
@@ -929,7 +929,7 @@ func ParsePersistedSecretRefs(configJSON string) ([]plugin.PersistedSecretRef, e
 				allowed = append(allowed, host)
 			}
 		}
-		out = append(out, plugin.PersistedSecretRef{
+		out = append(out, plugins.PersistedSecretRef{
 			HostEnv:      s.Source.Var,
 			AllowedHosts: allowed,
 			Placeholder:  s.Placeholder,

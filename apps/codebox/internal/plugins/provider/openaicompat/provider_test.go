@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -19,13 +19,13 @@ func TestOpenAICompatRegisterAndResolve(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterProvider(p); err != nil {
 		t.Fatalf("RegisterProvider(openaicompat): %v", err)
 	}
 
 	// Default instance uses OPENAI_COMPATIBLE_API_KEY and openai-completions.
-	ep, err := p.Resolve(plugin.ProviderInstanceConfig{
+	ep, err := p.Resolve(plugins.ProviderInstanceConfig{
 		Kind:          ID,
 		Name:          "Passerelle IA",
 		BaseURL:       "https://api.example.org/v1/",
@@ -34,7 +34,7 @@ func TestOpenAICompatRegisterAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve default: %v", err)
 	}
-	if ep.InstanceID != ID || ep.GuestAPIKeyEnv != DefaultAPIKeyEnv || ep.Protocol != plugin.ProtocolOpenAICompletions {
+	if ep.InstanceID != ID || ep.GuestAPIKeyEnv != DefaultAPIKeyEnv || ep.Protocol != plugins.ProtocolOpenAICompletions {
 		t.Fatalf("unexpected default endpoint: %+v", ep)
 	}
 	if ep.HostBaseURL != "https://api.example.org/v1" || len(ep.AllowHosts) != 1 || ep.AllowHosts[0] != "api.example.org" {
@@ -42,7 +42,7 @@ func TestOpenAICompatRegisterAndResolve(t *testing.T) {
 	}
 
 	// Named multi-instance derives collision-free env var and supports openai-responses protocol.
-	ep2, err := p.Resolve(plugin.ProviderInstanceConfig{
+	ep2, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:      "openrouter",
 		Kind:    ID,
 		Name:    "OpenRouter",
@@ -52,12 +52,12 @@ func TestOpenAICompatRegisterAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve named instance: %v", err)
 	}
-	if ep2.InstanceID != "openrouter" || ep2.GuestAPIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" || ep2.Protocol != plugin.ProtocolOpenAIResponses {
+	if ep2.InstanceID != "openrouter" || ep2.GuestAPIKeyEnv != "CODEBOX_PROVIDER_OPENROUTER_API_KEY" || ep2.Protocol != plugins.ProtocolOpenAIResponses {
 		t.Fatalf("unexpected named endpoint: %+v", ep2)
 	}
 
 	// Reject missing name, non-HTTPS, IP host, unknown config fields, and unsupported protocol.
-	badConfigs := []plugin.ProviderInstanceConfig{
+	badConfigs := []plugins.ProviderInstanceConfig{
 		{Kind: "mistral", Name: "Wrong", BaseURL: "https://api.example.org/v1"},
 		{Kind: ID, Name: "", BaseURL: "https://api.example.org/v1"},
 		{Kind: ID, Name: "HTTP", BaseURL: "http://api.example.org/v1"},
@@ -77,7 +77,7 @@ func TestOpenAICompatVerifyAndListModels(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	ep, err := p.Resolve(plugin.ProviderInstanceConfig{
+	ep, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:      "openrouter",
 		Kind:    ID,
 		Name:    "OpenRouter",
@@ -139,7 +139,7 @@ func TestOpenAICompatCatalogCacheScopedToEndpoint(t *testing.T) {
 	p := New()
 	cache := &memCache{}
 
-	epOld, err := p.Resolve(plugin.ProviderInstanceConfig{
+	epOld, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:      "gw",
 		Kind:    ID,
 		Name:    "Old GW",
@@ -148,7 +148,7 @@ func TestOpenAICompatCatalogCacheScopedToEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve old: %v", err)
 	}
-	epNew, err := p.Resolve(plugin.ProviderInstanceConfig{
+	epNew, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:      "gw",
 		Kind:    ID,
 		Name:    "New GW",

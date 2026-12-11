@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const (
@@ -64,7 +64,7 @@ type SandboxInfo struct {
 // SecretBindingSpec carries strictly non-secret metadata for one proxy secret
 // registration. Raw values never appear in this struct.
 type SecretBindingSpec struct {
-	Kind                plugin.CredentialKind
+	Kind                plugins.CredentialKind
 	GuestEnv            string
 	Placeholder         string
 	HostEnv             string
@@ -76,24 +76,24 @@ type SecretBindingSpec struct {
 
 // PersistedSecretRef represents one env-reference secret registration read back
 // from a sandbox's persisted configuration document.
-type PersistedSecretRef = plugin.PersistedSecretRef
+type PersistedSecretRef = plugins.PersistedSecretRef
 
 // SandboxSpec is the non-secret creation specification passed to Client.Create.
 type SandboxSpec struct {
 	Name                string
 	Image               string
-	Isolation           plugin.Isolation
+	Isolation           plugins.Isolation
 	Env                 map[string]string
 	CPUs                int
 	MemoryMB            int
 	BackendPort         uint16
-	Ports               []plugin.PortMapping
+	Ports               []plugins.PortMapping
 	PortsConfigured     bool
 	LocalModelPort      int
 	LocalModelPorts     []int
 	DNSNameservers      []string
-	NetworkMode         plugin.NetworkMode
-	AllowedDestinations []plugin.EgressDestination
+	NetworkMode         plugins.NetworkMode
+	AllowedDestinations []plugins.EgressDestination
 	SealedWorkspace     bool
 	Bindings            []SecretBindingSpec
 	StartScript         string
@@ -132,20 +132,20 @@ type Client interface {
 	ModifyNextStart(ctx context.Context, name string, env map[string]string, envRemove []string, bindings []SecretBindingSpec, secretsRemove []string) error
 	RotateSecretsLive(ctx context.Context, name string, bindings []SecretBindingSpec) error
 	RemoveSecrets(ctx context.Context, name string, guestEnvs []string, live bool) error
-	AppliedPortMappings(ctx context.Context, name string) ([]plugin.PortMapping, error)
+	AppliedPortMappings(ctx context.Context, name string) ([]plugins.PortMapping, error)
 	WorkspaceMount(ctx context.Context, name string) (string, error)
 	WorkspaceOwned(ctx context.Context, name string) (bool, error)
 	ServerPortForwarded(ctx context.Context, name string, backendPort uint16) (bool, error)
 	StartScript(ctx context.Context, name string) (string, error)
 	Env(ctx context.Context, name string) (map[string]string, error)
 	PersistedSecretEnvs(ctx context.Context, name string) ([]string, error)
-	PersistedSecretRefs(ctx context.Context, name string) ([]plugin.PersistedSecretRef, error)
-	Exec(ctx context.Context, name, command string) (plugin.ExecResult, error)
-	ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugin.ExecResult, error)
+	PersistedSecretRefs(ctx context.Context, name string) ([]plugins.PersistedSecretRef, error)
+	Exec(ctx context.Context, name, command string) (plugins.ExecResult, error)
+	ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugins.ExecResult, error)
 	WriteFile(ctx context.Context, name, guestPath string, data []byte) error
 	Shell(ctx context.Context, name string) error
 	AttachInteractive(ctx context.Context, name, cmd string, args []string, cwd string) (int, error)
-	ExecStream(ctx context.Context, name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
+	ExecStream(ctx context.Context, name, cmd string, args []string, cwd string) (plugins.BidirectionalStream, error)
 	Stop(ctx context.Context, name string) error
 	Remove(ctx context.Context, name string) error
 }
@@ -153,7 +153,7 @@ type Client interface {
 // HostEnvForBinding returns the namespaced transient host transport variable
 // read by Microsandbox's env-reference secret proxy. Explicit HostEnv takes
 // precedence even when GuestEnv is empty (for inert recovery bindings).
-func HostEnvForBinding(b plugin.SecretBinding) string {
+func HostEnvForBinding(b plugins.SecretBinding) string {
 	if hostEnv := strings.TrimSpace(b.HostEnv); hostEnv != "" {
 		return hostEnv
 	}
@@ -171,7 +171,7 @@ func PlaceholderFor(envVar string) string {
 
 // SecretBindingSpecs strips raw secret values from resolved bindings, producing
 // metadata-only specs safe for SDK create/modify calls.
-func SecretBindingSpecs(resolved []plugin.ResolvedSecretBinding) []SecretBindingSpec {
+func SecretBindingSpecs(resolved []plugins.ResolvedSecretBinding) []SecretBindingSpec {
 	if len(resolved) == 0 {
 		return nil
 	}
@@ -202,7 +202,7 @@ var hostSecretsMu sync.Mutex
 // published even when GuestEnv is empty so workspace recovery can satisfy
 // persisted env-reference registrations with inert values without restoring
 // revoked credentials.
-func WithHostSecrets(bindings []plugin.ResolvedSecretBinding, fn func() error) error {
+func WithHostSecrets(bindings []plugins.ResolvedSecretBinding, fn func() error) error {
 	if len(bindings) == 0 {
 		return fn()
 	}

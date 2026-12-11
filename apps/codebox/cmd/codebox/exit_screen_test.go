@@ -9,7 +9,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // The exit screen (issue #174) and the apply flow (issue #173) are terminal
@@ -43,42 +43,42 @@ type exitScreenBackend struct {
 	stopErr error
 }
 
-func (b *exitScreenBackend) Meta() plugin.PluginMeta {
+func (b *exitScreenBackend) Meta() plugins.PluginMeta {
 	id := b.id
 	if id == "" {
 		id = string(codebox.RuntimeMicrosandbox)
 	}
-	return plugin.PluginMeta{ID: id, DisplayName: id}
+	return plugins.PluginMeta{ID: id, DisplayName: id}
 }
-func (b *exitScreenBackend) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{WorkspaceMode: plugin.WorkspaceSealed, SecretTransport: plugin.SecretTransportProxy}
+func (b *exitScreenBackend) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{WorkspaceMode: plugins.WorkspaceSealed, SecretTransport: plugins.SecretTransportProxy}
 }
 func (b *exitScreenBackend) SupportedOS() []string                              { return nil }
-func (b *exitScreenBackend) ConfigFields() []plugin.FieldSpec                   { return nil }
+func (b *exitScreenBackend) ConfigFields() []plugins.FieldSpec                  { return nil }
 func (b *exitScreenBackend) CheckInstalled(context.Context) (bool, string)      { return true, "" }
 func (b *exitScreenBackend) RunningInstances(context.Context) ([]string, error) { return nil, nil }
 func (b *exitScreenBackend) StopInstance(context.Context, string) error         { return nil }
-func (b *exitScreenBackend) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (b *exitScreenBackend) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 func (b *exitScreenBackend) GuestLoopbackURL(int) (string, error) { return "", nil }
-func (b *exitScreenBackend) Open(plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (b *exitScreenBackend) Open(plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	return b, nil
 }
-func (b *exitScreenBackend) PluginID() string                                     { return b.Meta().ID }
-func (b *exitScreenBackend) InstanceName() string                                 { return "inst" }
-func (b *exitScreenBackend) Start(context.Context) error                          { return nil }
-func (b *exitScreenBackend) Restart(context.Context) error                        { return nil }
-func (b *exitScreenBackend) Recreate(context.Context) error                       { return nil }
-func (b *exitScreenBackend) Clean(context.Context) error                          { return nil }
-func (b *exitScreenBackend) Doctor(context.Context) error                         { return nil }
-func (b *exitScreenBackend) Logs(context.Context, bool) error                     { return nil }
-func (b *exitScreenBackend) Shell(context.Context) error                          { return nil }
-func (b *exitScreenBackend) IsRunning(context.Context) (bool, error)              { return b.running, nil }
-func (b *exitScreenBackend) Endpoint(context.Context) (string, error)             { return "", nil }
-func (b *exitScreenBackend) Status(context.Context) (string, error)               { return "running", nil }
-func (b *exitScreenBackend) WaitReady(context.Context) error                      { return nil }
-func (b *exitScreenBackend) Session(context.Context) (plugin.GuestSession, error) { return nil, nil }
+func (b *exitScreenBackend) PluginID() string                                      { return b.Meta().ID }
+func (b *exitScreenBackend) InstanceName() string                                  { return "inst" }
+func (b *exitScreenBackend) Start(context.Context) error                           { return nil }
+func (b *exitScreenBackend) Restart(context.Context) error                         { return nil }
+func (b *exitScreenBackend) Recreate(context.Context) error                        { return nil }
+func (b *exitScreenBackend) Clean(context.Context) error                           { return nil }
+func (b *exitScreenBackend) Doctor(context.Context) error                          { return nil }
+func (b *exitScreenBackend) Logs(context.Context, bool) error                      { return nil }
+func (b *exitScreenBackend) Shell(context.Context) error                           { return nil }
+func (b *exitScreenBackend) IsRunning(context.Context) (bool, error)               { return b.running, nil }
+func (b *exitScreenBackend) Endpoint(context.Context) (string, error)              { return "", nil }
+func (b *exitScreenBackend) Status(context.Context) (string, error)                { return "running", nil }
+func (b *exitScreenBackend) WaitReady(context.Context) error                       { return nil }
+func (b *exitScreenBackend) Session(context.Context) (plugins.GuestSession, error) { return nil, nil }
 
 func (b *exitScreenBackend) Stop(context.Context) error {
 	if b.stopErr != nil {
@@ -90,7 +90,7 @@ func (b *exitScreenBackend) Stop(context.Context) error {
 
 func newExitScreenDispatcher(t *testing.T, rt *exitScreenBackend) *core.Dispatcher {
 	t.Helper()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if rt != nil {
 		if err := reg.RegisterRuntime(rt); err != nil {
 			t.Fatal(err)

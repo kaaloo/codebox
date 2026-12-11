@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/etalab-ia/codebox/packages/secrets"
 )
 
@@ -21,20 +21,20 @@ type stubStore struct {
 	err   error
 }
 
-func (s *stubStore) Kind() string                                             { return "test-store" }
-func (s *stubStore) Put(context.Context, plugin.CredentialKind, string) error { return nil }
-func (s *stubStore) Get(_ context.Context, kind plugin.CredentialKind) (string, error) {
+func (s *stubStore) Kind() string                                              { return "test-store" }
+func (s *stubStore) Put(context.Context, plugins.CredentialKind, string) error { return nil }
+func (s *stubStore) Get(_ context.Context, kind plugins.CredentialKind) (string, error) {
 	if s.err != nil {
 		return "", s.err
 	}
 	if kind != CredentialGatewaySession || s.token == "" {
-		return "", plugin.ErrCredentialNotFound
+		return "", plugins.ErrCredentialNotFound
 	}
 	return s.token, nil
 }
-func (s *stubStore) Remove(context.Context, plugin.CredentialKind) error { return nil }
-func (s *stubStore) Verify(context.Context) error                        { return nil }
-func (s *stubStore) Generation(context.Context, plugin.CredentialKind) (string, error) {
+func (s *stubStore) Remove(context.Context, plugins.CredentialKind) error { return nil }
+func (s *stubStore) Verify(context.Context) error                         { return nil }
+func (s *stubStore) Generation(context.Context, plugins.CredentialKind) (string, error) {
 	return "", nil
 }
 
@@ -43,7 +43,7 @@ func TestGatewayPluginRegistrationAndValidation(t *testing.T) {
 
 	p := New("")
 	p.EnvLookup = func(string) string { return "" }
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterSecretSource(p); err != nil {
 		t.Fatalf("RegisterSecretSource: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestGatewayPluginRegistrationAndValidation(t *testing.T) {
 
 	// Unconfigured URL fails closed with ErrSecretSourceUnconfigured.
 	cfgNoURL, _ := json.Marshal(Config{ProjectID: testProjectID})
-	if _, err := p.Open(ctx, cfgNoURL, store, nil); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
+	if _, err := p.Open(ctx, cfgNoURL, store, nil); !errors.Is(err, plugins.ErrSecretSourceUnconfigured) {
 		t.Fatalf("missing URL err = %v, want ErrSecretSourceUnconfigured", err)
 	}
 
@@ -76,11 +76,11 @@ func TestGatewayPluginRegistrationAndValidation(t *testing.T) {
 	}
 
 	// Missing session token fails closed and preserves StoreError when locked.
-	lockedStore := &stubStore{err: &plugin.StoreError{Op: "get", Kind: "secret-service", State: plugin.StoreStateLocked}}
+	lockedStore := &stubStore{err: &plugins.StoreError{Op: "get", Kind: "secret-service", State: plugins.StoreStateLocked}}
 	cfgOK, _ := json.Marshal(Config{ProjectID: testProjectID, ServerURL: "https://secrets.example.gouv.fr"})
 	_, err := p.Open(ctx, cfgOK, lockedStore, nil)
-	var se *plugin.StoreError
-	if !errors.As(err, &se) || se.State != plugin.StoreStateLocked {
+	var se *plugins.StoreError
+	if !errors.As(err, &se) || se.State != plugins.StoreStateLocked {
 		t.Fatalf("locked store error = %v, want wrapped locked StoreError", err)
 	}
 }
@@ -135,10 +135,10 @@ func TestGatewaySingleBatchResolveAndRevisionReferences(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	id1 := plugin.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "DB_URL"}
-	id2 := plugin.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_KEY"}
-	id3 := plugin.ProjectSecretIdentity{Profile: "development", Component: "web/.env", Name: "PUBLIC_TOKEN"}
-	got, err := src.ResolveProjectSecretValues(context.Background(), []plugin.ProjectSecretValueRequest{
+	id1 := plugins.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "DB_URL"}
+	id2 := plugins.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_KEY"}
+	id3 := plugins.ProjectSecretIdentity{Profile: "development", Component: "web/.env", Name: "PUBLIC_TOKEN"}
+	got, err := src.ResolveProjectSecretValues(context.Background(), []plugins.ProjectSecretValueRequest{
 		{Identity: id1, Reference: "ref-1"},
 		{Identity: id2, Reference: "ref-2"},
 		{Identity: id3, Reference: "ref-3"},
@@ -180,8 +180,8 @@ func TestGatewayRefusesCrossOriginRedirectAndMissingSecretAndMismatchedProject(t
 	if err != nil {
 		t.Fatalf("Open redirector: %v", err)
 	}
-	id := plugin.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "KEY"}
-	_, err = src.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}})
+	id := plugins.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "KEY"}
+	_, err = src.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}})
 	if err == nil {
 		t.Fatal("cross-origin redirect succeeded")
 	}
@@ -206,7 +206,7 @@ func TestGatewayRefusesCrossOriginRedirectAndMissingSecretAndMismatchedProject(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srcPartial.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}}); err == nil {
+	if _, err := srcPartial.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}}); err == nil {
 		t.Fatal("missing variable in gateway bundle did not fail closed")
 	}
 
@@ -224,7 +224,7 @@ func TestGatewayRefusesCrossOriginRedirectAndMissingSecretAndMismatchedProject(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srcWrong.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}}); err == nil {
+	if _, err := srcWrong.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}}); err == nil {
 		t.Fatal("mismatched projectId response did not fail closed")
 	}
 }

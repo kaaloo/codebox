@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // This file implements the P09 binding model: named credentials bound into a
@@ -173,7 +173,7 @@ func bindingForKind(kind CredentialKind) (msbSecretBinding, bool) {
 // ErrLookupFailed aliases plugin.ErrRuntimeLookupFailed so callers checking
 // whether a runtime control plane was unreachable during single-instance
 // binding revocation share the same sentinel error.
-var ErrLookupFailed = plugin.ErrRuntimeLookupFailed
+var ErrLookupFailed = plugins.ErrRuntimeLookupFailed
 
 // BindingGuestEnv returns the guest environment variable associated with kind,
 // or false when kind is not a registered credential binding.

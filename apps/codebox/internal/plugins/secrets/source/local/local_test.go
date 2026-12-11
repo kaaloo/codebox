@@ -9,39 +9,39 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type memStore struct {
 	kind   string
-	values map[plugin.CredentialKind]string
+	values map[plugins.CredentialKind]string
 	getErr error
 }
 
 func (m *memStore) Kind() string { return m.kind }
-func (m *memStore) Put(_ context.Context, kind plugin.CredentialKind, val string) error {
+func (m *memStore) Put(_ context.Context, kind plugins.CredentialKind, val string) error {
 	if m.values == nil {
-		m.values = map[plugin.CredentialKind]string{}
+		m.values = map[plugins.CredentialKind]string{}
 	}
 	m.values[kind] = val
 	return nil
 }
-func (m *memStore) Get(_ context.Context, kind plugin.CredentialKind) (string, error) {
+func (m *memStore) Get(_ context.Context, kind plugins.CredentialKind) (string, error) {
 	if m.getErr != nil {
 		return "", m.getErr
 	}
 	v, ok := m.values[kind]
 	if !ok {
-		return "", plugin.ErrCredentialNotFound
+		return "", plugins.ErrCredentialNotFound
 	}
 	return v, nil
 }
-func (m *memStore) Remove(_ context.Context, kind plugin.CredentialKind) error {
+func (m *memStore) Remove(_ context.Context, kind plugins.CredentialKind) error {
 	delete(m.values, kind)
 	return nil
 }
 func (m *memStore) Verify(context.Context) error { return nil }
-func (m *memStore) Generation(context.Context, plugin.CredentialKind) (string, error) {
+func (m *memStore) Generation(context.Context, plugins.CredentialKind) (string, error) {
 	return "", nil
 }
 
@@ -66,7 +66,7 @@ func TestLocalSourcePluginRegistrationAndResolveHappyPath(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterSecretSource(p); err != nil {
 		t.Fatalf("RegisterSecretSource: %v", err)
 	}
@@ -83,8 +83,8 @@ func TestLocalSourcePluginRegistrationAndResolveHappyPath(t *testing.T) {
 	ref := "project-env-" + ns + "-0123456789abcdef0123456789abcdef"
 	store := &memStore{
 		kind: "file",
-		values: map[plugin.CredentialKind]string{
-			plugin.CredentialKind(ref): EncodeValue("line1\nline2-secret"),
+		values: map[plugins.CredentialKind]string{
+			plugins.CredentialKind(ref): EncodeValue("line1\nline2-secret"),
 		},
 	}
 	writeTestIndex(t, stateDir, ns, secretIndex{
@@ -106,8 +106,8 @@ func TestLocalSourcePluginRegistrationAndResolveHappyPath(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	id := plugin.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "DB_PASS"}
-	got, err := src.ResolveProjectSecretValues(context.Background(), []plugin.ProjectSecretValueRequest{{Identity: id}})
+	id := plugins.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "DB_PASS"}
+	got, err := src.ResolveProjectSecretValues(context.Background(), []plugins.ProjectSecretValueRequest{{Identity: id}})
 	if err != nil {
 		t.Fatalf("ResolveProjectSecretValues: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestLocalSourceFailsClosedOnMissingEntryWrongStoreSymlinkAndSanitizesErrors
 		t.Fatal(err)
 	}
 	rawCfg, _ := json.Marshal(Config{ProjectRoot: root, StateDir: stateDir})
-	id := plugin.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_TOKEN"}
+	id := plugins.ProjectSecretIdentity{Profile: "development", Component: ".env", Name: "API_TOKEN"}
 
 	// 1. Missing index -> ErrProjectSecretImportMissing without creating directory.
 	store := &memStore{kind: "file"}
@@ -139,7 +139,7 @@ func TestLocalSourceFailsClosedOnMissingEntryWrongStoreSymlinkAndSanitizesErrors
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := src.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}}); !errors.Is(err, plugin.ErrProjectSecretImportMissing) {
+	if _, err := src.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}}); !errors.Is(err, plugins.ErrProjectSecretImportMissing) {
 		t.Fatalf("missing index err = %v, want ErrProjectSecretImportMissing", err)
 	}
 	if _, statErr := os.Lstat(filepath.Join(stateDir, "project-secrets", ns)); !os.IsNotExist(statErr) {
@@ -155,11 +155,11 @@ func TestLocalSourceFailsClosedOnMissingEntryWrongStoreSymlinkAndSanitizesErrors
 		Generation:    "fedcba9876543210fedcba9876543210",
 		Entries:       []indexEntry{{Profile: "development", Component: ".env", Name: "API_TOKEN", Reference: ref}},
 	})
-	_, err = src.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}})
-	if !errors.Is(err, plugin.ErrProjectSecretImportMissing) {
+	_, err = src.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}})
+	if !errors.Is(err, plugins.ErrProjectSecretImportMissing) {
 		t.Fatalf("missing store entry err = %v, want ErrProjectSecretImportMissing", err)
 	}
-	if errors.Is(err, plugin.ErrCredentialNotFound) {
+	if errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("missing store entry must not match ErrCredentialNotFound: %v", err)
 	}
 
@@ -169,21 +169,21 @@ func TestLocalSourceFailsClosedOnMissingEntryWrongStoreSymlinkAndSanitizesErrors
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srcWrong.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}}); err == nil {
+	if _, err := srcWrong.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}}); err == nil {
 		t.Fatal("store kind mismatch was not rejected")
 	}
 
 	// 4. Store error preserves locked state while redacting sensitive stderr.
 	const leaked = "raw-rejected-secret-bytes"
-	store.getErr = &plugin.StoreError{
+	store.getErr = &plugins.StoreError{
 		Op:    "get",
 		Kind:  "file",
-		State: plugin.StoreStateLocked,
+		State: plugins.StoreStateLocked,
 		Err:   errors.New("stderr containing " + leaked),
 	}
-	_, err = src.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}})
-	var se *plugin.StoreError
-	if !errors.As(err, &se) || se.State != plugin.StoreStateLocked {
+	_, err = src.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}})
+	var se *plugins.StoreError
+	if !errors.As(err, &se) || se.State != plugins.StoreStateLocked {
 		t.Fatalf("locked store error = %v, want locked StoreError", err)
 	}
 	if strings.Contains(err.Error(), leaked) {
@@ -199,7 +199,7 @@ func TestLocalSourceFailsClosedOnMissingEntryWrongStoreSymlinkAndSanitizesErrors
 	_ = os.Remove(indexPath)
 	if err := os.Symlink(victim, indexPath); err == nil {
 		store.getErr = nil
-		if _, err := src.ResolveProjectSecretValues(ctx, []plugin.ProjectSecretValueRequest{{Identity: id}}); err == nil {
+		if _, err := src.ResolveProjectSecretValues(ctx, []plugins.ProjectSecretValueRequest{{Identity: id}}); err == nil {
 			t.Fatal("symlinked index.json was followed")
 		}
 	}

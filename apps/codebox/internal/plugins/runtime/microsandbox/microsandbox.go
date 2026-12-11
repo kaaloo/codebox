@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -42,30 +42,30 @@ const (
 )
 
 var (
-	_ plugin.RuntimePlugin          = (*Plugin)(nil)
-	_ plugin.InstancePortInspector  = (*Plugin)(nil)
-	_ plugin.RuntimeInstance        = (*Instance)(nil)
-	_ plugin.Reconciler             = (*Instance)(nil)
-	_ plugin.SealedWorkspaceChecker = (*Instance)(nil)
-	_ plugin.RecoverableInstance    = (*Instance)(nil)
-	_ plugin.PortInspector          = (*Instance)(nil)
-	_ plugin.DesiredPortReporter    = (*Instance)(nil)
-	_ plugin.GuestSession           = (*msbSession)(nil)
-	_ plugin.StdinExecutor          = (*msbSession)(nil)
-	_ plugin.StreamExecutor         = (*msbSession)(nil)
+	_ plugins.RuntimePlugin          = (*Plugin)(nil)
+	_ plugins.InstancePortInspector  = (*Plugin)(nil)
+	_ plugins.RuntimeInstance        = (*Instance)(nil)
+	_ plugins.Reconciler             = (*Instance)(nil)
+	_ plugins.SealedWorkspaceChecker = (*Instance)(nil)
+	_ plugins.RecoverableInstance    = (*Instance)(nil)
+	_ plugins.PortInspector          = (*Instance)(nil)
+	_ plugins.DesiredPortReporter    = (*Instance)(nil)
+	_ plugins.GuestSession           = (*msbSession)(nil)
+	_ plugins.StdinExecutor          = (*msbSession)(nil)
+	_ plugins.StreamExecutor         = (*msbSession)(nil)
 
 	errLegacyRawKeySandbox = errors.New("sandbox historique contenant une clé API en clair")
 )
 
 // Config holds the runtime-specific JSON configuration for Microsandbox.
 type Config struct {
-	CPUs           int                  `json:"cpus,omitempty"`
-	MemoryMB       int                  `json:"memoryMB,omitempty"`
-	GuestImage     string               `json:"guestImage,omitempty"`
-	BrowserImage   string               `json:"browserImage,omitempty"`
-	DNSNameservers []string             `json:"dnsNameservers,omitempty"`
-	Ports          []plugin.PortMapping `json:"ports,omitempty"`
-	NetworkMode    plugin.NetworkMode   `json:"networkMode,omitempty"`
+	CPUs           int                   `json:"cpus,omitempty"`
+	MemoryMB       int                   `json:"memoryMB,omitempty"`
+	GuestImage     string                `json:"guestImage,omitempty"`
+	BrowserImage   string                `json:"browserImage,omitempty"`
+	DNSNameservers []string              `json:"dnsNameservers,omitempty"`
+	Ports          []plugins.PortMapping `json:"ports,omitempty"`
+	NetworkMode    plugins.NetworkMode   `json:"networkMode,omitempty"`
 }
 
 func decodeConfig(raw json.RawMessage, reservedBackendPort uint16) (Config, error) {
@@ -243,18 +243,18 @@ func New(opts ...Option) *Plugin {
 	return p
 }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Microsandbox",
 		Description: "MicroVM isolée avec workspace scellé, proxy de secrets réseau et contrôle des flux sortants.",
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceSealed,
-		SecretTransport:      plugin.SecretTransportProxy,
+func (p *Plugin) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:        plugins.WorkspaceSealed,
+		SecretTransport:      plugins.SecretTransportProxy,
 		SupportsBackendMode:  true,
 		SupportsNonTTYStream: true,
 		SupportsHostLoopback: true,
@@ -265,13 +265,13 @@ func (p *Plugin) Capabilities() plugin.RuntimeCapabilities {
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p *Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:         "cpus",
 			Label:       "CPU alloués",
 			Description: "Nombre de vCPU alloués à la microVM Microsandbox.",
-			Kind:        plugin.FieldInt,
+			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultCPUs,
 			EnvVar:      "CODEBOX_CPUS",
@@ -280,7 +280,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "memoryMB",
 			Label:       "Mémoire (Mio)",
 			Description: "Mémoire vive en Mio allouée à la microVM Microsandbox.",
-			Kind:        plugin.FieldInt,
+			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultMemoryMB,
 			EnvVar:      "CODEBOX_MEMORY_MB",
@@ -289,7 +289,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "guestImage",
 			Label:       "Image invitée standard",
 			Description: "Référence OCI épinglée par empreinte @sha256 utilisée pour la microVM.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultGuestImage,
 			EnvVar:      "CODEBOX_GUEST_IMAGE",
@@ -305,7 +305,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "browserImage",
 			Label:       "Image invitée navigateur",
 			Description: "Référence OCI épinglée par empreinte @sha256 utilisée avec le profil navigateur MCP.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultBrowserImage,
 			EnvVar:      "CODEBOX_BROWSER_IMAGE",
@@ -391,7 +391,7 @@ func (p *Plugin) StopInstance(ctx context.Context, name string) error {
 	return p.client.Stop(ctx, name)
 }
 
-func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugin.PortMapping, error) {
+func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugins.PortMapping, error) {
 	return p.client.AppliedPortMappings(ctx, name)
 }
 
@@ -400,29 +400,29 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 // req.Instance is set) — live (NoRestart) for running instances and next-start
 // for stopped instances. When req.DryRun is true, it reports affected instances
 // and guest env names without mutating any sandbox.
-func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest) (plugins.RevokeResult, error) {
 	if inst := strings.TrimSpace(req.Instance); inst != "" {
 		sb, exists, err := p.client.Lookup(ctx, inst)
 		if err != nil {
-			return plugin.RevokeResult{}, fmt.Errorf("%w: %v", plugin.ErrRuntimeLookupFailed, err)
+			return plugins.RevokeResult{}, fmt.Errorf("%w: %v", plugins.ErrRuntimeLookupFailed, err)
 		}
 		if !exists {
-			return plugin.RevokeResult{}, nil
+			return plugins.RevokeResult{}, nil
 		}
 		guestEnvs := append([]string(nil), req.GuestEnvs...)
 		if len(guestEnvs) == 0 {
 			guestEnvs = rtutil.FallbackGuestEnvsForEntry(req.EffectiveEntry())
 		}
 		if len(guestEnvs) == 0 {
-			return plugin.RevokeResult{}, fmt.Errorf("type d'identifiant inconnu %q", req.EffectiveEntry())
+			return plugins.RevokeResult{}, fmt.Errorf("type d'identifiant inconnu %q", req.EffectiveEntry())
 		}
 		live := sb.Status == "running"
 		if !req.DryRun {
 			if err := p.client.RemoveSecrets(ctx, inst, guestEnvs, live); err != nil {
-				return plugin.RevokeResult{}, fmt.Errorf("révocation de %s sur %s : %w", req.EffectiveEntry(), inst, err)
+				return plugins.RevokeResult{}, fmt.Errorf("révocation de %s sur %s : %w", req.EffectiveEntry(), inst, err)
 			}
 		}
-		res := plugin.RevokeResult{
+		res := plugins.RevokeResult{
 			RevokedEnvs: guestEnvs,
 		}
 		if live {
@@ -436,7 +436,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 
 	sandboxes, err := p.enumerateSandboxes(ctx)
 	if err != nil {
-		return plugin.RevokeResult{}, err
+		return plugins.RevokeResult{}, err
 	}
 
 	entry := req.EffectiveEntry()
@@ -445,7 +445,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 		stateDir = rtutil.DefaultStateDir()
 	}
 
-	var res plugin.RevokeResult
+	var res plugins.RevokeResult
 	type planned struct {
 		instance  string
 		guestEnvs []string
@@ -537,13 +537,13 @@ func entryMayFeedProvider(entry string) bool {
 }
 
 // Open validates spec and returns a project-scoped Microsandbox RuntimeInstance.
-func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	if strings.TrimSpace(spec.InstanceName) == "" {
 		return nil, errors.New("microsandbox : le nom d'instance du projet est requis")
 	}
 	iso := spec.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
 		return nil, fmt.Errorf("microsandbox : niveau d'isolation invalide %q", iso)
@@ -559,7 +559,7 @@ func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, erro
 		return nil, fmt.Errorf("microsandbox : mode réseau invalide %q", spec.NetworkMode)
 	}
 	if spec.PortsConfigured && len(spec.Ports) > 0 {
-		portsCopy := append([]plugin.PortMapping(nil), spec.Ports...)
+		portsCopy := append([]plugins.PortMapping(nil), spec.Ports...)
 		if err := rtutil.ValidatePortMappings(portsCopy, bp); err != nil {
 			return nil, fmt.Errorf("microsandbox : %w", err)
 		}
@@ -578,7 +578,7 @@ func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, erro
 // Instance is a project-scoped Microsandbox microVM lifecycle handle.
 type Instance struct {
 	plugin *Plugin
-	spec   plugin.RuntimeOpenSpec
+	spec   plugins.RuntimeOpenSpec
 	cfg    Config
 }
 
@@ -593,17 +593,17 @@ func (i *Instance) portsConfigured() bool {
 	return i.spec.PortsConfigured || len(i.cfg.Ports) > 0
 }
 
-func (i *Instance) effectivePorts() []plugin.PortMapping {
+func (i *Instance) effectivePorts() []plugins.PortMapping {
 	if i.spec.PortsConfigured {
-		return append([]plugin.PortMapping(nil), i.spec.Ports...)
+		return append([]plugins.PortMapping(nil), i.spec.Ports...)
 	}
 	if len(i.cfg.Ports) > 0 {
-		return append([]plugin.PortMapping(nil), i.cfg.Ports...)
+		return append([]plugins.PortMapping(nil), i.cfg.Ports...)
 	}
 	return nil
 }
 
-func (i *Instance) effectiveNetworkMode() plugin.NetworkMode {
+func (i *Instance) effectiveNetworkMode() plugins.NetworkMode {
 	if i.spec.NetworkMode != "" {
 		return i.spec.NetworkMode.Effective()
 	}
@@ -626,11 +626,11 @@ func (i *Instance) guestLogPath() string {
 
 // DesiredPorts reports all host TCP ports this instance will bind on creation
 // or recreation (backend server port in backend mode + user-configured ports).
-func (i *Instance) DesiredPorts() []plugin.PortMapping {
-	var out []plugin.PortMapping
-	if i.spec.Isolation == plugin.IsolationBackend {
+func (i *Instance) DesiredPorts() []plugins.PortMapping {
+	var out []plugins.PortMapping
+	if i.spec.Isolation == plugins.IsolationBackend {
 		bp := i.backendPort()
-		out = append(out, plugin.PortMapping{Host: bp, Guest: bp})
+		out = append(out, plugins.PortMapping{Host: bp, Guest: bp})
 	}
 	if i.portsConfigured() {
 		out = append(out, i.effectivePorts()...)
@@ -638,7 +638,7 @@ func (i *Instance) DesiredPorts() []plugin.PortMapping {
 	return out
 }
 
-func (i *Instance) PortMappings(ctx context.Context) ([]plugin.PortMapping, error) {
+func (i *Instance) PortMappings(ctx context.Context) ([]plugins.PortMapping, error) {
 	return i.plugin.client.AppliedPortMappings(ctx, i.spec.InstanceName)
 }
 
@@ -653,7 +653,7 @@ func (i *Instance) composeGuestEnv() map[string]string {
 	if i.spec.GitEmail != "" {
 		env["CODEBOX_GIT_EMAIL"] = i.spec.GitEmail
 	}
-	if i.spec.Isolation == plugin.IsolationBackend {
+	if i.spec.Isolation == plugins.IsolationBackend {
 		if i.spec.BackendUsername != "" {
 			if _, ok := env["OPENCODE_SERVER_USERNAME"]; !ok {
 				env["OPENCODE_SERVER_USERNAME"] = i.spec.BackendUsername
@@ -673,7 +673,7 @@ func (i *Instance) composeGuestEnv() map[string]string {
 
 func (i *Instance) composeStartScript() string {
 	tail := "exec sleep infinity"
-	if i.spec.Isolation == plugin.IsolationBackend && len(i.spec.AgentSpec.ServerEntrypoint) > 0 {
+	if i.spec.Isolation == plugins.IsolationBackend && len(i.spec.AgentSpec.ServerEntrypoint) > 0 {
 		tail = "exec " + rtutil.ShellJoin(i.spec.AgentSpec.ServerEntrypoint)
 	}
 	prep := i.spec.AgentSpec.PrepScript
@@ -791,22 +791,22 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 	trimmedScript := strings.TrimSpace(script)
 	if trimmedScript != "" {
 		createdFull := strings.Contains(trimmedScript, "sleep infinity")
-		desiredFull := i.spec.Isolation == plugin.IsolationFull
+		desiredFull := i.spec.Isolation == plugins.IsolationFull
 		if createdFull != desiredFull {
-			createdMode := plugin.IsolationBackend
+			createdMode := plugins.IsolationBackend
 			if createdFull {
-				createdMode = plugin.IsolationFull
+				createdMode = plugins.IsolationFull
 			}
 			requestedMode := i.spec.Isolation
 			if requestedMode == "" {
-				requestedMode = plugin.IsolationFull
+				requestedMode = plugins.IsolationFull
 			}
 			return []string{fmt.Sprintf("mode d'isolation du script de démarrage persisté incompatible (%s -> %s)", createdMode, requestedMode)}
 		}
 	}
 
 	bp := i.backendPort()
-	if i.spec.Isolation == plugin.IsolationFull {
+	if i.spec.Isolation == plugins.IsolationFull {
 		forwarded, err := i.plugin.client.ServerPortForwarded(ctx, i.spec.InstanceName, bp)
 		if err != nil {
 			return []string{fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée transmet toujours le port du serveur backend : %v", err)}
@@ -817,7 +817,7 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 		return nil
 	}
 
-	if i.spec.Isolation != plugin.IsolationBackend {
+	if i.spec.Isolation != plugins.IsolationBackend {
 		return nil
 	}
 
@@ -844,7 +844,7 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 	ports, err := i.plugin.client.AppliedPortMappings(ctx, i.spec.InstanceName)
 	if err != nil {
 		reasons = append(reasons, fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée publie le port backend %d : %v", bp, err))
-	} else if !hasExactPortMapping(ports, plugin.PortMapping{Host: bp, Guest: bp}) {
+	} else if !hasExactPortMapping(ports, plugins.PortMapping{Host: bp, Guest: bp}) {
 		reasons = append(reasons, fmt.Sprintf("le port backend %d n'est pas publié dans les mappages de ports persistés de la sandbox", bp))
 	}
 	return reasons
@@ -855,7 +855,7 @@ func (i *Instance) rejectPersistedRuntimeMismatch(ctx context.Context) error {
 	if len(reasons) == 0 {
 		return nil
 	}
-	return &plugin.ErrRecreateNeeded{
+	return &plugins.ErrRecreateNeeded{
 		RuntimeID: PluginID,
 		Instance:  i.spec.InstanceName,
 		Reason:    formatCreationFixedReasons(reasons),
@@ -863,7 +863,7 @@ func (i *Instance) rejectPersistedRuntimeMismatch(ctx context.Context) error {
 	}
 }
 
-func hasExactPortMapping(ports []plugin.PortMapping, want plugin.PortMapping) bool {
+func hasExactPortMapping(ports []plugins.PortMapping, want plugins.PortMapping) bool {
 	for _, pm := range ports {
 		if pm.Host == want.Host && pm.Guest == want.Guest {
 			return true
@@ -1085,7 +1085,7 @@ func (i *Instance) VerifySealedWorkspace(ctx context.Context) error {
 }
 
 func (i *Instance) runBeforeBackendLaunch(ctx context.Context) error {
-	if i.spec.Isolation != plugin.IsolationBackend || i.spec.BeforeBackendLaunch == nil {
+	if i.spec.Isolation != plugins.IsolationBackend || i.spec.BeforeBackendLaunch == nil {
 		return nil
 	}
 	return i.spec.BeforeBackendLaunch(ctx, &msbSession{inst: i})
@@ -1109,7 +1109,7 @@ func (i *Instance) createAndBoot(ctx context.Context) error {
 	if err := i.launchStartScript(ctx); err != nil {
 		return err
 	}
-	if i.spec.Isolation == plugin.IsolationFull {
+	if i.spec.Isolation == plugins.IsolationFull {
 		return i.WaitReady(ctx)
 	}
 	return nil
@@ -1169,7 +1169,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 
 		switch {
 		case exists && sb.Status == "running":
-			if i.spec.Isolation == plugin.IsolationFull {
+			if i.spec.Isolation == plugins.IsolationFull {
 				if err := i.WaitReady(ctx); err != nil {
 					return err
 				}
@@ -1196,7 +1196,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 				inFlight := desired.toState()
 				inFlight.CPUs, inFlight.MemoryMB = applied.CPUs, applied.MemoryMB
 				inFlight.PortsConfigured = applied.PortsConfigured
-				inFlight.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+				inFlight.Ports = append([]plugins.PortMapping(nil), applied.Ports...)
 				inFlight.LocalModelPort = applied.LocalModelPort
 				inFlight.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
 				inFlight.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
@@ -1223,7 +1223,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 			if err := i.launchStartScript(ctx); err != nil {
 				return err
 			}
-			if i.spec.Isolation == plugin.IsolationFull {
+			if i.spec.Isolation == plugins.IsolationFull {
 				if err := i.WaitReady(ctx); err != nil {
 					return err
 				}
@@ -1242,7 +1242,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 		if exists && applied != nil {
 			st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
 			st.PortsConfigured = applied.PortsConfigured
-			st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+			st.Ports = append([]plugins.PortMapping(nil), applied.Ports...)
 			st.LocalModelPort = applied.LocalModelPort
 			st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
 			st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
@@ -1296,7 +1296,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 		if err := i.reconcileRevocationsBeforeRecreate(ctx, applied, statePath, sb.Status == "running"); err != nil {
 			return err
 		}
-		return &plugin.ErrRecreateNeeded{
+		return &plugins.ErrRecreateNeeded{
 			RuntimeID: PluginID,
 			Instance:  i.spec.InstanceName,
 			Reason:    formatCreationFixedReasons(reasons),
@@ -1373,7 +1373,7 @@ func (i *Instance) Recover(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("impossible d'inspecter les identifiants enregistrés de %s pour la récupérer : %w", i.spec.InstanceName, err)
 		}
-		var bindings []plugin.ResolvedSecretBinding
+		var bindings []plugins.ResolvedSecretBinding
 		switch {
 		case i.spec.ResolveRecoveryBindings != nil:
 			bindings, err = i.spec.ResolveRecoveryBindings(ctx, refs)
@@ -1558,7 +1558,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 	if inactivity <= 0 {
 		inactivity = defaultStartTimeout
 	}
-	if i.spec.Isolation == plugin.IsolationBackend {
+	if i.spec.Isolation == plugins.IsolationBackend {
 		endpoint, err := i.Endpoint(ctx)
 		if err != nil {
 			return err
@@ -1637,7 +1637,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 
 // Session returns a GuestSession (also implementing StreamExecutor for ACP)
 // connected to this running Microsandbox microVM.
-func (i *Instance) Session(ctx context.Context) (plugin.GuestSession, error) {
+func (i *Instance) Session(ctx context.Context) (plugins.GuestSession, error) {
 	running, err := i.IsRunning(ctx)
 	if err != nil {
 		return nil, err
@@ -1654,15 +1654,15 @@ type msbSession struct {
 
 func (s *msbSession) WorkspacePath() string { return GuestWorkspacePath }
 
-func (s *msbSession) Exec(ctx context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+func (s *msbSession) Exec(ctx context.Context, cmd string, args ...string) (plugins.ExecResult, error) {
 	return s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, rtutil.ShellJoin(append([]string{cmd}, args...)))
 }
 
-func (s *msbSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
+func (s *msbSession) ExecShell(ctx context.Context, script string) (plugins.ExecResult, error) {
 	return s.inst.plugin.client.Exec(ctx, s.inst.spec.InstanceName, script)
 }
 
-func (s *msbSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+func (s *msbSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugins.ExecResult, error) {
 	return s.inst.plugin.client.ExecStdin(ctx, s.inst.spec.InstanceName, script, stdin)
 }
 
@@ -1720,7 +1720,7 @@ func (s *msbSession) WriteBytes(ctx context.Context, data []byte, guestPath stri
 	return nil
 }
 
-func (s *msbSession) ExecStream(ctx context.Context, cwd, cmd string, args ...string) (plugin.BidirectionalStream, error) {
+func (s *msbSession) ExecStream(ctx context.Context, cwd, cmd string, args ...string) (plugins.BidirectionalStream, error) {
 	if strings.TrimSpace(cwd) == "" {
 		cwd = GuestWorkspacePath
 	}

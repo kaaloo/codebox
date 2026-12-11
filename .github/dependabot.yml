@@ -37,6 +37,18 @@ updates:
         # One PR per week for all Go updates in apps/codebox.
         patterns: ["*"]
 
+  # Go: shared plugin contracts and utilities library.
+  - package-ecosystem: "gomod"
+    directory: "/packages/plugins"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go-plugins-pkg:
+        patterns: ["*"]
+
   # Go: shared secrets contract library.
   - package-ecosystem: "gomod"
     directory: "/packages/secrets"

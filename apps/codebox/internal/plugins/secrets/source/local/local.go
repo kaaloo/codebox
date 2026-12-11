@@ -28,8 +28,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 const (
@@ -41,8 +41,8 @@ const (
 )
 
 var (
-	_ plugin.ProjectSecretSourcePlugin = (*Plugin)(nil)
-	_ plugin.ProjectSecretValueSource  = (*Source)(nil)
+	_ plugins.ProjectSecretSourcePlugin = (*Plugin)(nil)
+	_ plugins.ProjectSecretValueSource  = (*Source)(nil)
 )
 
 // Config holds the JSON configuration accepted by Plugin.Open.
@@ -57,34 +57,34 @@ type Plugin struct{}
 // New returns a new local ProjectSecretSourcePlugin.
 func New() *Plugin { return &Plugin{} }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Secrets de projet locaux",
 		Description: "Résout les secrets de projet importés localement dans le trousseau du poste pour la racine du projet.",
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.ProjectSecretSourceCapabilities {
-	return plugin.ProjectSecretSourceCapabilities{
+func (p *Plugin) Capabilities() plugins.ProjectSecretSourceCapabilities {
+	return plugins.ProjectSecretSourceCapabilities{
 		Remote: false,
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p *Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:         "projectRoot",
 			Label:       "Racine du projet",
 			Description: "Dossier racine canonique du projet pour dériver son périmètre d'isolation.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Required:    true,
 		},
 		{
 			Key:         "stateDir",
 			Label:       "Dossier d'état hôte",
 			Description: "Dossier contenant l'index des secrets de projet sur le poste hôte.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
 	}
@@ -92,7 +92,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 
 // Open constructs a local project secret value source bound to hostStore and
 // the canonical project scope without creating directories or files on disk.
-func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plugin.CredentialStore, _ *http.Client) (plugin.ProjectSecretValueSource, error) {
+func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plugins.CredentialStore, _ *http.Client) (plugins.ProjectSecretValueSource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ type Source struct {
 	namespace string
 	stateDir  string
 	dir       string
-	store     plugin.CredentialStore
+	store     plugins.CredentialStore
 }
 
 // Namespace returns the SHA-256 scope identifier derived from the canonical root.
@@ -202,11 +202,11 @@ func (s *Source) referencePrefix() string { return "project-env-" + s.namespace 
 
 // ResolveProjectSecretValues resolves all requested identities from the local
 // index and backing host CredentialStore in a single locked index read.
-func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plugin.ProjectSecretValueRequest) (map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, error) {
+func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plugins.ProjectSecretValueRequest) (map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	out := make(map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, len(requests))
+	out := make(map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, len(requests))
 	if len(requests) == 0 {
 		return out, nil
 	}
@@ -220,7 +220,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 	}
 	if _, err := os.Lstat(s.indexPath()); err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w (%s)", plugin.ErrProjectSecretImportMissing, requests[0].Identity.String())
+			return nil, fmt.Errorf("%w (%s)", plugins.ErrProjectSecretImportMissing, requests[0].Identity.String())
 		}
 		return nil, err
 	}
@@ -235,9 +235,9 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 	if err != nil {
 		return nil, err
 	}
-	byIdentity := make(map[plugin.ProjectSecretIdentity]string, len(idx.Entries))
+	byIdentity := make(map[plugins.ProjectSecretIdentity]string, len(idx.Entries))
 	for _, e := range idx.Entries {
-		id := plugin.ProjectSecretIdentity{Profile: e.Profile, Component: e.Component, Name: e.Name}
+		id := plugins.ProjectSecretIdentity{Profile: e.Profile, Component: e.Component, Name: e.Name}
 		byIdentity[id] = e.Reference
 	}
 
@@ -247,12 +247,12 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 		}
 		ref, ok := byIdentity[req.Identity]
 		if !ok {
-			return nil, fmt.Errorf("%w (%s)", plugin.ErrProjectSecretImportMissing, req.Identity.String())
+			return nil, fmt.Errorf("%w (%s)", plugins.ErrProjectSecretImportMissing, req.Identity.String())
 		}
-		stored, err := s.store.Get(ctx, plugin.CredentialKind(ref))
+		stored, err := s.store.Get(ctx, plugins.CredentialKind(ref))
 		if err != nil {
-			if errors.Is(err, plugin.ErrCredentialNotFound) {
-				return nil, fmt.Errorf("%w (%s)", plugin.ErrProjectSecretImportMissing, req.Identity.String())
+			if errors.Is(err, plugins.ErrCredentialNotFound) {
+				return nil, fmt.Errorf("%w (%s)", plugins.ErrProjectSecretImportMissing, req.Identity.String())
 			}
 			return nil, s.sanitizeStoreError("get", err)
 		}
@@ -260,7 +260,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 		if err != nil {
 			return nil, fmt.Errorf("secret de projet %s : %w", req.Identity.String(), err)
 		}
-		out[req.Identity] = plugin.ProjectSecretValue{
+		out[req.Identity] = plugins.ProjectSecretValue{
 			Value:     decoded,
 			Source:    s.store.Kind(),
 			Reference: ref,
@@ -296,7 +296,7 @@ func (s *Source) readIndex() (secretIndex, error) {
 	raw, err := os.ReadFile(s.indexPath())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return idx, plugin.ErrProjectSecretImportMissing
+			return idx, plugins.ErrProjectSecretImportMissing
 		}
 		return idx, err
 	}
@@ -315,10 +315,10 @@ func (s *Source) readIndex() (secretIndex, error) {
 	if !validSecretID(idx.Generation) {
 		return idx, fmt.Errorf("l'index des secrets de projet %s a un marqueur de génération invalide", s.indexPath())
 	}
-	seenIDs := make(map[plugin.ProjectSecretIdentity]bool, len(idx.Entries))
+	seenIDs := make(map[plugins.ProjectSecretIdentity]bool, len(idx.Entries))
 	seenRefs := make(map[string]bool, len(idx.Entries))
 	for _, e := range idx.Entries {
-		id := plugin.ProjectSecretIdentity{Profile: e.Profile, Component: e.Component, Name: e.Name}
+		id := plugins.ProjectSecretIdentity{Profile: e.Profile, Component: e.Component, Name: e.Name}
 		if !validProfile(e.Profile) || !validComponent(e.Component) || !validIdentifier(e.Name) || !s.validReference(e.Reference) || seenIDs[id] || seenRefs[e.Reference] {
 			return idx, errors.New("l'index des secrets de projet contient des entrées invalides ou en double")
 		}
@@ -331,12 +331,12 @@ func (s *Source) readIndex() (secretIndex, error) {
 // sanitizeStoreError retains actionable StoreError state without leaking raw
 // OS-store stderr that could contain rejected secret material.
 func (s *Source) sanitizeStoreError(op string, err error) error {
-	state := plugin.StoreStateUnavailable
-	var se *plugin.StoreError
+	state := plugins.StoreStateUnavailable
+	var se *plugins.StoreError
 	if errors.As(err, &se) && se.State != "" {
 		state = se.State
 	}
-	return &plugin.StoreError{
+	return &plugins.StoreError{
 		Op:    op,
 		Kind:  s.store.Kind(),
 		State: state,

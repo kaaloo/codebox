@@ -11,7 +11,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // combinedFirstRunInitFn is the project plan/apply seam. Tests replace it to
@@ -647,7 +647,7 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 	return merged
 }
 
-func firstRunProviderKeyScreenHeaderWithRegistry(reg *plugin.Registry, provider codebox.InferenceProvider, fallback bool) string {
+func firstRunProviderKeyScreenHeaderWithRegistry(reg *plugins.Registry, provider codebox.InferenceProvider, fallback bool) string {
 	return strings.Replace(providerKeyScreenHeaderWithRegistry(reg, provider, fallback), "[1/3]", "[2/6]", 1)
 }
 

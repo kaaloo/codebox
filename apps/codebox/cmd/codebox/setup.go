@@ -16,7 +16,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	"golang.org/x/term"
 )
 
@@ -1278,13 +1278,13 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 	return chooseSetupPlatformsWithRegistry(nil, current, in, title)
 }
 
-func chooseSetupPlatformsWithRegistry(reg *plugin.Registry, current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
-	plugins := wizardProviderOrder(reg)
-	if len(plugins) == 0 {
+func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
+	providerPlugins := wizardProviderOrder(reg)
+	if len(providerPlugins) == 0 {
 		return nil, fmt.Errorf("aucune plateforme d'inférence n'est enregistrée dans cette version de codebox")
 	}
 	hasLocalPlugin := false
-	for _, p := range plugins {
+	for _, p := range providerPlugins {
 		if p.Meta().ID == string(codebox.ProviderLocal) {
 			hasLocalPlugin = true
 			break
@@ -1294,10 +1294,10 @@ func chooseSetupPlatformsWithRegistry(reg *plugin.Registry, current []codebox.Se
 	if hasLocalPlugin {
 		detectedLocal = detectSetupLocalServers(context.Background())
 	}
-	order := make([]string, 0, len(plugins))
-	labels := make(map[string]string, len(plugins))
-	byID := make(map[string]plugin.ProviderPlugin, len(plugins))
-	for _, p := range plugins {
+	order := make([]string, 0, len(providerPlugins))
+	labels := make(map[string]string, len(providerPlugins))
+	byID := make(map[string]plugins.ProviderPlugin, len(providerPlugins))
+	for _, p := range providerPlugins {
 		id := p.Meta().ID
 		order = append(order, id)
 		labels[id] = wizardProviderOptionLabel(p, detectedLocal)
@@ -1428,7 +1428,7 @@ func setupPlatformDisplayName(kind string) string {
 	return setupPlatformDisplayNameWithRegistry(nil, kind)
 }
 
-func setupPlatformDisplayNameWithRegistry(reg *plugin.Registry, kind string) string {
+func setupPlatformDisplayNameWithRegistry(reg *plugins.Registry, kind string) string {
 	return wizardProviderDisplayName(reg, kind)
 }
 
@@ -1442,7 +1442,7 @@ func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader,
 	return confirmResumePlatformsWithRegistry(nil, platforms, in, stateDir)
 }
 
-func confirmResumePlatformsWithRegistry(reg *plugin.Registry, platforms []codebox.SetupPlatform, in *bufio.Reader, stateDir string) (bool, error) {
+func confirmResumePlatformsWithRegistry(reg *plugins.Registry, platforms []codebox.SetupPlatform, in *bufio.Reader, stateDir string) (bool, error) {
 	if !stdinIsTTYFn() {
 		return true, nil
 	}

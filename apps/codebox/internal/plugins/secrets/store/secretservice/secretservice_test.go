@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 type fakeRunner struct {
@@ -37,18 +37,18 @@ func TestSecretServicePluginRegistrationAndPlatformFiltering(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	regLinux := plugin.NewRegistry(plugin.WithGOOS("linux"))
+	regLinux := plugins.NewRegistry(plugins.WithGOOS("linux"))
 	if err := regLinux.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore: %v", err)
 	}
 	if _, err := regLinux.CredentialStore(PluginID); err != nil {
 		t.Fatalf("CredentialStore on linux: %v", err)
 	}
-	if p.Priority() != plugin.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
+	if p.Priority() != plugins.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
 		t.Fatalf("unexpected priority/capabilities: %d %+v", p.Priority(), p.Capabilities())
 	}
 
-	regDarwin := plugin.NewRegistry(plugin.WithGOOS("darwin"))
+	regDarwin := plugins.NewRegistry(plugins.WithGOOS("darwin"))
 	if err := regDarwin.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore on darwin: %v", err)
 	}
@@ -89,13 +89,13 @@ func TestSecretServiceErrorStatesAndHints(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{}
 	s := &Store{Runner: f}
-	var se *plugin.StoreError
+	var se *plugins.StoreError
 
 	// Missing item: non-zero exit + empty stderr -> ErrCredentialNotFound.
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 1}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Get missing = %v, want ErrCredentialNotFound", err)
 	}
 	if err := s.Verify(ctx); err != nil {
@@ -106,10 +106,10 @@ func TestSecretServiceErrorStatesAndHints(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 1, Stderr: "secret-tool: Failed to unlock the collection\n"}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateLocked {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateLocked {
 		t.Fatalf("Get locked = %v, want locked StoreError", err)
 	}
-	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugin.StoreStateLocked {
+	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugins.StoreStateLocked {
 		t.Fatalf("Verify locked = %v, want locked StoreError", err)
 	}
 
@@ -117,7 +117,7 @@ func TestSecretServiceErrorStatesAndHints(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 1, Stderr: "secret-tool: operation not permitted"}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateDenied {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateDenied {
 		t.Fatalf("Get denied = %v, want denied StoreError", err)
 	}
 
@@ -126,7 +126,7 @@ func TestSecretServiceErrorStatesAndHints(t *testing.T) {
 		return storeutil.ExecResult{}, &exec.Error{Name: "secret-tool", Err: exec.ErrNotFound}
 	}
 	err := s.Verify(ctx)
-	if !errors.As(err, &se) || se.State != plugin.StoreStateUnavailable {
+	if !errors.As(err, &se) || se.State != plugins.StoreStateUnavailable {
 		t.Fatalf("Verify missing tool = %v, want unavailable StoreError", err)
 	}
 	if !errors.Is(err, exec.ErrNotFound) || !strings.Contains(err.Error(), "libsecret-tools") {

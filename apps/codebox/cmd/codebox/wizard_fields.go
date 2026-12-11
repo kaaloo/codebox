@@ -13,7 +13,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const manualSelectSentinel = "__codebox_manual_entry__"
@@ -98,13 +98,13 @@ func (o FieldPromptOptions) errOut() io.Writer {
 // PromptPluginFields renders a plugin's declarative FieldSpecs in either Huh
 // interactive mode or line-mode fallback, validating every input and routing
 // FieldSecret entries strictly into FieldPromptResult.Secrets.
-func PromptPluginFields(ctx context.Context, meta plugin.PluginMeta, fields []plugin.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
+func PromptPluginFields(ctx context.Context, meta plugins.PluginMeta, fields []plugins.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
 	res := FieldPromptResult{
 		Config:  map[string]any{},
 		Secrets: map[string]string{},
 	}
 
-	active := make([]plugin.FieldSpec, 0, len(fields))
+	active := make([]plugins.FieldSpec, 0, len(fields))
 	for _, f := range fields {
 		if f.Advanced && !opts.IncludeAdvanced {
 			continue
@@ -143,9 +143,9 @@ func showPluginTrustNotice(displayName, notice string, opts FieldPromptOptions) 
 	return nil
 }
 
-func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, currentVal string, errOut io.Writer) ([]plugin.FieldOption, bool) {
+func resolveSelectOptions(ctx context.Context, f plugins.FieldSpec, currentVal string, errOut io.Writer) ([]plugins.FieldOption, bool) {
 	seen := make(map[string]bool, len(f.Options)+1)
-	merged := make([]plugin.FieldOption, 0, len(f.Options)+1)
+	merged := make([]plugins.FieldOption, 0, len(f.Options)+1)
 	for _, opt := range f.Options {
 		if opt.Value == "" || seen[opt.Value] {
 			continue
@@ -171,7 +171,7 @@ func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, currentVal st
 	}
 	current := strings.TrimSpace(currentVal)
 	if allowManual && current != "" && !seen[current] && (f.Validate == nil || f.Validate(current) == nil) {
-		merged = append([]plugin.FieldOption{{
+		merged = append([]plugins.FieldOption{{
 			Value:       current,
 			Label:       current,
 			Description: "valeur actuelle",
@@ -180,8 +180,8 @@ func resolveSelectOptions(ctx context.Context, f plugin.FieldSpec, currentVal st
 	return merged, allowManual
 }
 
-func initialFieldValue(f plugin.FieldSpec, existing map[string]any) any {
-	if f.Kind == plugin.FieldSecret {
+func initialFieldValue(f plugins.FieldSpec, existing map[string]any) any {
+	if f.Kind == plugins.FieldSecret {
 		return ""
 	}
 	if existing != nil {
@@ -211,7 +211,7 @@ func initialFieldBool(v any) bool {
 	}
 }
 
-func validateStringField(f plugin.FieldSpec, raw string) (string, error) {
+func validateStringField(f plugins.FieldSpec, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		if f.Required {
@@ -227,7 +227,7 @@ func validateStringField(f plugin.FieldSpec, raw string) (string, error) {
 	return trimmed, nil
 }
 
-func validateIntField(f plugin.FieldSpec, raw string) (int, bool, error) {
+func validateIntField(f plugins.FieldSpec, raw string) (int, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		if f.Required {
@@ -247,7 +247,7 @@ func validateIntField(f plugin.FieldSpec, raw string) (int, bool, error) {
 	return n, true, nil
 }
 
-func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields []plugin.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
+func promptPluginFieldsHuh(ctx context.Context, meta plugins.PluginMeta, fields []plugins.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
 	res := FieldPromptResult{
 		Config:  map[string]any{},
 		Secrets: map[string]string{},
@@ -262,7 +262,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 	for _, f := range fields {
 		initVal := initialFieldValue(f, opts.Existing)
 		switch f.Kind {
-		case plugin.FieldBool:
+		case plugins.FieldBool:
 			val := initialFieldBool(initVal)
 			confirm := huh.NewConfirm().
 				Title(f.Label).
@@ -280,7 +280,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 			}
 			res.Config[f.Key] = val
 
-		case plugin.FieldInt:
+		case plugins.FieldInt:
 			raw := formatFieldDefaultString(initVal)
 			spec := f
 			input := huh.NewInput().
@@ -300,7 +300,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 				res.Config[f.Key] = n
 			}
 
-		case plugin.FieldSecret:
+		case plugins.FieldSecret:
 			var secret string
 			spec := f
 			desc := f.Description
@@ -327,7 +327,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 				res.Secrets[f.Key] = cleaned
 			}
 
-		case plugin.FieldSelect:
+		case plugins.FieldSelect:
 			initial := strings.TrimSpace(formatFieldDefaultString(initVal))
 			options, allowManual := resolveSelectOptions(ctx, f, initial, opts.errOut())
 			if len(options) == 0 {
@@ -402,7 +402,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugin.PluginMeta, fields [
 	return res, nil
 }
 
-func promptTextFieldHuh(f plugin.FieldSpec, initial string) (string, error) {
+func promptTextFieldHuh(f plugins.FieldSpec, initial string) (string, error) {
 	raw := initial
 	spec := f
 	input := huh.NewInput().
@@ -419,7 +419,7 @@ func promptTextFieldHuh(f plugin.FieldSpec, initial string) (string, error) {
 	return validateStringField(spec, raw)
 }
 
-func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields []plugin.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
+func promptPluginFieldsLine(ctx context.Context, meta plugins.PluginMeta, fields []plugins.FieldSpec, opts FieldPromptOptions) (FieldPromptResult, error) {
 	res := FieldPromptResult{
 		Config:  map[string]any{},
 		Secrets: map[string]string{},
@@ -433,14 +433,14 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 	for _, f := range fields {
 		initVal := initialFieldValue(f, opts.Existing)
 		switch f.Kind {
-		case plugin.FieldBool:
+		case plugins.FieldBool:
 			val, err := promptBoolLine(reader, opts.out(), opts.errOut(), f, initialFieldBool(initVal))
 			if err != nil {
 				return FieldPromptResult{}, err
 			}
 			res.Config[f.Key] = val
 
-		case plugin.FieldInt:
+		case plugins.FieldInt:
 			n, set, err := promptIntLine(reader, opts.out(), opts.errOut(), f, formatFieldDefaultString(initVal))
 			if err != nil {
 				return FieldPromptResult{}, err
@@ -449,7 +449,7 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 				res.Config[f.Key] = n
 			}
 
-		case plugin.FieldSecret:
+		case plugins.FieldSecret:
 			val, err := promptSecretLine(reader, opts.out(), opts.errOut(), f, useProcessStdin, opts.ReadSecretLine)
 			if err != nil {
 				return FieldPromptResult{}, err
@@ -458,7 +458,7 @@ func promptPluginFieldsLine(ctx context.Context, meta plugin.PluginMeta, fields 
 				res.Secrets[f.Key] = val
 			}
 
-		case plugin.FieldSelect:
+		case plugins.FieldSelect:
 			initial := strings.TrimSpace(formatFieldDefaultString(initVal))
 			options, allowManual := resolveSelectOptions(ctx, f, initial, opts.errOut())
 			if len(options) == 0 {
@@ -537,7 +537,7 @@ func readTrimmedLine(r io.Reader) (string, bool, error) {
 	}
 }
 
-func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (string, error) {
+func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec, def string) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -568,7 +568,7 @@ func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpe
 	}
 }
 
-func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def string) (int, bool, error) {
+func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec, def string) (int, bool, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -599,7 +599,7 @@ func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, 
 	}
 }
 
-func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, def bool) (bool, error) {
+func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec, def bool) (bool, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -649,7 +649,7 @@ func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec,
 	}
 }
 
-func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, useProcessStdin bool, customRead func(string) (string, error)) (string, error) {
+func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec, useProcessStdin bool, customRead func(string) (string, error)) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -688,7 +688,7 @@ func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpe
 	}
 }
 
-func promptSelectLine(reader io.Reader, out, errOut io.Writer, f plugin.FieldSpec, options []plugin.FieldOption, allowManual bool, def string) (string, error) {
+func promptSelectLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec, options []plugins.FieldOption, allowManual bool, def string) (string, error) {
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
@@ -759,13 +759,13 @@ func maxChoiceIndex(n int, allowManual bool) int {
 // PluginPickerOption represents one compiled-in plugin candidate for a wizard
 // selection screen, annotated with compatibility status against sibling axes.
 type PluginPickerOption struct {
-	Meta       plugin.PluginMeta
+	Meta       plugins.PluginMeta
 	Compatible bool
 	Reason     string
 }
 
 // RuntimePickerOptions lists OS-compatible runtimes from reg.
-func RuntimePickerOptions(reg *plugin.Registry) []PluginPickerOption {
+func RuntimePickerOptions(reg *plugins.Registry) []PluginPickerOption {
 	if reg == nil {
 		return nil
 	}
@@ -780,19 +780,19 @@ func RuntimePickerOptions(reg *plugin.Registry) []PluginPickerOption {
 // AgentPickerOptions lists OS-compatible agents from reg, marking agents
 // incompatible with the selected runtime and isolation level using core's
 // capability negotiation rules.
-func AgentPickerOptions(reg *plugin.Registry, rt plugin.RuntimePlugin, iso plugin.Isolation) []PluginPickerOption {
+func AgentPickerOptions(reg *plugins.Registry, rt plugins.RuntimePlugin, iso plugins.Isolation) []PluginPickerOption {
 	if reg == nil {
 		return nil
 	}
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
 	agents := reg.Agents()
 	out := make([]PluginPickerOption, 0, len(agents))
 	for _, ag := range agents {
 		opt := PluginPickerOption{Meta: ag.Meta(), Compatible: true}
 		if rt != nil {
-			err := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+			err := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 				Runtime:   rt,
 				Agent:     ag,
 				Isolation: iso,
@@ -801,7 +801,7 @@ func AgentPickerOptions(reg *plugin.Registry, rt plugin.RuntimePlugin, iso plugi
 				opt.Compatible = false
 				opt.Reason = err.Error()
 			}
-		} else if iso == plugin.IsolationBackend && ag.Capabilities().RequiresFullIsolation {
+		} else if iso == plugins.IsolationBackend && ag.Capabilities().RequiresFullIsolation {
 			opt.Compatible = false
 			opt.Reason = fmt.Sprintf("l'agent %s nécessite l'isolation full", ag.Meta().DisplayName)
 		}
@@ -813,7 +813,7 @@ func AgentPickerOptions(reg *plugin.Registry, rt plugin.RuntimePlugin, iso plugi
 // ProviderPickerOptions lists OS-compatible inference provider kinds from reg,
 // marking providers whose capabilities (such as host loopback) are unsupported
 // by the selected runtime.
-func ProviderPickerOptions(reg *plugin.Registry, rt plugin.RuntimePlugin, ag plugin.AgentPlugin) []PluginPickerOption {
+func ProviderPickerOptions(reg *plugins.Registry, rt plugins.RuntimePlugin, ag plugins.AgentPlugin) []PluginPickerOption {
 	if reg == nil {
 		return nil
 	}
@@ -837,7 +837,7 @@ func ProviderPickerOptions(reg *plugin.Registry, rt plugin.RuntimePlugin, ag plu
 
 // CredentialStorePickerOptions lists OS-compatible credential stores ordered by
 // native priority first.
-func CredentialStorePickerOptions(reg *plugin.Registry) []PluginPickerOption {
+func CredentialStorePickerOptions(reg *plugins.Registry) []PluginPickerOption {
 	if reg == nil {
 		return nil
 	}
@@ -850,7 +850,7 @@ func CredentialStorePickerOptions(reg *plugin.Registry) []PluginPickerOption {
 }
 
 // SecretSourcePickerOptions lists OS-compatible project secret sources.
-func SecretSourcePickerOptions(reg *plugin.Registry) []PluginPickerOption {
+func SecretSourcePickerOptions(reg *plugins.Registry) []PluginPickerOption {
 	if reg == nil {
 		return nil
 	}
@@ -891,26 +891,26 @@ func SelectPluginOption(title, description string, options []PluginPickerOption,
 		}
 	}
 
-	fieldOpts := make([]plugin.FieldOption, 0, len(compatible))
+	fieldOpts := make([]plugins.FieldOption, 0, len(compatible))
 	for _, opt := range compatible {
-		fieldOpts = append(fieldOpts, plugin.FieldOption{
+		fieldOpts = append(fieldOpts, plugins.FieldOption{
 			Value:       opt.Meta.ID,
 			Label:       opt.Meta.DisplayName,
 			Description: opt.Meta.Description,
 		})
 	}
-	field := plugin.FieldSpec{
+	field := plugins.FieldSpec{
 		Key:         "plugin",
 		Label:       title,
 		Description: description,
-		Kind:        plugin.FieldSelect,
+		Kind:        plugins.FieldSelect,
 		Required:    true,
 		Default:     currentID,
 		Options:     fieldOpts,
 	}
 	selOpts := opts
 	selOpts.Existing = nil
-	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "selector", DisplayName: title}, []plugin.FieldSpec{field}, selOpts)
+	res, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "selector", DisplayName: title}, []plugins.FieldSpec{field}, selOpts)
 	if err != nil {
 		return "", err
 	}

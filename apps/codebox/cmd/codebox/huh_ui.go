@@ -20,7 +20,7 @@ import (
 	lipglosstable "charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	"golang.org/x/term"
 )
 
@@ -833,7 +833,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 	return newInitModelSelectWithRegistry(nil, answers, value)
 }
 
-func newInitModelSelectWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers, value *string) *huh.Select[string] {
+func newInitModelSelectWithRegistry(reg *plugins.Registry, answers codebox.InitAnswers, value *string) *huh.Select[string] {
 	options := []huh.Option[string]{
 		huh.NewOption("Modèle par défaut", ""),
 	}
@@ -918,7 +918,7 @@ func validateInitModelInputForProviders(ctx context.Context, root string, provid
 	return validateInitModelInputForProvidersWithRegistry(ctx, nil, root, providers, value, string(harness))
 }
 
-func validateInitModelInputForProvidersWithRegistry(ctx context.Context, reg *plugin.Registry, root string, providers []codebox.ProviderSettings, value, agentID string) (string, error) {
+func validateInitModelInputForProvidersWithRegistry(ctx context.Context, reg *plugins.Registry, root string, providers []codebox.ProviderSettings, value, agentID string) (string, error) {
 	model := normalizeInitModelInput(value)
 	if model == "" {
 		return "", nil
@@ -1478,7 +1478,7 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 	return askGitHubStepHuhWithRegistry(nil, answers, title)
 }
 
-func askGitHubStepHuhWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers, title string) (codebox.InitAnswers, error) {
+func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAnswers, title string) (codebox.InitAnswers, error) {
 	for {
 		probe := githubInitProbeFn(answers.Root)
 		switch {

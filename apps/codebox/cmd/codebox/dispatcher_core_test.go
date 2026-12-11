@@ -16,21 +16,21 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
 	localsource "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/source/local"
 	filestore "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/store/file"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type syntheticRuntimePlugin struct {
 	mu              sync.Mutex
 	id              string
-	transport       plugin.SecretTransportMode
-	workspaceMode   plugin.WorkspaceMode
+	transport       plugins.SecretTransportMode
+	workspaceMode   plugins.WorkspaceMode
 	running         map[string]bool
-	lastSpec        plugin.RuntimeOpenSpec
+	lastSpec        plugins.RuntimeOpenSpec
 	started         []string
 	restarted       []string
 	recreated       []string
@@ -42,36 +42,36 @@ type syntheticRuntimePlugin struct {
 	shelled         []string
 	logged          []string
 	loggedFollow    []bool
-	revokeDryCalls  []plugin.RevokeRequest
-	revokeLiveCalls []plugin.RevokeRequest
-	revokeResult    plugin.RevokeResult
+	revokeDryCalls  []plugins.RevokeRequest
+	revokeLiveCalls []plugins.RevokeRequest
+	revokeResult    plugins.RevokeResult
 	revokeErr       error
 	statusText      string
 	endpointURL     string
-	configFields    []plugin.FieldSpec
+	configFields    []plugins.FieldSpec
 }
 
-func newSyntheticRuntimePlugin(id string, transport plugin.SecretTransportMode) *syntheticRuntimePlugin {
+func newSyntheticRuntimePlugin(id string, transport plugins.SecretTransportMode) *syntheticRuntimePlugin {
 	return &syntheticRuntimePlugin{
 		id:            id,
 		transport:     transport,
-		workspaceMode: plugin.WorkspaceSealed,
+		workspaceMode: plugins.WorkspaceSealed,
 		running:       make(map[string]bool),
 		statusText:    id + " : running",
 		endpointURL:   "http://127.0.0.1:4096",
 	}
 }
 
-func (p *syntheticRuntimePlugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: p.id, DisplayName: "Synthetic " + p.id}
+func (p *syntheticRuntimePlugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: p.id, DisplayName: "Synthetic " + p.id}
 }
 
-func (p *syntheticRuntimePlugin) Capabilities() plugin.RuntimeCapabilities {
+func (p *syntheticRuntimePlugin) Capabilities() plugins.RuntimeCapabilities {
 	wsMode := p.workspaceMode
 	if wsMode == "" {
-		wsMode = plugin.WorkspaceSealed
+		wsMode = plugins.WorkspaceSealed
 	}
-	return plugin.RuntimeCapabilities{
+	return plugins.RuntimeCapabilities{
 		WorkspaceMode:        wsMode,
 		SecretTransport:      p.transport,
 		SupportsBackendMode:  true,
@@ -80,7 +80,7 @@ func (p *syntheticRuntimePlugin) Capabilities() plugin.RuntimeCapabilities {
 	}
 }
 
-func (p *syntheticRuntimePlugin) ConfigFields() []plugin.FieldSpec {
+func (p *syntheticRuntimePlugin) ConfigFields() []plugins.FieldSpec {
 	return p.configFields
 }
 
@@ -92,7 +92,7 @@ func (p *syntheticRuntimePlugin) GuestLoopbackURL(port int) (string, error) {
 	return "", errors.New("unsupported")
 }
 
-func (p *syntheticRuntimePlugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (p *syntheticRuntimePlugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastSpec = spec
@@ -119,7 +119,7 @@ func (p *syntheticRuntimePlugin) StopInstance(_ context.Context, name string) er
 	return nil
 }
 
-func (p *syntheticRuntimePlugin) RevokeCredential(_ context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+func (p *syntheticRuntimePlugin) RevokeCredential(_ context.Context, req plugins.RevokeRequest) (plugins.RevokeResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if req.DryRun {
@@ -138,7 +138,7 @@ func (p *syntheticRuntimePlugin) RevokeCredential(_ context.Context, req plugin.
 
 type syntheticRuntimeInstance struct {
 	p    *syntheticRuntimePlugin
-	spec plugin.RuntimeOpenSpec
+	spec plugins.RuntimeOpenSpec
 }
 
 func (i *syntheticRuntimeInstance) PluginID() string     { return i.p.id }
@@ -173,7 +173,7 @@ func (i *syntheticRuntimeInstance) Recover(context.Context) error {
 }
 func (i *syntheticRuntimeInstance) VerifySealedWorkspace(context.Context) error { return nil }
 func (i *syntheticRuntimeInstance) WaitReady(context.Context) error             { return nil }
-func (i *syntheticRuntimeInstance) Session(context.Context) (plugin.GuestSession, error) {
+func (i *syntheticRuntimeInstance) Session(context.Context) (plugins.GuestSession, error) {
 	return &syntheticGuestSession{p: i.p}, nil
 }
 func (i *syntheticRuntimeInstance) Stop(ctx context.Context) error {
@@ -221,20 +221,20 @@ type syntheticGuestSession struct {
 }
 
 func (s *syntheticGuestSession) WorkspacePath() string { return "/workspace" }
-func (s *syntheticGuestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{ExitCode: 0}, nil
+func (s *syntheticGuestSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{ExitCode: 0}, nil
 }
-func (s *syntheticGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (s *syntheticGuestSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	if strings.Contains(script, "project-skills.json") {
-		return plugin.ExecResult{ExitCode: 0, Stdout: `{"schemaVersion":1,"skills":[]}` + "\n"}, nil
+		return plugins.ExecResult{ExitCode: 0, Stdout: `{"schemaVersion":1,"skills":[]}` + "\n"}, nil
 	}
 	if strings.Contains(script, "rev-parse") {
-		return plugin.ExecResult{ExitCode: 0, Stdout: "0123456789abcdef0123456789abcdef01234567\n"}, nil
+		return plugins.ExecResult{ExitCode: 0, Stdout: "0123456789abcdef0123456789abcdef01234567\n"}, nil
 	}
-	return plugin.ExecResult{ExitCode: 0}, nil
+	return plugins.ExecResult{ExitCode: 0}, nil
 }
-func (s *syntheticGuestSession) ExecShellStdin(context.Context, string, []byte) (plugin.ExecResult, error) {
-	return plugin.ExecResult{ExitCode: 0}, nil
+func (s *syntheticGuestSession) ExecShellStdin(context.Context, string, []byte) (plugins.ExecResult, error) {
+	return plugins.ExecResult{ExitCode: 0}, nil
 }
 func (s *syntheticGuestSession) ExecInteractive(_ context.Context, _ string, _ map[string]string, cmd string, _ ...string) error {
 	s.p.mu.Lock()
@@ -248,13 +248,13 @@ func (s *syntheticGuestSession) CopyFile(context.Context, string, string, os.Fil
 func (s *syntheticGuestSession) WriteBytes(context.Context, []byte, string, os.FileMode) error {
 	return nil
 }
-func (s *syntheticGuestSession) ExecStream(context.Context, string, string, ...string) (plugin.BidirectionalStream, error) {
+func (s *syntheticGuestSession) ExecStream(context.Context, string, string, ...string) (plugins.BidirectionalStream, error) {
 	return newFakeACPStream(), nil
 }
 
-func buildSyntheticRegistry(t *testing.T, rts ...plugin.RuntimePlugin) *plugin.Registry {
+func buildSyntheticRegistry(t *testing.T, rts ...plugins.RuntimePlugin) *plugins.Registry {
 	t.Helper()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	for _, rt := range rts {
 		if err := reg.RegisterRuntime(rt); err != nil {
 			t.Fatalf("RegisterRuntime(%s): %v", rt.Meta().ID, err)
@@ -291,7 +291,7 @@ func TestRunLifecycleCommandsWorkWithSyntheticRuntimePluginViaCoreDispatcher(t *
 	}
 	instance := pc.InstanceName()
 
-	rt := newSyntheticRuntimePlugin("synthetic-vm", plugin.SecretTransportProxy)
+	rt := newSyntheticRuntimePlugin("synthetic-vm", plugins.SecretTransportProxy)
 	rt.running[instance] = true
 	rt.running["other-project-vm"] = true
 	reg := buildSyntheticRegistry(t, rt)
@@ -369,9 +369,9 @@ func TestBuildCoreLaunchContextMapsRuntimeConfigsAndSingletonVMName(t *testing.T
 		t.Fatal(err)
 	}
 
-	rt := newSyntheticRuntimePlugin("synthetic-vm", plugin.SecretTransportProxy)
-	rt.configFields = []plugin.FieldSpec{
-		{Key: "tier", Label: "Tier", Kind: plugin.FieldString, Default: "standard"},
+	rt := newSyntheticRuntimePlugin("synthetic-vm", plugins.SecretTransportProxy)
+	rt.configFields = []plugins.FieldSpec{
+		{Key: "tier", Label: "Tier", Kind: plugins.FieldString, Default: "standard"},
 	}
 	reg := buildSyntheticRegistry(t, rt)
 	inv := InvocationContext{Registry: reg}
@@ -498,13 +498,13 @@ func TestAuthRemoveRoutesThroughCoreRevokerWithCustomRuntimePlugins(t *testing.T
 
 	// 1. Plaintext runtime running an instance blocks fail-closed BEFORE mutating
 	// proxy runtime or deleting the credential from the host store.
-	proxyRT := newSyntheticRuntimePlugin("proxy-rt", plugin.SecretTransportProxy)
-	proxyRT.revokeResult = plugin.RevokeResult{
+	proxyRT := newSyntheticRuntimePlugin("proxy-rt", plugins.SecretTransportProxy)
+	proxyRT.revokeResult = plugins.RevokeResult{
 		LiveRevoked: []string{"proj-1"},
 		RevokedEnvs: []string{"OPENAI_COMPATIBLE_API_KEY"},
 	}
-	plainRT := newSyntheticRuntimePlugin("plain-rt", plugin.SecretTransportPlaintext)
-	plainRT.revokeResult = plugin.RevokeResult{BlockedInstances: []string{"opencode-proj-1"}}
+	plainRT := newSyntheticRuntimePlugin("plain-rt", plugins.SecretTransportPlaintext)
+	plainRT.revokeResult = plugins.RevokeResult{BlockedInstances: []string{"opencode-proj-1"}}
 
 	regBlocked := buildSyntheticRegistry(t, proxyRT, plainRT)
 	invBlocked := InvocationContext{Registry: regBlocked, ExplicitStore: "file", Fallback: true}
@@ -512,7 +512,7 @@ func TestAuthRemoveRoutesThroughCoreRevokerWithCustomRuntimePlugins(t *testing.T
 	if code != 1 || err == nil {
 		t.Fatalf("authRemove with blocking plaintext runtime = (%d, %v), want (1, error)", code, err)
 	}
-	var blocked *plugin.ErrRevocationBlocked
+	var blocked *plugins.ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
 		t.Fatalf("expected *plugin.ErrRevocationBlocked, got %T: %v", err, err)
 	}
@@ -525,7 +525,7 @@ func TestAuthRemoveRoutesThroughCoreRevokerWithCustomRuntimePlugins(t *testing.T
 
 	// 2. When plaintext runtime does not block, proxy runtime revokes live and the
 	// credential is removed from the host store.
-	plainRT.revokeResult = plugin.RevokeResult{}
+	plainRT.revokeResult = plugins.RevokeResult{}
 	out := captureStdout(t, func() {
 		code, err = authRemoveCmdWithInvocation(invBlocked, []string{"openai-compatible"})
 	})
@@ -632,7 +632,7 @@ func TestRunLaunchCommandsWorkWithSyntheticRuntimePluginViaCoreDispatcher(t *tes
 	// Register a synthetic third-party runtime plugin with a custom ID unknown
 	// to any legacy enum, exercising start, restart, recreate, attach, acp,
 	// and workspace recover end-to-end through core.Dispatcher.
-	synthRT := newSyntheticRuntimePlugin("custom-launch-vm", plugin.SecretTransportProxy)
+	synthRT := newSyntheticRuntimePlugin("custom-launch-vm", plugins.SecretTransportProxy)
 	reg := buildSyntheticRegistry(t, synthRT)
 	inv := InvocationContext{Registry: reg}
 
@@ -692,18 +692,18 @@ func TestRunLaunchCommandsWorkWithSyntheticRuntimePluginViaCoreDispatcher(t *tes
 }
 
 func TestAttachOverlayModelsToEndpoints(t *testing.T) {
-	endpoints := []plugin.InferenceEndpoint{
+	endpoints := []plugins.InferenceEndpoint{
 		{
 			InstanceID:  "openai-compatible",
 			Kind:        "openai-compatible",
 			DisplayName: "OpenAI Compatible",
-			Protocol:    plugin.ProtocolOpenAICompletions,
+			Protocol:    plugins.ProtocolOpenAICompletions,
 		},
 		{
 			InstanceID:  "mistral",
 			Kind:        "mistral",
 			DisplayName: "Mistral AI",
-			Protocol:    plugin.ProtocolOpenAICompletions,
+			Protocol:    plugins.ProtocolOpenAICompletions,
 		},
 	}
 
@@ -787,9 +787,9 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 	t.Chdir(projectDir)
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")
 
-	msbRT := newSyntheticRuntimePlugin(string(codebox.RuntimeMicrosandbox), plugin.SecretTransportProxy)
-	avmRT := newSyntheticRuntimePlugin(string(codebox.RuntimeAgentVM), plugin.SecretTransportPlaintext)
-	avmRT.workspaceMode = plugin.WorkspaceMounted
+	msbRT := newSyntheticRuntimePlugin(string(codebox.RuntimeMicrosandbox), plugins.SecretTransportProxy)
+	avmRT := newSyntheticRuntimePlugin(string(codebox.RuntimeAgentVM), plugins.SecretTransportPlaintext)
+	avmRT.workspaceMode = plugins.WorkspaceMounted
 	reg := buildSyntheticRegistry(t, msbRT, avmRT)
 	inv := InvocationContext{Registry: reg}
 

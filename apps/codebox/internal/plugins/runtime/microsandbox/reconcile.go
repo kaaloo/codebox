@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 )
 
 // ReconcileOp is one classified step of a non-destructive reconciliation plan.
@@ -62,17 +62,17 @@ func (p ReconcilePlan) CreatesInstance() bool {
 type DesiredState struct {
 	Instance                   string
 	AgentID                    string
-	Isolation                  plugin.Isolation
+	Isolation                  plugins.Isolation
 	Image                      string
 	GuestProfile               string
 	CPUs                       int
 	MemoryMB                   int
 	PortsConfigured            bool
-	Ports                      []plugin.PortMapping
+	Ports                      []plugins.PortMapping
 	LocalModelPort             int
 	LocalModelPorts            []int
 	DNSNameservers             []string
-	NetworkMode                plugin.NetworkMode
+	NetworkMode                plugins.NetworkMode
 	NetworkAllowedDestinations []string
 	AgentConfigDigest          string
 	GitHubOrigin               string
@@ -126,7 +126,7 @@ func (d DesiredState) toState() rtutil.InstanceState {
 		CPUs:                       d.CPUs,
 		MemoryMB:                   d.MemoryMB,
 		PortsConfigured:            d.PortsConfigured,
-		Ports:                      append([]plugin.PortMapping(nil), d.Ports...),
+		Ports:                      append([]plugins.PortMapping(nil), d.Ports...),
 		LocalModelPort:             firstPort,
 		LocalModelPorts:            localPorts,
 		DNSNameservers:             normalizeDNSNameservers(d.DNSNameservers),
@@ -254,7 +254,7 @@ func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) [
 	if applied.NetworkMode != "" && applied.NetworkMode != string(desired.NetworkMode) {
 		reasons = append(reasons, fmt.Sprintf("mode réseau modifié (%s -> %s)", applied.NetworkMode, desired.NetworkMode))
 	}
-	if applied.NetworkMode != "" && desired.NetworkMode != plugin.NetworkModeOpen && HasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
+	if applied.NetworkMode != "" && desired.NetworkMode != plugins.NetworkModeOpen && HasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
 		reasons = append(reasons, "nouvelles destinations réseau sortantes ajoutées")
 	}
 	return reasons
@@ -290,9 +290,9 @@ func hasOp(ops []ReconcileOp, target ReconcileOp) bool {
 	return false
 }
 
-func hasResolvedGitHubBinding(bindings []plugin.ResolvedSecretBinding) bool {
+func hasResolvedGitHubBinding(bindings []plugins.ResolvedSecretBinding) bool {
 	for _, b := range bindings {
-		if b.Binding.Kind == plugin.CredentialKind("github") || b.Binding.GuestEnv == "GITHUB_TOKEN" {
+		if b.Binding.Kind == plugins.CredentialKind("github") || b.Binding.GuestEnv == "GITHUB_TOKEN" {
 			return true
 		}
 	}
@@ -304,7 +304,7 @@ func (i *Instance) desiredState(applied *rtutil.InstanceState) DesiredState {
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
 	netMode := i.effectiveNetworkMode()
 	var netAllowed []string
-	if netMode != plugin.NetworkModeOpen {
+	if netMode != plugins.NetworkModeOpen {
 		netAllowed = AllowedDestinationKeys(StrictAllowedDestinations(image, i.spec.AllowedEgressDestinations, bindings))
 		if i.spec.BindingsUnresolvedError != nil && applied != nil && applied.NetworkMode == string(netMode) && len(applied.NetworkAllowedDestinations) > 0 {
 			netAllowed = append([]string(nil), applied.NetworkAllowedDestinations...)
@@ -380,7 +380,7 @@ func (i *Instance) effectiveCredentialRevision() string {
 	}
 	h := sha256.New()
 	_, _ = h.Write([]byte("cb-bindings-v1\x00"))
-	sorted := append([]plugin.ResolvedSecretBinding(nil), i.spec.ResolvedBindings...)
+	sorted := append([]plugins.ResolvedSecretBinding(nil), i.spec.ResolvedBindings...)
 	sort.Slice(sorted, func(a, b int) bool {
 		if sorted[a].Binding.GuestEnv != sorted[b].Binding.GuestEnv {
 			return sorted[a].Binding.GuestEnv < sorted[b].Binding.GuestEnv
@@ -466,7 +466,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 			facts.CredentialChanged = applied.CredentialRev != desired.CredentialRev || string(applied.CredentialGen) != desired.CredentialGeneration
 		}
 		if facts.Running {
-			if i.spec.Isolation == plugin.IsolationFull {
+			if i.spec.Isolation == plugins.IsolationFull {
 				facts.Healthy = true
 			} else {
 				endpoint, epErr := i.Endpoint(ctx)
@@ -482,7 +482,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 				return err
 			}
 		}
-		return &plugin.ErrRecreateNeeded{
+		return &plugins.ErrRecreateNeeded{
 			RuntimeID: PluginID,
 			Instance:  i.spec.InstanceName,
 			Reason:    plan.Reason,
@@ -495,7 +495,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 		pending = journalToOps(applied.Pending)
 		_, _ = fmt.Fprintf(i.plugin.stdout, "Reprise de l'application interrompue de %s à l'étape : %s\n", i.spec.InstanceName, joinOps(pending))
 	} else if plan.IsNoOp() {
-		if i.spec.Isolation == plugin.IsolationFull {
+		if i.spec.Isolation == plugins.IsolationFull {
 			return i.WaitReady(ctx)
 		}
 		return nil
@@ -525,7 +525,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 		if applied != nil {
 			st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
 			st.PortsConfigured = applied.PortsConfigured
-			st.Ports = append([]plugin.PortMapping(nil), applied.Ports...)
+			st.Ports = append([]plugins.PortMapping(nil), applied.Ports...)
 			st.LocalModelPort = applied.LocalModelPort
 			st.LocalModelPorts = append([]int(nil), applied.LocalModelPorts...)
 			st.DNSNameservers = append([]string(nil), applied.DNSNameservers...)
@@ -670,7 +670,7 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		if err := i.launchStartScript(ctx); err != nil {
 			return err
 		}
-		if i.spec.Isolation == plugin.IsolationFull {
+		if i.spec.Isolation == plugins.IsolationFull {
 			return i.WaitReady(ctx)
 		}
 		return nil
@@ -686,7 +686,7 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		if err := i.launchStartScript(ctx); err != nil {
 			return err
 		}
-		if i.spec.Isolation == plugin.IsolationFull {
+		if i.spec.Isolation == plugins.IsolationFull {
 			return i.WaitReady(ctx)
 		}
 		return nil
@@ -703,7 +703,7 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		if err := i.launchStartScript(ctx); err != nil {
 			return err
 		}
-		if i.spec.Isolation == plugin.IsolationFull {
+		if i.spec.Isolation == plugins.IsolationFull {
 			return i.WaitReady(ctx)
 		}
 		return nil

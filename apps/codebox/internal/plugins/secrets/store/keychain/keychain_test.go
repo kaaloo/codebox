@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 type fakeRunner struct {
@@ -36,18 +36,18 @@ func TestKeychainPluginRegistrationAndPlatformFiltering(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	regDarwin := plugin.NewRegistry(plugin.WithGOOS("darwin"))
+	regDarwin := plugins.NewRegistry(plugins.WithGOOS("darwin"))
 	if err := regDarwin.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore: %v", err)
 	}
 	if _, err := regDarwin.CredentialStore(PluginID); err != nil {
 		t.Fatalf("CredentialStore on darwin: %v", err)
 	}
-	if p.Priority() != plugin.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
+	if p.Priority() != plugins.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
 		t.Fatalf("unexpected priority/capabilities: %d %+v", p.Priority(), p.Capabilities())
 	}
 
-	regLinux := plugin.NewRegistry(plugin.WithGOOS("linux"))
+	regLinux := plugins.NewRegistry(plugins.WithGOOS("linux"))
 	if err := regLinux.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore on linux: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 44, Stderr: "security: The specified item could not be found in the keychain."}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Get not found = %v, want ErrCredentialNotFound", err)
 	}
 
@@ -126,8 +126,8 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 51, Stderr: "user refused"}, nil
 	}
-	var se *plugin.StoreError
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateDenied {
+	var se *plugins.StoreError
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateDenied {
 		t.Fatalf("Get denied = %v, want denied StoreError", err)
 	}
 
@@ -135,7 +135,7 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 36, Stderr: "security: SecKeychainSearchCopyNext: User interaction is not allowed."}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateLocked {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateLocked {
 		t.Fatalf("Get locked = %v, want locked StoreError", err)
 	}
 
@@ -143,7 +143,7 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{Stdout: "\n"}, nil
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 		t.Fatalf("Get empty = %v, want corrupt StoreError", err)
 	}
 
@@ -171,7 +171,7 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{}, errors.New("exec failed")
 	}
-	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugin.StoreStateUnavailable {
+	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugins.StoreStateUnavailable {
 		t.Fatalf("Verify launch error = %v, want unavailable StoreError", err)
 	}
 }

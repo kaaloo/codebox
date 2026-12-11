@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 )
 
 // BaseTemplateSpec describes the Lima base template codebox builds for the

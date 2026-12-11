@@ -20,7 +20,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // --- Synthetic test plugins (zero CLI switch edits) ---
@@ -36,11 +36,11 @@ type syntheticWizardProvider struct {
 	validKey         string
 	verifyCalls      *[]string
 	listCalls        *[]string
-	models           []plugin.ModelSpec
+	models           []plugins.ModelSpec
 }
 
-func (p syntheticWizardProvider) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p syntheticWizardProvider) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          p.id,
 		DisplayName: p.displayName,
 		Description: p.description,
@@ -48,8 +48,8 @@ func (p syntheticWizardProvider) Meta() plugin.PluginMeta {
 	}
 }
 
-func (p syntheticWizardProvider) Capabilities() plugin.ProviderCapabilities {
-	return plugin.ProviderCapabilities{
+func (p syntheticWizardProvider) Capabilities() plugins.ProviderCapabilities {
+	return plugins.ProviderCapabilities{
 		MultiInstance:    !p.fixedEndpoint,
 		FixedEndpoint:    p.fixedEndpoint,
 		RequiresAPIKey:   p.requiresKey,
@@ -57,31 +57,31 @@ func (p syntheticWizardProvider) Capabilities() plugin.ProviderCapabilities {
 	}
 }
 
-func (p syntheticWizardProvider) ConfigFields() []plugin.FieldSpec {
+func (p syntheticWizardProvider) ConfigFields() []plugins.FieldSpec {
 	if p.requiresHostLoop {
 		return nil
 	}
-	return []plugin.FieldSpec{
+	return []plugins.FieldSpec{
 		{
 			Key:      "name",
 			Label:    "Nom de la plateforme Acme",
-			Kind:     plugin.FieldString,
+			Kind:     plugins.FieldString,
 			Required: true,
 		},
 		{
 			Key:      "baseURL",
 			Label:    "URL de base Acme",
-			Kind:     plugin.FieldURL,
+			Kind:     plugins.FieldURL,
 			Required: true,
 			Default:  "https://api.acme.example/v1",
 		},
 		{
 			Key:      "region",
 			Label:    "Région souveraine",
-			Kind:     plugin.FieldSelect,
+			Kind:     plugins.FieldSelect,
 			Required: true,
 			Default:  "eu-west",
-			Options: []plugin.FieldOption{
+			Options: []plugins.FieldOption{
 				{Value: "eu-west", Label: "Europe Ouest"},
 				{Value: "eu-central", Label: "Europe Centrale"},
 			},
@@ -89,30 +89,30 @@ func (p syntheticWizardProvider) ConfigFields() []plugin.FieldSpec {
 		{
 			Key:      "debugHeader",
 			Label:    "En-tête avancé",
-			Kind:     plugin.FieldString,
+			Kind:     plugins.FieldString,
 			Advanced: true,
 		},
 		{
 			Key:         "apiKey",
 			Label:       "Clé API Acme",
 			Description: "Créez votre clé sur https://console.acme.example",
-			Kind:        plugin.FieldSecret,
+			Kind:        plugins.FieldSecret,
 			Required:    true,
 		},
 	}
 }
 
-func (p syntheticWizardProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoint, error) {
+func (p syntheticWizardProvider) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	id := strings.TrimSpace(cfg.ID)
 	if id == "" {
 		id = p.id
 	}
 	if p.requiresHostLoop {
-		return plugin.InferenceEndpoint{
+		return plugins.InferenceEndpoint{
 			InstanceID:   id,
 			Kind:         p.id,
 			DisplayName:  p.displayName,
-			Protocol:     plugin.ProtocolOpenAICompletions,
+			Protocol:     plugins.ProtocolOpenAICompletions,
 			HostBaseURL:  "http://localhost:19090/v1",
 			LocalPort:    19090,
 			RequiresKey:  false,
@@ -121,32 +121,32 @@ func (p syntheticWizardProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plu
 	}
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("URL de base requise pour %s", p.displayName)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("URL de base requise pour %s", p.displayName)
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("URL HTTPS invalide : %q", base)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("URL HTTPS invalide : %q", base)
 	}
 	if len(cfg.Config) > 0 {
 		var parsed struct {
 			Region string `json:"region"`
 		}
 		if err := json.Unmarshal(cfg.Config, &parsed); err != nil {
-			return plugin.InferenceEndpoint{}, fmt.Errorf("configuration Acme invalide : %w", err)
+			return plugins.InferenceEndpoint{}, fmt.Errorf("configuration Acme invalide : %w", err)
 		}
 		if parsed.Region != "" && parsed.Region != "eu-west" && parsed.Region != "eu-central" {
-			return plugin.InferenceEndpoint{}, fmt.Errorf("région Acme inconnue : %q", parsed.Region)
+			return plugins.InferenceEndpoint{}, fmt.Errorf("région Acme inconnue : %q", parsed.Region)
 		}
 	}
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
 		name = p.displayName
 	}
-	return plugin.InferenceEndpoint{
+	return plugins.InferenceEndpoint{
 		InstanceID:     id,
 		Kind:           p.id,
 		DisplayName:    name,
-		Protocol:       plugin.ProtocolOpenAICompletions,
+		Protocol:       plugins.ProtocolOpenAICompletions,
 		HostBaseURL:    base,
 		AllowHosts:     []string{strings.ToLower(u.Hostname())},
 		GuestAPIKeyEnv: "ACME_INFERENCE_API_KEY",
@@ -155,7 +155,7 @@ func (p syntheticWizardProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plu
 	}, nil
 }
 
-func (p syntheticWizardProvider) VerifyCredential(_ context.Context, _ plugin.InferenceEndpoint, apiKey string, _ *http.Client) error {
+func (p syntheticWizardProvider) VerifyCredential(_ context.Context, _ plugins.InferenceEndpoint, apiKey string, _ *http.Client) error {
 	if p.verifyCalls != nil {
 		*p.verifyCalls = append(*p.verifyCalls, apiKey)
 	}
@@ -165,14 +165,14 @@ func (p syntheticWizardProvider) VerifyCredential(_ context.Context, _ plugin.In
 	return nil
 }
 
-func (p syntheticWizardProvider) ListModels(_ context.Context, _ plugin.InferenceEndpoint, apiKey string, _ plugin.CatalogCache, _ *http.Client) ([]plugin.ModelSpec, error) {
+func (p syntheticWizardProvider) ListModels(_ context.Context, _ plugins.InferenceEndpoint, apiKey string, _ plugins.CatalogCache, _ *http.Client) ([]plugins.ModelSpec, error) {
 	if p.listCalls != nil {
 		*p.listCalls = append(*p.listCalls, apiKey)
 	}
 	if len(p.models) > 0 {
-		return append([]plugin.ModelSpec(nil), p.models...), nil
+		return append([]plugins.ModelSpec(nil), p.models...), nil
 	}
-	return []plugin.ModelSpec{
+	return []plugins.ModelSpec{
 		{Alias: "acme-code-1", APIModelID: "acme-code-1", Name: "Acme Code 1", Default: true},
 	}, nil
 }
@@ -185,30 +185,30 @@ type syntheticWizardAgent struct {
 	requiresReliableToolStream bool
 }
 
-func (a syntheticWizardAgent) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (a syntheticWizardAgent) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          a.id,
 		DisplayName: a.displayName,
 		Description: a.description,
 	}
 }
 
-func (a syntheticWizardAgent) Capabilities() plugin.AgentCapabilities {
-	return plugin.AgentCapabilities{
-		SupportedProtocols:         []plugin.WireProtocol{plugin.ProtocolOpenAICompletions},
+func (a syntheticWizardAgent) Capabilities() plugins.AgentCapabilities {
+	return plugins.AgentCapabilities{
+		SupportedProtocols:         []plugins.WireProtocol{plugins.ProtocolOpenAICompletions},
 		RequiresFullIsolation:      a.requiresFullIsolation,
 		RequiresReliableToolStream: a.requiresReliableToolStream,
 	}
 }
 
-func (a syntheticWizardAgent) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (a syntheticWizardAgent) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:     "profile",
 			Label:   "Profil d'exécution",
-			Kind:    plugin.FieldSelect,
+			Kind:    plugins.FieldSelect,
 			Default: "strict",
-			Options: []plugin.FieldOption{
+			Options: []plugins.FieldOption{
 				{Value: "strict", Label: "Strict"},
 				{Value: "rapide", Label: "Rapide"},
 			},
@@ -216,25 +216,25 @@ func (a syntheticWizardAgent) ConfigFields() []plugin.FieldSpec {
 		{
 			Key:      "debug",
 			Label:    "Journalisation avancée",
-			Kind:     plugin.FieldBool,
+			Kind:     plugins.FieldBool,
 			Default:  false,
 			Advanced: true,
 		},
 	}
 }
 
-func (a syntheticWizardAgent) ValidateSelection(plugin.AgentRenderInput) error { return nil }
-func (a syntheticWizardAgent) DefaultModel([]plugin.InferenceEndpoint) string  { return "" }
-func (a syntheticWizardAgent) BuildGuestSpec(plugin.AgentRenderInput) (plugin.AgentGuestSpec, error) {
-	return plugin.AgentGuestSpec{}, nil
+func (a syntheticWizardAgent) ValidateSelection(plugins.AgentRenderInput) error { return nil }
+func (a syntheticWizardAgent) DefaultModel([]plugins.InferenceEndpoint) string  { return "" }
+func (a syntheticWizardAgent) BuildGuestSpec(plugins.AgentRenderInput) (plugins.AgentGuestSpec, error) {
+	return plugins.AgentGuestSpec{}, nil
 }
-func (a syntheticWizardAgent) DiscoverTrustInputs(string) ([]plugin.TrustInput, error) {
+func (a syntheticWizardAgent) DiscoverTrustInputs(string) ([]plugins.TrustInput, error) {
 	return nil, nil
 }
-func (a syntheticWizardAgent) LaunchInteractive(context.Context, plugin.GuestSession, plugin.AgentRenderInput) error {
+func (a syntheticWizardAgent) LaunchInteractive(context.Context, plugins.GuestSession, plugins.AgentRenderInput) error {
 	return nil
 }
-func (a syntheticWizardAgent) ACPCommand(plugin.AgentRenderInput) (string, []string, error) {
+func (a syntheticWizardAgent) ACPCommand(plugins.AgentRenderInput) (string, []string, error) {
 	return "", nil, nil
 }
 
@@ -244,16 +244,16 @@ type syntheticWizardRuntime struct {
 	description          string
 	trustNotice          string
 	platforms            []string
-	workspaceMode        plugin.WorkspaceMode
-	secretTransport      plugin.SecretTransportMode
+	workspaceMode        plugins.WorkspaceMode
+	secretTransport      plugins.SecretTransportMode
 	supportsHostLoopback bool
 	installed            bool
 	installHint          string
-	fields               []plugin.FieldSpec
+	fields               []plugins.FieldSpec
 }
 
-func (r syntheticWizardRuntime) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (r syntheticWizardRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          r.id,
 		DisplayName: r.displayName,
 		Description: r.description,
@@ -262,15 +262,15 @@ func (r syntheticWizardRuntime) Meta() plugin.PluginMeta {
 	}
 }
 
-func (r syntheticWizardRuntime) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
+func (r syntheticWizardRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
 		WorkspaceMode:        r.workspaceMode,
 		SecretTransport:      r.secretTransport,
 		SupportsHostLoopback: r.supportsHostLoopback,
 	}
 }
 
-func (r syntheticWizardRuntime) ConfigFields() []plugin.FieldSpec {
+func (r syntheticWizardRuntime) ConfigFields() []plugins.FieldSpec {
 	return r.fields
 }
 
@@ -282,14 +282,14 @@ func (r syntheticWizardRuntime) GuestLoopbackURL(port int) (string, error) {
 	return fmt.Sprintf("http://host.acme.internal:%d/v1", port), nil
 }
 
-func (r syntheticWizardRuntime) Open(plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (r syntheticWizardRuntime) Open(plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	return nil, errors.New("not used in wizard test")
 }
 
 func (r syntheticWizardRuntime) RunningInstances(context.Context) ([]string, error) { return nil, nil }
 func (r syntheticWizardRuntime) StopInstance(context.Context, string) error         { return nil }
-func (r syntheticWizardRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (r syntheticWizardRuntime) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 
 type memoryWizardSetupStore struct {
@@ -306,7 +306,7 @@ func (s *memoryWizardSetupStore) Put(_ context.Context, kind codebox.CredentialK
 	return nil
 }
 
-func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugin.Registry {
+func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugins.Registry {
 	t.Helper()
 	inv, err := newDefaultInvocation()
 	if err != nil {
@@ -355,14 +355,14 @@ func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugin.Reg
 		description:          "Micro-isolation matérielle Acme",
 		trustNotice:          "Isolation matérielle Acme activée.",
 		platforms:            []string{goruntime.GOOS},
-		workspaceMode:        plugin.WorkspaceSealed,
-		secretTransport:      plugin.SecretTransportProxy,
+		workspaceMode:        plugins.WorkspaceSealed,
+		secretTransport:      plugins.SecretTransportProxy,
 		supportsHostLoopback: false,
 		installed:            false,
 		installHint:          "acme-cli install",
-		fields: []plugin.FieldSpec{
-			{Key: "pool", Label: "Pool d'exécution", Kind: plugin.FieldString, Default: "default-pool"},
-			{Key: "secretToken", Label: "Jeton secret", Kind: plugin.FieldSecret},
+		fields: []plugins.FieldSpec{
+			{Key: "pool", Label: "Pool d'exécution", Kind: plugins.FieldString, Default: "default-pool"},
+			{Key: "secretToken", Label: "Jeton secret", Kind: plugins.FieldSecret},
 		},
 	}); err != nil {
 		t.Fatalf("RegisterRuntime(acme-sandbox): %v", err)
@@ -372,8 +372,8 @@ func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugin.Reg
 		displayName:          "Acme Shared",
 		description:          "Montage hôte Acme",
 		platforms:            []string{goruntime.GOOS},
-		workspaceMode:        plugin.WorkspaceMounted,
-		secretTransport:      plugin.SecretTransportPlaintext,
+		workspaceMode:        plugins.WorkspaceMounted,
+		secretTransport:      plugins.SecretTransportPlaintext,
 		supportsHostLoopback: false,
 		installed:            true,
 	}); err != nil {
@@ -384,8 +384,8 @@ func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugin.Reg
 		displayName:          "Acme Autre OS",
 		description:          "Runtime réservé à une autre plateforme",
 		platforms:            []string{otherOS},
-		workspaceMode:        plugin.WorkspaceSealed,
-		secretTransport:      plugin.SecretTransportProxy,
+		workspaceMode:        plugins.WorkspaceSealed,
+		secretTransport:      plugins.SecretTransportProxy,
 		supportsHostLoopback: false,
 		installed:            true,
 	}); err != nil {
@@ -1017,7 +1017,7 @@ func TestCustomProviderCatalogueUsesPluginListModelsForKeyedAndKeylessRemote(t *
 		displayName: "Acme Keyed",
 		requiresKey: true,
 		listCalls:   &keyedListCalls,
-		models: []plugin.ModelSpec{
+		models: []plugins.ModelSpec{
 			{Alias: "acme-beta", APIModelID: "acme-beta", Name: "Acme Beta"},
 			{Alias: "acme-primary", APIModelID: "acme-primary", Name: "Acme Primary", Default: true},
 		},
@@ -1029,7 +1029,7 @@ func TestCustomProviderCatalogueUsesPluginListModelsForKeyedAndKeylessRemote(t *
 		displayName: "Acme Public",
 		requiresKey: false,
 		listCalls:   &keylessListCalls,
-		models: []plugin.ModelSpec{
+		models: []plugins.ModelSpec{
 			{Alias: "public-chat", APIModelID: "public-chat", Name: "Public Chat", Default: true},
 		},
 	}); err != nil {
@@ -1098,13 +1098,13 @@ func TestCustomProviderCatalogueUsesPluginListModelsForKeyedAndKeylessRemote(t *
 }
 
 func TestWizardValidateRuntimeIDWindowsAgentVMMessage(t *testing.T) {
-	winReg := plugin.NewRegistry(plugin.WithGOOS("windows"))
+	winReg := plugins.NewRegistry(plugins.WithGOOS("windows"))
 	if err := winReg.RegisterRuntime(syntheticWizardRuntime{
 		id:                   string(codebox.RuntimeMicrosandbox),
 		displayName:          "Microsandbox",
 		platforms:            []string{"darwin", "linux", "windows"},
-		workspaceMode:        plugin.WorkspaceSealed,
-		secretTransport:      plugin.SecretTransportProxy,
+		workspaceMode:        plugins.WorkspaceSealed,
+		secretTransport:      plugins.SecretTransportProxy,
 		supportsHostLoopback: true,
 		installed:            true,
 	}); err != nil {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 type fakeRunner struct {
@@ -36,18 +36,18 @@ func TestWinCredPluginRegistrationAndPlatformFiltering(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	regWin := plugin.NewRegistry(plugin.WithGOOS("windows"))
+	regWin := plugins.NewRegistry(plugins.WithGOOS("windows"))
 	if err := regWin.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore: %v", err)
 	}
 	if _, err := regWin.CredentialStore(PluginID); err != nil {
 		t.Fatalf("CredentialStore on windows: %v", err)
 	}
-	if p.Priority() != plugin.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
+	if p.Priority() != plugins.StorePriorityNative || !p.Capabilities().Native || p.Capabilities().RequiresConsent {
 		t.Fatalf("unexpected priority/capabilities: %d %+v", p.Priority(), p.Capabilities())
 	}
 
-	regLinux := plugin.NewRegistry(plugin.WithGOOS("linux"))
+	regLinux := plugins.NewRegistry(plugins.WithGOOS("linux"))
 	if err := regLinux.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore on linux: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestWinCredGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{}
 	s := &Store{Runner: f}
-	var se *plugin.StoreError
+	var se *plugins.StoreError
 
 	// Get trims CRLF.
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
@@ -123,12 +123,12 @@ func TestWinCredGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 1}, nil
 	}
-	if _, err := s.Get(ctx, "mistral"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if _, err := s.Get(ctx, "mistral"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Get not found = %v, want ErrCredentialNotFound", err)
 	}
 
 	// Remove exit 1 -> ErrCredentialNotFound.
-	if err := s.Remove(ctx, "mistral"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if err := s.Remove(ctx, "mistral"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Remove not found = %v, want ErrCredentialNotFound", err)
 	}
 
@@ -142,7 +142,7 @@ func TestWinCredGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 3}, nil
 	}
-	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 		t.Fatalf("Verify unexpected sentinel = %v, want corrupt StoreError", err)
 	}
 
@@ -150,7 +150,7 @@ func TestWinCredGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	f.onRun = func(string, []string, string) (storeutil.ExecResult, error) {
 		return storeutil.ExecResult{ExitCode: 2}, nil
 	}
-	if err := s.Put(ctx, "mistral", "v1"); !errors.As(err, &se) || se.State != plugin.StoreStateDenied {
+	if err := s.Put(ctx, "mistral", "v1"); !errors.As(err, &se) || se.State != plugins.StoreStateDenied {
 		t.Fatalf("Put CredWriteW failure = %v, want denied StoreError", err)
 	}
 }

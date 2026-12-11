@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // The minimal project setup (P12b). This file owns the decisions and the
@@ -112,7 +112,7 @@ type InitWizard struct {
 	// Registry optionally supplies the compiled/injected plugin registry so
 	// Plan validates runtime, agent, isolation, loopback, GitHub, and skill
 	// compatibility strictly via plugin capabilities instead of hardcoded IDs.
-	Registry *plugin.Registry
+	Registry *plugins.Registry
 	// HostResources enforces the detected host capacity ceiling and adds
 	// interactive review warnings for allocations that leave little headroom.
 	// Nil leaves the pure planner usable without host-dependent policy.
@@ -389,8 +389,8 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	}
 
 	var (
-		rtPlugin              plugin.RuntimePlugin
-		agPlugin              plugin.AgentPlugin
+		rtPlugin              plugins.RuntimePlugin
+		agPlugin              plugins.AgentPlugin
 		rt                    Runtime
 		supportsHostLoopback  bool
 		supportsGitHub        bool
@@ -407,8 +407,8 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		plan.RuntimeDisplayName = rtPlugin.Meta().DisplayName
 		caps := rtPlugin.Capabilities()
 		supportsHostLoopback = caps.SupportsHostLoopback
-		supportsGitHub = caps.WorkspaceMode == plugin.WorkspaceSealed && caps.SecretTransport == plugin.SecretTransportProxy
-		sealedWorkspace = caps.WorkspaceMode == plugin.WorkspaceSealed
+		supportsGitHub = caps.WorkspaceMode == plugins.WorkspaceSealed && caps.SecretTransport == plugins.SecretTransportProxy
+		sealedWorkspace = caps.WorkspaceMode == plugins.WorkspaceSealed
 	} else {
 		runtimeName := answers.Runtime
 		if runtimeName == "" {
@@ -472,10 +472,10 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 			return plan, fmt.Errorf("%s exige l'isolation complète : choisissez l'isolation full ou un autre agent", agPlugin.Meta().DisplayName)
 		}
 		if rtPlugin != nil {
-			if cerr := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+			if cerr := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 				Runtime:   rtPlugin,
 				Agent:     agPlugin,
-				Isolation: plugin.Isolation(iso),
+				Isolation: plugins.Isolation(iso),
 			}); cerr != nil {
 				return plan, cerr
 			}

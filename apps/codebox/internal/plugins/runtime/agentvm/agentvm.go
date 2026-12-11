@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 )
 
 //go:embed assets/agentvm-base-prep.sh
@@ -50,13 +50,13 @@ const (
 )
 
 var (
-	_ plugin.RuntimePlugin         = (*Plugin)(nil)
-	_ plugin.InstancePortInspector = (*Plugin)(nil)
-	_ plugin.RuntimeInstance       = (*Instance)(nil)
-	_ plugin.PortInspector         = (*Instance)(nil)
-	_ plugin.DesiredPortReporter   = (*Instance)(nil)
-	_ plugin.GuestSession          = (*limaSession)(nil)
-	_ plugin.StdinExecutor         = (*limaSession)(nil)
+	_ plugins.RuntimePlugin         = (*Plugin)(nil)
+	_ plugins.InstancePortInspector = (*Plugin)(nil)
+	_ plugins.RuntimeInstance       = (*Instance)(nil)
+	_ plugins.PortInspector         = (*Instance)(nil)
+	_ plugins.DesiredPortReporter   = (*Instance)(nil)
+	_ plugins.GuestSession          = (*limaSession)(nil)
+	_ plugins.StdinExecutor         = (*limaSession)(nil)
 
 	basePrepScript = mustAsset("assets/agentvm-base-prep.sh")
 )
@@ -267,8 +267,8 @@ func New(opts ...Option) *Plugin {
 	return p
 }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "agent-vm (Lima)",
 		Description: "Machine virtuelle Linux via Lima avec montage direct du workspace (macOS et Linux).",
@@ -277,10 +277,10 @@ func (p *Plugin) Meta() plugin.PluginMeta {
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceMounted,
-		SecretTransport:      plugin.SecretTransportPlaintext,
+func (p *Plugin) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:        plugins.WorkspaceMounted,
+		SecretTransport:      plugins.SecretTransportPlaintext,
 		SupportsBackendMode:  true,
 		SupportsNonTTYStream: false,
 		SupportsHostLoopback: false,
@@ -291,13 +291,13 @@ func (p *Plugin) Capabilities() plugin.RuntimeCapabilities {
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p *Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:         "template",
 			Label:       "Template de base Lima",
 			Description: "Nom du template Lima cloné pour chaque projet.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultTemplate,
 			EnvVar:      "AGENT_VM_TEMPLATE",
@@ -306,7 +306,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "image",
 			Label:       "Image Lima de base",
 			Description: "Référence d'image Lima utilisée pour construire le template géré.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultImage,
 			EnvVar:      "AGENT_VM_IMAGE",
@@ -315,7 +315,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "cpus",
 			Label:       "CPU alloués",
 			Description: "Nombre de vCPU du template de base Lima.",
-			Kind:        plugin.FieldInt,
+			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultCPUs,
 			EnvVar:      "AGENT_VM_CPUS",
@@ -324,7 +324,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "memoryGB",
 			Label:       "Mémoire (Gio)",
 			Description: "Mémoire vive en Gio allouée au template de base Lima.",
-			Kind:        plugin.FieldInt,
+			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultMemoryGB,
 			EnvVar:      "AGENT_VM_MEMORY_GB",
@@ -333,7 +333,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 			Key:         "diskGB",
 			Label:       "Disque (Gio)",
 			Description: "Taille du disque en Gio du template de base Lima.",
-			Kind:        plugin.FieldInt,
+			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultDiskGB,
 			EnvVar:      "AGENT_VM_DISK_GB",
@@ -424,7 +424,7 @@ func (p *Plugin) StopInstance(ctx context.Context, name string) error {
 
 // InstancePortMappings inspects listening TCP sockets inside the named Lima VM
 // (excluding SSH port 22) because Lima dynamically forwards guest listeners.
-func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugin.PortMapping, error) {
+func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugins.PortMapping, error) {
 	const probe = `if [ ! -r /proc/net/tcp ]; then exit 1; fi; awk '$4=="0A" {print $2}' /proc/net/tcp; if [ -r /proc/net/tcp6 ]; then awk '$4=="0A" {print $2}' /proc/net/tcp6; fi`
 	res, err := p.runner.Run(ctx, "limactl", "shell", name, "sh", "-c", probe)
 	if err != nil {
@@ -434,7 +434,7 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 		return nil, fmt.Errorf("limactl shell %s : code %d", name, res.ExitCode)
 	}
 	seen := make(map[uint16]bool)
-	var ports []plugin.PortMapping
+	var ports []plugins.PortMapping
 	for _, field := range strings.Fields(res.Stdout) {
 		idx := strings.LastIndexByte(field, ':')
 		if idx < 0 || idx+1 >= len(field) {
@@ -445,7 +445,7 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 			continue
 		}
 		seen[uint16(port)] = true
-		ports = append(ports, plugin.PortMapping{Host: uint16(port), Guest: uint16(port)})
+		ports = append(ports, plugins.PortMapping{Host: uint16(port), Guest: uint16(port)})
 	}
 	sort.Slice(ports, func(i, j int) bool { return ports[i].Host < ports[j].Host })
 	return ports, nil
@@ -455,10 +455,10 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 // because agent-vm delivers raw credentials into the guest, removal while a
 // bound (or inference-holding) Lima VM is running refuses outright with
 // *plugin.ErrRevocationBlocked rather than falsely claiming revocation.
-func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest) (plugins.RevokeResult, error) {
 	running, err := p.RunningInstances(ctx)
 	if err != nil {
-		return plugin.RevokeResult{}, err
+		return plugins.RevokeResult{}, err
 	}
 	if target := strings.TrimSpace(req.Instance); target != "" {
 		var matched []string
@@ -470,7 +470,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 		running = matched
 	}
 	if len(running) == 0 {
-		return plugin.RevokeResult{}, nil
+		return plugins.RevokeResult{}, nil
 	}
 
 	entry := req.EffectiveEntry()
@@ -501,22 +501,22 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugin.RevokeRequest)
 		sort.Strings(running)
 		sort.Strings(boundVMs)
 		sort.Strings(unknownVMs)
-		res := plugin.RevokeResult{
+		res := plugins.RevokeResult{
 			BlockedInstances: append([]string(nil), running...),
 			Pending:          append([]string(nil), unknownVMs...),
 		}
-		return res, &plugin.ErrRevocationBlocked{
+		return res, &plugins.ErrRevocationBlocked{
 			RuntimeID:      PluginID,
-			Kind:           plugin.CredentialKind(entry),
+			Kind:           plugins.CredentialKind(entry),
 			Instances:      running,
 			BoundInstances: boundVMs,
 		}
 	}
-	return plugin.RevokeResult{}, nil
+	return plugins.RevokeResult{}, nil
 }
 
 // Open validates spec and returns a project-scoped agent-vm RuntimeInstance.
-func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	cfg, err := decodeConfig(spec.RuntimeConfig)
 	if err != nil {
 		return nil, err
@@ -529,7 +529,7 @@ func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, erro
 	}
 	iso := spec.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
 		return nil, fmt.Errorf("agent-vm : niveau d'isolation invalide %q", iso)
@@ -556,7 +556,7 @@ func (p *Plugin) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, erro
 // Instance is a project-scoped Lima VM lifecycle handle.
 type Instance struct {
 	plugin *Plugin
-	spec   plugin.RuntimeOpenSpec
+	spec   plugins.RuntimeOpenSpec
 	cfg    Config
 	vmName string
 }
@@ -601,16 +601,16 @@ func (i *Instance) backendPort() uint16 {
 }
 
 // DesiredPorts reports the host port bound by agent-vm in backend mode.
-func (i *Instance) DesiredPorts() []plugin.PortMapping {
-	if i.spec.Isolation != plugin.IsolationBackend {
+func (i *Instance) DesiredPorts() []plugins.PortMapping {
+	if i.spec.Isolation != plugins.IsolationBackend {
 		return nil
 	}
 	port := i.backendPort()
-	return []plugin.PortMapping{{Host: port, Guest: port}}
+	return []plugins.PortMapping{{Host: port, Guest: port}}
 }
 
 // PortMappings inspects active TCP listeners forwarded by Lima for this VM.
-func (i *Instance) PortMappings(ctx context.Context) ([]plugin.PortMapping, error) {
+func (i *Instance) PortMappings(ctx context.Context) ([]plugins.PortMapping, error) {
 	return i.plugin.InstancePortMappings(ctx, i.vmName)
 }
 
@@ -749,7 +749,7 @@ func (i *Instance) pushGuestEnv(ctx context.Context) error {
 	if i.spec.GitEmail != "" {
 		envMap["CODEBOX_GIT_EMAIL"] = i.spec.GitEmail
 	}
-	if i.spec.Isolation == plugin.IsolationBackend {
+	if i.spec.Isolation == plugins.IsolationBackend {
 		if i.spec.BackendUsername != "" {
 			envMap["OPENCODE_SERVER_USERNAME"] = i.spec.BackendUsername
 		}
@@ -1061,7 +1061,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 		return err
 	}
 
-	if i.spec.Isolation == plugin.IsolationFull {
+	if i.spec.Isolation == plugins.IsolationFull {
 		_, _ = fmt.Fprintf(i.plugin.stdout, "%s est en cours d'exécution (isolation full ; le TUI tourne dans la VM).\n", i.vmName)
 		return nil
 	}
@@ -1273,7 +1273,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 	if err := i.waitForAgent(wctx); err != nil {
 		return err
 	}
-	if i.spec.Isolation == plugin.IsolationFull {
+	if i.spec.Isolation == plugins.IsolationFull {
 		probe := strings.TrimSpace(i.spec.AgentSpec.ReadinessProbe)
 		if probe == "" {
 			return nil
@@ -1313,7 +1313,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 
 // Session returns a GuestSession bound to this running Lima VM. It deliberately
 // does not implement plugin.StreamExecutor (agent-vm lacks non-TTY streams).
-func (i *Instance) Session(ctx context.Context) (plugin.GuestSession, error) {
+func (i *Instance) Session(ctx context.Context) (plugins.GuestSession, error) {
 	running, err := i.IsRunning(ctx)
 	if err != nil {
 		return nil, err
@@ -1336,18 +1336,18 @@ func (s *limaSession) WorkspacePath() string {
 	return s.inst.spec.ProjectRoot
 }
 
-func (s *limaSession) Exec(ctx context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+func (s *limaSession) Exec(ctx context.Context, cmd string, args ...string) (plugins.ExecResult, error) {
 	full := append([]string{cmd}, args...)
 	shellCmd := sourcedCommand("exec " + rtutil.ShellJoin(full))
 	return s.inst.plugin.runner.Run(ctx, "limactl", "shell", s.inst.vmName, "sh", "-c", shellCmd)
 }
 
-func (s *limaSession) ExecShell(ctx context.Context, script string) (plugin.ExecResult, error) {
+func (s *limaSession) ExecShell(ctx context.Context, script string) (plugins.ExecResult, error) {
 	fullScript := fmt.Sprintf("set -a; [ -f %s ] && . %s; set +a\n%s", guestSecretsEnvPath, guestSecretsEnvPath, script)
 	return s.inst.plugin.runner.RunStdin(ctx, strings.NewReader(fullScript), "limactl", "shell", s.inst.vmName, "sh", "-s")
 }
 
-func (s *limaSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+func (s *limaSession) ExecShellStdin(ctx context.Context, script string, stdin []byte) (plugins.ExecResult, error) {
 	return s.inst.plugin.runner.RunStdin(ctx, bytes.NewReader(stdin), "limactl", "shell", s.inst.vmName, "sh", "-c", sourcedCommand(script))
 }
 

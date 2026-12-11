@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 )
 
 type recordedCall struct {
@@ -30,18 +30,18 @@ type recordedCall struct {
 type fakeRunner struct {
 	mu      sync.Mutex
 	calls   []recordedCall
-	handler func(name string, args []string, stdin string) (plugin.ExecResult, error)
+	handler func(name string, args []string, stdin string) (plugins.ExecResult, error)
 }
 
-func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (plugins.ExecResult, error) {
 	return f.dispatch(name, args, "")
 }
 
-func (f *fakeRunner) RunEnv(_ context.Context, _ []string, name string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeRunner) RunEnv(_ context.Context, _ []string, name string, args ...string) (plugins.ExecResult, error) {
 	return f.dispatch(name, args, "")
 }
 
-func (f *fakeRunner) RunStdin(_ context.Context, stdin io.Reader, name string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeRunner) RunStdin(_ context.Context, stdin io.Reader, name string, args ...string) (plugins.ExecResult, error) {
 	var data []byte
 	if stdin != nil {
 		data, _ = io.ReadAll(stdin)
@@ -49,7 +49,7 @@ func (f *fakeRunner) RunStdin(_ context.Context, stdin io.Reader, name string, a
 	return f.dispatch(name, args, string(data))
 }
 
-func (f *fakeRunner) dispatch(name string, args []string, stdin string) (plugin.ExecResult, error) {
+func (f *fakeRunner) dispatch(name string, args []string, stdin string) (plugins.ExecResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, recordedCall{name: name, args: append([]string(nil), args...), stdin: stdin})
 	h := f.handler
@@ -57,7 +57,7 @@ func (f *fakeRunner) dispatch(name string, args []string, stdin string) (plugin.
 	if h != nil {
 		return h(name, args, stdin)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 
 type fakeStarter struct {
@@ -100,7 +100,7 @@ func TestPluginMetadataCapabilitiesAndCheckInstalled(t *testing.T) {
 		t.Fatalf("unexpected meta: %+v", meta)
 	}
 	caps := p.Capabilities()
-	if caps.WorkspaceMode != plugin.WorkspaceMounted || caps.SecretTransport != plugin.SecretTransportPlaintext || caps.SupportsNonTTYStream || caps.SupportsHostLoopback || caps.SupportsReconcile {
+	if caps.WorkspaceMode != plugins.WorkspaceMounted || caps.SecretTransport != plugins.SecretTransportPlaintext || caps.SupportsNonTTYStream || caps.SupportsHostLoopback || caps.SupportsReconcile {
 		t.Fatalf("unexpected capabilities: %+v", caps)
 	}
 	if installed, hint := p.CheckInstalled(context.Background()); !installed || hint != "brew install lima" {
@@ -115,16 +115,16 @@ func TestOpenRejectsInvalidConfigAndMissingFields(t *testing.T) {
 	t.Parallel()
 
 	p := agentvm.New()
-	if _, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "p", ProjectRoot: t.TempDir(), RuntimeConfig: json.RawMessage(`{"unknown":1}`)}); err == nil {
+	if _, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "p", ProjectRoot: t.TempDir(), RuntimeConfig: json.RawMessage(`{"unknown":1}`)}); err == nil {
 		t.Fatal("expected error for unknown config field")
 	}
-	if _, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "p", ProjectRoot: t.TempDir(), RuntimeConfig: json.RawMessage(`{"cpus":0}`)}); err == nil {
+	if _, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "p", ProjectRoot: t.TempDir(), RuntimeConfig: json.RawMessage(`{"cpus":0}`)}); err == nil {
 		t.Fatal("expected error for cpus=0")
 	}
-	if _, err := p.Open(plugin.RuntimeOpenSpec{ProjectRoot: t.TempDir()}); err == nil {
+	if _, err := p.Open(plugins.RuntimeOpenSpec{ProjectRoot: t.TempDir()}); err == nil {
 		t.Fatal("expected error for missing instance name")
 	}
-	if _, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "p"}); err == nil {
+	if _, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "p"}); err == nil {
 		t.Fatal("expected error for missing project root")
 	}
 }
@@ -152,13 +152,13 @@ func TestStartEnforcesPlaintextAcknowledgementAndWorkspaceGate(t *testing.T) {
 	)
 
 	// Without GuestCredentialsAcknowledged -> fails closed before touching gate or Lima.
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-a",
 		ProjectRoot:  projectDir,
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		Isolation:    plugins.IsolationFull,
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
 			Value:     secretVal,
 			Source:    "store",
 			Store:     "keychain",
@@ -177,13 +177,13 @@ func TestStartEnforcesPlaintextAcknowledgementAndWorkspaceGate(t *testing.T) {
 	}
 
 	// With acknowledgement -> WorkspaceGate blocks before calling limactl.
-	inst2, err := p.Open(plugin.RuntimeOpenSpec{
+	inst2, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-a",
 		ProjectRoot:  projectDir,
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding: plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		Isolation:    plugins.IsolationFull,
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding: plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
 			Value:   secretVal,
 			Source:  "store",
 			Store:   "keychain",
@@ -220,7 +220,7 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 	var interactiveCalls []recordedCall
 
 	runner := &fakeRunner{
-		handler: func(name string, args []string, stdin string) (plugin.ExecResult, error) {
+		handler: func(name string, args []string, stdin string) (plugins.ExecResult, error) {
 			joined := strings.Join(args, " ")
 			if strings.Contains(joined, secretVal) {
 				t.Errorf("secret value leaked into process argv: %s %s", name, joined)
@@ -229,13 +229,13 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 			case len(args) >= 1 && args[0] == "list":
 				status := "Stopped"
 				if vmRunning {
-					return plugin.ExecResult{Stdout: agentvm.DefaultTemplate + "|Stopped\nopencode-proj-a|Running\n"}, nil
+					return plugins.ExecResult{Stdout: agentvm.DefaultTemplate + "|Stopped\nopencode-proj-a|Running\n"}, nil
 				}
-				return plugin.ExecResult{Stdout: agentvm.DefaultTemplate + "|" + status + "\n"}, nil
+				return plugins.ExecResult{Stdout: agentvm.DefaultTemplate + "|" + status + "\n"}, nil
 			case len(args) >= 1 && args[0] == "clone":
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case len(args) >= 1 && args[0] == "edit":
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case len(args) >= 3 && args[0] == "copy":
 				data, err := os.ReadFile(args[1])
 				if err != nil {
@@ -247,22 +247,22 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 					}
 					copiedEnvContent = string(data)
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case len(args) >= 3 && args[0] == "shell" && args[2] == "true":
 				vmRunning = true
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case len(args) >= 4 && args[0] == "shell" && args[2] == "sh" && args[3] == "-c" && strings.Contains(args[4], "test -f /ready"):
 				if !prepRan {
-					return plugin.ExecResult{ExitCode: 1}, nil
+					return plugins.ExecResult{ExitCode: 1}, nil
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case len(args) >= 4 && args[0] == "shell" && args[2] == "sh" && args[3] == "-s":
 				if strings.Contains(stdin, "echo PREP-OK") {
 					prepRan = true
 				}
-				return plugin.ExecResult{Stdout: "ran"}, nil
+				return plugins.ExecResult{Stdout: "ran"}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -280,19 +280,19 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 		agentvm.WithTimings(0, 5, 0, 2),
 	)
 
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-a",
 		ProjectRoot:  projectDir,
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		AgentID:      "pi",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			BootEnv:        map[string]string{"CODEBOX_AGENT_MARKER": "v1"},
 			PrepScript:     "echo PREP-OK\n",
 			ReadinessProbe: "test -f /ready",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
 			Value:     secretVal,
 			Source:    "store",
 			Store:     "keychain",
@@ -333,7 +333,7 @@ func TestStartLifecyclePushes0600EnvWithoutLeakingSecretInArgvAndRunsSession(t *
 	if err != nil {
 		t.Fatalf("Session(): %v", err)
 	}
-	if _, ok := sess.(plugin.StreamExecutor); ok {
+	if _, ok := sess.(plugins.StreamExecutor); ok {
 		t.Fatal("agent-vm GuestSession must not implement StreamExecutor")
 	}
 	if sess.WorkspacePath() != projectDir {
@@ -362,21 +362,21 @@ func TestCloneEditFailureRollsBackIncompleteVM(t *testing.T) {
 
 	deleted := false
 	runner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			switch args[0] {
 			case "list":
-				return plugin.ExecResult{Stdout: agentvm.DefaultTemplate + "|Stopped\n"}, nil
+				return plugins.ExecResult{Stdout: agentvm.DefaultTemplate + "|Stopped\n"}, nil
 			case "clone":
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			case "edit":
-				return plugin.ExecResult{ExitCode: 1, Stderr: "invalid yaml"}, nil
+				return plugins.ExecResult{ExitCode: 1, Stderr: "invalid yaml"}, nil
 			case "delete":
 				if args[1] == "opencode-proj-b" {
 					deleted = true
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -387,7 +387,7 @@ func TestCloneEditFailureRollsBackIncompleteVM(t *testing.T) {
 		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithOutput(io.Discard, io.Discard),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-b",
 		ProjectRoot:  projectDir,
 		StateDir:     stateDir,
@@ -428,19 +428,19 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	}
 
 	runner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			switch args[0] {
 			case "list":
-				return plugin.ExecResult{
+				return plugins.ExecResult{
 					Stdout: "agent-vm-base|Stopped\nuser-lima-vm|Running\nopencode-proj-b|Running\nopencode-proj-a|Running\nopencode-stopped|Stopped\n",
 				}, nil
 			case "shell":
 				// Simulate /proc/net/tcp listening on 22 (0x0016), 3000 (0x0BB8), and 4096 (0x1000).
-				return plugin.ExecResult{
+				return plugins.ExecResult{
 					Stdout: "00000000:0016\n00000000:1000\n0100007F:0BB8\n00000000:0BB8\n",
 				}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -461,18 +461,18 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	if err != nil {
 		t.Fatalf("InstancePortMappings(): %v", err)
 	}
-	wantPorts := []plugin.PortMapping{{Host: 3000, Guest: 3000}, {Host: 4096, Guest: 4096}}
+	wantPorts := []plugins.PortMapping{{Host: 3000, Guest: 3000}, {Host: 4096, Guest: 4096}}
 	if !reflect.DeepEqual(ports, wantPorts) {
 		t.Fatalf("InstancePortMappings() = %+v, want %+v", ports, wantPorts)
 	}
 
 	// Revoking "github" from keychain MUST fail closed with ErrRevocationBlocked.
-	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:    "github",
 		Store:    "keychain",
 		StateDir: stateDir,
 	})
-	var blocked *plugin.ErrRevocationBlocked
+	var blocked *plugins.ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
 		t.Fatalf("expected *plugin.ErrRevocationBlocked, got %v", err)
 	}
@@ -484,7 +484,7 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	}
 
 	// Revoking "github" from a DIFFERENT store ("file") with AffectsInference=false must not block.
-	if res2, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if res2, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "github",
 		Store:            "file",
 		StateDir:         stateDir,
@@ -494,7 +494,7 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	}
 
 	// Blanket guard: AffectsInference=true blocks whenever any agent-vm VM runs.
-	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "mistral",
 		StateDir:         stateDir,
 		AffectsInference: true,
@@ -503,7 +503,7 @@ func TestRunningInstancesPortInspectionAndPlaintextRevocationBlocking(t *testing
 	}
 
 	// Single-instance targeting ignores unrelated running VMs.
-	if res3, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if res3, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Instance:         "other-proj",
 		Entry:            "mistral",
 		StateDir:         stateDir,
@@ -518,17 +518,17 @@ func TestValidateBaseTemplateImageWitnessAndBuildRollback(t *testing.T) {
 
 	// Bad image with healthy limactl info -> attributes failure to AGENT_VM_IMAGE.
 	badImgRunner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			if len(args) >= 2 && args[0] == "template" && args[1] == "validate" {
 				if len(args) == 3 && args[2] == "--help" {
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				}
-				return plugin.ExecResult{ExitCode: 1, Stderr: "template not found"}, nil
+				return plugins.ExecResult{ExitCode: 1, Stderr: "template not found"}, nil
 			}
 			if args[0] == "info" {
-				return plugin.ExecResult{ExitCode: 0}, nil
+				return plugins.ExecResult{ExitCode: 0}, nil
 			}
-			return plugin.ExecResult{}, nil
+			return plugins.ExecResult{}, nil
 		},
 	}
 	err := agentvm.ValidateBaseTemplateImage(context.Background(), badImgRunner, "template://nope")
@@ -538,17 +538,17 @@ func TestValidateBaseTemplateImageWitnessAndBuildRollback(t *testing.T) {
 
 	// Broken limactl info witness -> reports both diagnostics without blaming image alone.
 	brokenLimaRunner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			if len(args) >= 2 && args[0] == "template" && args[1] == "validate" {
 				if len(args) == 3 && args[2] == "--help" {
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				}
-				return plugin.ExecResult{ExitCode: 1, Stderr: "must not run as root"}, nil
+				return plugins.ExecResult{ExitCode: 1, Stderr: "must not run as root"}, nil
 			}
 			if args[0] == "info" {
-				return plugin.ExecResult{ExitCode: 1, Stderr: "must not run as root"}, nil
+				return plugins.ExecResult{ExitCode: 1, Stderr: "must not run as root"}, nil
 			}
-			return plugin.ExecResult{}, nil
+			return plugins.ExecResult{}, nil
 		},
 	}
 	err = agentvm.ValidateBaseTemplateImage(context.Background(), brokenLimaRunner, agentvm.DefaultImage)
@@ -578,15 +578,15 @@ func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
 
 	vmStatus := "Stopped"
 	runner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			switch args[0] {
 			case "list":
-				return plugin.ExecResult{Stdout: "opencode-proj-life|" + vmStatus + "\n"}, nil
+				return plugins.ExecResult{Stdout: "opencode-proj-life|" + vmStatus + "\n"}, nil
 			case "stop":
 				vmStatus = "Stopped"
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -599,23 +599,23 @@ func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
 		agentvm.WithTimings(0, 2, 0, 2),
 	)
 
-	specBoth := plugin.RuntimeOpenSpec{
+	specBoth := plugins.RuntimeOpenSpec{
 		InstanceName:                 "proj-life",
 		ProjectRoot:                  projectDir,
 		StateDir:                     stateDir,
-		Isolation:                    plugin.IsolationFull,
+		Isolation:                    plugins.IsolationFull,
 		AgentID:                      "opencode",
 		GuestCredentialsAcknowledged: true,
-		ResolvedBindings: []plugin.ResolvedSecretBinding{
+		ResolvedBindings: []plugins.ResolvedSecretBinding{
 			{
-				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
+				Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", Provider: true},
 				Value:     "sk-1",
 				Source:    "store",
 				Store:     "keychain",
 				Reference: "openai-compatible",
 			},
 			{
-				Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
+				Binding:   plugins.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
 				Value:     "ghp-1",
 				Source:    "store",
 				Store:     "keychain",
@@ -647,8 +647,8 @@ func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
 		t.Fatalf("Start(2 while running): %v", err)
 	}
 
-	var blocked *plugin.ErrRevocationBlocked
-	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	var blocked *plugins.ErrRevocationBlocked
+	if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "github",
 		Store:            "keychain",
 		StateDir:         stateDir,
@@ -666,7 +666,7 @@ func TestStartRetainsPlaintextBindingProvenanceUntilVMStops(t *testing.T) {
 	}
 	vmStatus = "Running"
 
-	if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "github",
 		Store:            "keychain",
 		StateDir:         stateDir,
@@ -694,21 +694,21 @@ func TestBasePrepAndLimaGuestPrepScriptAvoidApkOnDebian(t *testing.T) {
 	stateDir := t.TempDir()
 	var pipedPrep string
 	runner := &fakeRunner{
-		handler: func(_ string, args []string, stdin string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, stdin string) (plugins.ExecResult, error) {
 			switch args[0] {
 			case "list":
-				return plugin.ExecResult{Stdout: "opencode-proj-prep|Running\n"}, nil
+				return plugins.ExecResult{Stdout: "opencode-proj-prep|Running\n"}, nil
 			case "shell":
 				if len(args) >= 4 && args[2] == "sh" && args[3] == "-c" {
 					// Simulate ReadinessProbe failing on a pre-existing template without toolchain-ready.
-					return plugin.ExecResult{ExitCode: 1}, nil
+					return plugins.ExecResult{ExitCode: 1}, nil
 				}
 				if len(args) >= 4 && args[2] == "sh" && args[3] == "-s" {
 					pipedPrep = stdin
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -719,12 +719,12 @@ func TestBasePrepAndLimaGuestPrepScriptAvoidApkOnDebian(t *testing.T) {
 		agentvm.WithWorkspaceGate(func(context.Context, string) error { return nil }),
 		agentvm.WithOutput(io.Discard, io.Discard),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-prep",
 		ProjectRoot:  projectDir,
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		AgentSpec: plugin.AgentGuestSpec{
+		Isolation:    plugins.IsolationFull,
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho agent-prep\n",
 			ReadinessProbe: "[ -f /var/lib/codebox/toolchain-ready ]",
 		},
@@ -765,7 +765,7 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 		`{"vmName":"opencode-../escape"}`,
 		`{"vmName":"opencode-bad name"}`,
 	} {
-		if _, err := pReject.Open(plugin.RuntimeOpenSpec{
+		if _, err := pReject.Open(plugins.RuntimeOpenSpec{
 			InstanceName:  "proj-a",
 			ProjectRoot:   projectDir,
 			StateDir:      stateDir,
@@ -779,12 +779,12 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 	// spec.InstanceName ("proj-orig") must persist state under "custom" so
 	// RunningInstances and RevokeCredential stay linked.
 	runner := &fakeRunner{
-		handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+		handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 			switch args[0] {
 			case "list":
-				return plugin.ExecResult{Stdout: "opencode-custom|Running\n"}, nil
+				return plugins.ExecResult{Stdout: "opencode-custom|Running\n"}, nil
 			default:
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			}
 		},
 	}
@@ -795,15 +795,15 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 		agentvm.WithOutput(io.Discard, io.Discard),
 		agentvm.WithTimings(0, 2, 0, 2),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName:                 "proj-orig",
 		ProjectRoot:                  projectDir,
 		StateDir:                     stateDir,
-		Isolation:                    plugin.IsolationFull,
+		Isolation:                    plugins.IsolationFull,
 		RuntimeConfig:                json.RawMessage(`{"vmName":"opencode-custom"}`),
 		GuestCredentialsAcknowledged: true,
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding:   plugins.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", Optional: true},
 			Value:     "ghp-override",
 			Source:    "store",
 			Store:     "keychain",
@@ -825,8 +825,8 @@ func TestVMNameOverrideRequiresManagedPrefixAndLinksRevocationProvenance(t *test
 		t.Fatalf("RunningInstances() = (%v, %v), want [opencode-custom]", running, err)
 	}
 
-	var blocked *plugin.ErrRevocationBlocked
-	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	var blocked *plugins.ErrRevocationBlocked
+	if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "github",
 		Store:            "keychain",
 		StateDir:         stateDir,
@@ -848,11 +848,11 @@ func TestStartRefusesWithoutConfiguredWorkspaceGate(t *testing.T) {
 		agentvm.WithStarter(&fakeStarter{}),
 		agentvm.WithOutput(io.Discard, io.Discard),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName:                 "proj-nogate",
 		ProjectRoot:                  t.TempDir(),
 		StateDir:                     t.TempDir(),
-		Isolation:                    plugin.IsolationFull,
+		Isolation:                    plugins.IsolationFull,
 		GuestCredentialsAcknowledged: true,
 	})
 	if err != nil {
@@ -923,21 +923,21 @@ func TestRevokeCredentialBlocksOnMissingCorruptUnsupportedOrPendingState(t *test
 			stateDir := t.TempDir()
 			tc.setup(t, stateDir)
 			runner := &fakeRunner{
-				handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+				handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 					if args[0] == "list" {
-						return plugin.ExecResult{Stdout: "opencode-proj-unknown|Running\n"}, nil
+						return plugins.ExecResult{Stdout: "opencode-proj-unknown|Running\n"}, nil
 					}
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				},
 			}
 			p := agentvm.New(agentvm.WithRunner(runner), agentvm.WithOutput(io.Discard, io.Discard))
-			res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+			res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 				Entry:            "github",
 				Store:            "keychain",
 				StateDir:         stateDir,
 				AffectsInference: false,
 			})
-			var blocked *plugin.ErrRevocationBlocked
+			var blocked *plugins.ErrRevocationBlocked
 			if !errors.As(err, &blocked) {
 				t.Fatalf("%s: expected *plugin.ErrRevocationBlocked, got (%+v, %v)", tc.name, res, err)
 			}
@@ -952,9 +952,9 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	providerBinding := plugin.ResolvedSecretBinding{
-		Binding: plugin.SecretBinding{
-			Kind:     plugin.CredentialKind("openai-compatible"),
+	providerBinding := plugins.ResolvedSecretBinding{
+		Binding: plugins.SecretBinding{
+			Kind:     plugins.CredentialKind("openai-compatible"),
 			GuestEnv: "OPENAI_COMPATIBLE_API_KEY",
 			Provider: true,
 		},
@@ -962,9 +962,9 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		Source: "store",
 		Store:  "keychain",
 	}
-	githubBinding := plugin.ResolvedSecretBinding{
-		Binding: plugin.SecretBinding{
-			Kind:     plugin.CredentialKind("github"),
+	githubBinding := plugins.ResolvedSecretBinding{
+		Binding: plugins.SecretBinding{
+			Kind:     plugins.CredentialKind("github"),
 			GuestEnv: "GITHUB_TOKEN",
 		},
 		Value:  "ghp-added-secret",
@@ -981,10 +981,10 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		failCopy := false
 		sawGitHubBeforeCopy := false
 		runner := &fakeRunner{
-			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 				switch args[0] {
 				case "list":
-					return plugin.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-order|" + vmStatus + "\n"}, nil
+					return plugins.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-order|" + vmStatus + "\n"}, nil
 				case "copy":
 					st, err := rtutil.ReadRuntimeInstanceState(stateDir, agentvm.PluginID, "proj-order")
 					if err == nil && st != nil {
@@ -994,11 +994,11 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 						}
 					}
 					if failCopy {
-						return plugin.ExecResult{ExitCode: 1, Stderr: "copy interrupted"}, nil
+						return plugins.ExecResult{ExitCode: 1, Stderr: "copy interrupted"}, nil
 					}
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				default:
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				}
 			},
 		}
@@ -1011,13 +1011,13 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		)
 
 		// 1. Initial boot with provider binding only.
-		specProviderOnly := plugin.RuntimeOpenSpec{
+		specProviderOnly := plugins.RuntimeOpenSpec{
 			InstanceName:                 "proj-order",
 			ProjectRoot:                  projectDir,
 			StateDir:                     stateDir,
-			Isolation:                    plugin.IsolationFull,
+			Isolation:                    plugins.IsolationFull,
 			GuestCredentialsAcknowledged: true,
-			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+			ResolvedBindings:             []plugins.ResolvedSecretBinding{providerBinding},
 		}
 		inst1, err := p.Open(specProviderOnly)
 		if err != nil {
@@ -1033,7 +1033,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		// RevokeCredential still blocks even after Start returns an error.
 		failCopy = true
 		specWithGitHub := specProviderOnly
-		specWithGitHub.ResolvedBindings = []plugin.ResolvedSecretBinding{providerBinding, githubBinding}
+		specWithGitHub.ResolvedBindings = []plugins.ResolvedSecretBinding{providerBinding, githubBinding}
 		inst2, err := p.Open(specWithGitHub)
 		if err != nil {
 			t.Fatalf("Open(2): %v", err)
@@ -1044,8 +1044,8 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		if !sawGitHubBeforeCopy {
 			t.Fatal("expected github provenance to be persisted BEFORE limactl copy executed")
 		}
-		var blocked *plugin.ErrRevocationBlocked
-		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		var blocked *plugins.ErrRevocationBlocked
+		if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1061,7 +1061,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatal("expected cold-boot Start with failing copy to return error")
 		}
 		vmStatus = "Running"
-		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1077,7 +1077,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatalf("Start(cold boot retry): %v", err)
 		}
 		vmStatus = "Running"
-		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1093,11 +1093,11 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		projectDir := t.TempDir()
 		vmStatus := "Running"
 		runner := &fakeRunner{
-			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 				if args[0] == "list" {
-					return plugin.ExecResult{Stdout: "opencode-proj-nostate|" + vmStatus + "\n"}, nil
+					return plugins.ExecResult{Stdout: "opencode-proj-nostate|" + vmStatus + "\n"}, nil
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			},
 		}
 		p := agentvm.New(
@@ -1107,13 +1107,13 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			agentvm.WithTimings(0, 2, 0, 2),
 			agentvm.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:                 "proj-nostate",
 			ProjectRoot:                  projectDir,
 			StateDir:                     stateDir,
-			Isolation:                    plugin.IsolationFull,
+			Isolation:                    plugins.IsolationFull,
 			GuestCredentialsAcknowledged: true,
-			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+			ResolvedBindings:             []plugins.ResolvedSecretBinding{providerBinding},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
@@ -1121,8 +1121,8 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		if err := inst.Start(ctx); err != nil {
 			t.Fatalf("Start(running without state): %v", err)
 		}
-		var blocked *plugin.ErrRevocationBlocked
-		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		var blocked *plugins.ErrRevocationBlocked
+		if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1136,7 +1136,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatalf("Start(cold boot): %v", err)
 		}
 		vmStatus = "Running"
-		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1153,17 +1153,17 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		vmStatus := "Stopped"
 		failCopy := true
 		runner := &fakeRunner{
-			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 				switch args[0] {
 				case "list":
-					return plugin.ExecResult{Stdout: "opencode-proj-stopped-nostate|" + vmStatus + "\n"}, nil
+					return plugins.ExecResult{Stdout: "opencode-proj-stopped-nostate|" + vmStatus + "\n"}, nil
 				case "copy":
 					if failCopy {
-						return plugin.ExecResult{ExitCode: 1, Stderr: "copy failed"}, nil
+						return plugins.ExecResult{ExitCode: 1, Stderr: "copy failed"}, nil
 					}
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				default:
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				}
 			},
 		}
@@ -1174,13 +1174,13 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			agentvm.WithTimings(0, 2, 0, 2),
 			agentvm.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:                 "proj-stopped-nostate",
 			ProjectRoot:                  projectDir,
 			StateDir:                     stateDir,
-			Isolation:                    plugin.IsolationFull,
+			Isolation:                    plugins.IsolationFull,
 			GuestCredentialsAcknowledged: true,
-			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+			ResolvedBindings:             []plugins.ResolvedSecretBinding{providerBinding},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
@@ -1191,8 +1191,8 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatal("expected Start to fail when copy fails")
 		}
 		vmStatus = "Running"
-		var blocked *plugin.ErrRevocationBlocked
-		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		var blocked *plugins.ErrRevocationBlocked
+		if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1207,7 +1207,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			t.Fatalf("Start(retry cold boot): %v", err)
 		}
 		vmStatus = "Running"
-		if res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:            "github",
 			Store:            "keychain",
 			StateDir:         stateDir,
@@ -1227,15 +1227,15 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 		vmStatus := "Stopped"
 		copyCalls := 0
 		runner := &fakeRunner{
-			handler: func(_ string, args []string, _ string) (plugin.ExecResult, error) {
+			handler: func(_ string, args []string, _ string) (plugins.ExecResult, error) {
 				switch args[0] {
 				case "list":
-					return plugin.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-ro|" + vmStatus + "\n"}, nil
+					return plugins.ExecResult{Stdout: "agent-vm-base|Stopped\nopencode-proj-ro|" + vmStatus + "\n"}, nil
 				case "copy":
 					copyCalls++
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				default:
-					return plugin.ExecResult{}, nil
+					return plugins.ExecResult{}, nil
 				}
 			},
 		}
@@ -1247,13 +1247,13 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 			agentvm.WithOutput(io.Discard, io.Discard),
 		)
 
-		spec1 := plugin.RuntimeOpenSpec{
+		spec1 := plugins.RuntimeOpenSpec{
 			InstanceName:                 "proj-ro",
 			ProjectRoot:                  projectDir,
 			StateDir:                     stateDir,
-			Isolation:                    plugin.IsolationFull,
+			Isolation:                    plugins.IsolationFull,
 			GuestCredentialsAcknowledged: true,
-			ResolvedBindings:             []plugin.ResolvedSecretBinding{providerBinding},
+			ResolvedBindings:             []plugins.ResolvedSecretBinding{providerBinding},
 		}
 		inst1, err := p.Open(spec1)
 		if err != nil {
@@ -1274,7 +1274,7 @@ func TestStartPersistsProvenanceBeforeDeliveringPlaintextSecrets(t *testing.T) {
 
 		copiesBefore := copyCalls
 		spec2 := spec1
-		spec2.ResolvedBindings = []plugin.ResolvedSecretBinding{providerBinding, githubBinding}
+		spec2.ResolvedBindings = []plugins.ResolvedSecretBinding{providerBinding, githubBinding}
 		inst2, err := p.Open(spec2)
 		if err != nil {
 			t.Fatalf("Open(2): %v", err)
@@ -1317,7 +1317,7 @@ func TestAgentVMLogsFallsBackToLegacySingletonLogPath(t *testing.T) {
 		}),
 		agentvm.WithOutput(io.Discard, io.Discard),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName:  "codebox-sandbox",
 		ProjectRoot:   t.TempDir(),
 		StateDir:      stateDir,
@@ -1389,16 +1389,16 @@ func TestAgentVMLogsFallsBackToLegacySingletonLogPath(t *testing.T) {
 	}
 	cleanPlugin := agentvm.New(
 		agentvm.WithRunner(&fakeRunner{
-			handler: func(name string, args []string, _ string) (plugin.ExecResult, error) {
+			handler: func(name string, args []string, _ string) (plugins.ExecResult, error) {
 				if name == "limactl" && len(args) > 0 && args[0] == "list" {
-					return plugin.ExecResult{Stdout: ""}, nil
+					return plugins.ExecResult{Stdout: ""}, nil
 				}
-				return plugin.ExecResult{}, nil
+				return plugins.ExecResult{}, nil
 			},
 		}),
 		agentvm.WithOutput(io.Discard, io.Discard),
 	)
-	cleanInst, err := cleanPlugin.Open(plugin.RuntimeOpenSpec{
+	cleanInst, err := cleanPlugin.Open(plugins.RuntimeOpenSpec{
 		InstanceName:  "codebox-sandbox",
 		ProjectRoot:   t.TempDir(),
 		StateDir:      stateDir,

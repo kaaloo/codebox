@@ -8,7 +8,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // InvocationContext carries the explicit, per-invocation plugin registry and
@@ -18,7 +18,7 @@ import (
 // subcommand hops (launch -> offerProjectInit -> combinedFirstRun -> initRun,
 // auth, setup, models, secrets, plugins, acp).
 type InvocationContext struct {
-	Registry        *plugin.Registry
+	Registry        *plugins.Registry
 	ExplicitStore   string // explicit --credential-store flag (or "file" from --fallback)
 	CredentialStore string // effective resolved plugin ID (flag > env > user settings)
 	StoreScope      string // normalized internal scope ("native", "file", or "")
@@ -56,7 +56,7 @@ func invocationFromContext(ctx context.Context) (InvocationContext, bool) {
 // read-only commands that do not touch credentials (such as `plugins`, `stop`,
 // or `config explain`) stay usable even if user settings reference an
 // unavailable store.
-func newInvocation(reg *plugin.Registry, credentialStoreFlag string, fallback bool) (InvocationContext, error) {
+func newInvocation(reg *plugins.Registry, credentialStoreFlag string, fallback bool) (InvocationContext, error) {
 	if reg == nil {
 		var err error
 		reg, err = newPluginRegistry()
@@ -247,5 +247,5 @@ func canonicalModelOptionRef(raw string, providers []codebox.InferenceProvider) 
 	if strings.Contains(ref, "/") {
 		return ref
 	}
-	return plugin.FormatModelRef(string(codebox.ProviderOpenAICompatible), ref)
+	return plugins.FormatModelRef(string(codebox.ProviderOpenAICompatible), ref)
 }

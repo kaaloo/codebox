@@ -16,13 +16,13 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/local"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/mistral"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // --- Fake Proxy Reconciling Runtime (pure Go, tests core.Dispatcher & core.Revoker) ---
@@ -31,35 +31,35 @@ type fakeProxyRuntime struct {
 	mu               sync.Mutex
 	id               string
 	running          map[string]bool
-	instancePorts    map[string][]plugin.PortMapping
+	instancePorts    map[string][]plugins.PortMapping
 	portInspectErr   map[string]error
 	stoppedCalls     []string
-	revokeDryCalls   []plugin.RevokeRequest
-	revokeLiveCalls  []plugin.RevokeRequest
+	revokeDryCalls   []plugins.RevokeRequest
+	revokeLiveCalls  []plugins.RevokeRequest
 	dryRevokedEnvs   []string
-	liveRevokeResult plugin.RevokeResult
+	liveRevokeResult plugins.RevokeResult
 	instances        map[string]*fakeProxyInstance
-	openValidate     func(plugin.RuntimeOpenSpec) error
+	openValidate     func(plugins.RuntimeOpenSpec) error
 }
 
 func newFakeProxyRuntime(id string) *fakeProxyRuntime {
 	return &fakeProxyRuntime{
 		id:             id,
 		running:        map[string]bool{},
-		instancePorts:  map[string][]plugin.PortMapping{},
+		instancePorts:  map[string][]plugins.PortMapping{},
 		portInspectErr: map[string]error{},
 		instances:      map[string]*fakeProxyInstance{},
 	}
 }
 
-func (r *fakeProxyRuntime) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Runtime proxy de test."}
+func (r *fakeProxyRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Runtime proxy de test."}
 }
 
-func (r *fakeProxyRuntime) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceSealed,
-		SecretTransport:      plugin.SecretTransportProxy,
+func (r *fakeProxyRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:        plugins.WorkspaceSealed,
+		SecretTransport:      plugins.SecretTransportProxy,
 		SupportsBackendMode:  true,
 		SupportsNonTTYStream: true,
 		SupportsHostLoopback: true,
@@ -70,13 +70,13 @@ func (r *fakeProxyRuntime) Capabilities() plugin.RuntimeCapabilities {
 	}
 }
 
-func (r *fakeProxyRuntime) ConfigFields() []plugin.FieldSpec              { return nil }
+func (r *fakeProxyRuntime) ConfigFields() []plugins.FieldSpec             { return nil }
 func (r *fakeProxyRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
 func (r *fakeProxyRuntime) GuestLoopbackURL(port int) (string, error) {
 	return "http://host.test.internal:" + strings.TrimSpace(json.Number(string(rune('0'))).String()), nil
 }
 
-func (r *fakeProxyRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (r *fakeProxyRuntime) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.openValidate != nil {
@@ -117,7 +117,7 @@ func (r *fakeProxyRuntime) StopInstance(_ context.Context, name string) error {
 	return nil
 }
 
-func (r *fakeProxyRuntime) InstancePortMappings(_ context.Context, name string) ([]plugin.PortMapping, error) {
+func (r *fakeProxyRuntime) InstancePortMappings(_ context.Context, name string) ([]plugins.PortMapping, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err, hasErr := r.portInspectErr[name]; hasErr {
@@ -127,15 +127,15 @@ func (r *fakeProxyRuntime) InstancePortMappings(_ context.Context, name string) 
 	if !ok {
 		return nil, errors.New("instance absente")
 	}
-	return append([]plugin.PortMapping(nil), ports...), nil
+	return append([]plugins.PortMapping(nil), ports...), nil
 }
 
-func (r *fakeProxyRuntime) RevokeCredential(_ context.Context, req plugin.RevokeRequest) (plugin.RevokeResult, error) {
+func (r *fakeProxyRuntime) RevokeCredential(_ context.Context, req plugins.RevokeRequest) (plugins.RevokeResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if req.DryRun {
 		r.revokeDryCalls = append(r.revokeDryCalls, req)
-		return plugin.RevokeResult{RevokedEnvs: append([]string(nil), r.dryRevokedEnvs...)}, nil
+		return plugins.RevokeResult{RevokedEnvs: append([]string(nil), r.dryRevokedEnvs...)}, nil
 	}
 	r.revokeLiveCalls = append(r.revokeLiveCalls, req)
 	return r.liveRevokeResult, nil
@@ -143,7 +143,7 @@ func (r *fakeProxyRuntime) RevokeCredential(_ context.Context, req plugin.Revoke
 
 type fakeProxyInstance struct {
 	rt              *fakeProxyRuntime
-	spec            plugin.RuntimeOpenSpec
+	spec            plugins.RuntimeOpenSpec
 	reconcileCalled int
 	startCalled     int
 	sess            *fakeGuestSession
@@ -186,16 +186,16 @@ func (i *fakeProxyInstance) Status(context.Context) (string, error) {
 	return i.spec.InstanceName + " : running", nil
 }
 func (i *fakeProxyInstance) WaitReady(context.Context) error { return nil }
-func (i *fakeProxyInstance) Session(context.Context) (plugin.GuestSession, error) {
+func (i *fakeProxyInstance) Session(context.Context) (plugins.GuestSession, error) {
 	return i.sess, nil
 }
-func (i *fakeProxyInstance) PortMappings(ctx context.Context) ([]plugin.PortMapping, error) {
+func (i *fakeProxyInstance) PortMappings(ctx context.Context) ([]plugins.PortMapping, error) {
 	return i.rt.InstancePortMappings(ctx, i.spec.InstanceName)
 }
-func (i *fakeProxyInstance) DesiredPorts() []plugin.PortMapping {
-	var out []plugin.PortMapping
-	if i.spec.Isolation == plugin.IsolationBackend {
-		out = append(out, plugin.PortMapping{Host: 4096, Guest: 4096})
+func (i *fakeProxyInstance) DesiredPorts() []plugins.PortMapping {
+	var out []plugins.PortMapping
+	if i.spec.Isolation == plugins.IsolationBackend {
+		out = append(out, plugins.PortMapping{Host: 4096, Guest: 4096})
 	}
 	if i.spec.PortsConfigured {
 		out = append(out, i.spec.Ports...)
@@ -211,17 +211,17 @@ type fakeGuestSession struct {
 	interactiveCmd   string
 	interactiveArgs  []string
 	interactiveCwd   string
-	execShellHandler func(script string) (plugin.ExecResult, error)
+	execShellHandler func(script string) (plugins.ExecResult, error)
 }
 
 func (s *fakeGuestSession) WorkspacePath() string { return s.workspace }
-func (s *fakeGuestSession) Exec(_ context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+func (s *fakeGuestSession) Exec(_ context.Context, cmd string, args ...string) (plugins.ExecResult, error) {
 	if cmd == "opencode" && len(args) == 1 && args[0] == "--help" {
-		return plugin.ExecResult{Stdout: "opencode [--continue]"}, nil
+		return plugins.ExecResult{Stdout: "opencode [--continue]"}, nil
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
-func (s *fakeGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (s *fakeGuestSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	s.mu.Lock()
 	s.shellScripts = append(s.shellScripts, script)
 	h := s.execShellHandler
@@ -229,7 +229,7 @@ func (s *fakeGuestSession) ExecShell(_ context.Context, script string) (plugin.E
 	if h != nil {
 		return h(script)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 func (s *fakeGuestSession) ExecInteractive(_ context.Context, cwd string, _ map[string]string, cmd string, args ...string) error {
 	s.mu.Lock()
@@ -263,7 +263,7 @@ type fakeLimaRunner struct {
 	vms map[string]string // name -> "Running"|"Stopped"
 }
 
-func (f *fakeLimaRunner) Run(_ context.Context, _ string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeLimaRunner) Run(_ context.Context, _ string, args ...string) (plugins.ExecResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
@@ -272,22 +272,22 @@ func (f *fakeLimaRunner) Run(_ context.Context, _ string, args ...string) (plugi
 		for name, status := range f.vms {
 			b.WriteString(name + "|" + status + "\n")
 		}
-		return plugin.ExecResult{Stdout: b.String()}, nil
+		return plugins.ExecResult{Stdout: b.String()}, nil
 	case len(args) >= 2 && args[0] == "stop":
 		f.vms[args[1]] = "Stopped"
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case len(args) >= 2 && args[0] == "shell" && args[2] == "sh" && strings.Contains(strings.Join(args, " "), "/proc/net/tcp"):
-		return plugin.ExecResult{Stdout: "00000000:1000\n"}, nil // 4096
+		return plugins.ExecResult{Stdout: "00000000:1000\n"}, nil // 4096
 	default:
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	}
 }
 
-func (f *fakeLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugins.ExecResult, error) {
 	return f.Run(ctx, name, args...)
 }
 
-func (f *fakeLimaRunner) RunStdin(ctx context.Context, _ io.Reader, name string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeLimaRunner) RunStdin(ctx context.Context, _ io.Reader, name string, args ...string) (plugins.ExecResult, error) {
 	return f.Run(ctx, name, args...)
 }
 
@@ -295,11 +295,11 @@ type noopStarter struct{}
 
 func (noopStarter) Start(io.Reader, string, string, ...string) error { return nil }
 
-func buildTestRegistry(t *testing.T, proxyRT *fakeProxyRuntime, limaRunner *fakeLimaRunner) *plugin.Registry {
+func buildTestRegistry(t *testing.T, proxyRT *fakeProxyRuntime, limaRunner *fakeLimaRunner) *plugins.Registry {
 	t.Helper()
-	reg := plugin.NewRegistry(
-		plugin.WithGOOS("linux"),
-		plugin.WithDefaults(plugin.BuildDefaults{
+	reg := plugins.NewRegistry(
+		plugins.WithGOOS("linux"),
+		plugins.WithDefaults(plugins.BuildDefaults{
 			Runtime:  proxyRT.Meta().ID,
 			Agent:    "opencode",
 			Provider: "openai-compatible",
@@ -335,19 +335,19 @@ func buildTestRegistry(t *testing.T, proxyRT *fakeProxyRuntime, limaRunner *fake
 	return reg
 }
 
-func sampleEndpoint() plugin.InferenceEndpoint {
-	return plugin.InferenceEndpoint{
+func sampleEndpoint() plugins.InferenceEndpoint {
+	return plugins.InferenceEndpoint{
 		InstanceID:     "openai-compatible",
 		Kind:           "openai-compatible",
 		DisplayName:    "OpenAI Compatible",
-		Protocol:       plugin.ProtocolOpenAICompletions,
+		Protocol:       plugins.ProtocolOpenAICompletions,
 		HostBaseURL:    "https://api.example.com/v1",
 		GuestBaseURL:   "https://api.example.com/v1",
 		AllowHosts:     []string{"api.example.com"},
 		GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
 		RequiresKey:    true,
 		CredentialRef:  "openai-compatible:api.example.com",
-		Models: []plugin.ModelSpec{{
+		Models: []plugins.ModelSpec{{
 			Alias:      "deepseek-v4",
 			APIModelID: "deepseek-v4",
 			Name:       "DeepSeek v4",
@@ -377,9 +377,9 @@ func TestDispatcherStartOrReconcileAndLaunchInteractiveCrossMatrix(t *testing.T)
 				ProjectName:   "mon-projet",
 				ProjectRoot:   t.TempDir(),
 				StateDir:      t.TempDir(),
-				Isolation:     plugin.IsolationFull,
-				NetworkMode:   plugin.NetworkModeStrict,
-				Endpoints:     []plugin.InferenceEndpoint{sampleEndpoint()},
+				Isolation:     plugins.IsolationFull,
+				NetworkMode:   plugins.NetworkModeStrict,
+				Endpoints:     []plugins.InferenceEndpoint{sampleEndpoint()},
 				SelectedModel: "openai-compatible/deepseek-v4",
 			}, core.WithOutput(io.Discard, io.Discard))
 			if err != nil {
@@ -431,8 +431,8 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 	dPiBackend, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID: "proxy-vm",
 		AgentID:   "pi",
-		Isolation: plugin.IsolationBackend,
-		Endpoints: []plugin.InferenceEndpoint{sampleEndpoint()},
+		Isolation: plugins.IsolationBackend,
+		Endpoints: []plugins.InferenceEndpoint{sampleEndpoint()},
 	})
 	if err := dPiBackend.ValidateCompatibility("proxy-vm"); err == nil {
 		t.Fatal("expected refusal for Pi in backend isolation")
@@ -442,8 +442,8 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 	dAVMACP, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID:                    "agent-vm",
 		AgentID:                      "opencode",
-		Isolation:                    plugin.IsolationFull,
-		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		Isolation:                    plugins.IsolationFull,
+		Endpoints:                    []plugins.InferenceEndpoint{sampleEndpoint()},
 		GuestCredentialsAcknowledged: true,
 	})
 	if err := dAVMACP.RunACP(ctx, "agent-vm", io.NopCloser(strings.NewReader("")), io.Discard, io.Discard); err == nil {
@@ -454,10 +454,10 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 	dAVMLocal, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID: "agent-vm",
 		AgentID:   "opencode",
-		Endpoints: []plugin.InferenceEndpoint{{
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:  "local",
 			Kind:        "local",
-			Protocol:    plugin.ProtocolOpenAICompletions,
+			Protocol:    plugins.ProtocolOpenAICompletions,
 			LocalPort:   11434,
 			RequiresKey: false,
 		}},
@@ -473,8 +473,8 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 		InstanceName:                 "proj-nogate",
 		ProjectRoot:                  t.TempDir(),
 		StateDir:                     t.TempDir(),
-		Isolation:                    plugin.IsolationFull,
-		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		Isolation:                    plugins.IsolationFull,
+		Endpoints:                    []plugins.InferenceEndpoint{sampleEndpoint()},
 		GuestCredentialsAcknowledged: true,
 	})
 	if _, err := dNoGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !strings.Contains(err.Error(), "barrière") {
@@ -489,8 +489,8 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 		InstanceName:                 "proj-gate",
 		ProjectRoot:                  t.TempDir(),
 		StateDir:                     t.TempDir(),
-		Isolation:                    plugin.IsolationFull,
-		Endpoints:                    []plugin.InferenceEndpoint{sampleEndpoint()},
+		Isolation:                    plugins.IsolationFull,
+		Endpoints:                    []plugins.InferenceEndpoint{sampleEndpoint()},
 		GuestCredentialsAcknowledged: true,
 	}, core.WithWorkspaceGate(func(_ context.Context, _ string) error {
 		gateTriggered = true
@@ -507,9 +507,9 @@ func TestDispatcherPrepareDetectsSameProjectAndPortConflictsFailClosed(t *testin
 	ctx := context.Background()
 	proxyRT := newFakeProxyRuntime("proxy-vm")
 	proxyRT.running["other-proj-disjoint"] = true
-	proxyRT.instancePorts["other-proj-disjoint"] = []plugin.PortMapping{{Host: 5173, Guest: 5173}}
+	proxyRT.instancePorts["other-proj-disjoint"] = []plugins.PortMapping{{Host: 5173, Guest: 5173}}
 	proxyRT.running["other-proj-overlap"] = true
-	proxyRT.instancePorts["other-proj-overlap"] = []plugin.PortMapping{{Host: 3000, Guest: 3000}}
+	proxyRT.instancePorts["other-proj-overlap"] = []plugins.PortMapping{{Host: 3000, Guest: 3000}}
 
 	// Same project running on agent-vm ("opencode-proj-a").
 	lima := &fakeLimaRunner{vms: map[string]string{"opencode-proj-a": "Running"}}
@@ -523,9 +523,9 @@ func TestDispatcherPrepareDetectsSameProjectAndPortConflictsFailClosed(t *testin
 		ProjectName:     "mon-app",
 		ProjectRoot:     t.TempDir(),
 		StateDir:        t.TempDir(),
-		Isolation:       plugin.IsolationFull,
+		Isolation:       plugins.IsolationFull,
 		PortsConfigured: true,
-		Ports:           []plugin.PortMapping{{Host: 3000, Guest: 3000}},
+		Ports:           []plugins.PortMapping{{Host: 3000, Guest: 3000}},
 	}, core.WithConfirmStopConflict(func(title, description string) (bool, error) {
 		seenTitle, seenDesc = title, description
 		return true, nil
@@ -561,7 +561,7 @@ func TestDispatcherPrepareDetectsSameProjectAndPortConflictsFailClosed(t *testin
 		InstanceName:    "proj-a",
 		ProjectRoot:     t.TempDir(),
 		PortsConfigured: true,
-		Ports:           []plugin.PortMapping{{Host: 3000, Guest: 3000}},
+		Ports:           []plugins.PortMapping{{Host: 3000, Guest: 3000}},
 	})
 	if err := dNoPrompt.Prepare(ctx, "proxy-vm"); err == nil || !strings.Contains(err.Error(), "other-proj-unreadable") {
 		t.Fatalf("expected fail-closed refusal when other instance ports are unreadable, got %v", err)
@@ -618,7 +618,7 @@ func TestRevokerTwoPhaseFailClosedBlocksBeforeMutatingProxyRuntime(t *testing.T)
 	proxyRT := newFakeProxyRuntime("proxy-vm")
 	// Simulate persisted credentialRef where "github" fed OPENAI_COMPATIBLE_API_KEY in proxy runtime!
 	proxyRT.dryRevokedEnvs = []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"}
-	proxyRT.liveRevokeResult = plugin.RevokeResult{
+	proxyRT.liveRevokeResult = plugins.RevokeResult{
 		LiveRevoked:        []string{"proj-proxy"},
 		RevokedEnvs:        []string{"GITHUB_TOKEN", "OPENAI_COMPATIBLE_API_KEY"},
 		PlaceholderDangles: true,
@@ -630,11 +630,11 @@ func TestRevokerTwoPhaseFailClosedBlocksBeforeMutatingProxyRuntime(t *testing.T)
 	reg := buildTestRegistry(t, proxyRT, lima)
 
 	revoker := core.Revoker{Registry: reg, StateDir: stateDir}
-	_, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+	_, err := revoker.Revoke(ctx, plugins.RevokeRequest{
 		Entry: "github",
 		Store: "keychain",
 	})
-	var blocked *plugin.ErrRevocationBlocked
+	var blocked *plugins.ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
 		t.Fatalf("expected *plugin.ErrRevocationBlocked, got %v", err)
 	}
@@ -655,7 +655,7 @@ func TestRevokerTwoPhaseFailClosedBlocksBeforeMutatingProxyRuntime(t *testing.T)
 		t.Fatal(err)
 	}
 
-	rep, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+	rep, err := revoker.Revoke(ctx, plugins.RevokeRequest{
 		Entry: "github",
 		Store: "keychain",
 	})
@@ -688,29 +688,29 @@ func TestDispatcherPropagatesBackendPortAndMultipleLocalModelPorts(t *testing.T)
 		StateDir:     t.TempDir(),
 		RuntimeID:    "proxy-vm",
 		AgentID:      "opencode",
-		Isolation:    plugin.IsolationBackend,
+		Isolation:    plugins.IsolationBackend,
 		BackendPort:  5000,
-		NetworkMode:  plugin.NetworkModeStrict,
-		Endpoints: []plugin.InferenceEndpoint{
+		NetworkMode:  plugins.NetworkModeStrict,
+		Endpoints: []plugins.InferenceEndpoint{
 			{
 				InstanceID:   "ollama",
 				Kind:         "local",
 				DisplayName:  "Ollama",
-				Protocol:     plugin.ProtocolOpenAICompletions,
+				Protocol:     plugins.ProtocolOpenAICompletions,
 				HostBaseURL:  "http://127.0.0.1:11434/v1",
 				GuestBaseURL: "http://host.microsandbox.internal:11434/v1",
 				LocalPort:    11434,
-				Models:       []plugin.ModelSpec{{APIModelID: "qwen2.5-coder:7b", Name: "Qwen"}},
+				Models:       []plugins.ModelSpec{{APIModelID: "qwen2.5-coder:7b", Name: "Qwen"}},
 			},
 			{
 				InstanceID:   "lmstudio",
 				Kind:         "local",
 				DisplayName:  "LM Studio",
-				Protocol:     plugin.ProtocolOpenAICompletions,
+				Protocol:     plugins.ProtocolOpenAICompletions,
 				HostBaseURL:  "http://127.0.0.1:1234/v1",
 				GuestBaseURL: "http://host.microsandbox.internal:1234/v1",
 				LocalPort:    1234,
-				Models:       []plugin.ModelSpec{{APIModelID: "llama-3.1", Name: "Llama"}},
+				Models:       []plugins.ModelSpec{{APIModelID: "llama-3.1", Name: "Llama"}},
 			},
 		},
 		SelectedModel: "ollama/qwen2.5-coder:7b",
@@ -750,46 +750,46 @@ type captureLimaRunner struct {
 	capturedSh  string
 }
 
-func (r *captureLimaRunner) Run(_ context.Context, _ string, args ...string) (plugin.ExecResult, error) {
+func (r *captureLimaRunner) Run(_ context.Context, _ string, args ...string) (plugins.ExecResult, error) {
 	if len(args) == 0 {
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	}
 	switch args[0] {
 	case "list":
-		return plugin.ExecResult{Stdout: r.vmName + "|Running\n"}, nil
+		return plugins.ExecResult{Stdout: r.vmName + "|Running\n"}, nil
 	case "copy":
 		if len(args) >= 2 {
 			data, err := os.ReadFile(args[1])
 			if err != nil {
-				return plugin.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
+				return plugins.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
 			}
 			r.capturedEnv = data
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case "shell":
 		if len(args) >= 4 && args[2] == "sh" && args[3] == "-c" {
 			// Simulate a pre-existing Lima template without /var/lib/codebox/toolchain-ready.
-			return plugin.ExecResult{ExitCode: 1}, nil
+			return plugins.ExecResult{ExitCode: 1}, nil
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	default:
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	}
 }
 
-func (r *captureLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugin.ExecResult, error) {
+func (r *captureLimaRunner) RunEnv(ctx context.Context, _ []string, name string, args ...string) (plugins.ExecResult, error) {
 	return r.Run(ctx, name, args...)
 }
 
-func (r *captureLimaRunner) RunStdin(_ context.Context, stdin io.Reader, _ string, args ...string) (plugin.ExecResult, error) {
+func (r *captureLimaRunner) RunStdin(_ context.Context, stdin io.Reader, _ string, args ...string) (plugins.ExecResult, error) {
 	if len(args) >= 4 && args[0] == "shell" && args[2] == "sh" && args[3] == "-s" && stdin != nil {
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return plugin.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil
 		}
 		r.capturedSh = string(data)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 
 func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) {
@@ -801,7 +801,7 @@ func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) 
 	ctx := context.Background()
 	cases := []struct {
 		name      string
-		agent     plugin.AgentPlugin
+		agent     plugins.AgentPlugin
 		binary    string
 		wantProbe string
 	}{
@@ -813,16 +813,16 @@ func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			renderInput := plugin.AgentRenderInput{
-				Isolation: plugin.IsolationFull,
-				Endpoints: []plugin.InferenceEndpoint{{
+			renderInput := plugins.AgentRenderInput{
+				Isolation: plugins.IsolationFull,
+				Endpoints: []plugins.InferenceEndpoint{{
 					InstanceID:     "openai-compatible",
 					Kind:           "openai-compatible",
 					DisplayName:    "OpenAI-compatible",
-					Protocol:       plugin.ProtocolOpenAICompletions,
+					Protocol:       plugins.ProtocolOpenAICompletions,
 					GuestBaseURL:   "https://api.example.com/v1",
 					GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
-					Models:         []plugin.ModelSpec{{APIModelID: "m1", Name: "M1"}},
+					Models:         []plugins.ModelSpec{{APIModelID: "m1", Name: "M1"}},
 				}},
 				SelectedModel: "openai-compatible/m1",
 			}
@@ -839,11 +839,11 @@ func TestAgentVMLimaGuestPrepRunsRealOpenCodeAndPiSpecsWithoutApk(t *testing.T) 
 				agentvm.WithOutput(io.Discard, io.Discard),
 				agentvm.WithTimings(0, 2, 0, 2),
 			)
-			inst, err := avm.Open(plugin.RuntimeOpenSpec{
+			inst, err := avm.Open(plugins.RuntimeOpenSpec{
 				InstanceName:                 "proj-" + tc.name,
 				ProjectRoot:                  t.TempDir(),
 				StateDir:                     t.TempDir(),
-				Isolation:                    plugin.IsolationFull,
+				Isolation:                    plugins.IsolationFull,
 				AgentID:                      tc.name,
 				AgentSpec:                    guestSpec,
 				GuestCredentialsAcknowledged: true,
@@ -989,7 +989,7 @@ func TestRevokerPopulatesFallbackGuestEnvsForUntrackedProxyRuntime(t *testing.T)
 
 	// Removing "github" with empty GuestEnvs must populate GITHUB_TOKEN plus
 	// registered keyed provider envs so untracked proxy sandboxes revoke safely.
-	if _, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+	if _, err := revoker.Revoke(ctx, plugins.RevokeRequest{
 		Entry: "github",
 		Store: "keychain",
 	}); err != nil {
@@ -1005,7 +1005,7 @@ func TestRevokerPopulatesFallbackGuestEnvsForUntrackedProxyRuntime(t *testing.T)
 
 	// Removing a canonical provider ref ("mistral:api.mistral.ai") populates MISTRAL_API_KEY.
 	proxyRT.revokeLiveCalls = nil
-	if _, err := revoker.Revoke(ctx, plugin.RevokeRequest{
+	if _, err := revoker.Revoke(ctx, plugins.RevokeRequest{
 		Entry: "mistral:api.mistral.ai",
 		Store: "keychain",
 	}); err != nil {
@@ -1023,7 +1023,7 @@ func TestRevokerPopulatesFallbackGuestEnvsForUntrackedProxyRuntime(t *testing.T)
 		StateDir:          stateDir,
 		ProviderGuestEnvs: []string{"CODEBOX_PROVIDER_OPENROUTER_API_KEY"},
 	}
-	if _, err := revokerWithInst.Revoke(ctx, plugin.RevokeRequest{
+	if _, err := revokerWithInst.Revoke(ctx, plugins.RevokeRequest{
 		Entry: "openai-compatible:openrouter.ai",
 		Store: "keychain",
 	}); err != nil {
@@ -1044,7 +1044,7 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		t.Parallel()
 		proxyRT := newFakeProxyRuntime("proxy-vm")
 		proxyRT.running["proj-bad-cpus"] = true
-		proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+		proxyRT.openValidate = func(spec plugins.RuntimeOpenSpec) error {
 			if len(spec.RuntimeConfig) == 0 {
 				return nil
 			}
@@ -1093,7 +1093,7 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		t.Parallel()
 		proxyRT := newFakeProxyRuntime("proxy-vm")
 		proxyRT.running["proj-open-err"] = true
-		proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+		proxyRT.openValidate = func(spec plugins.RuntimeOpenSpec) error {
 			if len(spec.RuntimeConfig) > 0 {
 				var obj map[string]any
 				if err := json.Unmarshal(spec.RuntimeConfig, &obj); err != nil {
@@ -1136,8 +1136,8 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 	ctx := context.Background()
 	proxyRT := newFakeProxyRuntime("proxy-vm")
 	proxyRT.running["proj-broken"] = true
-	var observedSpec plugin.RuntimeOpenSpec
-	proxyRT.openValidate = func(spec plugin.RuntimeOpenSpec) error {
+	var observedSpec plugins.RuntimeOpenSpec
+	proxyRT.openValidate = func(spec plugins.RuntimeOpenSpec) error {
 		observedSpec = spec
 		if len(spec.RuntimeConfig) == 0 {
 			return nil
@@ -1163,7 +1163,7 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 		InstanceName:  "proj-broken",
 		ProjectRoot:   t.TempDir(),
 		StateDir:      t.TempDir(),
-		Isolation:     plugin.IsolationFull,
+		Isolation:     plugins.IsolationFull,
 		SelectedModel: "invalid-unprefixed-broken-model",
 		RuntimeConfigs: map[string]json.RawMessage{
 			"proxy-vm": json.RawMessage(`{"cpus":0}`),
@@ -1202,9 +1202,9 @@ func TestDispatcherDoctorRetainsAgentVMTemplateAndImageConfig(t *testing.T) {
 	ctx := context.Background()
 	lima := &fakeLimaRunner{vms: map[string]string{"agent-vm-base": "Stopped"}}
 	var out bytes.Buffer
-	reg := plugin.NewRegistry(
-		plugin.WithGOOS("linux"),
-		plugin.WithDefaults(plugin.BuildDefaults{
+	reg := plugins.NewRegistry(
+		plugins.WithGOOS("linux"),
+		plugins.WithDefaults(plugins.BuildDefaults{
 			Runtime:  "agent-vm",
 			Agent:    "opencode",
 			Provider: "openai-compatible",
@@ -1282,10 +1282,10 @@ type hookableTestRuntime struct {
 	restartCalled  int
 	recreateCalled int
 	recoverCalled  int
-	recoveryRefs   []plugin.PersistedSecretRef
+	recoveryRefs   []plugins.PersistedSecretRef
 }
 
-func (r *hookableTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (r *hookableTestRuntime) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	base, err := r.fakeProxyRuntime.Open(spec)
 	if err != nil {
 		return nil, err
@@ -1332,8 +1332,8 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	newRegistryWith := func(rt plugin.RuntimePlugin) *plugin.Registry {
-		reg := plugin.NewRegistry(plugin.WithDefaults(plugin.BuildDefaults{
+	newRegistryWith := func(rt plugins.RuntimePlugin) *plugins.Registry {
+		reg := plugins.NewRegistry(plugins.WithDefaults(plugins.BuildDefaults{
 			Runtime: rt.Meta().ID,
 			Agent:   "opencode",
 		}))
@@ -1352,18 +1352,18 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 		InstanceName: "cb-hook-proj",
 		ProjectRoot:  t.TempDir(),
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
-		Endpoints: []plugin.InferenceEndpoint{{
+		Isolation:    plugins.IsolationFull,
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI Compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://api.openai.com/v1",
 			GuestBaseURL:   "https://api.openai.com/v1",
 			AllowHosts:     []string{"api.openai.com"},
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
 			RequiresKey:    true,
-			Models:         []plugin.ModelSpec{{Alias: "gpt-4.1", APIModelID: "gpt-4.1", Name: "GPT-4.1", Default: true}},
+			Models:         []plugins.ModelSpec{{Alias: "gpt-4.1", APIModelID: "gpt-4.1", Name: "GPT-4.1", Default: true}},
 		}},
 		SelectedModel: "openai-compatible/gpt-4.1",
 	}
@@ -1373,8 +1373,8 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 		wantErr := errors.New("invalid pinned skill")
 		afterCalls := 0
 		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
-			core.WithBeforeRestart(func(context.Context, plugin.RuntimeInstance) error { return wantErr }),
-			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+			core.WithBeforeRestart(func(context.Context, plugins.RuntimeInstance) error { return wantErr }),
+			core.WithAfterStart(func(context.Context, plugins.RuntimeInstance) error { afterCalls++; return nil }),
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -1391,7 +1391,7 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm")}
 		afterCalls := 0
 		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
-			core.WithAfterStart(func(context.Context, plugin.RuntimeInstance) error { afterCalls++; return nil }),
+			core.WithAfterStart(func(context.Context, plugins.RuntimeInstance) error { afterCalls++; return nil }),
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -1408,11 +1408,11 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 	})
 
 	t.Run("OnRecreateNeeded-runs-before-returning-ErrRecreateNeeded", func(t *testing.T) {
-		recreateErr := &plugin.ErrRecreateNeeded{RuntimeID: "hook-vm", Instance: "cb-hook-proj", Reason: "cpus changed"}
+		recreateErr := &plugins.ErrRecreateNeeded{RuntimeID: "hook-vm", Instance: "cb-hook-proj", Reason: "cpus changed"}
 		rt := &hookableTestRuntime{fakeProxyRuntime: newFakeProxyRuntime("hook-vm"), reconcileErr: recreateErr}
 		hookCalled := false
 		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
-			core.WithOnRecreateNeeded(func(_ context.Context, _ plugin.RuntimeInstance, got *plugin.ErrRecreateNeeded) error {
+			core.WithOnRecreateNeeded(func(_ context.Context, _ plugins.RuntimeInstance, got *plugins.ErrRecreateNeeded) error {
 				hookCalled = true
 				if got != recreateErr {
 					t.Errorf("OnRecreateNeeded received %v, want %v", got, recreateErr)
@@ -1436,12 +1436,12 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 		placeholder := "$MSB_OPENAI_COMPATIBLE_API_KEY"
 		rt := &hookableTestRuntime{
 			fakeProxyRuntime: newFakeProxyRuntime("hook-vm"),
-			recoveryRefs:     []plugin.PersistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", Placeholder: &placeholder}},
+			recoveryRefs:     []plugins.PersistedSecretRef{{HostEnv: "CODEBOX_HOST_OPENAI_COMPATIBLE_API_KEY", Placeholder: &placeholder}},
 		}
-		var observedRefs []plugin.PersistedSecretRef
+		var observedRefs []plugins.PersistedSecretRef
 		d, err := core.NewDispatcher(newRegistryWith(rt), launchBase,
-			core.WithResolveRecoveryBindings(func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
-				observedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
+			core.WithResolveRecoveryBindings(func(_ context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error) {
+				observedRefs = append([]plugins.PersistedSecretRef(nil), refs...)
 				return nil, nil
 			}),
 		)

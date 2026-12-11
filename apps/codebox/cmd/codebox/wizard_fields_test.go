@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"charm.land/huh/v2"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func boolPtr(b bool) *bool { return &b }
@@ -19,22 +19,22 @@ func boolPtr(b bool) *bool { return &b }
 func TestPromptPluginFieldsLineModeAllKindsValidationAndSecretSeparation(t *testing.T) {
 	t.Parallel()
 
-	meta := plugin.PluginMeta{
+	meta := plugins.PluginMeta{
 		ID:          "demo",
 		DisplayName: "Plugin Démo",
 		TrustNotice: "Ce plugin envoie des requêtes vers un service externe.",
 	}
-	fields := []plugin.FieldSpec{
+	fields := []plugins.FieldSpec{
 		{
 			Key:      "name",
 			Label:    "Nom",
-			Kind:     plugin.FieldString,
+			Kind:     plugins.FieldString,
 			Required: true,
 		},
 		{
 			Key:      "baseURL",
 			Label:    "URL",
-			Kind:     plugin.FieldURL,
+			Kind:     plugins.FieldURL,
 			Required: true,
 			Validate: func(v any) error {
 				s, _ := v.(string)
@@ -47,7 +47,7 @@ func TestPromptPluginFieldsLineModeAllKindsValidationAndSecretSeparation(t *test
 		{
 			Key:     "cpus",
 			Label:   "CPU",
-			Kind:    plugin.FieldInt,
+			Kind:    plugins.FieldInt,
 			Default: 2,
 			Validate: func(v any) error {
 				n, _ := v.(int)
@@ -60,16 +60,16 @@ func TestPromptPluginFieldsLineModeAllKindsValidationAndSecretSeparation(t *test
 		{
 			Key:      "advancedFlag",
 			Label:    "Mode avancé",
-			Kind:     plugin.FieldBool,
+			Kind:     plugins.FieldBool,
 			Advanced: true,
 			Default:  false,
 		},
 		{
 			Key:   "endpoint",
 			Label: "Serveur détecté",
-			Kind:  plugin.FieldSelect,
-			Discover: func(context.Context) ([]plugin.FieldOption, error) {
-				return []plugin.FieldOption{
+			Kind:  plugins.FieldSelect,
+			Discover: func(context.Context) ([]plugins.FieldOption, error) {
+				return []plugins.FieldOption{
 					{Value: "http://localhost:11434/v1", Label: "Ollama", Description: "port 11434"},
 				}, nil
 			},
@@ -77,7 +77,7 @@ func TestPromptPluginFieldsLineModeAllKindsValidationAndSecretSeparation(t *test
 		{
 			Key:      "apiKey",
 			Label:    "Clé API",
-			Kind:     plugin.FieldSecret,
+			Kind:     plugins.FieldSecret,
 			Required: true,
 		},
 	}
@@ -163,19 +163,19 @@ func TestPromptPluginFieldsLineModeAllKindsValidationAndSecretSeparation(t *test
 func TestPromptPluginFieldsAdvancedBoolAndDiscoverErrorFallback(t *testing.T) {
 	t.Parallel()
 
-	fields := []plugin.FieldSpec{
+	fields := []plugins.FieldSpec{
 		{
 			Key:      "enabled",
 			Label:    "Activer",
-			Kind:     plugin.FieldBool,
+			Kind:     plugins.FieldBool,
 			Advanced: true,
 			Default:  false,
 		},
 		{
 			Key:   "localURL",
 			Label: "URL locale",
-			Kind:  plugin.FieldSelect,
-			Discover: func(context.Context) ([]plugin.FieldOption, error) {
+			Kind:  plugins.FieldSelect,
+			Discover: func(context.Context) ([]plugins.FieldOption, error) {
 				return nil, errors.New("aucun port joignable")
 			},
 			Required: true,
@@ -183,7 +183,7 @@ func TestPromptPluginFieldsAdvancedBoolAndDiscoverErrorFallback(t *testing.T) {
 	}
 
 	var outBuf, errBuf bytes.Buffer
-	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p", DisplayName: "P"}, fields, FieldPromptOptions{
+	res, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "p", DisplayName: "P"}, fields, FieldPromptOptions{
 		IncludeAdvanced: true,
 		UseHuh:          boolPtr(false),
 		In:              strings.NewReader("o\nhttp://localhost:11434/v1\n"),
@@ -215,21 +215,21 @@ func TestPromptPluginFieldsHuhModeCapturesFormsAndPropagatesAbort(t *testing.T) 
 		return nil
 	}
 
-	meta := plugin.PluginMeta{
+	meta := plugins.PluginMeta{
 		ID:          "demo-huh",
 		DisplayName: "Démo Huh",
 		TrustNotice: "Notice de confiance",
 	}
-	fields := []plugin.FieldSpec{
-		{Key: "name", Label: "Nom", Kind: plugin.FieldString, Default: "Alpha"},
-		{Key: "cpus", Label: "CPU", Kind: plugin.FieldInt, Default: 4},
-		{Key: "flag", Label: "Option", Kind: plugin.FieldBool, Default: true},
+	fields := []plugins.FieldSpec{
+		{Key: "name", Label: "Nom", Kind: plugins.FieldString, Default: "Alpha"},
+		{Key: "cpus", Label: "CPU", Kind: plugins.FieldInt, Default: 4},
+		{Key: "flag", Label: "Option", Kind: plugins.FieldBool, Default: true},
 		{
 			Key:     "mode",
 			Label:   "Mode",
-			Kind:    plugin.FieldSelect,
+			Kind:    plugins.FieldSelect,
 			Default: "b",
-			Options: []plugin.FieldOption{
+			Options: []plugins.FieldOption{
 				{Value: "a", Label: "Option A"},
 				{Value: "b", Label: "Option B"},
 			},
@@ -260,7 +260,7 @@ func TestPromptPluginFieldsHuhModeCapturesFormsAndPropagatesAbort(t *testing.T) 
 func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *testing.T) {
 	t.Parallel()
 
-	reg, err := newPluginRegistry(plugin.WithGOOS("linux"))
+	reg, err := newPluginRegistry(plugins.WithGOOS("linux"))
 	if err != nil {
 		t.Fatalf("newPluginRegistry(linux): %v", err)
 	}
@@ -275,7 +275,7 @@ func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *tes
 	}
 
 	// In backend isolation, Pi (which requires full isolation) must be marked incompatible!
-	agentOpts := AgentPickerOptions(reg, msbRT, plugin.IsolationBackend)
+	agentOpts := AgentPickerOptions(reg, msbRT, plugins.IsolationBackend)
 	foundOC, foundPi := false, false
 	for _, opt := range agentOpts {
 		switch opt.Meta.ID {
@@ -355,12 +355,12 @@ func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *tes
 func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 	t.Parallel()
 
-	fields := []plugin.FieldSpec{
-		{Key: "val", Label: "Valeur", Kind: plugin.FieldString, Required: true},
+	fields := []plugins.FieldSpec{
+		{Key: "val", Label: "Valeur", Kind: plugins.FieldString, Required: true},
 	}
 	pickerOpts := []PluginPickerOption{
-		{Meta: plugin.PluginMeta{ID: "a", DisplayName: "Plugin A"}, Compatible: true},
-		{Meta: plugin.PluginMeta{ID: "b", DisplayName: "Plugin B"}, Compatible: true},
+		{Meta: plugins.PluginMeta{ID: "a", DisplayName: "Plugin A"}, Compatible: true},
+		{Meta: plugins.PluginMeta{ID: "b", DisplayName: "Plugin B"}, Compatible: true},
 	}
 
 	// Case 1: unbuffered shared io.Reader across two PromptPluginFields calls
@@ -374,7 +374,7 @@ func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 		Err:    &errBuf,
 	}
 
-	res1, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p1", DisplayName: "P1"}, fields, opts)
+	res1, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "p1", DisplayName: "P1"}, fields, opts)
 	if err != nil {
 		t.Fatalf("first PromptPluginFields: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 		t.Fatalf("first PromptPluginFields val = %v, want first", res1.Config["val"])
 	}
 
-	res2, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p2", DisplayName: "P2"}, fields, opts)
+	res2, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "p2", DisplayName: "P2"}, fields, opts)
 	if err != nil {
 		t.Fatalf("second PromptPluginFields: %v", err)
 	}
@@ -409,7 +409,7 @@ func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 		Existing: map[string]any{"plugin": "a"},
 	}
 
-	res3, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p3", DisplayName: "P3"}, fields, bufOpts)
+	res3, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "p3", DisplayName: "P3"}, fields, bufOpts)
 	if err != nil {
 		t.Fatalf("first buffered PromptPluginFields: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 		t.Fatalf("first buffered val = %v, want alpha", res3.Config["val"])
 	}
 
-	res4, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "p4", DisplayName: "P4"}, fields, bufOpts)
+	res4, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "p4", DisplayName: "P4"}, fields, bufOpts)
 	if err != nil {
 		t.Fatalf("second buffered PromptPluginFields: %v", err)
 	}
@@ -437,11 +437,11 @@ func TestSequentialLineModePromptsPreserveSharedInput(t *testing.T) {
 func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing.T) {
 	t.Parallel()
 
-	fields := []plugin.FieldSpec{
+	fields := []plugins.FieldSpec{
 		{
 			Key:      "baseURL",
 			Label:    "Serveur local",
-			Kind:     plugin.FieldSelect,
+			Kind:     plugins.FieldSelect,
 			Required: true,
 			Validate: func(v any) error {
 				s, _ := v.(string)
@@ -450,8 +450,8 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing
 				}
 				return nil
 			},
-			Discover: func(context.Context) ([]plugin.FieldOption, error) {
-				return []plugin.FieldOption{
+			Discover: func(context.Context) ([]plugins.FieldOption, error) {
+				return []plugins.FieldOption{
 					{Value: "http://localhost:11434/v1", Label: "Ollama", Description: "port 11434"},
 				}, nil
 			},
@@ -460,7 +460,7 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing
 
 	// Blank Enter must preserve existing custom port 9999 rather than replacing it with discovered Ollama.
 	var outBuf, errBuf bytes.Buffer
-	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+	res, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
 		UseHuh:   boolPtr(false),
 		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
 		In:       strings.NewReader("\n"),
@@ -480,7 +480,7 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing
 	// Selecting option 2 must still allow switching to the discovered Ollama endpoint.
 	outBuf.Reset()
 	errBuf.Reset()
-	resSwitch, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+	resSwitch, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
 		UseHuh:   boolPtr(false),
 		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
 		In:       strings.NewReader("2\n"),
@@ -497,7 +497,7 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing
 	// An invalid existing value must not be prepended; accepting default falls back to discovered option.
 	outBuf.Reset()
 	errBuf.Reset()
-	resInvalid, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+	resInvalid, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
 		UseHuh:   boolPtr(false),
 		Existing: map[string]any{"baseURL": "not-a-valid-url"},
 		In:       strings.NewReader("\n"),
@@ -518,21 +518,21 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryHuhMode(t *testing.
 	t.Cleanup(func() { huhRun = origRun })
 	huhRun = func(*huh.Form) error { return nil }
 
-	fields := []plugin.FieldSpec{
+	fields := []plugins.FieldSpec{
 		{
 			Key:      "baseURL",
 			Label:    "Serveur local",
-			Kind:     plugin.FieldSelect,
+			Kind:     plugins.FieldSelect,
 			Required: true,
-			Discover: func(context.Context) ([]plugin.FieldOption, error) {
-				return []plugin.FieldOption{
+			Discover: func(context.Context) ([]plugins.FieldOption, error) {
+				return []plugins.FieldOption{
 					{Value: "http://localhost:11434/v1", Label: "Ollama", Description: "port 11434"},
 				}, nil
 			},
 		},
 	}
 
-	res, err := PromptPluginFields(context.Background(), plugin.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
+	res, err := PromptPluginFields(context.Background(), plugins.PluginMeta{ID: "local", DisplayName: "Local"}, fields, FieldPromptOptions{
 		UseHuh:   boolPtr(true),
 		Existing: map[string]any{"baseURL": "http://localhost:9999/v1"},
 	})

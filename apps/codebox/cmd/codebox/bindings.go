@@ -8,7 +8,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // bindingsCmd implements `codebox bindings <subcommand>` (P09): the
@@ -107,7 +107,7 @@ func revokeInstanceBindingWithInvocation(ctx context.Context, inv InvocationCont
 	if err != nil {
 		return false, false, err
 	}
-	return core.RevokeInstanceBinding(ctx, inv.Registry, instance, plugin.CredentialKind(kind), guestEnv)
+	return core.RevokeInstanceBinding(ctx, inv.Registry, instance, plugins.CredentialKind(kind), guestEnv)
 }
 
 // bindingsRevokeCmdWithInvocation lifts the approval and revokes the binding

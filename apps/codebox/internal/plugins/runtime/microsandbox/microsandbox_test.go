@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/internal/rtutil"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/rtutil"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -32,9 +32,9 @@ type fakeMSBClient struct {
 	startScriptErr      map[string]error
 	persistedEnv        map[string]map[string]string
 	persistedSecrets    map[string][]string
-	persistedSecretRefs map[string][]plugin.PersistedSecretRef
+	persistedSecretRefs map[string][]plugins.PersistedSecretRef
 	persistedSecretsErr map[string]error
-	appliedPorts        map[string][]plugin.PortMapping
+	appliedPorts        map[string][]plugins.PortMapping
 	writtenFiles        map[string][]byte
 	createdSpecs        []microsandbox.SandboxSpec
 	rotatedBindings     [][]microsandbox.SecretBindingSpec
@@ -45,8 +45,8 @@ type fakeMSBClient struct {
 	lookupCalls         int
 	startCalls          int
 	stopCalls           int
-	execHandler         func(name, cmd string) (plugin.ExecResult, error)
-	execStdinHandler    func(name, cmd string, stdin []byte) (plugin.ExecResult, error)
+	execHandler         func(name, cmd string) (plugins.ExecResult, error)
+	execStdinHandler    func(name, cmd string, stdin []byte) (plugins.ExecResult, error)
 	onModify            func(name string)
 	rotateErr           error
 	modifyErr           error
@@ -54,7 +54,7 @@ type fakeMSBClient struct {
 	lookupErr           error
 	listErr             error
 	seenHostEnv         map[string]string
-	streamFactory       func(name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error)
+	streamFactory       func(name, cmd string, args []string, cwd string) (plugins.BidirectionalStream, error)
 }
 
 type modifyCall struct {
@@ -89,9 +89,9 @@ func newFakeMSBClient() *fakeMSBClient {
 		startScriptErr:      map[string]error{},
 		persistedEnv:        map[string]map[string]string{},
 		persistedSecrets:    map[string][]string{},
-		persistedSecretRefs: map[string][]plugin.PersistedSecretRef{},
+		persistedSecretRefs: map[string][]plugins.PersistedSecretRef{},
 		persistedSecretsErr: map[string]error{},
-		appliedPorts:        map[string][]plugin.PortMapping{},
+		appliedPorts:        map[string][]plugins.PortMapping{},
 		writtenFiles:        map[string][]byte{},
 		seenHostEnv:         map[string]string{},
 	}
@@ -146,10 +146,10 @@ func (f *fakeMSBClient) Create(_ context.Context, spec microsandbox.SandboxSpec)
 	f.sandboxes[spec.Name] = microsandbox.SandboxInfo{Name: spec.Name, Status: "running"}
 	f.workspaceOwned[spec.Name] = spec.SealedWorkspace
 	f.startScripts[spec.Name] = spec.StartScript
-	ports := []plugin.PortMapping{}
-	if spec.Isolation == plugin.IsolationBackend {
+	ports := []plugins.PortMapping{}
+	if spec.Isolation == plugins.IsolationBackend {
 		bp := rtutil.EffectiveBackendPort(int(spec.BackendPort))
-		ports = append(ports, plugin.PortMapping{Host: bp, Guest: bp})
+		ports = append(ports, plugins.PortMapping{Host: bp, Guest: bp})
 	}
 	if spec.PortsConfigured {
 		ports = append(ports, spec.Ports...)
@@ -227,14 +227,14 @@ func (f *fakeMSBClient) RemoveSecrets(_ context.Context, name string, guestEnvs 
 	return nil
 }
 
-func (f *fakeMSBClient) AppliedPortMappings(_ context.Context, name string) ([]plugin.PortMapping, error) {
+func (f *fakeMSBClient) AppliedPortMappings(_ context.Context, name string) ([]plugins.PortMapping, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ports, ok := f.appliedPorts[name]
 	if !ok {
 		return nil, errors.New("instance inconnue")
 	}
-	return append([]plugin.PortMapping(nil), ports...), nil
+	return append([]plugins.PortMapping(nil), ports...), nil
 }
 
 func (f *fakeMSBClient) WorkspaceMount(_ context.Context, name string) (string, error) {
@@ -303,26 +303,26 @@ func (f *fakeMSBClient) PersistedSecretEnvs(_ context.Context, name string) ([]s
 	return out, nil
 }
 
-func (f *fakeMSBClient) PersistedSecretRefs(_ context.Context, name string) ([]plugin.PersistedSecretRef, error) {
+func (f *fakeMSBClient) PersistedSecretRefs(_ context.Context, name string) ([]plugins.PersistedSecretRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.persistedSecretsErr[name]; err != nil {
 		return nil, err
 	}
-	return append([]plugin.PersistedSecretRef(nil), f.persistedSecretRefs[name]...), nil
+	return append([]plugins.PersistedSecretRef(nil), f.persistedSecretRefs[name]...), nil
 }
 
-func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (plugin.ExecResult, error) {
+func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (plugins.ExecResult, error) {
 	f.mu.Lock()
 	h := f.execHandler
 	f.mu.Unlock()
 	if h != nil {
 		return h(name, command)
 	}
-	return plugin.ExecResult{ExitCode: 0}, nil
+	return plugins.ExecResult{ExitCode: 0}, nil
 }
 
-func (f *fakeMSBClient) ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugin.ExecResult, error) {
+func (f *fakeMSBClient) ExecStdin(ctx context.Context, name, command string, stdin []byte) (plugins.ExecResult, error) {
 	f.mu.Lock()
 	h := f.execStdinHandler
 	f.mu.Unlock()
@@ -346,7 +346,7 @@ func (f *fakeMSBClient) AttachInteractive(_ context.Context, name, cmd string, a
 	return 0, nil
 }
 
-func (f *fakeMSBClient) ExecStream(_ context.Context, name, cmd string, args []string, cwd string) (plugin.BidirectionalStream, error) {
+func (f *fakeMSBClient) ExecStream(_ context.Context, name, cmd string, args []string, cwd string) (plugins.BidirectionalStream, error) {
 	if f.streamFactory != nil {
 		return f.streamFactory(name, cmd, args, cwd)
 	}
@@ -384,7 +384,7 @@ func TestPluginMetadataCapabilitiesLoopbackAndConfigValidation(t *testing.T) {
 		t.Fatalf("unexpected meta: %+v", meta)
 	}
 	caps := p.Capabilities()
-	if caps.WorkspaceMode != plugin.WorkspaceSealed || caps.SecretTransport != plugin.SecretTransportProxy ||
+	if caps.WorkspaceMode != plugins.WorkspaceSealed || caps.SecretTransport != plugins.SecretTransportProxy ||
 		!caps.SupportsBackendMode || !caps.SupportsNonTTYStream || !caps.SupportsHostLoopback ||
 		!caps.SupportsPortForward || !caps.SupportsEgressPolicy || !caps.SupportsBrowserImage || !caps.SupportsReconcile {
 		t.Fatalf("unexpected capabilities: %+v", caps)
@@ -412,7 +412,7 @@ func TestPluginMetadataCapabilitiesLoopbackAndConfigValidation(t *testing.T) {
 		`{"ports":[{"host":4096,"guest":3000}]}`,
 	}
 	for _, raw := range badConfigs {
-		if _, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj", RuntimeConfig: json.RawMessage(raw)}); err == nil {
+		if _, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj", RuntimeConfig: json.RawMessage(raw)}); err == nil {
 			t.Errorf("expected config error for %s", raw)
 		}
 	}
@@ -421,7 +421,7 @@ func TestPluginMetadataCapabilitiesLoopbackAndConfigValidation(t *testing.T) {
 func TestBuildNetworkConfigAndPersistedParsers(t *testing.T) {
 	t.Parallel()
 
-	strict := microsandbox.BuildNetworkConfig(plugin.NetworkModeStrict, []plugin.EgressDestination{
+	strict := microsandbox.BuildNetworkConfig(plugins.NetworkModeStrict, []plugins.EgressDestination{
 		{Host: "api.example.com", Port: "443"},
 		{Host: "127.0.0.1", Port: "8080"}, // non-public IP rejected
 		{Host: "*", Port: "443"},          // wildcard rejected
@@ -466,7 +466,7 @@ func TestBuildNetworkConfigAndPersistedParsers(t *testing.T) {
 		t.Fatalf("ParseWorkspaceMount(bind) = (%q, %v)", mnt, err)
 	}
 	ports, err := microsandbox.ParseAppliedPortMappings(localOwned)
-	if err != nil || !reflect.DeepEqual(ports, []plugin.PortMapping{{Host: 3000, Guest: 3000}}) {
+	if err != nil || !reflect.DeepEqual(ports, []plugins.PortMapping{{Host: 3000, Guest: 3000}}) {
 		t.Fatalf("ParseAppliedPortMappings = (%+v, %v)", ports, err)
 	}
 }
@@ -484,21 +484,21 @@ func TestStartRotatesSecretsFromBootstrapSentinelAndCleansUpOnRotationFailure(t 
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-msb",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			BootEnv:        map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"},
 			PrepScript:     "#!/bin/sh\necho prep\n",
 			ReadinessProbe: "true",
 			GuestLogPath:   "/var/log/opencode.log",
 			ConfigDigest:   "digest-1",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding: plugin.SecretBinding{
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding: plugins.SecretBinding{
 				Kind:       "openai-compatible",
 				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 				AllowHosts: []string{"api.example.com"},
@@ -567,7 +567,7 @@ func TestExistingSandboxGuardsFailClosedOnBindMountPlaintextKeyAndFullPortForwar
 	c1.workspaceMount["proj-1"] = "/home/user/repo"
 	c1.workspaceOwned["proj-1"] = false
 	p1 := microsandbox.New(microsandbox.WithClient(c1), microsandbox.WithOutput(io.Discard, io.Discard))
-	i1, _ := p1.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-1", StateDir: t.TempDir()})
+	i1, _ := p1.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-1", StateDir: t.TempDir()})
 	if err := i1.Start(ctx); err == nil || !strings.Contains(err.Error(), "/home/user/repo") {
 		t.Fatalf("expected bind mount refusal, got %v", err)
 	}
@@ -578,7 +578,7 @@ func TestExistingSandboxGuardsFailClosedOnBindMountPlaintextKeyAndFullPortForwar
 	c2.workspaceOwned["proj-2"] = true
 	c2.persistedEnv["proj-2"] = map[string]string{"ALBERT_API_KEY": "$MSB_FAKE_REAL_SECRET"}
 	p2 := microsandbox.New(microsandbox.WithClient(c2), microsandbox.WithOutput(io.Discard, io.Discard))
-	i2, _ := p2.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-2", StateDir: t.TempDir()})
+	i2, _ := p2.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-2", StateDir: t.TempDir()})
 	if err := i2.Start(ctx); err == nil || !strings.Contains(err.Error(), "ALBERT_API_KEY") {
 		t.Fatalf("expected legacy raw key refusal, got %v", err)
 	}
@@ -589,8 +589,8 @@ func TestExistingSandboxGuardsFailClosedOnBindMountPlaintextKeyAndFullPortForwar
 	c3.workspaceOwned["proj-3"] = true
 	c3.serverPortFwd["proj-3"] = true
 	p3 := microsandbox.New(microsandbox.WithClient(c3), microsandbox.WithOutput(io.Discard, io.Discard))
-	i3, _ := p3.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-3", StateDir: t.TempDir(), Isolation: plugin.IsolationFull})
-	var recreateErr *plugin.ErrRecreateNeeded
+	i3, _ := p3.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-3", StateDir: t.TempDir(), Isolation: plugins.IsolationFull})
+	var recreateErr *plugins.ErrRecreateNeeded
 	if err := i3.Start(ctx); !errors.As(err, &recreateErr) {
 		t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
 	}
@@ -608,13 +608,13 @@ func TestReconcileCreateNoOpConfigRefreshAndCreationFixedRefusal(t *testing.T) {
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	baseSpec := plugin.RuntimeOpenSpec{
+	baseSpec := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-rec",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			BootEnv:        map[string]string{"OPENCODE_CONFIG_CONTENT": `{"v":1}`},
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
@@ -627,7 +627,7 @@ func TestReconcileCreateNoOpConfigRefreshAndCreationFixedRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(1): %v", err)
 	}
-	rec1 := inst1.(plugin.Reconciler)
+	rec1 := inst1.(plugins.Reconciler)
 	if err := rec1.Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create): %v", err)
 	}
@@ -647,7 +647,7 @@ func TestReconcileCreateNoOpConfigRefreshAndCreationFixedRefusal(t *testing.T) {
 	specV2 := baseSpec
 	specV2.AgentSpec.ConfigDigest = "cfg-v2"
 	inst2, _ := p.Open(specV2)
-	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst2.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(refresh): %v", err)
 	}
 	if len(client.modifiedCalls) != 1 || len(client.createdSpecs) != 1 || len(client.removedNames) != 0 {
@@ -658,8 +658,8 @@ func TestReconcileCreateNoOpConfigRefreshAndCreationFixedRefusal(t *testing.T) {
 	specV3 := specV2
 	specV3.RuntimeConfig = json.RawMessage(`{"cpus":4}`)
 	inst3, _ := p.Open(specV3)
-	var recreateErr *plugin.ErrRecreateNeeded
-	if err := inst3.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recreateErr) {
+	var recreateErr *plugins.ErrRecreateNeeded
+	if err := inst3.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recreateErr) {
 		t.Fatalf("expected *plugin.ErrRecreateNeeded for CPU change, got %v", err)
 	}
 	if len(client.removedNames) != 0 {
@@ -699,7 +699,7 @@ func TestRevokeCredentialDryRunLiveStoppedAndStoreScoping(t *testing.T) {
 	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
 
 	// DryRun must report everything WITHOUT mutating any sandbox.
-	dryRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	dryRes, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:     "github",
 		Store:     "keychain",
 		StateDir:  stateDir,
@@ -723,7 +723,7 @@ func TestRevokeCredentialDryRunLiveStoppedAndStoreScoping(t *testing.T) {
 	}
 
 	// Real revoke applies live NoRestart to running instances and NextStart to stopped ones.
-	liveRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	liveRes, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:     "github",
 		Store:     "keychain",
 		StateDir:  stateDir,
@@ -754,7 +754,7 @@ func TestSessionImplementsStreamExecutorAndWritesFiles(t *testing.T) {
 	client := newFakeMSBClient()
 	client.sandboxes["proj-sess"] = microsandbox.SandboxInfo{Name: "proj-sess", Status: "running"}
 	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
-	inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-sess", StateDir: t.TempDir()})
+	inst, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-sess", StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
 	}
@@ -766,7 +766,7 @@ func TestSessionImplementsStreamExecutorAndWritesFiles(t *testing.T) {
 	if sess.WorkspacePath() != "/workspace" {
 		t.Fatalf("WorkspacePath() = %q, want /workspace", sess.WorkspacePath())
 	}
-	if _, ok := sess.(plugin.StreamExecutor); !ok {
+	if _, ok := sess.(plugins.StreamExecutor); !ok {
 		t.Fatal("microsandbox GuestSession must implement StreamExecutor")
 	}
 	if err := sess.WriteBytes(ctx, []byte("payload"), "/tmp/a.txt", 0o600); err != nil {
@@ -796,27 +796,27 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 	)
 
 	// Start with both provider + optional GitHub binding.
-	initial := plugin.RuntimeOpenSpec{
+	initial := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-revoke-rec",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
 			ConfigDigest:   "d1",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{
+		ResolvedBindings: []plugins.ResolvedSecretBinding{
 			{
-				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+				Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
 				Value:     "sk-1",
 				Source:    "store",
 				Store:     "keychain",
 				Reference: "openai-compatible:api.example.com",
 			},
 			{
-				Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
+				Binding:   plugins.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
 				Value:     "ghp-1",
 				Source:    "store",
 				Store:     "keychain",
@@ -828,7 +828,7 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 	if err != nil {
 		t.Fatalf("Open(1): %v", err)
 	}
-	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create): %v", err)
 	}
 
@@ -841,8 +841,8 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 	if err != nil {
 		t.Fatalf("Open(2): %v", err)
 	}
-	var recErr *plugin.ErrRecreateNeeded
-	if err := inst2.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+	var recErr *plugins.ErrRecreateNeeded
+	if err := inst2.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
 		t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
 	}
 	if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
@@ -860,13 +860,13 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 		t.Fatalf("Open(resume): %v", err)
 	}
 	var relaunched bool
-	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+	client.execHandler = func(_, cmd string) (plugins.ExecResult, error) {
 		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "transient fail"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "transient fail"}, nil
 		}
-		return plugin.ExecResult{ExitCode: 0}, nil
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
-	if err := instResume.(plugin.Reconciler).Reconcile(ctx); err == nil {
+	if err := instResume.(plugins.Reconciler).Reconcile(ctx); err == nil {
 		t.Fatal("expected first reconcile to fail at relaunch step")
 	}
 	afterFail, err := rtutil.ReadInstanceState(statePath)
@@ -876,13 +876,13 @@ func TestReconcileRevokesDroppedBindingsBeforeErrRecreateNeededAndResumesInterru
 
 	// Retry: must resume from the failed step without re-running completed OpRefreshCredentials!
 	modCountBefore := len(client.modifiedCalls)
-	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+	client.execHandler = func(_, cmd string) (plugins.ExecResult, error) {
 		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
 			relaunched = true
 		}
-		return plugin.ExecResult{ExitCode: 0}, nil
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
-	if err := instResume.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := instResume.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(resume): %v", err)
 	}
 	if !relaunched {
@@ -909,27 +909,27 @@ func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	base := plugin.RuntimeOpenSpec{
+	base := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-retry-drop",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
 			ConfigDigest:   "d1",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{
+		ResolvedBindings: []plugins.ResolvedSecretBinding{
 			{
-				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+				Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
 				Value:     "sk-1",
 				Source:    "store",
 				Store:     "keychain",
 				Reference: "openai-compatible:api.example.com",
 			},
 			{
-				Binding:   plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
+				Binding:   plugins.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
 				Value:     "ghp-1",
 				Source:    "store",
 				Store:     "keychain",
@@ -942,7 +942,7 @@ func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.
 	if err != nil {
 		t.Fatalf("Open(1): %v", err)
 	}
-	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create): %v", err)
 	}
 
@@ -954,7 +954,7 @@ func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.
 	if err != nil {
 		t.Fatalf("Open(2): %v", err)
 	}
-	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err == nil {
+	if err := inst2.(plugins.Reconciler).Reconcile(ctx); err == nil {
 		t.Fatal("expected first reconcile to fail at OpRefreshCredentials")
 	}
 
@@ -972,7 +972,7 @@ func TestReconcilePreservesWithdrawnBindingsAcrossFailedRefreshRetry(t *testing.
 
 	// Retry after clearing transient error: ModifyNextStart MUST still receive GITHUB_TOKEN in secretsRemove.
 	client.modifyErr = nil
-	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst2.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(retry): %v", err)
 	}
 	if len(client.modifiedCalls) != 1 {
@@ -1012,27 +1012,27 @@ func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-env-drop",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
 			ConfigDigest:   "d1",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{
+		ResolvedBindings: []plugins.ResolvedSecretBinding{
 			{
-				Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+				Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
 				Value:     "sk-1",
 				Source:    "store",
 				Store:     "keychain",
 				Reference: "openai-compatible:api.example.com",
 			},
 			{
-				Binding: plugin.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
+				Binding: plugins.SecretBinding{Kind: "github", GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com"}, Optional: true},
 				Value:   "ghp-from-host-env",
 				Source:  "env",
 			},
@@ -1043,12 +1043,12 @@ func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(1): %v", err)
 	}
-	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create): %v", err)
 	}
 
 	// Host-store RevokeCredential must STILL skip env-sourced GITHUB_TOKEN.
-	dryRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	dryRes, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:     "github",
 		Store:     "keychain",
 		StateDir:  stateDir,
@@ -1069,7 +1069,7 @@ func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(2): %v", err)
 	}
-	if err := inst2.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst2.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(withdraw env): %v", err)
 	}
 	if len(client.modifiedCalls) != 1 {
@@ -1089,15 +1089,15 @@ func TestReconcileWithdrawsEnvSourcedBindingsWithoutStoreRevoke(t *testing.T) {
 	spec2 := spec
 	spec2.InstanceName = "proj-env-recreate"
 	inst3, _ := p.Open(spec2)
-	if err := inst3.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst3.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create 2): %v", err)
 	}
 	dropAndResize := spec2
 	dropAndResize.ResolvedBindings = spec2.ResolvedBindings[:1]
 	dropAndResize.RuntimeConfig = json.RawMessage(`{"cpus":4}`)
 	inst4, _ := p.Open(dropAndResize)
-	var recErr *plugin.ErrRecreateNeeded
-	if err := inst4.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+	var recErr *plugins.ErrRecreateNeeded
+	if err := inst4.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
 		t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
 	}
 	if len(client.removedSecrets) != 1 || client.removedSecrets[0].name != "proj-env-recreate" || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
@@ -1117,15 +1117,15 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	base := plugin.RuntimeOpenSpec{
+	base := plugins.RuntimeOpenSpec{
 		InstanceName:    "proj-net-drift",
 		StateDir:        stateDir,
-		Isolation:       plugin.IsolationFull,
-		NetworkMode:     plugin.NetworkModeStrict,
+		Isolation:       plugins.IsolationFull,
+		NetworkMode:     plugins.NetworkModeStrict,
 		RuntimeConfig:   json.RawMessage(`{"dnsNameservers":["1.1.1.1","9.9.9.9"]}`),
 		LocalModelPorts: []int{11434, 1234},
 		AgentID:         "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
 			ConfigDigest:   "d1",
@@ -1136,7 +1136,7 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 	if err != nil {
 		t.Fatalf("Open(1): %v", err)
 	}
-	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(create): %v", err)
 	}
 	if !reflect.DeepEqual(client.createdSpecs[0].LocalModelPorts, []int{1234, 11434}) {
@@ -1147,7 +1147,7 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 	}
 
 	// Identical config -> no-op.
-	if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(noop): %v", err)
 	}
 
@@ -1158,8 +1158,8 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 	if err != nil {
 		t.Fatalf("Open(dns): %v", err)
 	}
-	var recErr *plugin.ErrRecreateNeeded
-	if err := instDNS.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
+	var recErr *plugins.ErrRecreateNeeded
+	if err := instDNS.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
 		t.Fatalf("expected DNS ErrRecreateNeeded, got %v", err)
 	}
 
@@ -1171,7 +1171,7 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 		t.Fatalf("Open(dns cleared): %v", err)
 	}
 	recErr = nil
-	if err := instDNSCleared.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
+	if err := instDNSCleared.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "DNS") {
 		t.Fatalf("expected DNS cleared ErrRecreateNeeded, got %v", err)
 	}
 
@@ -1183,7 +1183,7 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 		t.Fatalf("Open(ports): %v", err)
 	}
 	recErr = nil
-	if err := instPorts.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "modèles locaux") {
+	if err := instPorts.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "modèles locaux") {
 		t.Fatalf("expected local ports ErrRecreateNeeded, got %v", err)
 	}
 }
@@ -1219,22 +1219,22 @@ func TestReconcileIsolatesStateFromAgentVMRuntime(t *testing.T) {
 		microsandbox.WithOutput(io.Discard, io.Discard),
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "shared-proj",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		AgentID:      "opencode",
-		AgentSpec:    plugin.AgentGuestSpec{PrepScript: "#!/bin/sh\necho ok\n", ReadinessProbe: "true", ConfigDigest: "d1"},
+		AgentSpec:    plugins.AgentGuestSpec{PrepScript: "#!/bin/sh\necho ok\n", ReadinessProbe: "true", ConfigDigest: "d1"},
 	})
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
 	}
-	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(): %v", err)
 	}
 
 	// Subsequent Reconcile must be a clean no-op without seeing agent-vm's CPUs/Image.
-	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(2): %v", err)
 	}
 
@@ -1260,19 +1260,19 @@ func TestWaitReadyRelaunchesIdleGuestUntilReady(t *testing.T) {
 
 	probes := 0
 	relaunches := 0
-	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+	client.execHandler = func(_, cmd string) (plugins.ExecResult, error) {
 		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
 			relaunches++
-			return plugin.ExecResult{ExitCode: 0}, nil
+			return plugins.ExecResult{ExitCode: 0}, nil
 		}
 		probes++
 		switch probes {
 		case 1:
-			return plugin.ExecResult{ExitCode: 3}, nil // idle -> triggers relaunch
+			return plugins.ExecResult{ExitCode: 3}, nil // idle -> triggers relaunch
 		case 2:
-			return plugin.ExecResult{ExitCode: 2, Stderr: "100:1700000001"}, nil // making progress
+			return plugins.ExecResult{ExitCode: 2, Stderr: "100:1700000001"}, nil // making progress
 		default:
-			return plugin.ExecResult{ExitCode: 0}, nil // ready
+			return plugins.ExecResult{ExitCode: 0}, nil // ready
 		}
 	}
 
@@ -1281,12 +1281,12 @@ func TestWaitReadyRelaunchesIdleGuestUntilReady(t *testing.T) {
 		microsandbox.WithOutput(io.Discard, io.Discard),
 		microsandbox.WithTimings(0, time.Millisecond, 2*time.Second, 2),
 	)
-	inst, err := p.Open(plugin.RuntimeOpenSpec{
+	inst, err := p.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-wait",
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		StartTimeout: time.Second,
-		AgentSpec:    plugin.AgentGuestSpec{ReadinessProbe: "test -f /ready"},
+		AgentSpec:    plugins.AgentGuestSpec{ReadinessProbe: "test -f /ready"},
 	})
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
@@ -1343,7 +1343,7 @@ func TestLegacyUnlabelledSandboxIncludedInRevocationAndRunningInstances(t *testi
 		t.Fatalf("RunningInstances() = %v, want %v", running, wantRunning)
 	}
 
-	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:     "github",
 		Store:     "keychain",
 		StateDir:  stateDir,
@@ -1363,7 +1363,7 @@ func TestLegacyUnlabelledSandboxIncludedInRevocationAndRunningInstances(t *testi
 	// RevokeCredential must only touch it once.
 	client.removedSecrets = nil
 	client.sandboxes[microsandbox.LegacySandboxName] = client.unlabelled[microsandbox.LegacySandboxName]
-	res2, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	res2, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:     "github",
 		Store:     "keychain",
 		StateDir:  stateDir,
@@ -1389,19 +1389,19 @@ func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
 		microsandbox.WithTimings(0, time.Millisecond, time.Second, 2),
 	)
 
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName: "proj-create-replay",
 		StateDir:     stateDir,
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		AgentID:      "opencode",
-		AgentSpec: plugin.AgentGuestSpec{
+		AgentSpec: plugins.AgentGuestSpec{
 			PrepScript:     "#!/bin/sh\necho ok\n",
 			ReadinessProbe: "true",
 			ConfigDigest:   "d1",
 		},
-		ResolvedBindings: []plugin.ResolvedSecretBinding{{
-			Binding:   plugin.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
+		ResolvedBindings: []plugins.ResolvedSecretBinding{{
+			Binding:   plugins.SecretBinding{Kind: "openai-compatible", GuestEnv: "OPENAI_COMPATIBLE_API_KEY", AllowHosts: []string{"api.example.com"}, Provider: true},
 			Value:     "sk-1",
 			Source:    "store",
 			Store:     "keychain",
@@ -1410,17 +1410,17 @@ func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
 	}
 
 	// Attempt 1: Create + RotateSecretsLive succeed, then launchStartScript fails transiently.
-	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+	client.execHandler = func(_, cmd string) (plugins.ExecResult, error) {
 		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "guest boot not ready"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "guest boot not ready"}, nil
 		}
-		return plugin.ExecResult{ExitCode: 0}, nil
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
 	inst, err := p.Open(spec)
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
 	}
-	if err := inst.(plugin.Reconciler).Reconcile(ctx); err == nil {
+	if err := inst.(plugins.Reconciler).Reconcile(ctx); err == nil {
 		t.Fatal("expected first reconcile to fail at script launch")
 	}
 	if len(client.createdSpecs) != 1 {
@@ -1435,10 +1435,10 @@ func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
 
 	// Attempt 2 (sandbox still running): retry must recover the existing sandbox
 	// without calling Create again (which would fail with "sandbox already exists").
-	client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
-		return plugin.ExecResult{ExitCode: 0}, nil
+	client.execHandler = func(_, _ string) (plugins.ExecResult, error) {
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
-	if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(replay running): %v", err)
 	}
 	if len(client.createdSpecs) != 1 {
@@ -1452,27 +1452,27 @@ func TestReconcileReplaysCreateWithoutRecreatingExistingSandbox(t *testing.T) {
 	// Also verify replay when the already-created sandbox was stopped before retry.
 	specStopped := spec
 	specStopped.InstanceName = "proj-create-replay-stopped"
-	client.execHandler = func(_, cmd string) (plugin.ExecResult, error) {
+	client.execHandler = func(_, cmd string) (plugins.ExecResult, error) {
 		if strings.Contains(cmd, "nohup sh /.msb/scripts/start") {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "transient fail"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "transient fail"}, nil
 		}
-		return plugin.ExecResult{ExitCode: 0}, nil
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
 	instStopped, err := p.Open(specStopped)
 	if err != nil {
 		t.Fatalf("Open(stopped): %v", err)
 	}
-	if err := instStopped.(plugin.Reconciler).Reconcile(ctx); err == nil {
+	if err := instStopped.(plugins.Reconciler).Reconcile(ctx); err == nil {
 		t.Fatal("expected first reconcile (stopped case) to fail")
 	}
 	if err := client.Stop(ctx, specStopped.InstanceName); err != nil {
 		t.Fatal(err)
 	}
 	modBefore := len(client.modifiedCalls)
-	client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
-		return plugin.ExecResult{ExitCode: 0}, nil
+	client.execHandler = func(_, _ string) (plugins.ExecResult, error) {
+		return plugins.ExecResult{ExitCode: 0}, nil
 	}
-	if err := instStopped.(plugin.Reconciler).Reconcile(ctx); err != nil {
+	if err := instStopped.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(replay stopped): %v", err)
 	}
 	if len(client.createdSpecs) != 2 {
@@ -1495,7 +1495,7 @@ func TestRevokeCredentialResolvesBuiltInFallbackAndFailsClosedOnUnknownUntracked
 
 	// 1. Built-in entry ("github") with NO req.GuestEnvs on an untracked sandbox
 	// MUST resolve fallback guest envs and revoke them instead of silently no-oping.
-	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:    "github",
 		Store:    "keychain",
 		StateDir: stateDir,
@@ -1513,7 +1513,7 @@ func TestRevokeCredentialResolvesBuiltInFallbackAndFailsClosedOnUnknownUntracked
 	// 2. Unrecognized custom entry with NO req.GuestEnvs on an untracked sandbox
 	// MUST fail closed instead of returning success with zero proxy removals.
 	client.removedSecrets = nil
-	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:    "unknown-custom-secret",
 		Store:    "keychain",
 		StateDir: stateDir,
@@ -1544,10 +1544,10 @@ func TestWithRuntimeInstallerInvokedOnStartAndReconcile(t *testing.T) {
 		{microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithRuntimeInstaller(installer), microsandbox.WithOutput(io.Discard, io.Discard)},
 	} {
 		p := microsandbox.New(opts...)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-installer",
 			StateDir:     t.TempDir(),
-			Isolation:    plugin.IsolationFull,
+			Isolation:    plugins.IsolationFull,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
@@ -1556,7 +1556,7 @@ func TestWithRuntimeInstallerInvokedOnStartAndReconcile(t *testing.T) {
 		if err := inst.Start(ctx); !errors.Is(err, sentinel) {
 			t.Fatalf("Start() = %v, want %v", err, sentinel)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, sentinel) {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.Is(err, sentinel) {
 			t.Fatalf("Reconcile() = %v, want %v", err, sentinel)
 		}
 		if calls != before+2 {
@@ -1578,10 +1578,10 @@ func TestWithRuntimeValidatorGatesDoctorFailClosed(t *testing.T) {
 	t.Setenv("MSB_PATH", script)
 
 	bare := microsandbox.New(microsandbox.WithOutput(io.Discard, io.Discard))
-	bareInst, err := bare.Open(plugin.RuntimeOpenSpec{
+	bareInst, err := bare.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-unvalidated",
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 	})
 	if err != nil {
 		t.Fatalf("Open(bare): %v", err)
@@ -1607,10 +1607,10 @@ func TestWithRuntimeValidatorGatesDoctorFailClosed(t *testing.T) {
 		{microsandbox.WithClient(microsandbox.SDKClient{}), microsandbox.WithRuntimeValidator(validator), microsandbox.WithOutput(io.Discard, io.Discard)},
 	} {
 		p := microsandbox.New(opts...)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-validator",
 			StateDir:     t.TempDir(),
-			Isolation:    plugin.IsolationFull,
+			Isolation:    plugins.IsolationFull,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
@@ -1647,11 +1647,11 @@ func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWith
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-mode",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationBackend,
-			AgentSpec: plugin.AgentGuestSpec{
+			Isolation:    plugins.IsolationBackend,
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
 			},
 		})
@@ -1659,8 +1659,8 @@ func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWith
 			t.Fatalf("Open(): %v", err)
 		}
 
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "full -> backend") {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "full -> backend") {
 			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning full -> backend", err)
 		}
 		if len(client.modifiedCalls) != 0 || client.stopCalls != 0 || client.startCalls != 0 {
@@ -1701,17 +1701,17 @@ func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWith
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-mode-rev",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationFull,
+			Isolation:    plugins.IsolationFull,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
 
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
 			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning backend -> full", err)
 		}
 		if err := inst.Start(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "backend -> full") {
@@ -1735,19 +1735,19 @@ func TestReconcileStartAndRestartRejectPersistedStartScriptIsolationMismatchWith
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-mode-ok",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationFull,
+			Isolation:    plugins.IsolationFull,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(matching full mode): %v", err)
 		}
 		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-mode-ok")
-		if err != nil || st == nil || st.Isolation != string(plugin.IsolationFull) {
+		if err != nil || st == nil || st.Isolation != string(plugins.IsolationFull) {
 			t.Fatalf("expected persisted full state after matching reconcile, got (%+v, %v)", st, err)
 		}
 	})
@@ -1757,9 +1757,9 @@ func TestModifyNextStartAndRecreateRemoveWithdrawnBindingsWithoutHostState(t *te
 	// Not parallel: Reconcile uses WithHostSecrets to set process-global
 	// CODEBOX_HOST_* transport env vars.
 	ctx := context.Background()
-	providerOnly := []plugin.ResolvedSecretBinding{
+	providerOnly := []plugins.ResolvedSecretBinding{
 		{
-			Binding: plugin.SecretBinding{
+			Binding: plugins.SecretBinding{
 				Kind:       "openai-compatible",
 				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 				AllowHosts: []string{"api.example.com"},
@@ -1787,16 +1787,16 @@ func TestModifyNextStartAndRecreateRemoveWithdrawnBindingsWithoutHostState(t *te
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-nostate-withdraw",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerOnly,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(): %v", err)
 		}
 		if len(client.modifiedCalls) != 1 {
@@ -1836,16 +1836,16 @@ func TestModifyNextStartAndRecreateRemoveWithdrawnBindingsWithoutHostState(t *te
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-legacy-env-omit",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerOnly,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(): %v", err)
 		}
 		if len(client.modifiedCalls) != 1 {
@@ -1878,20 +1878,20 @@ func TestModifyNextStartAndRecreateRemoveWithdrawnBindingsWithoutHostState(t *te
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-nostate-recreate",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationBackend,
+			Isolation:        plugins.IsolationBackend,
 			ResolvedBindings: providerOnly,
-			AgentSpec: plugin.AgentGuestSpec{
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"opencode", "serve"},
 			},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
 			t.Fatalf("expected *plugin.ErrRecreateNeeded, got %v", err)
 		}
 		if len(client.removedSecrets) != 1 || !client.removedSecrets[0].live || !reflect.DeepEqual(client.removedSecrets[0].guestEnvs, []string{"GITHUB_TOKEN"}) {
@@ -1964,18 +1964,18 @@ func TestReconcileDetectsLegacyHarnessChangeFromOpenCodeToPi(t *testing.T) {
 				microsandbox.WithTimings(0, 0, time.Second, 1),
 				microsandbox.WithOutput(io.Discard, io.Discard),
 			)
-			inst, err := p.Open(plugin.RuntimeOpenSpec{
+			inst, err := p.Open(plugins.RuntimeOpenSpec{
 				InstanceName: decoded.Instance,
 				AgentID:      tc.desiredAgentID,
 				StateDir:     stateDir,
-				Isolation:    plugin.IsolationFull,
+				Isolation:    plugins.IsolationFull,
 			})
 			if err != nil {
 				t.Fatalf("Open(): %v", err)
 			}
-			err = inst.(plugin.Reconciler).Reconcile(ctx)
+			err = inst.(plugins.Reconciler).Reconcile(ctx)
 			if tc.wantRecreate != "" {
-				var recErr *plugin.ErrRecreateNeeded
+				var recErr *plugins.ErrRecreateNeeded
 				if !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, tc.wantRecreate) {
 					t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded containing %q", err, tc.wantRecreate)
 				}
@@ -2032,33 +2032,33 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		instA, err := p.Open(plugin.RuntimeOpenSpec{
+		instA, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-lock",
 			AgentID:      "opencode",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationFull,
-			AgentSpec:    plugin.AgentGuestSpec{ConfigDigest: "config-A"},
+			Isolation:    plugins.IsolationFull,
+			AgentSpec:    plugins.AgentGuestSpec{ConfigDigest: "config-A"},
 		})
 		if err != nil {
 			t.Fatalf("Open(A): %v", err)
 		}
-		instB, err := p.Open(plugin.RuntimeOpenSpec{
+		instB, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-lock",
 			AgentID:      "opencode",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationFull,
-			AgentSpec:    plugin.AgentGuestSpec{ConfigDigest: "config-B"},
+			Isolation:    plugins.IsolationFull,
+			AgentSpec:    plugins.AgentGuestSpec{ConfigDigest: "config-B"},
 		})
 		if err != nil {
 			t.Fatalf("Open(B): %v", err)
 		}
 
 		errA := make(chan error, 1)
-		go func() { errA <- instA.(plugin.Reconciler).Reconcile(ctx) }()
+		go func() { errA <- instA.(plugins.Reconciler).Reconcile(ctx) }()
 		<-firstEntered
 
 		errB := make(chan error, 1)
-		go func() { errB <- instB.(plugin.Reconciler).Reconcile(ctx) }()
+		go func() { errB <- instB.(plugins.Reconciler).Reconcile(ctx) }()
 
 		// Give B ample time to attempt acquiring the instance lock while A is paused.
 		time.Sleep(80 * time.Millisecond)
@@ -2080,7 +2080,7 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 		// Reconcile(B) ran strictly after Reconcile(A) finished and wrote state,
 		// so a subsequent reconcile for B must be a healthy no-op (zero extra modifies).
 		modsAfterB := len(client.modifiedCalls)
-		if err := instB.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instB.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(B no-op check): %v", err)
 		}
 		if len(client.modifiedCalls) != modsAfterB {
@@ -2103,10 +2103,10 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-ext-lock",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationFull,
+			Isolation:    plugins.IsolationFull,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
@@ -2114,7 +2114,7 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 
 		shortCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
 		defer cancel()
-		if err := inst.(plugin.Reconciler).Reconcile(shortCtx); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		if err := inst.(plugins.Reconciler).Reconcile(shortCtx); err == nil || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("expected lock wait to fail with DeadlineExceeded while external lock is held, got %v", err)
 		}
 		if client.lookupCalls != 0 {
@@ -2122,7 +2122,7 @@ func TestReconcileSerializesConcurrentProcessesWithInstanceLock(t *testing.T) {
 		}
 
 		release()
-		if err := inst.(plugin.Reconciler).Reconcile(context.Background()); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(context.Background()); err != nil {
 			t.Fatalf("Reconcile after lock release: %v", err)
 		}
 	})
@@ -2184,13 +2184,13 @@ func TestRestartRevokesWithdrawnBindingsBeforeErrRecreateNeeded(t *testing.T) {
 				microsandbox.WithOutput(io.Discard, io.Discard),
 			)
 			instName := "proj-restart-revoke-" + tc.status
-			baseSpec := plugin.RuntimeOpenSpec{
+			baseSpec := plugins.RuntimeOpenSpec{
 				InstanceName: instName,
 				StateDir:     stateDir,
-				Isolation:    plugin.IsolationFull,
-				ResolvedBindings: []plugin.ResolvedSecretBinding{
+				Isolation:    plugins.IsolationFull,
+				ResolvedBindings: []plugins.ResolvedSecretBinding{
 					{
-						Binding: plugin.SecretBinding{
+						Binding: plugins.SecretBinding{
 							Kind:       "openai-compatible",
 							GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 							AllowHosts: []string{"api.example.com"},
@@ -2201,7 +2201,7 @@ func TestRestartRevokesWithdrawnBindingsBeforeErrRecreateNeeded(t *testing.T) {
 						Store:  "keychain",
 					},
 					{
-						Binding: plugin.SecretBinding{
+						Binding: plugins.SecretBinding{
 							Kind:       "github",
 							GuestEnv:   "GITHUB_TOKEN",
 							AllowHosts: []string{"github.com"},
@@ -2217,7 +2217,7 @@ func TestRestartRevokesWithdrawnBindingsBeforeErrRecreateNeeded(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open(1): %v", err)
 			}
-			if err := inst1.(plugin.Reconciler).Reconcile(ctx); err != nil {
+			if err := inst1.(plugins.Reconciler).Reconcile(ctx); err != nil {
 				t.Fatalf("Reconcile(initial): %v", err)
 			}
 			if tc.status == "stopped" {
@@ -2235,7 +2235,7 @@ func TestRestartRevokesWithdrawnBindingsBeforeErrRecreateNeeded(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open(2): %v", err)
 			}
-			var recErr *plugin.ErrRecreateNeeded
+			var recErr *plugins.ErrRecreateNeeded
 			if err := inst2.Restart(ctx); !errors.As(err, &recErr) {
 				t.Fatalf("Restart() = %v, want *plugin.ErrRecreateNeeded", err)
 			}
@@ -2263,7 +2263,7 @@ func TestRevokeCredentialDiscoversInstanceSpecificProviderVarsAndFailsClosedWhen
 	// 1. Missing host state + canonical provider ref "openai-compatible:openrouter.ai"
 	// with only default fallback OPENAI_COMPATIBLE_API_KEY in req.GuestEnvs MUST
 	// discover and revoke persisted CODEBOX_PROVIDER_OPENROUTER_API_KEY as well.
-	res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "openai-compatible:openrouter.ai",
 		Store:            "keychain",
 		StateDir:         stateDir,
@@ -2285,7 +2285,7 @@ func TestRevokeCredentialDiscoversInstanceSpecificProviderVarsAndFailsClosedWhen
 	// revocation MUST fail closed rather than removing only the default env and claiming success.
 	client.removedSecrets = nil
 	client.persistedSecretsErr["sb-openrouter"] = errors.New("configuration redacted")
-	if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+	if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 		Entry:            "openai-compatible:openrouter.ai",
 		Store:            "keychain",
 		StateDir:         stateDir,
@@ -2302,9 +2302,9 @@ func TestRevokeCredentialDiscoversInstanceSpecificProviderVarsAndFailsClosedWhen
 func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 	// Not parallel: subtests with ResolvedBindings use WithHostSecrets.
 	ctx := context.Background()
-	providerOnly := []plugin.ResolvedSecretBinding{
+	providerOnly := []plugins.ResolvedSecretBinding{
 		{
-			Binding: plugin.SecretBinding{
+			Binding: plugins.SecretBinding{
 				Kind:       "openai-compatible",
 				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 				AllowHosts: []string{"api.example.com"},
@@ -2322,7 +2322,7 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 		client.sandboxes["proj-be-port"] = microsandbox.SandboxInfo{Name: "proj-be-port", Status: "running"}
 		client.workspaceOwned["proj-be-port"] = true
 		client.startScripts["proj-be-port"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
-		client.appliedPorts["proj-be-port"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+		client.appliedPorts["proj-be-port"] = []plugins.PortMapping{{Host: 4096, Guest: 4096}}
 		client.persistedEnv["proj-be-port"] = map[string]string{
 			"OPENAI_COMPATIBLE_API_KEY": "$MSB_OPENAI_COMPATIBLE_API_KEY",
 			"GITHUB_TOKEN":              "$MSB_GITHUB_TOKEN",
@@ -2334,13 +2334,13 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-be-port",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationBackend,
+			Isolation:        plugins.IsolationBackend,
 			BackendPort:      5000,
 			ResolvedBindings: providerOnly,
-			AgentSpec: plugin.AgentGuestSpec{
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "5000"},
 			},
 		})
@@ -2348,8 +2348,8 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			t.Fatalf("Open(): %v", err)
 		}
 
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") || !strings.Contains(recErr.Reason, "5000") {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") || !strings.Contains(recErr.Reason, "5000") {
 			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning 4096 -> 5000", err)
 		}
 		if len(client.modifiedCalls) != 0 || client.stopCalls != 0 || client.startCalls != 0 {
@@ -2385,7 +2385,7 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 		client.sandboxes["proj-be-map"] = microsandbox.SandboxInfo{Name: "proj-be-map", Status: "running"}
 		client.workspaceOwned["proj-be-map"] = true
 		client.startScripts["proj-be-map"] = "#!/bin/sh\nset -eu\nexec 'custom-agent' 'serve'\n"
-		client.appliedPorts["proj-be-map"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+		client.appliedPorts["proj-be-map"] = []plugins.PortMapping{{Host: 4096, Guest: 4096}}
 
 		p := microsandbox.New(
 			microsandbox.WithClient(client),
@@ -2393,20 +2393,20 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-be-map",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationBackend,
+			Isolation:    plugins.IsolationBackend,
 			BackendPort:  5000,
-			AgentSpec: plugin.AgentGuestSpec{
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"custom-agent", "serve"},
 			},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "5000") {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "5000") {
 			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning missing backend port 5000", err)
 		}
 	})
@@ -2419,7 +2419,7 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 		client.startScripts["proj-be-script"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
 		// Port 5000 happened to be published earlier (e.g. as a preview port),
 		// but the persisted server command still serves on 4096.
-		client.appliedPorts["proj-be-script"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}, {Host: 5000, Guest: 5000}}
+		client.appliedPorts["proj-be-script"] = []plugins.PortMapping{{Host: 4096, Guest: 4096}, {Host: 5000, Guest: 5000}}
 
 		p := microsandbox.New(
 			microsandbox.WithClient(client),
@@ -2427,17 +2427,17 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-be-script",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationBackend,
+			Isolation:    plugins.IsolationBackend,
 			BackendPort:  5000,
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "4096 -> 5000") {
 			t.Fatalf("Reconcile() = %v, want *plugin.ErrRecreateNeeded mentioning script port 4096 -> 5000", err)
 		}
 	})
@@ -2456,20 +2456,20 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-be-unreadable",
 			StateDir:     stateDir,
-			Isolation:    plugin.IsolationBackend,
+			Isolation:    plugins.IsolationBackend,
 			BackendPort:  4096,
-			AgentSpec: plugin.AgentGuestSpec{
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
 			},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		var recErr *plugin.ErrRecreateNeeded
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
+		var recErr *plugins.ErrRecreateNeeded
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) {
 			t.Fatalf("Reconcile() = %v, want fail-closed *plugin.ErrRecreateNeeded on unreadable ports", err)
 		}
 	})
@@ -2481,7 +2481,7 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 		client.workspaceOwned["proj-be-ok"] = true
 		// Unquoted legacy backend start script format matching plugin ServerEntrypoint argv.
 		client.startScripts["proj-be-ok"] = "#!/bin/sh\nset -eu\nexec opencode serve --hostname 0.0.0.0 --port 4096\n"
-		client.appliedPorts["proj-be-ok"] = []plugin.PortMapping{{Host: 4096, Guest: 4096}}
+		client.appliedPorts["proj-be-ok"] = []plugins.PortMapping{{Host: 4096, Guest: 4096}}
 
 		p := microsandbox.New(
 			microsandbox.WithClient(client),
@@ -2489,24 +2489,24 @@ func TestBackendAdoptionChecksPersistedPortAndCommand(t *testing.T) {
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-be-ok",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationBackend,
+			Isolation:        plugins.IsolationBackend,
 			BackendPort:      4096,
 			ResolvedBindings: providerOnly,
-			AgentSpec: plugin.AgentGuestSpec{
+			AgentSpec: plugins.AgentGuestSpec{
 				ServerEntrypoint: []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"},
 			},
 		})
 		if err != nil {
 			t.Fatalf("Open(): %v", err)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(matching backend port): %v", err)
 		}
 		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-be-ok")
-		if err != nil || st == nil || st.Isolation != string(plugin.IsolationBackend) {
+		if err != nil || st == nil || st.Isolation != string(plugins.IsolationBackend) {
 			t.Fatalf("expected persisted backend state after matching adoption, got (%+v, %v)", st, err)
 		}
 	})
@@ -2516,9 +2516,9 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 	// Not parallel: Start and Reconcile use WithHostSecrets to set process-global
 	// CODEBOX_HOST_* transport env vars.
 	ctx := context.Background()
-	providerOnly := []plugin.ResolvedSecretBinding{
+	providerOnly := []plugins.ResolvedSecretBinding{
 		{
-			Binding: plugin.SecretBinding{
+			Binding: plugins.SecretBinding{
 				Kind:       "openai-compatible",
 				GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 				AllowHosts: []string{"api.example.com"},
@@ -2546,10 +2546,10 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-start-untracked",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerOnly,
 		})
 		if err != nil {
@@ -2571,7 +2571,7 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 
 		// RevokeCredential("github") MUST still see unknown/pending provenance
 		// and live-revoke GITHUB_TOKEN instead of skipping as VerdictOther.
-		revRes, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		revRes, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:     "github",
 			Store:     "keychain",
 			StateDir:  stateDir,
@@ -2589,7 +2589,7 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 
 		// Subsequent Reconcile MUST NOT take the healthy no-op path; it must
 		// refresh credentials (removing GITHUB_TOKEN) and restart before writing state.
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(): %v", err)
 		}
 		if len(client.modifiedCalls) != 1 || client.stopCalls != 1 || client.startCalls != 1 {
@@ -2609,7 +2609,7 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 		// Only AFTER Reconcile finishes cleanly should RevokeCredential("github")
 		// classify the sandbox as VerdictOther (zero further removals).
 		client.removedSecrets = nil
-		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:     "github",
 			Store:     "keychain",
 			StateDir:  stateDir,
@@ -2649,10 +2649,10 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 					microsandbox.WithTimings(0, 0, time.Second, 1),
 					microsandbox.WithOutput(io.Discard, io.Discard),
 				)
-				inst, err := p.Open(plugin.RuntimeOpenSpec{
+				inst, err := p.Open(plugins.RuntimeOpenSpec{
 					InstanceName:     "proj-bad-state",
 					StateDir:         stateDir,
-					Isolation:        plugin.IsolationFull,
+					Isolation:        plugins.IsolationFull,
 					ResolvedBindings: providerOnly,
 				})
 				if err != nil {
@@ -2686,10 +2686,10 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 			microsandbox.WithOutput(io.Discard, io.Discard),
 		)
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-adopt-fail",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerOnly,
 		})
 		if err != nil {
@@ -2697,12 +2697,12 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 		}
 
 		// Adoption refreshes next-start config then fails on Stop before restart.
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err == nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err == nil {
 			t.Fatal("expected Reconcile to fail when Stop fails")
 		}
 		// While restart is pending, live GITHUB_TOKEN is STILL active inside the
 		// running sandbox, so RevokeCredential("github") MUST still live-revoke it!
-		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:     "github",
 			Store:     "keychain",
 			StateDir:  stateDir,
@@ -2717,10 +2717,10 @@ func TestStartReusingRunningUntrackedSandboxPreservesUnknownProvenance(t *testin
 		// Once Stop succeeds, resuming Reconcile finishes the restart and clears PendingBoundEntry.
 		client.stopErr = nil
 		client.removedSecrets = nil
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(resume): %v", err)
 		}
-		if _, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		if _, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Entry:     "github",
 			Store:     "keychain",
 			StateDir:  stateDir,
@@ -2743,11 +2743,11 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 		client.sandboxes["proj-seal"] = microsandbox.SandboxInfo{Name: "proj-seal", Status: "running"}
 		client.workspaceOwned["proj-seal"] = true
 		p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
-		inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-seal", StateDir: t.TempDir()})
+		inst, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-seal", StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		checker := inst.(plugin.SealedWorkspaceChecker)
+		checker := inst.(plugins.SealedWorkspaceChecker)
 		if err := checker.VerifySealedWorkspace(ctx); err != nil {
 			t.Fatalf("VerifySealedWorkspace(owned) = %v, want nil", err)
 		}
@@ -2771,7 +2771,7 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 		}
 		placeholder := "$MSB_DB_URL"
 		revokedPH := "$MSB_REVOKED"
-		client.persistedSecretRefs["proj-rec"] = []plugin.PersistedSecretRef{
+		client.persistedSecretRefs["proj-rec"] = []plugins.PersistedSecretRef{
 			{
 				HostEnv:      "CODEBOX_PROJECT_SECRET_DB_URL",
 				AllowedHosts: []string{"db.example.com"},
@@ -2788,18 +2788,18 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 			microsandbox.WithOutput(io.Discard, io.Discard),
 			microsandbox.WithTimings(0, 0, time.Second, 1),
 		)
-		var receivedRefs []plugin.PersistedSecretRef
-		client.execHandler = func(_, _ string) (plugin.ExecResult, error) {
-			return plugin.ExecResult{ExitCode: 0}, nil
+		var receivedRefs []plugins.PersistedSecretRef
+		client.execHandler = func(_, _ string) (plugins.ExecResult, error) {
+			return plugins.ExecResult{ExitCode: 0}, nil
 		}
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName: "proj-rec",
 			StateDir:     t.TempDir(),
-			ResolveRecoveryBindings: func(_ context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
-				receivedRefs = append([]plugin.PersistedSecretRef(nil), refs...)
-				return []plugin.ResolvedSecretBinding{
+			ResolveRecoveryBindings: func(_ context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error) {
+				receivedRefs = append([]plugins.PersistedSecretRef(nil), refs...)
+				return []plugins.ResolvedSecretBinding{
 					{
-						Binding: plugin.SecretBinding{
+						Binding: plugins.SecretBinding{
 							GuestEnv:    "DB_URL",
 							HostEnv:     "CODEBOX_PROJECT_SECRET_DB_URL",
 							Placeholder: "$MSB_DB_URL",
@@ -2811,7 +2811,7 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 					// revoked persisted project secret: WithHostSecrets must still
 					// publish HostEnv so the SDK can boot the sandbox for recovery.
 					{
-						Binding: plugin.SecretBinding{
+						Binding: plugins.SecretBinding{
 							HostEnv: "CODEBOX_PROJECT_SECRET_REVOKED",
 						},
 						Value: "codebox-revoked-inert-placeholder",
@@ -2825,20 +2825,20 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Check HostEnvForBinding honors custom HostEnv override and returns "" when both are empty.
-		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{
+		if got := microsandbox.HostEnvForBinding(plugins.SecretBinding{
 			GuestEnv: "DB_URL",
 			HostEnv:  "CODEBOX_PROJECT_SECRET_DB_URL",
 		}); got != "CODEBOX_PROJECT_SECRET_DB_URL" {
 			t.Fatalf("HostEnvForBinding(override) = %q, want CODEBOX_PROJECT_SECRET_DB_URL", got)
 		}
-		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{HostEnv: "CODEBOX_PROJECT_SECRET_REVOKED"}); got != "CODEBOX_PROJECT_SECRET_REVOKED" {
+		if got := microsandbox.HostEnvForBinding(plugins.SecretBinding{HostEnv: "CODEBOX_PROJECT_SECRET_REVOKED"}); got != "CODEBOX_PROJECT_SECRET_REVOKED" {
 			t.Fatalf("HostEnvForBinding(host-only) = %q, want CODEBOX_PROJECT_SECRET_REVOKED", got)
 		}
-		if got := microsandbox.HostEnvForBinding(plugin.SecretBinding{}); got != "" {
+		if got := microsandbox.HostEnvForBinding(plugins.SecretBinding{}); got != "" {
 			t.Fatalf("HostEnvForBinding(empty) = %q, want empty", got)
 		}
 
-		if err := inst.(plugin.RecoverableInstance).Recover(ctx); err != nil {
+		if err := inst.(plugins.RecoverableInstance).Recover(ctx); err != nil {
 			t.Fatalf("Recover(): %v", err)
 		}
 		if len(receivedRefs) != 2 || receivedRefs[0].HostEnv != "CODEBOX_PROJECT_SECRET_DB_URL" || receivedRefs[1].HostEnv != "CODEBOX_PROJECT_SECRET_REVOKED" {
@@ -2864,11 +2864,11 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 	t.Run("Recover-fails-closed-on-missing-unsealed-or-legacy-raw-key", func(t *testing.T) {
 		client := newFakeMSBClient()
 		p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
-		inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-missing", StateDir: t.TempDir()})
+		inst, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-missing", StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := inst.(plugin.RecoverableInstance).Recover(ctx); err == nil {
+		if err := inst.(plugins.RecoverableInstance).Recover(ctx); err == nil {
 			t.Fatal("Recover(missing) = nil, want error")
 		}
 
@@ -2878,11 +2878,11 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 		client.persistedEnv["proj-raw"] = map[string]string{
 			"MISTRAL_API_KEY": "sk-plaintext-leak",
 		}
-		instRaw, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-raw", StateDir: t.TempDir()})
+		instRaw, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-raw", StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instRaw.(plugin.RecoverableInstance).Recover(ctx); err == nil || !strings.Contains(err.Error(), "en clair") {
+		if err := instRaw.(plugins.RecoverableInstance).Recover(ctx); err == nil || !strings.Contains(err.Error(), "en clair") {
 			t.Fatalf("Recover(raw MISTRAL_API_KEY) = %v, want plaintext refusal", err)
 		}
 	})
@@ -2892,8 +2892,8 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 	t.Parallel()
 	ctx := context.Background()
 
-	providerBinding := []plugin.ResolvedSecretBinding{{
-		Binding: plugin.SecretBinding{
+	providerBinding := []plugins.ResolvedSecretBinding{{
+		Binding: plugins.SecretBinding{
 			Kind:        "openai-compatible",
 			GuestEnv:    "OPENAI_COMPATIBLE_API_KEY",
 			Placeholder: "$MSB_OPENAI_COMPATIBLE_API_KEY",
@@ -2904,8 +2904,8 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		Source: "store",
 		Store:  "file",
 	}}
-	withGitHub := append(append([]plugin.ResolvedSecretBinding(nil), providerBinding...), plugin.ResolvedSecretBinding{
-		Binding: plugin.SecretBinding{
+	withGitHub := append(append([]plugins.ResolvedSecretBinding(nil), providerBinding...), plugins.ResolvedSecretBinding{
+		Binding: plugins.SecretBinding{
 			Kind:        "github",
 			GuestEnv:    "GITHUB_TOKEN",
 			Placeholder: "$MSB_GITHUB_TOKEN",
@@ -2927,10 +2927,10 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 
 		gateErr := errors.New("approbation requise")
 		beforeCreateCalls := 0
-		inst, err := p.Open(plugin.RuntimeOpenSpec{
+		inst, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-gate",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerBinding,
 			BeforeCreate: func(context.Context) error {
 				beforeCreateCalls++
@@ -2940,7 +2940,7 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, gateErr) {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); !errors.Is(err, gateErr) {
 			t.Fatalf("Reconcile(OpCreate with failing BeforeCreate) = %v, want %v", err, gateErr)
 		}
 		if len(client.createdSpecs) != 0 {
@@ -2952,16 +2952,16 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 
 		// Create the instance cleanly first, then verify Recreate runs BeforeCreate
 		// BEFORE removing the existing sandbox (never destroying on approval failure).
-		instOK, err := p.Open(plugin.RuntimeOpenSpec{
+		instOK, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-gate",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
+			Isolation:        plugins.IsolationFull,
 			ResolvedBindings: providerBinding,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instOK.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instOK.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(create): %v", err)
 		}
 		beforeCreateCalls = 0
@@ -2974,7 +2974,7 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 
 		// Existing instance Reconcile must bypass BeforeCreate.
 		beforeCreateCalls = 0
-		if err := inst.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(existing no-op) = %v, want nil", err)
 		}
 		if beforeCreateCalls != 0 {
@@ -2992,18 +2992,18 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		)
 
 		// Create a strict-network sandbox with GitHub + OpenAI bindings.
-		instCreate, err := p.Open(plugin.RuntimeOpenSpec{
+		instCreate, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-transient",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
-			NetworkMode:      plugin.NetworkModeStrict,
+			Isolation:        plugins.IsolationFull,
+			NetworkMode:      plugins.NetworkModeStrict,
 			GitHubOrigin:     "https://github.com/owner/repo.git",
 			ResolvedBindings: withGitHub,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instCreate.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instCreate.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(create): %v", err)
 		}
 
@@ -3011,18 +3011,18 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		// Reconcile must succeed as a no-op without triggering ErrRecreateNeeded
 		// or calling ModifyNextStart / RemoveSecrets.
 		transientErr := errors.New("trousseau verrouillé")
-		instTransient, err := p.Open(plugin.RuntimeOpenSpec{
+		instTransient, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:            "proj-transient",
 			StateDir:                stateDir,
-			Isolation:               plugin.IsolationFull,
-			NetworkMode:             plugin.NetworkModeStrict,
+			Isolation:               plugins.IsolationFull,
+			NetworkMode:             plugins.NetworkModeStrict,
 			GitHubOrigin:            "https://github.com/owner/repo.git",
 			BindingsUnresolvedError: transientErr,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instTransient.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instTransient.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(running no-op under transient store fault) = %v, want nil", err)
 		}
 		if len(client.modifiedCalls) != 0 || len(client.removedSecrets) != 0 {
@@ -3042,7 +3042,7 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 
 		// Stopped instance Reconcile must also fail closed (OpStartVM needs credentials).
 		client.sandboxes["proj-transient"] = microsandbox.SandboxInfo{Name: "proj-transient", Status: "stopped"}
-		if err := instTransient.(plugin.Reconciler).Reconcile(ctx); !errors.Is(err, transientErr) {
+		if err := instTransient.(plugins.Reconciler).Reconcile(ctx); !errors.Is(err, transientErr) {
 			t.Fatalf("Reconcile(stopped under transient fault) = %v, want %v", err, transientErr)
 		}
 	})
@@ -3057,18 +3057,18 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		)
 
 		// 1. Without GitHub binding, GitHubOrigin is NOT recorded even if GitHubOrigin is present in spec.
-		instNoGH, err := p.Open(plugin.RuntimeOpenSpec{
+		instNoGH, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-gh-origin",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
-			NetworkMode:      plugin.NetworkModeOpen,
+			Isolation:        plugins.IsolationFull,
+			NetworkMode:      plugins.NetworkModeOpen,
 			GitHubOrigin:     "https://github.com/owner/one.git",
 			ResolvedBindings: providerBinding,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instNoGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instNoGH.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(no github): %v", err)
 		}
 		st, err := rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
@@ -3080,18 +3080,18 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		}
 
 		// 2. Approving GitHub records GitHubOrigin.
-		instGH, err := p.Open(plugin.RuntimeOpenSpec{
+		instGH, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:     "proj-gh-origin",
 			StateDir:         stateDir,
-			Isolation:        plugin.IsolationFull,
-			NetworkMode:      plugin.NetworkModeOpen,
+			Isolation:        plugins.IsolationFull,
+			NetworkMode:      plugins.NetworkModeOpen,
 			GitHubOrigin:     "https://github.com/owner/one.git",
 			ResolvedBindings: withGitHub,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instGH.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(with github): %v", err)
 		}
 		st, err = rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
@@ -3100,7 +3100,7 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		}
 
 		// 3. Revoking GitHub removes GITHUB_TOKEN binding while RETAINING recorded GitHubOrigin.
-		if err := instNoGH.(plugin.Reconciler).Reconcile(ctx); err != nil {
+		if err := instNoGH.(plugins.Reconciler).Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile(after github revoke): %v", err)
 		}
 		st, err = rtutil.ReadRuntimeInstanceState(stateDir, microsandbox.PluginID, "proj-gh-origin")
@@ -3118,13 +3118,13 @@ func TestMicrosandboxExecShellStdinAndParsePersistedSecretRefs(t *testing.T) {
 	client.sandboxes["proj-stdin"] = microsandbox.SandboxInfo{Name: "proj-stdin", Status: "running"}
 	var capturedScript string
 	var capturedStdin string
-	client.execStdinHandler = func(_, script string, stdin []byte) (plugin.ExecResult, error) {
+	client.execStdinHandler = func(_, script string, stdin []byte) (plugins.ExecResult, error) {
 		capturedScript = script
 		capturedStdin = string(stdin)
-		return plugin.ExecResult{Stdout: "verified", ExitCode: 0}, nil
+		return plugins.ExecResult{Stdout: "verified", ExitCode: 0}, nil
 	}
 	p := microsandbox.New(microsandbox.WithClient(client), microsandbox.WithOutput(io.Discard, io.Discard))
-	inst, err := p.Open(plugin.RuntimeOpenSpec{InstanceName: "proj-stdin", StateDir: t.TempDir()})
+	inst, err := p.Open(plugins.RuntimeOpenSpec{InstanceName: "proj-stdin", StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3132,7 +3132,7 @@ func TestMicrosandboxExecShellStdinAndParsePersistedSecretRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	se, ok := sess.(plugin.StdinExecutor)
+	se, ok := sess.(plugins.StdinExecutor)
 	if !ok {
 		t.Fatal("msbSession must implement plugin.StdinExecutor")
 	}

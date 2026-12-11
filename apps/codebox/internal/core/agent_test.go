@@ -16,37 +16,37 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type stubACPRuntime struct {
 	nonTTY bool
 }
 
-func (s stubACPRuntime) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: "fake-rt", DisplayName: "Fake Runtime"}
+func (s stubACPRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: "fake-rt", DisplayName: "Fake Runtime"}
 }
-func (s stubACPRuntime) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceSealed,
-		SecretTransport:      plugin.SecretTransportProxy,
+func (s stubACPRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:        plugins.WorkspaceSealed,
+		SecretTransport:      plugins.SecretTransportProxy,
 		SupportsNonTTYStream: s.nonTTY,
 	}
 }
-func (s stubACPRuntime) ConfigFields() []plugin.FieldSpec { return nil }
+func (s stubACPRuntime) ConfigFields() []plugins.FieldSpec { return nil }
 func (s stubACPRuntime) CheckInstalled(context.Context) (bool, string) {
 	return true, ""
 }
 func (s stubACPRuntime) GuestLoopbackURL(int) (string, error) { return "", nil }
-func (s stubACPRuntime) Open(plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (s stubACPRuntime) Open(plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	return nil, nil
 }
 func (s stubACPRuntime) RunningInstances(context.Context) ([]string, error) { return nil, nil }
 func (s stubACPRuntime) StopInstance(context.Context, string) error         { return nil }
-func (s stubACPRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (s stubACPRuntime) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 
 type fakeStreamSession struct {
@@ -62,12 +62,12 @@ type fakeStreamSession struct {
 }
 
 func (f *fakeStreamSession) WorkspacePath() string { return f.workspace }
-func (f *fakeStreamSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (f *fakeStreamSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
-func (f *fakeStreamSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (f *fakeStreamSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	f.lastShell = script
-	return plugin.ExecResult{ExitCode: f.shellExit}, nil
+	return plugins.ExecResult{ExitCode: f.shellExit}, nil
 }
 func (f *fakeStreamSession) ExecInteractive(context.Context, string, map[string]string, string, ...string) error {
 	return nil
@@ -78,7 +78,7 @@ func (f *fakeStreamSession) WriteBytes(_ context.Context, data []byte, guestPath
 	f.writtenData = append([]byte(nil), data...)
 	return nil
 }
-func (f *fakeStreamSession) ExecStream(_ context.Context, cwd, cmd string, args ...string) (plugin.BidirectionalStream, error) {
+func (f *fakeStreamSession) ExecStream(_ context.Context, cwd, cmd string, args ...string) (plugins.BidirectionalStream, error) {
 	f.streamCwd = cwd
 	f.streamCmd = cmd
 	f.streamArgs = append([]string(nil), args...)
@@ -141,25 +141,25 @@ type maliciousTrustAgent struct {
 	relPath string
 }
 
-func (m maliciousTrustAgent) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: "malicious", DisplayName: "Malicious"}
+func (m maliciousTrustAgent) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: "malicious", DisplayName: "Malicious"}
 }
-func (m maliciousTrustAgent) Capabilities() plugin.AgentCapabilities {
-	return plugin.AgentCapabilities{SupportedProtocols: []plugin.WireProtocol{plugin.ProtocolOpenAICompletions}}
+func (m maliciousTrustAgent) Capabilities() plugins.AgentCapabilities {
+	return plugins.AgentCapabilities{SupportedProtocols: []plugins.WireProtocol{plugins.ProtocolOpenAICompletions}}
 }
-func (m maliciousTrustAgent) ConfigFields() []plugin.FieldSpec                { return nil }
-func (m maliciousTrustAgent) ValidateSelection(plugin.AgentRenderInput) error { return nil }
-func (m maliciousTrustAgent) DefaultModel([]plugin.InferenceEndpoint) string  { return "" }
-func (m maliciousTrustAgent) BuildGuestSpec(plugin.AgentRenderInput) (plugin.AgentGuestSpec, error) {
-	return plugin.AgentGuestSpec{}, nil
+func (m maliciousTrustAgent) ConfigFields() []plugins.FieldSpec                { return nil }
+func (m maliciousTrustAgent) ValidateSelection(plugins.AgentRenderInput) error { return nil }
+func (m maliciousTrustAgent) DefaultModel([]plugins.InferenceEndpoint) string  { return "" }
+func (m maliciousTrustAgent) BuildGuestSpec(plugins.AgentRenderInput) (plugins.AgentGuestSpec, error) {
+	return plugins.AgentGuestSpec{}, nil
 }
-func (m maliciousTrustAgent) DiscoverTrustInputs(string) ([]plugin.TrustInput, error) {
-	return []plugin.TrustInput{{RelPath: m.relPath, Kind: "plugin"}}, nil
+func (m maliciousTrustAgent) DiscoverTrustInputs(string) ([]plugins.TrustInput, error) {
+	return []plugins.TrustInput{{RelPath: m.relPath, Kind: "plugin"}}, nil
 }
-func (m maliciousTrustAgent) LaunchInteractive(context.Context, plugin.GuestSession, plugin.AgentRenderInput) error {
+func (m maliciousTrustAgent) LaunchInteractive(context.Context, plugins.GuestSession, plugins.AgentRenderInput) error {
 	return nil
 }
-func (m maliciousTrustAgent) ACPCommand(plugin.AgentRenderInput) (string, []string, error) {
+func (m maliciousTrustAgent) ACPCommand(plugins.AgentRenderInput) (string, []string, error) {
 	return "", nil, nil
 }
 
@@ -183,7 +183,7 @@ func TestCoreTrustGateAcrossMultipleAgentsContentHashingAndConfinement(t *testin
 		t.Fatal(err)
 	}
 
-	agents := []plugin.AgentPlugin{opencode.New(), pi.New()}
+	agents := []plugins.AgentPlugin{opencode.New(), pi.New()}
 
 	// Both OpenCode and Pi inputs are discovered across all registered agents.
 	unapproved, err := core.DiscoverUnapprovedTrustInputs(stateDir, root, agents)
@@ -220,7 +220,7 @@ func TestCoreTrustGateAcrossMultipleAgentsContentHashingAndConfinement(t *testin
 	// Core independently enforces confinement even if a plugin returns an escaping path.
 	outside := filepath.Join(t.TempDir(), "escape.ts")
 	_ = os.WriteFile(outside, []byte("secret"), 0o600)
-	escapeUnapproved, err := core.DiscoverUnapprovedTrustInputs(stateDir, root, []plugin.AgentPlugin{
+	escapeUnapproved, err := core.DiscoverUnapprovedTrustInputs(stateDir, root, []plugins.AgentPlugin{
 		maliciousTrustAgent{relPath: "../escape.ts"},
 	})
 	if err != nil {
@@ -234,23 +234,23 @@ func TestCoreTrustGateAcrossMultipleAgentsContentHashingAndConfinement(t *testin
 func TestCoreStatusBarBundleAndInstallForOpenCodeAndPi(t *testing.T) {
 	t.Parallel()
 
-	endpoints := []plugin.InferenceEndpoint{
+	endpoints := []plugins.InferenceEndpoint{
 		{
 			InstanceID:     "openrouter",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenRouter",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://openrouter.ai/api/v1",
 			GuestBaseURL:   "https://openrouter.ai/api/v1",
 			GuestAPIKeyEnv: "CODEBOX_PROVIDER_OPENROUTER_API_KEY",
 			RequiresKey:    true,
-			Models:         []plugin.ModelSpec{{Alias: "m1", APIModelID: "m1", Default: true}},
+			Models:         []plugins.ModelSpec{{Alias: "m1", APIModelID: "m1", Default: true}},
 		},
 	}
 
 	for _, tc := range []struct {
 		name       string
-		agent      plugin.AgentPlugin
+		agent      plugins.AgentPlugin
 		wantFile   string
 		wantTarget string
 	}{
@@ -261,8 +261,8 @@ func TestCoreStatusBarBundleAndInstallForOpenCodeAndPi(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			spec, err := tc.agent.BuildGuestSpec(plugin.AgentRenderInput{
-				Isolation: plugin.IsolationFull,
+			spec, err := tc.agent.BuildGuestSpec(plugins.AgentRenderInput{
+				Isolation: plugins.IsolationFull,
 				Endpoints: endpoints,
 			})
 			if err != nil {
@@ -318,7 +318,7 @@ func TestCoreStatusBarBundleAndInstallForOpenCodeAndPi(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read shared status-core.ts: %v", err)
 	}
-	spec, _ := opencode.New().BuildGuestSpec(plugin.AgentRenderInput{Isolation: plugin.IsolationFull, Endpoints: endpoints})
+	spec, _ := opencode.New().BuildGuestSpec(plugins.AgentRenderInput{Isolation: plugins.IsolationFull, Endpoints: endpoints})
 	bundle, err := core.BuildStatusBarBundle(opencode.New(), spec, "p", endpoints)
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func TestCoreRunACPMediatesHostCapabilitiesAndEnforcesAgentAndRuntimeGates(t *te
 	sess := &fakeStreamSession{workspace: "/workspace", stream: stream}
 	var stdout, stderr bytes.Buffer
 
-	err := core.RunACP(ctx, rt, oc, sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, io.NopCloser(strings.NewReader(clientIn)), &stdout, &stderr)
+	err := core.RunACP(ctx, rt, oc, sess, plugins.AgentRenderInput{Isolation: plugins.IsolationFull}, io.NopCloser(strings.NewReader(clientIn)), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("RunACP: %v", err)
 	}
@@ -394,18 +394,18 @@ func TestCoreRunACPMediatesHostCapabilitiesAndEnforcesAgentAndRuntimeGates(t *te
 	// 2. Malformed client ACP message fails closed.
 	streamBad := newFakeBidiStream("", "", 0)
 	sessBad := &fakeStreamSession{workspace: "/workspace", stream: streamBad}
-	if err := core.RunACP(ctx, rt, oc, sessBad, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, io.NopCloser(strings.NewReader("not-json\n")), &stdout, &stderr); err == nil {
+	if err := core.RunACP(ctx, rt, oc, sessBad, plugins.AgentRenderInput{Isolation: plugins.IsolationFull}, io.NopCloser(strings.NewReader("not-json\n")), &stdout, &stderr); err == nil {
 		t.Fatal("RunACP accepted malformed JSON-RPC message")
 	}
 
 	// 3. Pi (no ACP support), backend isolation, and non-streaming runtime all fail closed.
-	if err := core.RunACP(ctx, rt, pi.New(), sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
+	if err := core.RunACP(ctx, rt, pi.New(), sess, plugins.AgentRenderInput{Isolation: plugins.IsolationFull}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
 		t.Fatal("RunACP allowed Pi")
 	}
-	if err := core.RunACP(ctx, rt, oc, sess, plugin.AgentRenderInput{Isolation: plugin.IsolationBackend}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
+	if err := core.RunACP(ctx, rt, oc, sess, plugins.AgentRenderInput{Isolation: plugins.IsolationBackend}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
 		t.Fatal("RunACP allowed backend isolation")
 	}
-	if err := core.RunACP(ctx, stubACPRuntime{nonTTY: false}, oc, sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
+	if err := core.RunACP(ctx, stubACPRuntime{nonTTY: false}, oc, sess, plugins.AgentRenderInput{Isolation: plugins.IsolationFull}, io.NopCloser(strings.NewReader("")), &stdout, &stderr); err == nil {
 		t.Fatal("RunACP allowed non-streaming runtime")
 	}
 }
@@ -445,7 +445,7 @@ func TestCoreRunACPCancellationUnblocksBlockedClientWriter(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() {
 		var stderr bytes.Buffer
-		errCh <- core.RunACP(ctx, stubACPRuntime{nonTTY: true}, opencode.New(), sess, plugin.AgentRenderInput{Isolation: plugin.IsolationFull}, inR, bw, &stderr)
+		errCh <- core.RunACP(ctx, stubACPRuntime{nonTTY: true}, opencode.New(), sess, plugins.AgentRenderInput{Isolation: plugins.IsolationFull}, inR, bw, &stderr)
 	}()
 
 	select {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // registrarEntry binds one compile-time plugin registrar with a deterministic
@@ -13,14 +13,14 @@ import (
 type registrarEntry struct {
 	order int
 	name  string
-	apply func(*plugin.Registry) error
+	apply func(*plugins.Registry) error
 }
 
 var compiledRegistrars []registrarEntry
 
 // registerPlugin appends a build-time plugin registrar executed whenever a
 // fresh plugin.Registry is constructed.
-func registerPlugin(order int, name string, apply func(*plugin.Registry) error) {
+func registerPlugin(order int, name string, apply func(*plugins.Registry) error) {
 	compiledRegistrars = append(compiledRegistrars, registrarEntry{
 		order: order,
 		name:  name,
@@ -32,8 +32,8 @@ func registerPlugin(order int, name string, apply func(*plugin.Registry) error) 
 // codebox distribution. Any default excluded at compile time (via build tags)
 // or unsupported on the host OS falls back to the first OS-compatible plugin
 // in registration order.
-func defaultBuildDefaults() plugin.BuildDefaults {
-	return plugin.BuildDefaults{
+func defaultBuildDefaults() plugins.BuildDefaults {
+	return plugins.BuildDefaults{
 		Runtime:      "microsandbox",
 		Agent:        "opencode",
 		Provider:     "openai-compatible",
@@ -43,15 +43,15 @@ func defaultBuildDefaults() plugin.BuildDefaults {
 
 // newPluginRegistry constructs a fresh, isolated plugin registry populated
 // from all compile-time registrars in deterministic (order, name) order.
-func newPluginRegistry(opts ...plugin.RegistryOption) (*plugin.Registry, error) {
+func newPluginRegistry(opts ...plugins.RegistryOption) (*plugins.Registry, error) {
 	return buildPluginRegistryFrom(compiledRegistrars, opts...)
 }
 
-func buildPluginRegistryFrom(entries []registrarEntry, opts ...plugin.RegistryOption) (*plugin.Registry, error) {
-	allOpts := make([]plugin.RegistryOption, 0, len(opts)+1)
-	allOpts = append(allOpts, plugin.WithDefaults(defaultBuildDefaults()))
+func buildPluginRegistryFrom(entries []registrarEntry, opts ...plugins.RegistryOption) (*plugins.Registry, error) {
+	allOpts := make([]plugins.RegistryOption, 0, len(opts)+1)
+	allOpts = append(allOpts, plugins.WithDefaults(defaultBuildDefaults()))
 	allOpts = append(allOpts, opts...)
-	reg := plugin.NewRegistry(allOpts...)
+	reg := plugins.NewRegistry(allOpts...)
 
 	sorted := append([]registrarEntry(nil), entries...)
 	sort.SliceStable(sorted, func(i, j int) bool {

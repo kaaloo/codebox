@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/internal/openaihttp"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/openaihttp"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -21,12 +21,12 @@ func TestMistralRegisterAndFixedEndpointResolve(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterProvider(p); err != nil {
 		t.Fatalf("RegisterProvider(mistral): %v", err)
 	}
 
-	ep, err := p.Resolve(plugin.ProviderInstanceConfig{Kind: ID})
+	ep, err := p.Resolve(plugins.ProviderInstanceConfig{Kind: ID})
 	if err != nil {
 		t.Fatalf("Resolve default: %v", err)
 	}
@@ -35,12 +35,12 @@ func TestMistralRegisterAndFixedEndpointResolve(t *testing.T) {
 	}
 
 	// Exact canonical BaseURL is accepted.
-	if _, err := p.Resolve(plugin.ProviderInstanceConfig{Kind: ID, BaseURL: BaseURL + "/"}); err != nil {
+	if _, err := p.Resolve(plugins.ProviderInstanceConfig{Kind: ID, BaseURL: BaseURL + "/"}); err != nil {
 		t.Fatalf("Resolve canonical BaseURL: %v", err)
 	}
 
 	// Custom BaseURL, custom instance ID, or custom config must fail closed.
-	for _, bad := range []plugin.ProviderInstanceConfig{
+	for _, bad := range []plugins.ProviderInstanceConfig{
 		{Kind: ID, BaseURL: "https://evil.example.com/v1"},
 		{ID: "mistral-2", Kind: ID},
 		{Kind: ID, Config: json.RawMessage(`{"protocol":"openai-responses"}`)},
@@ -69,7 +69,7 @@ func TestMistralVerifyAlwaysTargetsFixedEndpoint(t *testing.T) {
 	}
 
 	// Even if a forged endpoint carries another HostBaseURL, Mistral must probe only BaseURL.
-	forged := plugin.InferenceEndpoint{InstanceID: ID, Kind: ID, HostBaseURL: "https://attacker.example/v1"}
+	forged := plugins.InferenceEndpoint{InstanceID: ID, Kind: ID, HostBaseURL: "https://attacker.example/v1"}
 	err := p.VerifyCredential(context.Background(), forged, "synthetic-mistral-key", client)
 	if gotURL != BaseURL+"/models" {
 		t.Fatalf("Mistral probed %q, want fixed %q", gotURL, BaseURL+"/models")

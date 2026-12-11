@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -48,9 +48,9 @@ func TestP02SecretEntryDefaultsPinsTheTransportContract(t *testing.T) {
 // inert bootstrap sentinel (never a credential) and rotates to the host env
 // reference immediately after creation.
 func TestP09CreateOptionsNeverPersistRawValueOnHost(t *testing.T) {
-	resolved := []plugin.ResolvedSecretBinding{{
-		Binding: plugin.SecretBinding{
-			Kind:       plugin.CredentialKind("openai-compatible"),
+	resolved := []plugins.ResolvedSecretBinding{{
+		Binding: plugins.SecretBinding{
+			Kind:       plugins.CredentialKind("openai-compatible"),
 			GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 			AllowHosts: []string{"api.openai.com"},
 			Provider:   true,
@@ -82,9 +82,9 @@ func TestP09CreateOptionsNeverPersistRawValueOnHost(t *testing.T) {
 // is a host env reference ({"kind":"env","var":...}), which persists only the
 // variable name — never the value.
 func TestP09NextStartOptionsUseEnvReference(t *testing.T) {
-	bindings := microsandbox.SecretBindingSpecs([]plugin.ResolvedSecretBinding{{
-		Binding: plugin.SecretBinding{
-			Kind:       plugin.CredentialKind("openai-compatible"),
+	bindings := microsandbox.SecretBindingSpecs([]plugins.ResolvedSecretBinding{{
+		Binding: plugins.SecretBinding{
+			Kind:       plugins.CredentialKind("openai-compatible"),
 			GuestEnv:   "OPENAI_COMPATIBLE_API_KEY",
 			AllowHosts: []string{"api.openai.com"},
 			Provider:   true,
@@ -110,7 +110,7 @@ func TestP09NextStartOptionsUseEnvReference(t *testing.T) {
 
 func TestCustomPlaceholderAndAllowPlaceholderForSurviveCreateAndModifyOptions(t *testing.T) {
 	binding := microsandbox.SecretBindingSpec{
-		Kind:                plugin.CredentialKind("github"),
+		Kind:                plugins.CredentialKind("github"),
 		GuestEnv:            "GITHUB_TOKEN",
 		HostEnv:             "CODEBOX_HOST_GITHUB_TOKEN",
 		Placeholder:         "$MSB_PROJECT_API_KEY_8b88b278",
@@ -427,18 +427,18 @@ func TestParseAppliedPortMappingsReadsPersistedNetworkConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		doc     string
-		want    []plugin.PortMapping
+		want    []plugins.PortMapping
 		wantErr bool
 	}{
 		{
 			name: "server forward and preview mappings",
 			doc:  `{"network":{"ports":[{"host_port":4096,"guest_port":4096,"protocol":"tcp","host_bind":"127.0.0.1"},{"host_port":8080,"guest_port":80}]}}`,
-			want: []plugin.PortMapping{{Host: 4096, Guest: 4096}, {Host: 8080, Guest: 80}},
+			want: []plugins.PortMapping{{Host: 4096, Guest: 4096}, {Host: 8080, Guest: 80}},
 		},
 		{
 			name: "empty port list",
 			doc:  `{"network":{"ports":[]}}`,
-			want: []plugin.PortMapping{},
+			want: []plugins.PortMapping{},
 		},
 		{
 			name:    "missing network data",
@@ -498,7 +498,7 @@ func TestBuildCreateOptionsCarriesGuestSizingAndDefaults(t *testing.T) {
 func TestCredentialGenerationMovesDesiredConfigRevision(t *testing.T) {
 	base := microsandbox.DesiredState{
 		Instance:        "i",
-		Isolation:       plugin.IsolationBackend,
+		Isolation:       plugins.IsolationBackend,
 		Image:           microsandbox.DefaultGuestImage,
 		BackendUsername: "u",
 	}
@@ -517,9 +517,9 @@ func TestRevokeCredentialSingleInstanceTargeting(t *testing.T) {
 		client.sandboxes["cb-proj"] = microsandbox.SandboxInfo{Name: "cb-proj", Status: "running"}
 		client.listErr = errors.New("List must not be called when req.Instance is set")
 		p := microsandbox.New(microsandbox.WithClient(client))
-		res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  "cb-proj",
-			Kind:      plugin.CredentialKind("github"),
+			Kind:      plugins.CredentialKind("github"),
 			GuestEnvs: []string{"GITHUB_TOKEN"},
 		})
 		if err != nil {
@@ -537,9 +537,9 @@ func TestRevokeCredentialSingleInstanceTargeting(t *testing.T) {
 		client := newFakeMSBClient()
 		client.sandboxes["cb-stopped"] = microsandbox.SandboxInfo{Name: "cb-stopped", Status: "stopped"}
 		p := microsandbox.New(microsandbox.WithClient(client))
-		res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  "cb-stopped",
-			Kind:      plugin.CredentialKind("github"),
+			Kind:      plugins.CredentialKind("github"),
 			GuestEnvs: []string{"GITHUB_TOKEN"},
 		})
 		if err != nil {
@@ -556,9 +556,9 @@ func TestRevokeCredentialSingleInstanceTargeting(t *testing.T) {
 	t.Run("absent instance is a clean no-op", func(t *testing.T) {
 		client := newFakeMSBClient()
 		p := microsandbox.New(microsandbox.WithClient(client))
-		res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  "cb-missing",
-			Kind:      plugin.CredentialKind("github"),
+			Kind:      plugins.CredentialKind("github"),
 			GuestEnvs: []string{"GITHUB_TOKEN"},
 		})
 		if err != nil {
@@ -573,12 +573,12 @@ func TestRevokeCredentialSingleInstanceTargeting(t *testing.T) {
 		client := newFakeMSBClient()
 		client.lookupErr = errors.New("daemon offline")
 		p := microsandbox.New(microsandbox.WithClient(client))
-		_, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		_, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  "cb-proj",
-			Kind:      plugin.CredentialKind("github"),
+			Kind:      plugins.CredentialKind("github"),
 			GuestEnvs: []string{"GITHUB_TOKEN"},
 		})
-		if !errors.Is(err, plugin.ErrRuntimeLookupFailed) {
+		if !errors.Is(err, plugins.ErrRuntimeLookupFailed) {
 			t.Fatalf("RevokeCredential(lookupErr) = %v, want wrapping ErrRuntimeLookupFailed", err)
 		}
 	})
@@ -587,9 +587,9 @@ func TestRevokeCredentialSingleInstanceTargeting(t *testing.T) {
 		client := newFakeMSBClient()
 		client.sandboxes["cb-proj"] = microsandbox.SandboxInfo{Name: "cb-proj", Status: "running"}
 		p := microsandbox.New(microsandbox.WithClient(client))
-		res, err := p.RevokeCredential(ctx, plugin.RevokeRequest{
+		res, err := p.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  "cb-proj",
-			Kind:      plugin.CredentialKind("github"),
+			Kind:      plugins.CredentialKind("github"),
 			GuestEnvs: []string{"GITHUB_TOKEN"},
 			DryRun:    true,
 		})

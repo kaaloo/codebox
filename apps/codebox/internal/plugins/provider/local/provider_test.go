@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -19,12 +19,12 @@ func TestLocalRegisterAndResolve(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterProvider(p); err != nil {
 		t.Fatalf("RegisterProvider(local): %v", err)
 	}
 
-	ep, err := p.Resolve(plugin.ProviderInstanceConfig{
+	ep, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:      "ollama",
 		Kind:    ID,
 		BaseURL: "http://127.0.0.1:11434/v1/",
@@ -40,7 +40,7 @@ func TestLocalRegisterAndResolve(t *testing.T) {
 		t.Fatalf("local plugin should not hardcode GuestBaseURL, got %q", ep.GuestBaseURL)
 	}
 
-	for _, bad := range []plugin.ProviderInstanceConfig{
+	for _, bad := range []plugins.ProviderInstanceConfig{
 		{Kind: ID, BaseURL: "http://localhost:11434/v1", CredentialRef: "local:localhost"},
 		{Kind: ID, BaseURL: "https://localhost:11434/v1"},
 		{Kind: ID, BaseURL: "http://example.com:11434/v1"},
@@ -91,7 +91,7 @@ func TestLocalDetectServersAndDiscoverOptions(t *testing.T) {
 	}
 
 	// Verify declarative FieldSpec.Discover returns the discovered server option.
-	var discover plugin.DiscoverFunc
+	var discover plugins.DiscoverFunc
 	for _, f := range p.ConfigFields() {
 		if f.Key == "baseURL" {
 			discover = f.Discover
@@ -132,11 +132,11 @@ func TestLocalCatalogCacheScopedToPort(t *testing.T) {
 	p := New()
 	cache := &memCache{}
 
-	ep11434, err := p.Resolve(plugin.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:11434/v1"})
+	ep11434, err := p.Resolve(plugins.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:11434/v1"})
 	if err != nil {
 		t.Fatalf("Resolve 11434: %v", err)
 	}
-	ep1234, err := p.Resolve(plugin.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:1234/v1"})
+	ep1234, err := p.Resolve(plugins.ProviderInstanceConfig{ID: "local", Kind: ID, BaseURL: "http://localhost:1234/v1"})
 	if err != nil {
 		t.Fatalf("Resolve 1234: %v", err)
 	}

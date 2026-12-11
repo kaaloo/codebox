@@ -11,6 +11,7 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/creack/pty v1.1.24
+	github.com/etalab-ia/codebox/packages/plugins v0.0.0
 	github.com/etalab-ia/codebox/packages/secrets v0.0.0
 	github.com/go-rotini/dotenv v1.0.3
 	github.com/joho/godotenv v1.5.1
@@ -44,4 +45,7 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 )
 
-replace github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
+replace (
+	github.com/etalab-ia/codebox/packages/plugins => ../../packages/plugins
+	github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
+)

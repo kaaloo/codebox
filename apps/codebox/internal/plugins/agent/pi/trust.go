@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 const extensionGlobMetacharacters = "*?[]{}"
@@ -17,15 +17,15 @@ const extensionGlobMetacharacters = "*?[]{}"
 // execution-relevant project file (.pi/settings.json, local files declared in
 // its "extensions" and "packages" fields, and every file under .pi/extensions/)
 // for Core's content-hashed trust gate.
-func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugin.TrustInput, error) {
-	byPath := make(map[string]plugin.TrustInput)
+func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, error) {
+	byPath := make(map[string]plugins.TrustInput)
 	add := func(rel, kind, reason string) {
 		norm := filepath.ToSlash(filepath.Clean(rel))
 		if norm == "" || norm == "." {
 			return
 		}
 		if _, exists := byPath[norm]; !exists {
-			byPath[norm] = plugin.TrustInput{
+			byPath[norm] = plugins.TrustInput{
 				RelPath: norm,
 				Kind:    kind,
 				Reason:  reason,
@@ -64,7 +64,7 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugin.TrustInput, e
 		return nil, fmt.Errorf("lecture de %s : %w", filepath.ToSlash(extDirRel), err)
 	}
 
-	out := make([]plugin.TrustInput, 0, len(byPath))
+	out := make([]plugins.TrustInput, 0, len(byPath))
 	for _, item := range byPath {
 		out = append(out, item)
 	}

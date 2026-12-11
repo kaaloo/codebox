@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // CredentialReadOptions controls how Core resolves a host credential across
@@ -26,7 +26,7 @@ type CredentialReadOptions struct {
 
 // OpenCredentialStore resolves storeID (or the highest-priority default when
 // empty) in reg and opens its CredentialStore instance.
-func OpenCredentialStore(reg *plugin.Registry, storeID string, rawCfg json.RawMessage) (plugin.CredentialStore, plugin.CredentialStorePlugin, error) {
+func OpenCredentialStore(reg *plugins.Registry, storeID string, rawCfg json.RawMessage) (plugins.CredentialStore, plugins.CredentialStorePlugin, error) {
 	if reg == nil {
 		return nil, nil, errors.New("registre de plugins manquant")
 	}
@@ -45,7 +45,7 @@ func OpenCredentialStore(reg *plugin.Registry, storeID string, rawCfg json.RawMe
 // deterministic read-chain order: an explicit valid build default first (if
 // set), followed by remaining stores ordered by descending Priority() (ties
 // broken by registration order).
-func OrderedCredentialStores(reg *plugin.Registry) []plugin.CredentialStorePlugin {
+func OrderedCredentialStores(reg *plugins.Registry) []plugins.CredentialStorePlugin {
 	if reg == nil {
 		return nil
 	}
@@ -54,7 +54,7 @@ func OrderedCredentialStores(reg *plugin.Registry) []plugin.CredentialStorePlugi
 		return nil
 	}
 	preferred := strings.TrimSpace(reg.Defaults().CredentialStore)
-	ordered := make([]plugin.CredentialStorePlugin, len(avail))
+	ordered := make([]plugins.CredentialStorePlugin, len(avail))
 	copy(ordered, avail)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if preferred != "" {
@@ -76,14 +76,14 @@ func OrderedCredentialStores(reg *plugin.Registry) []plugin.CredentialStorePlugi
 // (locked, denied, unavailable, corrupt) stops resolution immediately and is
 // returned to the caller — Core never silently downgrades to a lower-priority
 // or consent-required fallback store.
-func ReadCredentialFromRegistry(ctx context.Context, reg *plugin.Registry, kind plugin.CredentialKind, opts CredentialReadOptions) (value string, storeID string, err error) {
+func ReadCredentialFromRegistry(ctx context.Context, reg *plugins.Registry, kind plugins.CredentialKind, opts CredentialReadOptions) (value string, storeID string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
 	if reg == nil {
 		return "", "", errors.New("registre de plugins manquant")
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return "", "", err
 	}
 
@@ -98,8 +98,8 @@ func ReadCredentialFromRegistry(ctx context.Context, reg *plugin.Registry, kind 
 		}
 		val, err := store.Get(ctx, kind)
 		if err != nil {
-			if p.Capabilities().RequiresConsent && (errors.Is(err, plugin.ErrFileStoreAbsent) || errors.Is(err, plugin.ErrFileStoreNotConsented)) {
-				return "", pinned, plugin.ErrCredentialNotFound
+			if p.Capabilities().RequiresConsent && (errors.Is(err, plugins.ErrFileStoreAbsent) || errors.Is(err, plugins.ErrFileStoreNotConsented)) {
+				return "", pinned, plugins.ErrCredentialNotFound
 			}
 			return "", pinned, err
 		}
@@ -121,17 +121,17 @@ func ReadCredentialFromRegistry(ctx context.Context, reg *plugin.Registry, kind 
 		if err == nil {
 			return val, id, nil
 		}
-		if errors.Is(err, plugin.ErrCredentialNotFound) {
+		if errors.Is(err, plugins.ErrCredentialNotFound) {
 			continue
 		}
-		if p.Capabilities().RequiresConsent && (errors.Is(err, plugin.ErrFileStoreAbsent) || errors.Is(err, plugin.ErrFileStoreNotConsented)) {
+		if p.Capabilities().RequiresConsent && (errors.Is(err, plugins.ErrFileStoreAbsent) || errors.Is(err, plugins.ErrFileStoreNotConsented)) {
 			continue
 		}
 		// Never silently downgrade past a locked, denied, unavailable, or
 		// corrupt store into a lower-priority consent store.
 		return "", id, err
 	}
-	return "", "", plugin.ErrCredentialNotFound
+	return "", "", plugins.ErrCredentialNotFound
 }
 
 // ProjectSecretSourceOptions configures how Core selects and opens a
@@ -146,7 +146,7 @@ type ProjectSecretSourceOptions struct {
 	RawConfig json.RawMessage
 	// HostStore is the host CredentialStore backing local project secrets or
 	// remote source session tokens.
-	HostStore plugin.CredentialStore
+	HostStore plugins.CredentialStore
 	// HTTPClient is optionally injected for remote secret sources.
 	HTTPClient *http.Client
 }
@@ -154,7 +154,7 @@ type ProjectSecretSourceOptions struct {
 // OpenProjectSecretSource selects and opens the declared project secret source
 // (failing closed with plugin.ErrSecretSourceUnconfigured if absent) or the
 // registry's default source when no explicit source is declared.
-func OpenProjectSecretSource(ctx context.Context, reg *plugin.Registry, opts ProjectSecretSourceOptions) (plugin.ProjectSecretValueSource, plugin.ProjectSecretSourcePlugin, error) {
+func OpenProjectSecretSource(ctx context.Context, reg *plugins.Registry, opts ProjectSecretSourceOptions) (plugins.ProjectSecretValueSource, plugins.ProjectSecretSourcePlugin, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -165,7 +165,7 @@ func OpenProjectSecretSource(ctx context.Context, reg *plugin.Registry, opts Pro
 	if declared := strings.TrimSpace(opts.DeclaredSourceID); declared != "" {
 		p, err := reg.SecretSource(declared)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, err)
+			return nil, nil, fmt.Errorf("%w : %w", plugins.ErrSecretSourceUnconfigured, err)
 		}
 		src, err := p.Open(ctx, opts.RawConfig, opts.HostStore, opts.HTTPClient)
 		if err != nil {
@@ -190,16 +190,16 @@ func OpenProjectSecretSource(ctx context.Context, reg *plugin.Registry, opts Pro
 // identity, and strips any unrequested extra identities returned by the source.
 func ResolveProjectSecretValues(
 	ctx context.Context,
-	source plugin.ProjectSecretValueSource,
+	source plugins.ProjectSecretValueSource,
 	declaredSourceID string,
-	requests []plugin.ProjectSecretValueRequest,
-) (map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, error) {
+	requests []plugins.ProjectSecretValueRequest,
+) (map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	deduped := make([]plugin.ProjectSecretValueRequest, 0, len(requests))
-	seenRef := make(map[plugin.ProjectSecretIdentity]string, len(requests))
-	seen := make(map[plugin.ProjectSecretIdentity]bool, len(requests))
+	deduped := make([]plugins.ProjectSecretValueRequest, 0, len(requests))
+	seenRef := make(map[plugins.ProjectSecretIdentity]string, len(requests))
+	seen := make(map[plugins.ProjectSecretIdentity]bool, len(requests))
 	for _, req := range requests {
 		if strings.TrimSpace(req.Identity.Profile) == "" || strings.TrimSpace(req.Identity.Component) == "" || strings.TrimSpace(req.Identity.Name) == "" {
 			return nil, fmt.Errorf("identité de secret de projet invalide : %s", req.Identity.String())
@@ -216,12 +216,12 @@ func ResolveProjectSecretValues(
 		deduped = append(deduped, req)
 	}
 	if len(deduped) == 0 {
-		return map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue{}, nil
+		return map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue{}, nil
 	}
 
 	if source == nil {
 		if declared := strings.TrimSpace(declaredSourceID); declared != "" {
-			return nil, fmt.Errorf("%w (%s)", plugin.ErrSecretSourceUnconfigured, declared)
+			return nil, fmt.Errorf("%w (%s)", plugins.ErrSecretSourceUnconfigured, declared)
 		}
 		return nil, errors.New("aucune source de secrets de projet n'est configurée")
 	}
@@ -231,7 +231,7 @@ func ResolveProjectSecretValues(
 		return nil, err
 	}
 
-	out := make(map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, len(deduped))
+	out := make(map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, len(deduped))
 	for _, req := range deduped {
 		val, ok := resolved[req.Identity]
 		if !ok {

@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type fakeGuestSession struct {
 	workspace string
-	shellFn   func(script string) (plugin.ExecResult, error)
-	execFn    func(cmd string, args []string) (plugin.ExecResult, error)
+	shellFn   func(script string) (plugins.ExecResult, error)
+	execFn    func(cmd string, args []string) (plugins.ExecResult, error)
 	interCmd  string
 	interArgs []string
 	interCwd  string
@@ -25,17 +25,17 @@ type fakeGuestSession struct {
 }
 
 func (f *fakeGuestSession) WorkspacePath() string { return f.workspace }
-func (f *fakeGuestSession) Exec(_ context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeGuestSession) Exec(_ context.Context, cmd string, args ...string) (plugins.ExecResult, error) {
 	if f.execFn != nil {
 		return f.execFn(cmd, args)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
-func (f *fakeGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (f *fakeGuestSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	if f.shellFn != nil {
 		return f.shellFn(script)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 func (f *fakeGuestSession) ExecInteractive(_ context.Context, cwd string, env map[string]string, cmd string, args ...string) error {
 	f.interCwd = cwd
@@ -49,19 +49,19 @@ func (f *fakeGuestSession) WriteBytes(context.Context, []byte, string, os.FileMo
 	return nil
 }
 
-func sampleEndpoints() []plugin.InferenceEndpoint {
-	return []plugin.InferenceEndpoint{
+func sampleEndpoints() []plugins.InferenceEndpoint {
+	return []plugins.InferenceEndpoint{
 		{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI Compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://api.openai.com/v1",
 			GuestBaseURL:   "https://api.openai.com/v1",
 			AllowHosts:     []string{"api.openai.com"},
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
 			RequiresKey:    true,
-			Models: []plugin.ModelSpec{
+			Models: []plugins.ModelSpec{
 				{
 					Alias:      "gpt-4.1",
 					APIModelID: "gpt-4.1",
@@ -69,7 +69,7 @@ func sampleEndpoints() []plugin.InferenceEndpoint {
 					Context:    1047576,
 					Output:     32768,
 					Default:    true,
-					Capabilities: plugin.ModelCapabilities{
+					Capabilities: plugins.ModelCapabilities{
 						Vision:        true,
 						RequestParams: map[string]any{"tool_choice": "auto"},
 					},
@@ -80,13 +80,13 @@ func sampleEndpoints() []plugin.InferenceEndpoint {
 			InstanceID:     "openrouter",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenRouter",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://openrouter.ai/api/v1",
 			GuestBaseURL:   "https://openrouter.ai/api/v1",
 			AllowHosts:     []string{"openrouter.ai"},
 			GuestAPIKeyEnv: "CODEBOX_PROVIDER_OPENROUTER_API_KEY",
 			RequiresKey:    true,
-			Models: []plugin.ModelSpec{
+			Models: []plugins.ModelSpec{
 				{Alias: "anthropic/claude-sonnet-4", APIModelID: "anthropic/claude-sonnet-4", Name: "Claude Sonnet 4"},
 			},
 		},
@@ -94,12 +94,12 @@ func sampleEndpoints() []plugin.InferenceEndpoint {
 			InstanceID:   "local",
 			Kind:         "local",
 			DisplayName:  "Ollama",
-			Protocol:     plugin.ProtocolOpenAICompletions,
+			Protocol:     plugins.ProtocolOpenAICompletions,
 			HostBaseURL:  "http://127.0.0.1:11434/v1",
 			GuestBaseURL: "http://host.microsandbox.internal:11434/v1",
 			LocalPort:    11434,
 			RequiresKey:  false,
-			Models: []plugin.ModelSpec{
+			Models: []plugins.ModelSpec{
 				{Alias: "qwen2.5-coder", APIModelID: "qwen2.5-coder", Name: "Qwen 2.5 Coder"},
 			},
 		},
@@ -110,7 +110,7 @@ func TestOpenCodePluginRegistrationAndCapabilities(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterAgent(p); err != nil {
 		t.Fatalf("RegisterAgent: %v", err)
 	}
@@ -124,14 +124,14 @@ func TestOpenCodeBuildGuestSpecMultiInstanceIRAndSecurityPolicies(t *testing.T) 
 	t.Parallel()
 
 	p := New()
-	input := plugin.AgentRenderInput{
-		Isolation:     plugin.IsolationFull,
+	input := plugins.AgentRenderInput{
+		Isolation:     plugins.IsolationFull,
 		Endpoints:     sampleEndpoints(),
 		SelectedModel: "openrouter/anthropic/claude-sonnet-4",
-		MCPConnectors: []plugin.MCPConnector{
+		MCPConnectors: []plugins.MCPConnector{
 			{ID: "data-gouv", Name: "data-gouv", Endpoint: "https://mcp.data.gouv.fr/mcp"},
 		},
-		BrowserMCPs: []plugin.BrowserMCP{
+		BrowserMCPs: []plugins.BrowserMCP{
 			{
 				ID:      "chrome-devtools",
 				Name:    "chrome-devtools",
@@ -309,7 +309,7 @@ func TestOpenCodeTrustDiscoveryAndConflictDetection(t *testing.T) {
 		t.Fatalf("trust inputs = %v, want %v", gotPaths, wantPaths)
 	}
 
-	conflicts, err := DetectProjectConfigConflicts(root, plugin.AgentRenderInput{
+	conflicts, err := DetectProjectConfigConflicts(root, plugins.AgentRenderInput{
 		Endpoints:     sampleEndpoints(),
 		SelectedModel: "openai-compatible/gpt-4.1",
 	})
@@ -338,16 +338,16 @@ func TestOpenCodeLaunchInteractiveResumeAndACPCommand(t *testing.T) {
 	p := New()
 	sess := &fakeGuestSession{
 		workspace: "/workspace",
-		shellFn: func(string) (plugin.ExecResult, error) {
-			return plugin.ExecResult{Stdout: `[{"id":"ses_123"}]`}, nil
+		shellFn: func(string) (plugins.ExecResult, error) {
+			return plugins.ExecResult{Stdout: `[{"id":"ses_123"}]`}, nil
 		},
-		execFn: func(cmd string, args []string) (plugin.ExecResult, error) {
-			return plugin.ExecResult{Stdout: "Usage: opencode [--continue]"}, nil
+		execFn: func(cmd string, args []string) (plugins.ExecResult, error) {
+			return plugins.ExecResult{Stdout: "Usage: opencode [--continue]"}, nil
 		},
 	}
 
-	input := plugin.AgentRenderInput{
-		Isolation: plugin.IsolationFull,
+	input := plugins.AgentRenderInput{
+		Isolation: plugins.IsolationFull,
 		Endpoints: sampleEndpoints(),
 	}
 	if err := p.LaunchInteractive(context.Background(), sess, input); err != nil {
@@ -361,8 +361,8 @@ func TestOpenCodeLaunchInteractiveResumeAndACPCommand(t *testing.T) {
 	}
 
 	// No sessions -> launch fresh without --continue.
-	sess.shellFn = func(string) (plugin.ExecResult, error) {
-		return plugin.ExecResult{Stdout: ""}, nil
+	sess.shellFn = func(string) (plugins.ExecResult, error) {
+		return plugins.ExecResult{Stdout: ""}, nil
 	}
 	if err := p.LaunchInteractive(context.Background(), sess, input); err != nil {
 		t.Fatalf("LaunchInteractive fresh: %v", err)
@@ -376,7 +376,7 @@ func TestOpenCodeLaunchInteractiveResumeAndACPCommand(t *testing.T) {
 	if err != nil || cmd != "opencode" || !reflect.DeepEqual(args, []string{"acp"}) {
 		t.Fatalf("ACPCommand(full) = (%q, %v, %v)", cmd, args, err)
 	}
-	if _, _, err := p.ACPCommand(plugin.AgentRenderInput{Isolation: plugin.IsolationBackend}); err == nil {
+	if _, _, err := p.ACPCommand(plugins.AgentRenderInput{Isolation: plugins.IsolationBackend}); err == nil {
 		t.Fatal("ACPCommand allowed backend isolation")
 	}
 }
@@ -430,16 +430,16 @@ func TestBuildGuestSpecUsesConfiguredBackendPort(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	base := plugin.AgentRenderInput{
-		Isolation: plugin.IsolationBackend,
-		Endpoints: []plugin.InferenceEndpoint{{
+	base := plugins.AgentRenderInput{
+		Isolation: plugins.IsolationBackend,
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI-compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			GuestBaseURL:   "https://api.example.com/v1",
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
-			Models:         []plugin.ModelSpec{{APIModelID: "m1", Name: "M1"}},
+			Models:         []plugins.ModelSpec{{APIModelID: "m1", Name: "M1"}},
 		}},
 		SelectedModel: "openai-compatible/m1",
 	}

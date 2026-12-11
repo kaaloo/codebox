@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/internal/openaihttp"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/openaihttp"
 )
 
 const (
@@ -32,8 +32,8 @@ type Plugin struct{}
 // New returns the Mistral AI provider plugin.
 func New() Plugin { return Plugin{} }
 
-func (Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          ID,
 		DisplayName: "Mistral AI",
 		Description: "API hébergée Mistral AI (api.mistral.ai)",
@@ -41,44 +41,44 @@ func (Plugin) Meta() plugin.PluginMeta {
 	}
 }
 
-func (Plugin) Capabilities() plugin.ProviderCapabilities {
-	return plugin.ProviderCapabilities{
+func (Plugin) Capabilities() plugins.ProviderCapabilities {
+	return plugins.ProviderCapabilities{
 		MultiInstance:  false,
 		FixedEndpoint:  true,
 		RequiresAPIKey: true,
 	}
 }
 
-func (Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:      "apiKey",
 			Label:    "Clé API Mistral AI",
-			Kind:     plugin.FieldSecret,
+			Kind:     plugins.FieldSecret,
 			Required: true,
 			EnvVar:   APIKeyEnv,
 		},
 	}
 }
 
-func (Plugin) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoint, error) {
+func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	if cfg.Kind != "" && cfg.Kind != ID {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
 	}
 	if id := strings.TrimSpace(cfg.ID); id != "" && id != ID {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("Mistral AI est un fournisseur à instance unique (identifiant attendu %q, obtenu %q)", ID, id)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI est un fournisseur à instance unique (identifiant attendu %q, obtenu %q)", ID, id)
 	}
 	if raw := strings.TrimSpace(cfg.BaseURL); raw != "" && openaihttp.NormalizeBaseURL(raw) != BaseURL {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
+		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
 	}
 	if err := rejectExtraConfig(cfg.Config); err != nil {
-		return plugin.InferenceEndpoint{}, err
+		return plugins.InferenceEndpoint{}, err
 	}
-	return plugin.InferenceEndpoint{
+	return plugins.InferenceEndpoint{
 		InstanceID:     ID,
 		Kind:           ID,
 		DisplayName:    "Mistral AI",
-		Protocol:       plugin.ProtocolOpenAICompletions,
+		Protocol:       plugins.ProtocolOpenAICompletions,
 		HostBaseURL:    BaseURL,
 		GuestBaseURL:   BaseURL,
 		AllowHosts:     []string{Host},
@@ -88,11 +88,11 @@ func (Plugin) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoi
 	}, nil
 }
 
-func (Plugin) VerifyCredential(ctx context.Context, ep plugin.InferenceEndpoint, apiKey string, httpClient *http.Client) error {
+func (Plugin) VerifyCredential(ctx context.Context, ep plugins.InferenceEndpoint, apiKey string, httpClient *http.Client) error {
 	return openaihttp.VerifyModelsEndpoint(ctx, httpClient, BaseURL+"/models", apiKey, true)
 }
 
-func (Plugin) ListModels(ctx context.Context, ep plugin.InferenceEndpoint, apiKey string, cache plugin.CatalogCache, httpClient *http.Client) ([]plugin.ModelSpec, error) {
+func (Plugin) ListModels(ctx context.Context, ep plugins.InferenceEndpoint, apiKey string, cache plugins.CatalogCache, httpClient *http.Client) ([]plugins.ModelSpec, error) {
 	return openaihttp.FetchModels(ctx, httpClient, BaseURL+"/models", apiKey, cache, openaihttp.CatalogCacheKey(ID, BaseURL))
 }
 

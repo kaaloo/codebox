@@ -19,8 +19,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
 	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -99,7 +99,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 	spec := msbplugin.SandboxSpec{
 		Name:            name,
 		Image:           "docker.io/library/alpine:3.22",
-		Isolation:       plugin.IsolationFull,
+		Isolation:       plugins.IsolationFull,
 		Env:             map[string]string{},
 		CPUs:            1,
 		MemoryMB:        512,
@@ -107,7 +107,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 		SealedWorkspace: true,
 		// The minimal Alpine image installs git via apk at startup; opt into
 		// the curated registries egress policy rather than strict-empty deny.
-		NetworkMode: plugin.NetworkModeRegistries,
+		NetworkMode: plugins.NetworkModeRegistries,
 		StartScript: "exec sleep 600\n",
 	}
 	if err := client.Create(ctx, spec); err != nil {
@@ -116,9 +116,9 @@ func TestMSBHardwareQualification(t *testing.T) {
 
 	// Open the production Microsandbox runtime plugin instance for the live VM.
 	stateDir := t.TempDir()
-	inst, err := msbplugin.New(msbplugin.WithClient(client)).Open(plugin.RuntimeOpenSpec{
+	inst, err := msbplugin.New(msbplugin.WithClient(client)).Open(plugins.RuntimeOpenSpec{
 		InstanceName: name,
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		StateDir:     stateDir,
 	})
 	if err != nil {

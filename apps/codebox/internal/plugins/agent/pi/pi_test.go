@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type fakeGuestSession struct {
 	workspace string
-	shellFn   func(script string) (plugin.ExecResult, error)
+	shellFn   func(script string) (plugins.ExecResult, error)
 	interCmd  string
 	interArgs []string
 	interCwd  string
@@ -23,14 +23,14 @@ type fakeGuestSession struct {
 }
 
 func (f *fakeGuestSession) WorkspacePath() string { return f.workspace }
-func (f *fakeGuestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (f *fakeGuestSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
-func (f *fakeGuestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (f *fakeGuestSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	if f.shellFn != nil {
 		return f.shellFn(script)
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 func (f *fakeGuestSession) ExecInteractive(_ context.Context, cwd string, env map[string]string, cmd string, args ...string) error {
 	f.interCwd = cwd
@@ -44,25 +44,25 @@ func (f *fakeGuestSession) WriteBytes(context.Context, []byte, string, os.FileMo
 	return nil
 }
 
-func sampleEndpoints() []plugin.InferenceEndpoint {
-	return []plugin.InferenceEndpoint{
+func sampleEndpoints() []plugins.InferenceEndpoint {
+	return []plugins.InferenceEndpoint{
 		{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI Compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://api.openai.com/v1",
 			GuestBaseURL:   "https://api.openai.com/v1",
 			AllowHosts:     []string{"api.openai.com"},
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
 			RequiresKey:    true,
-			Models: []plugin.ModelSpec{
+			Models: []plugins.ModelSpec{
 				{
 					Alias:      "unreliable-model",
 					APIModelID: "vendor/unreliable-v1",
 					Name:       "Unreliable Stream",
 					Default:    true,
-					Capabilities: plugin.ModelCapabilities{
+					Capabilities: plugins.ModelCapabilities{
 						StreamingToolCallsUnreliable: true,
 						StreamingToolCallsNote:       "streaming instable pour ce modèle",
 					},
@@ -74,7 +74,7 @@ func sampleEndpoints() []plugin.InferenceEndpoint {
 					Context:    1047576,
 					Output:     32768,
 					Default:    true,
-					Capabilities: plugin.ModelCapabilities{
+					Capabilities: plugins.ModelCapabilities{
 						Vision:    true,
 						Reasoning: false,
 					},
@@ -85,12 +85,12 @@ func sampleEndpoints() []plugin.InferenceEndpoint {
 			InstanceID:   "local",
 			Kind:         "local",
 			DisplayName:  "Ollama",
-			Protocol:     plugin.ProtocolOpenAICompletions,
+			Protocol:     plugins.ProtocolOpenAICompletions,
 			HostBaseURL:  "http://127.0.0.1:11434/v1",
 			GuestBaseURL: "http://host.microsandbox.internal:11434/v1",
 			LocalPort:    11434,
 			RequiresKey:  false,
-			Models: []plugin.ModelSpec{
+			Models: []plugins.ModelSpec{
 				{Alias: "qwen2.5-coder", APIModelID: "qwen2.5-coder", Name: "Qwen 2.5 Coder"},
 			},
 		},
@@ -101,7 +101,7 @@ func TestPiPluginRegistrationAndConstraints(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterAgent(p); err != nil {
 		t.Fatalf("RegisterAgent: %v", err)
 	}
@@ -111,20 +111,20 @@ func TestPiPluginRegistrationAndConstraints(t *testing.T) {
 	}
 
 	// Backend isolation refused.
-	if err := p.ValidateSelection(plugin.AgentRenderInput{Isolation: plugin.IsolationBackend, Endpoints: sampleEndpoints()}); err == nil {
+	if err := p.ValidateSelection(plugins.AgentRenderInput{Isolation: plugins.IsolationBackend, Endpoints: sampleEndpoints()}); err == nil {
 		t.Fatal("Pi allowed backend isolation")
 	}
 	// Browser MCP refused.
-	if err := p.ValidateSelection(plugin.AgentRenderInput{
-		Isolation:   plugin.IsolationFull,
+	if err := p.ValidateSelection(plugins.AgentRenderInput{
+		Isolation:   plugins.IsolationFull,
 		Endpoints:   sampleEndpoints(),
-		BrowserMCPs: []plugin.BrowserMCP{{ID: "chrome-devtools", Name: "chrome-devtools", Package: "chrome-devtools-mcp", Version: "1.10.1", Command: "chrome-devtools-mcp"}},
+		BrowserMCPs: []plugins.BrowserMCP{{ID: "chrome-devtools", Name: "chrome-devtools", Package: "chrome-devtools-mcp", Version: "1.10.1", Command: "chrome-devtools-mcp"}},
 	}); err == nil {
 		t.Fatal("Pi allowed browser MCP")
 	}
 	// Model marked StreamingToolCallsUnreliable refused with its data-driven note.
-	err := p.ValidateSelection(plugin.AgentRenderInput{
-		Isolation:     plugin.IsolationFull,
+	err := p.ValidateSelection(plugins.AgentRenderInput{
+		Isolation:     plugins.IsolationFull,
 		Endpoints:     sampleEndpoints(),
 		SelectedModel: "openai-compatible/unreliable-model",
 	})
@@ -132,7 +132,7 @@ func TestPiPluginRegistrationAndConstraints(t *testing.T) {
 		t.Fatalf("unreliable model err = %v", err)
 	}
 	// ACP refused.
-	if _, _, err := p.ACPCommand(plugin.AgentRenderInput{Isolation: plugin.IsolationFull}); err == nil {
+	if _, _, err := p.ACPCommand(plugins.AgentRenderInput{Isolation: plugins.IsolationFull}); err == nil {
 		t.Fatal("Pi ACPCommand succeeded")
 	}
 }
@@ -141,10 +141,10 @@ func TestPiBuildGuestSpecFiltersUnreliableModelsAndUsesEnvInterpolation(t *testi
 	t.Parallel()
 
 	p := New()
-	input := plugin.AgentRenderInput{
-		Isolation: plugin.IsolationFull,
+	input := plugins.AgentRenderInput{
+		Isolation: plugins.IsolationFull,
 		Endpoints: sampleEndpoints(),
-		MCPConnectors: []plugin.MCPConnector{
+		MCPConnectors: []plugins.MCPConnector{
 			{ID: "data-gouv", Name: "data-gouv", Endpoint: "https://mcp.data.gouv.fr/mcp"},
 		},
 	}
@@ -202,13 +202,13 @@ func TestPiLaunchInteractiveResolvesWireModelAndResume(t *testing.T) {
 	p := New()
 	sess := &fakeGuestSession{
 		workspace: "/workspace",
-		shellFn: func(script string) (plugin.ExecResult, error) {
-			return plugin.ExecResult{Stdout: "/root/.pi/agent/sessions/s1.jsonl\n"}, nil
+		shellFn: func(script string) (plugins.ExecResult, error) {
+			return plugins.ExecResult{Stdout: "/root/.pi/agent/sessions/s1.jsonl\n"}, nil
 		},
 	}
 
-	input := plugin.AgentRenderInput{
-		Isolation:     plugin.IsolationFull,
+	input := plugins.AgentRenderInput{
+		Isolation:     plugins.IsolationFull,
 		Endpoints:     sampleEndpoints(),
 		SelectedModel: "openai-compatible/coder-fast",
 	}
@@ -223,8 +223,8 @@ func TestPiLaunchInteractiveResolvesWireModelAndResume(t *testing.T) {
 	}
 
 	// No saved session -> no --continue.
-	sess.shellFn = func(string) (plugin.ExecResult, error) {
-		return plugin.ExecResult{Stdout: ""}, nil
+	sess.shellFn = func(string) (plugins.ExecResult, error) {
+		return plugins.ExecResult{Stdout: ""}, nil
 	}
 	if err := p.LaunchInteractive(context.Background(), sess, input); err != nil {
 		t.Fatalf("LaunchInteractive fresh: %v", err)
@@ -237,20 +237,20 @@ func TestPiLaunchInteractiveResolvesWireModelAndResume(t *testing.T) {
 func TestPiResolveWireModelRefPreservesMatchingPrefixAPIModelID(t *testing.T) {
 	t.Parallel()
 
-	input := plugin.AgentRenderInput{
-		Isolation:     plugin.IsolationFull,
+	input := plugins.AgentRenderInput{
+		Isolation:     plugins.IsolationFull,
 		SelectedModel: "anthropic/sonnet",
-		Endpoints: []plugin.InferenceEndpoint{{
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:     "anthropic",
 			Kind:           "openai-compatible",
 			DisplayName:    "Anthropic Gateway",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://gateway.example.com/v1",
 			GuestBaseURL:   "https://gateway.example.com/v1",
 			AllowHosts:     []string{"gateway.example.com"},
 			GuestAPIKeyEnv: "CODEBOX_PROVIDER_ANTHROPIC_API_KEY",
 			RequiresKey:    true,
-			Models: []plugin.ModelSpec{{
+			Models: []plugins.ModelSpec{{
 				Alias:      "sonnet",
 				APIModelID: "anthropic/claude-sonnet-4",
 				Name:       "Claude Sonnet 4",

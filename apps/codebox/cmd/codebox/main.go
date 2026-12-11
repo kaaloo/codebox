@@ -19,7 +19,7 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func main() {
@@ -487,7 +487,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 			return 2, err
 		}
 	}
-	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugin.WorkspaceSealed {
+	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugins.WorkspaceSealed {
 		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
 	}
 
@@ -561,7 +561,7 @@ func forwardGlobalInitArgs(parsed parsedArgs) []string {
 // Non-empty selections are validated against reg (including any configured
 // plugin config block) and normalized to the internal store scope ("native" or
 // "file").
-func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (string, error) {
+func resolveLaunchCredentialStore(reg *plugins.Registry, flagValue string) (string, error) {
 	inv, err := newInvocation(reg, flagValue, false)
 	if err != nil {
 		return "", err
@@ -577,7 +577,7 @@ func resolveLaunchCredentialStore(reg *plugin.Registry, flagValue string) (strin
 // registered ProviderPlugin (applying plugin-owned Config JSON such as
 // {"protocol":"openai-responses"}) so compatibility checks see the true
 // inference protocol, host-loopback requirements, and capabilities.
-func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, providers []codebox.InferenceProvider) ([]plugin.InferenceEndpoint, map[string]plugin.ProviderCapabilities, error) {
+func resolveProviderPluginEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, providers []codebox.InferenceProvider) ([]plugins.InferenceEndpoint, map[string]plugins.ProviderCapabilities, error) {
 	if len(providers) == 0 {
 		var err error
 		providers, err = codebox.ResolveProviders(nil)
@@ -585,8 +585,8 @@ func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugi
 			return nil, nil, err
 		}
 	}
-	cfgs := make([]plugin.ProviderInstanceConfig, 0, len(providers))
-	caps := make(map[string]plugin.ProviderCapabilities, len(providers))
+	cfgs := make([]plugins.ProviderInstanceConfig, 0, len(providers))
+	caps := make(map[string]plugins.ProviderCapabilities, len(providers))
 	for _, p := range providers {
 		kind := string(p.Kind)
 		provPlugin, err := reg.Provider(kind)
@@ -594,7 +594,7 @@ func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugi
 			return nil, nil, err
 		}
 		caps[kind] = provPlugin.Capabilities()
-		cfgs = append(cfgs, plugin.ProviderInstanceConfig{
+		cfgs = append(cfgs, plugins.ProviderInstanceConfig{
 			ID:            p.InstanceID(),
 			Kind:          kind,
 			Name:          p.Name,
@@ -610,18 +610,18 @@ func resolveProviderPluginEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugi
 	return endpoints, caps, nil
 }
 
-func validateLaunchCompatibility(reg *plugin.Registry, rtPlugin plugin.RuntimePlugin, agPlugin plugin.AgentPlugin, cfg codebox.Config, action string, mcpSelection []string) error {
+func validateLaunchCompatibility(reg *plugins.Registry, rtPlugin plugins.RuntimePlugin, agPlugin plugins.AgentPlugin, cfg codebox.Config, action string, mcpSelection []string) error {
 	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
 	if err != nil {
 		return fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
 	}
-	return plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+	return plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 		Runtime:                      rtPlugin,
 		Agent:                        agPlugin,
 		ProviderCaps:                 providerCaps,
 		Endpoints:                    endpoints,
-		Isolation:                    plugin.Isolation(cfg.Isolation),
-		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		Isolation:                    plugins.Isolation(cfg.Isolation),
+		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
 		UseACP:                       action == "acp",
 		UseRemoteMCP:                 len(mcpSelection) > 0,
 		HasPorts:                     len(cfg.Ports) > 0,
@@ -724,7 +724,7 @@ type projectSecretHost interface {
 // plugin.ErrSecretSourceUnconfigured if absent or excluded at compile time),
 // propagates any explicit override to host, and injects the remote value
 // source when the gateway source is selected.
-func configureGatewayProjectSecrets(host projectSecretHost, reg *plugin.Registry, projectRoot string) error {
+func configureGatewayProjectSecrets(host projectSecretHost, reg *plugins.Registry, projectRoot string) error {
 	inv, err := newInvocation(reg, "", false)
 	if err != nil {
 		return err
@@ -765,7 +765,7 @@ func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, host pr
 	}
 	srcPlugin, serr := inv.Registry.SecretSource(effective)
 	if serr != nil {
-		return fmt.Errorf("%w : %w", plugin.ErrSecretSourceUnconfigured, serr)
+		return fmt.Errorf("%w : %w", plugins.ErrSecretSourceUnconfigured, serr)
 	}
 	if srcPlugin.Meta().ID == "local" {
 		if host != nil {
@@ -774,10 +774,10 @@ func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, host pr
 		return nil
 	}
 	if srcPlugin.Meta().ID != "gateway" {
-		return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugin.ErrSecretSourceUnconfigured, effective)
+		return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugins.ErrSecretSourceUnconfigured, effective)
 	}
 	if manifest.Secrets == nil || strings.TrimSpace(manifest.Secrets.ProjectID) == "" {
-		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugin.ErrSecretSourceUnconfigured, effective)
+		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugins.ErrSecretSourceUnconfigured, effective)
 	}
 	if host != nil && envSource != "" {
 		host.SetProjectSecretSourceOverride("gateway")
@@ -1165,7 +1165,7 @@ func resolveModelSelection(projectRoot string) string {
 // --agent flag > CODEBOX_AGENT > project manifest > user defaults > registry
 // default. An unknown or excluded agent plugin fails closed rather than
 // falling back silently.
-func resolveHarnessSelection(reg *plugin.Registry, flagAgent, projectRoot string) (codebox.Harness, error) {
+func resolveHarnessSelection(reg *plugins.Registry, flagAgent, projectRoot string) (codebox.Harness, error) {
 	selected := strings.TrimSpace(flagAgent)
 	if selected == "" {
 		selected = strings.TrimSpace(os.Getenv(core.EnvAgent))
@@ -1681,7 +1681,7 @@ func attachCmd(
 	// sandbox is still applied (#520).
 	inst, err := startWithLaunchReport(ctx, d, runtimeID, cfg, launch, overlay)
 	if err != nil {
-		var recreateErr *plugin.ErrRecreateNeeded
+		var recreateErr *plugins.ErrRecreateNeeded
 		if sealedHost != nil && errors.As(err, &recreateErr) && attachIsTTYFn() {
 			if code, rerr := handleInteractiveRecreateOnLaunch(ctx, d, sealedHost, cfg, runtimeID, instance, projectRoot, launch, overlay, recreateErr); rerr != nil {
 				return code, rerr
@@ -1794,7 +1794,7 @@ func lifecycleCmd(
 		sealedHost.NoteWorkspaceHygiene(ctx)
 	}
 
-	var inst plugin.RuntimeInstance
+	var inst plugins.RuntimeInstance
 	var err error
 	switch action {
 	case "start":
@@ -1919,7 +1919,7 @@ var launchRecreateRecoverFn = func(ctx context.Context, d *core.Dispatcher, host
 	}
 }
 
-var launchRecreateRunFn = func(ctx context.Context, d *core.Dispatcher, runtimeID string) (plugin.RuntimeInstance, error) {
+var launchRecreateRunFn = func(ctx context.Context, d *core.Dispatcher, runtimeID string) (plugins.RuntimeInstance, error) {
 	return d.Recreate(ctx, runtimeID)
 }
 
@@ -1937,7 +1937,7 @@ func handleInteractiveRecreateOnLaunch(
 	runtimeID, instance, projectRoot string,
 	launch *codebox.LaunchUX,
 	overlay codebox.ManagedOverlay,
-	recreateErr *plugin.ErrRecreateNeeded,
+	recreateErr *plugins.ErrRecreateNeeded,
 ) (int, error) {
 	fmt.Fprintf(os.Stderr, "\nLa sandbox (%s) doit être recréée : %s.\n", recreateErr.Instance, recreateErr.Reason)
 
@@ -2020,7 +2020,7 @@ func startWithLaunchReport(
 	cfg codebox.Config,
 	launch *codebox.LaunchUX,
 	overlay codebox.ManagedOverlay,
-) (plugin.RuntimeInstance, error) {
+) (plugins.RuntimeInstance, error) {
 	if launch != nil && launch.Terminal {
 		fmt.Fprintf(os.Stderr, "Démarrage de la sandbox pour %s…\n", launch.ProjectName)
 	}

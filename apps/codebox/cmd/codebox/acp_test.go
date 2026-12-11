@@ -12,7 +12,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type fakeACPStream struct {
@@ -78,28 +78,28 @@ type fakeACPRuntime struct {
 	startErr   error
 }
 
-func (r *fakeACPRuntime) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: r.id, DisplayName: r.id}
+func (r *fakeACPRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: r.id, DisplayName: r.id}
 }
 
-func (r *fakeACPRuntime) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:        plugin.WorkspaceSealed,
-		SecretTransport:      plugin.SecretTransportProxy,
+func (r *fakeACPRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:        plugins.WorkspaceSealed,
+		SecretTransport:      plugins.SecretTransportProxy,
 		SupportsNonTTYStream: true,
 	}
 }
 
 func (r *fakeACPRuntime) SupportedOS() []string                              { return nil }
-func (r *fakeACPRuntime) ConfigFields() []plugin.FieldSpec                   { return nil }
+func (r *fakeACPRuntime) ConfigFields() []plugins.FieldSpec                  { return nil }
 func (r *fakeACPRuntime) CheckInstalled(context.Context) (bool, string)      { return true, "" }
 func (r *fakeACPRuntime) RunningInstances(context.Context) ([]string, error) { return nil, nil }
 func (r *fakeACPRuntime) StopInstance(context.Context, string) error         { return nil }
-func (r *fakeACPRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (r *fakeACPRuntime) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 func (r *fakeACPRuntime) GuestLoopbackURL(int) (string, error) { return "", nil }
-func (r *fakeACPRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (r *fakeACPRuntime) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	return &fakeACPInstance{rt: r, name: spec.InstanceName}, nil
 }
 
@@ -125,18 +125,18 @@ func (i *fakeACPInstance) IsRunning(context.Context) (bool, error)  { return fal
 func (i *fakeACPInstance) Endpoint(context.Context) (string, error) { return "", nil }
 func (i *fakeACPInstance) Status(context.Context) (string, error)   { return "running", nil }
 func (i *fakeACPInstance) WaitReady(context.Context) error          { return nil }
-func (i *fakeACPInstance) Session(context.Context) (plugin.GuestSession, error) {
+func (i *fakeACPInstance) Session(context.Context) (plugins.GuestSession, error) {
 	return &fakeACPSession{rt: i.rt}, nil
 }
 
 type fakeACPSession struct{ rt *fakeACPRuntime }
 
 func (s *fakeACPSession) WorkspacePath() string { return "/workspace" }
-func (s *fakeACPSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (s *fakeACPSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
-func (s *fakeACPSession) ExecShell(context.Context, string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (s *fakeACPSession) ExecShell(context.Context, string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
 func (s *fakeACPSession) ExecInteractive(context.Context, string, map[string]string, string, ...string) error {
 	return nil
@@ -145,7 +145,7 @@ func (s *fakeACPSession) CopyFile(context.Context, string, string, os.FileMode) 
 func (s *fakeACPSession) WriteBytes(context.Context, []byte, string, os.FileMode) error {
 	return nil
 }
-func (s *fakeACPSession) ExecStream(context.Context, string, string, ...string) (plugin.BidirectionalStream, error) {
+func (s *fakeACPSession) ExecStream(context.Context, string, string, ...string) (plugins.BidirectionalStream, error) {
 	s.rt.runCalls++
 	st := newFakeACPStream()
 	s.rt.lastStream = st
@@ -162,19 +162,19 @@ func TestACPCmdStartsPreparedRuntimeAndMediatesInput(t *testing.T) {
 		InstanceName: "cb-acp-test",
 		ProjectRoot:  t.TempDir(),
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		UseACP:       true,
-		Endpoints: []plugin.InferenceEndpoint{{
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI Compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			HostBaseURL:    "https://api.openai.com/v1",
 			GuestBaseURL:   "https://api.openai.com/v1",
 			AllowHosts:     []string{"api.openai.com"},
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
 			RequiresKey:    true,
-			Models: []plugin.ModelSpec{{
+			Models: []plugins.ModelSpec{{
 				Alias:      "gpt-4.1",
 				APIModelID: "gpt-4.1",
 				Name:       "GPT-4.1",

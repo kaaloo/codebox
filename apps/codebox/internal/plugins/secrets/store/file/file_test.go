@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
-func openStore(t *testing.T, cfg Config) plugin.CredentialStore {
+func openStore(t *testing.T, cfg Config) plugins.CredentialStore {
 	t.Helper()
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -30,12 +30,12 @@ func TestPluginRegistrationMetadataAndCapabilities(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterCredentialStore(p); err != nil {
 		t.Fatalf("RegisterCredentialStore: %v", err)
 	}
-	if p.Priority() != plugin.StorePriorityFallback {
-		t.Fatalf("Priority() = %d, want %d", p.Priority(), plugin.StorePriorityFallback)
+	if p.Priority() != plugins.StorePriorityFallback {
+		t.Fatalf("Priority() = %d, want %d", p.Priority(), plugins.StorePriorityFallback)
 	}
 	caps := p.Capabilities()
 	if caps.Native || !caps.RequiresConsent {
@@ -52,7 +52,7 @@ func TestFileStoreConsentRequiredBeforeCreation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "credentials.json")
 	s := openStore(t, Config{Path: path, CreateOnConsent: false})
 
-	if err := s.Put(context.Background(), "openai-compatible", "secret-1"); !errors.Is(err, plugin.ErrFileStoreNotConsented) {
+	if err := s.Put(context.Background(), "openai-compatible", "secret-1"); !errors.Is(err, plugins.ErrFileStoreNotConsented) {
 		t.Fatalf("Put without consent = %v, want ErrFileStoreNotConsented", err)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
@@ -61,10 +61,10 @@ func TestFileStoreConsentRequiredBeforeCreation(t *testing.T) {
 	if _, err := os.Lstat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Fatalf("Put created parent directory without consent: %v", err)
 	}
-	if err := s.Verify(context.Background()); !errors.Is(err, plugin.ErrFileStoreAbsent) {
+	if err := s.Verify(context.Background()); !errors.Is(err, plugins.ErrFileStoreAbsent) {
 		t.Fatalf("Verify on absent store = %v, want ErrFileStoreAbsent", err)
 	}
-	if err := s.Remove(context.Background(), "openai-compatible"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if err := s.Remove(context.Background(), "openai-compatible"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Remove on absent store = %v, want ErrCredentialNotFound", err)
 	}
 	if gen, err := s.Generation(context.Background(), "openai-compatible"); err != nil || gen != "" {
@@ -117,10 +117,10 @@ func TestFileStoreConsentedLifecyclePermissionsAndGeneration(t *testing.T) {
 	if err := s.Remove(ctx, "openai-compatible"); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("Get after Remove = %v, want ErrCredentialNotFound", err)
 	}
-	if err := s.Remove(ctx, "openai-compatible"); !errors.Is(err, plugin.ErrCredentialNotFound) {
+	if err := s.Remove(ctx, "openai-compatible"); !errors.Is(err, plugins.ErrCredentialNotFound) {
 		t.Fatalf("second Remove = %v, want ErrCredentialNotFound", err)
 	}
 }
@@ -139,11 +139,11 @@ func TestFileStoreRefusesSymlinksAndTightensLoosePermissions(t *testing.T) {
 	linkFile := filepath.Join(dir, "credentials.json")
 	if err := os.Symlink(target, linkFile); err == nil {
 		s := openStore(t, Config{Path: linkFile, CreateOnConsent: true})
-		var se *plugin.StoreError
-		if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+		var se *plugins.StoreError
+		if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 			t.Fatalf("Get through symlink = %v, want corrupt StoreError", err)
 		}
-		if err := s.Put(ctx, "openai-compatible", "overwrite"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+		if err := s.Put(ctx, "openai-compatible", "overwrite"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 			t.Fatalf("Put through symlink = %v, want corrupt StoreError", err)
 		}
 		raw, err := os.ReadFile(target)
@@ -197,11 +197,11 @@ func TestFileStoreRejectsCorruptFutureSchemaAndInvalidKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openStore(t, Config{Path: corrupt, CreateOnConsent: true})
-	var se *plugin.StoreError
-	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+	var se *plugins.StoreError
+	if _, err := s.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 		t.Fatalf("Get corrupt = %v, want corrupt StoreError", err)
 	}
-	if err := s.Put(ctx, "openai-compatible", "v1"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+	if err := s.Put(ctx, "openai-compatible", "v1"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 		t.Fatalf("Put corrupt = %v, want corrupt StoreError", err)
 	}
 
@@ -210,7 +210,7 @@ func TestFileStoreRejectsCorruptFutureSchemaAndInvalidKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	sf := openStore(t, Config{Path: future, CreateOnConsent: true})
-	if _, err := sf.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugin.StoreStateCorrupt {
+	if _, err := sf.Get(ctx, "openai-compatible"); !errors.As(err, &se) || se.State != plugins.StoreStateCorrupt {
 		t.Fatalf("Get future schema = %v, want corrupt StoreError", err)
 	}
 

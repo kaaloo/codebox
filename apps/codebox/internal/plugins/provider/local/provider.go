@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/internal/openaihttp"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/openaihttp"
 )
 
 const (
@@ -44,7 +44,7 @@ type ServerCandidate struct {
 	Name    string
 	Port    int
 	BaseURL string
-	Models  []plugin.ModelSpec
+	Models  []plugins.ModelSpec
 }
 
 // Plugin implements plugin.ProviderPlugin for host-local model servers.
@@ -58,16 +58,16 @@ type Plugin struct {
 // New returns a local provider plugin with production discovery defaults.
 func New() Plugin { return Plugin{} }
 
-func (Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          ID,
 		DisplayName: DefaultDisplayName,
 		Description: "Serveur OpenAI-compatible sur le poste (Ollama, LM Studio, llama.cpp), sans clé API",
 	}
 }
 
-func (Plugin) Capabilities() plugin.ProviderCapabilities {
-	return plugin.ProviderCapabilities{
+func (Plugin) Capabilities() plugins.ProviderCapabilities {
+	return plugins.ProviderCapabilities{
 		MultiInstance:    true,
 		FixedEndpoint:    false,
 		RequiresAPIKey:   false,
@@ -75,19 +75,19 @@ func (Plugin) Capabilities() plugin.ProviderCapabilities {
 	}
 }
 
-func (p Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:     "name",
 			Label:   "Nom du serveur local",
-			Kind:    plugin.FieldString,
+			Kind:    plugins.FieldString,
 			Default: DefaultDisplayName,
 		},
 		{
 			Key:         "baseURL",
 			Label:       "URL du serveur local",
 			Description: "Par exemple http://localhost:11434/v1",
-			Kind:        plugin.FieldSelect,
+			Kind:        plugins.FieldSelect,
 			Required:    true,
 			Discover:    p.discoverOptions,
 			Validate: func(v any) error {
@@ -102,36 +102,36 @@ func (p Plugin) ConfigFields() []plugin.FieldSpec {
 	}
 }
 
-func (Plugin) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoint, error) {
+func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	if cfg.Kind != "" && cfg.Kind != ID {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
 	}
 	instanceID := strings.TrimSpace(cfg.ID)
 	if instanceID == "" {
 		instanceID = ID
 	}
-	if err := plugin.ValidatePluginID(instanceID); err != nil {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("identifiant d'instance locale invalide : %w", err)
+	if err := plugins.ValidatePluginID(instanceID); err != nil {
+		return plugins.InferenceEndpoint{}, fmt.Errorf("identifiant d'instance locale invalide : %w", err)
 	}
 	if ref := strings.TrimSpace(cfg.CredentialRef); ref != "" {
-		return plugin.InferenceEndpoint{}, fmt.Errorf("un serveur local n'utilise pas de clé d'API ; supprimez credentialRef %q", ref)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("un serveur local n'utilise pas de clé d'API ; supprimez credentialRef %q", ref)
 	}
 	if err := rejectExtraConfig(cfg.Config); err != nil {
-		return plugin.InferenceEndpoint{}, err
+		return plugins.InferenceEndpoint{}, err
 	}
 	baseURL, port, err := openaihttp.NormalizeLocalBaseURL(cfg.BaseURL)
 	if err != nil {
-		return plugin.InferenceEndpoint{}, err
+		return plugins.InferenceEndpoint{}, err
 	}
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
 		name = DefaultDisplayName
 	}
-	return plugin.InferenceEndpoint{
+	return plugins.InferenceEndpoint{
 		InstanceID:  instanceID,
 		Kind:        ID,
 		DisplayName: name,
-		Protocol:    plugin.ProtocolOpenAICompletions,
+		Protocol:    plugins.ProtocolOpenAICompletions,
 		HostBaseURL: baseURL,
 		// GuestBaseURL is filled by core using RuntimePlugin.GuestLoopbackURL(port)
 		// so the local provider plugin stays completely runtime-agnostic.
@@ -140,7 +140,7 @@ func (Plugin) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoi
 	}, nil
 }
 
-func (Plugin) VerifyCredential(ctx context.Context, ep plugin.InferenceEndpoint, _ string, httpClient *http.Client) error {
+func (Plugin) VerifyCredential(ctx context.Context, ep plugins.InferenceEndpoint, _ string, httpClient *http.Client) error {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
 		return fmt.Errorf("URL de base locale manquante pour %q", ep.InstanceID)
 	}
@@ -149,7 +149,7 @@ func (Plugin) VerifyCredential(ctx context.Context, ep plugin.InferenceEndpoint,
 	return openaihttp.VerifyModelsEndpoint(probeCtx, httpClient, ep.HostBaseURL+"/models", "", false)
 }
 
-func (Plugin) ListModels(ctx context.Context, ep plugin.InferenceEndpoint, _ string, cache plugin.CatalogCache, httpClient *http.Client) ([]plugin.ModelSpec, error) {
+func (Plugin) ListModels(ctx context.Context, ep plugins.InferenceEndpoint, _ string, cache plugins.CatalogCache, httpClient *http.Client) ([]plugins.ModelSpec, error) {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
 		return nil, fmt.Errorf("URL de base locale manquante pour %q", ep.InstanceID)
 	}
@@ -199,12 +199,12 @@ func (p Plugin) DetectServers(ctx context.Context, client *http.Client) []Server
 	return found
 }
 
-func (p Plugin) discoverOptions(ctx context.Context) ([]plugin.FieldOption, error) {
+func (p Plugin) discoverOptions(ctx context.Context) ([]plugins.FieldOption, error) {
 	candidates := p.DetectServers(ctx, p.HTTPClient)
-	opts := make([]plugin.FieldOption, 0, len(candidates))
+	opts := make([]plugins.FieldOption, 0, len(candidates))
 	for _, cand := range candidates {
 		desc := fmt.Sprintf("%s (%d modèle(s))", cand.BaseURL, len(cand.Models))
-		opts = append(opts, plugin.FieldOption{
+		opts = append(opts, plugins.FieldOption{
 			Value:       cand.BaseURL,
 			Label:       fmt.Sprintf("%s (port %d)", cand.Name, cand.Port),
 			Description: desc,

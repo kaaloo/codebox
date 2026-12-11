@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const (
@@ -89,10 +89,10 @@ func (r *acpPolicyReader) Close() error {
 // NewACPPolicyReader on stdin, and relays stdio until the guest process exits.
 func RunACP(
 	ctx context.Context,
-	rt plugin.RuntimePlugin,
-	agent plugin.AgentPlugin,
-	sess plugin.GuestSession,
-	input plugin.AgentRenderInput,
+	rt plugins.RuntimePlugin,
+	agent plugins.AgentPlugin,
+	sess plugins.GuestSession,
+	input plugins.AgentRenderInput,
 	stdin io.ReadCloser,
 	stdout, stderr io.Writer,
 ) error {
@@ -111,9 +111,9 @@ func RunACP(
 
 	iso := input.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
-	if iso != plugin.IsolationFull {
+	if iso != plugins.IsolationFull {
 		return errors.New("ACP nécessite l'isolation full")
 	}
 	if !rt.Capabilities().SupportsNonTTYStream {
@@ -123,7 +123,7 @@ func RunACP(
 		return fmt.Errorf("l'agent %s ne prend pas en charge ACP", agent.Meta().DisplayName)
 	}
 
-	streamExec, ok := sess.(plugin.StreamExecutor)
+	streamExec, ok := sess.(plugins.StreamExecutor)
 	if !ok {
 		return fmt.Errorf("la session du runtime %s ne fournit pas l'exécution ACP en flux", rt.Meta().DisplayName)
 	}
@@ -147,7 +147,7 @@ func RunACP(
 func relayACPStream(
 	ctx context.Context,
 	agentName, guestWorkspace string,
-	stream plugin.BidirectionalStream,
+	stream plugins.BidirectionalStream,
 	stdin io.ReadCloser,
 	stdout, stderr io.Writer,
 ) (retErr error) {
@@ -300,7 +300,7 @@ func writeACPChunkContext(ctx context.Context, writer io.Writer, data []byte) er
 	}
 }
 
-func killACPStream(stream plugin.BidirectionalStream) error {
+func killACPStream(stream plugins.BidirectionalStream) error {
 	killCtx, cancel := context.WithTimeout(context.Background(), acpKillTimeout)
 	defer cancel()
 	return stream.Kill(killCtx)

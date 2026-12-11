@@ -4,13 +4,13 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func TestResolveModelRefMultiInstance(t *testing.T) {
 	t.Parallel()
 
-	targets := ProviderTargetsFromConfigs([]plugin.ProviderInstanceConfig{
+	targets := ProviderTargetsFromConfigs([]plugins.ProviderInstanceConfig{
 		{ID: "openai-compatible", Kind: "openai-compatible"},
 		{ID: "openrouter", Kind: "openai-compatible"},
 		{ID: "ollama", Kind: "local"},
@@ -58,7 +58,7 @@ func TestResolveModelRefMultiInstance(t *testing.T) {
 func TestResolveModelRefCustomOnlyDoesNotAcceptBareOrDefaultPrefix(t *testing.T) {
 	t.Parallel()
 
-	openRouterOnly := ProviderTargetsFromEndpoints([]plugin.InferenceEndpoint{
+	openRouterOnly := ProviderTargetsFromEndpoints([]plugins.InferenceEndpoint{
 		{InstanceID: "openrouter", Kind: "openai-compatible"},
 	})
 	if ref, ok := ResolveModelRef("openrouter/gpt-4.1", openRouterOnly); !ok || ref.InstanceID != "openrouter" || ref.ModelID != "gpt-4.1" {
@@ -74,7 +74,7 @@ func TestResolveModelRefCustomOnlyDoesNotAcceptBareOrDefaultPrefix(t *testing.T)
 func TestMatchAndFilterModelRefsForInstance(t *testing.T) {
 	t.Parallel()
 
-	targets := ProviderTargetsFromConfigs([]plugin.ProviderInstanceConfig{
+	targets := ProviderTargetsFromConfigs([]plugins.ProviderInstanceConfig{
 		{ID: "openai-compatible", Kind: "openai-compatible"},
 		{ID: "openrouter", Kind: "openai-compatible"},
 		{ID: "ollama", Kind: "local"},

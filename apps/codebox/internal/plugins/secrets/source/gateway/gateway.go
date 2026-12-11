@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 	"github.com/etalab-ia/codebox/packages/secrets"
 )
 
@@ -37,15 +37,15 @@ const (
 
 	// CredentialGatewaySession is the host CredentialStore key holding the
 	// authenticated codebox-server bearer session token.
-	CredentialGatewaySession plugin.CredentialKind = "codebox-server"
+	CredentialGatewaySession plugins.CredentialKind = "codebox-server"
 
 	serverURLEnvVar  = "CODEBOX_SERVER_URL"
 	maxResponseBytes = 4 << 20 // 4 MiB
 )
 
 var (
-	_ plugin.ProjectSecretSourcePlugin = (*Plugin)(nil)
-	_ plugin.ProjectSecretValueSource  = (*Source)(nil)
+	_ plugins.ProjectSecretSourcePlugin = (*Plugin)(nil)
+	_ plugins.ProjectSecretValueSource  = (*Source)(nil)
 )
 
 // Config holds the JSON configuration accepted by Plugin.Open.
@@ -69,8 +69,8 @@ func New(defaultServerURL string) *Plugin {
 	return &Plugin{DefaultServerURL: strings.TrimSpace(defaultServerURL)}
 }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Passerelle codebox-server",
 		Description: "Résout les secrets de développement en mémoire depuis une passerelle HTTPS codebox-server.",
@@ -78,33 +78,33 @@ func (p *Plugin) Meta() plugin.PluginMeta {
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.ProjectSecretSourceCapabilities {
-	return plugin.ProjectSecretSourceCapabilities{
+func (p *Plugin) Capabilities() plugins.ProjectSecretSourceCapabilities {
+	return plugins.ProjectSecretSourceCapabilities{
 		Remote: true,
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec {
-	return []plugin.FieldSpec{
+func (p *Plugin) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
 		{
 			Key:         "projectId",
 			Label:       "Identifiant de projet (UUIDv4)",
 			Description: "Identifiant canonique du projet déclaré auprès de la passerelle.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Required:    true,
 		},
 		{
 			Key:         "serverUrl",
 			Label:       "URL HTTPS de la passerelle",
 			Description: "Adresse HTTPS absolue de codebox-server (remplace CODEBOX_SERVER_URL).",
-			Kind:        plugin.FieldURL,
+			Kind:        plugins.FieldURL,
 			EnvVar:      serverURLEnvVar,
 		},
 		{
 			Key:         "scope",
 			Label:       "Portée de résolution",
 			Description: "Portée optionnelle transmise à l'API de résolution de la passerelle.",
-			Kind:        plugin.FieldString,
+			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
 	}
@@ -112,7 +112,7 @@ func (p *Plugin) ConfigFields() []plugin.FieldSpec {
 
 // Open validates the project ID, HTTPS server URL, and host session token,
 // returning a batch resolver bound to the trusted gateway origin.
-func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plugin.CredentialStore, httpClient *http.Client) (plugin.ProjectSecretValueSource, error) {
+func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plugins.CredentialStore, httpClient *http.Client) (plugins.ProjectSecretValueSource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (p *Plugin) resolveServerURL(explicit string) (string, *url.URL, error) {
 		raw = strings.TrimSpace(p.DefaultServerURL)
 	}
 	if raw == "" {
-		return "", nil, fmt.Errorf("%w : URL de la passerelle absente (définissez CODEBOX_SERVER_URL)", plugin.ErrSecretSourceUnconfigured)
+		return "", nil, fmt.Errorf("%w : URL de la passerelle absente (définissez CODEBOX_SERVER_URL)", plugins.ErrSecretSourceUnconfigured)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -187,11 +187,11 @@ type Source struct {
 // ResolveProjectSecretValues fetches all requested components in a single
 // POST /v1/projects/<projectId>/resolve call and fails closed if any requested
 // component or variable is missing from the returned bundle.
-func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plugin.ProjectSecretValueRequest) (map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, error) {
+func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plugins.ProjectSecretValueRequest) (map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	out := make(map[plugin.ProjectSecretIdentity]plugin.ProjectSecretValue, len(requests))
+	out := make(map[plugins.ProjectSecretIdentity]plugins.ProjectSecretValue, len(requests))
 	if len(requests) == 0 {
 		return out, nil
 	}
@@ -225,7 +225,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 		if !ok {
 			return nil, fmt.Errorf("le lot de secrets de la passerelle ne contient pas la variable %s dans %s (révision %d)", req.Identity.Name, req.Identity.Component, resolved.Revision)
 		}
-		out[req.Identity] = plugin.ProjectSecretValue{
+		out[req.Identity] = plugins.ProjectSecretValue{
 			Value:     value,
 			Source:    PluginID,
 			Reference: fmt.Sprintf("gateway-%s-rev-%d/%s", s.projectID, resolved.Revision, req.Reference),

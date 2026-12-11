@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/internal/storeutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
 
 // PluginID is the stable machine identifier for the Windows Credential Manager
@@ -23,8 +23,8 @@ import (
 const PluginID = "credential-manager"
 
 var (
-	_ plugin.CredentialStorePlugin = (*Plugin)(nil)
-	_ plugin.CredentialStore       = (*Store)(nil)
+	_ plugins.CredentialStorePlugin = (*Plugin)(nil)
+	_ plugins.CredentialStore       = (*Store)(nil)
 )
 
 // Plugin registers the Windows Credential Manager credential store.
@@ -36,8 +36,8 @@ type Plugin struct {
 // New returns a new Windows Credential Manager CredentialStorePlugin.
 func New() *Plugin { return &Plugin{} }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Windows Credential Manager",
 		Description: "Stockage chiffré natif dans Windows Credential Manager via advapi32.",
@@ -45,20 +45,20 @@ func (p *Plugin) Meta() plugin.PluginMeta {
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.CredentialStoreCapabilities {
-	return plugin.CredentialStoreCapabilities{
+func (p *Plugin) Capabilities() plugins.CredentialStoreCapabilities {
+	return plugins.CredentialStoreCapabilities{
 		Native:          true,
 		RequiresConsent: false,
 	}
 }
 
 func (p *Plugin) Priority() int {
-	return plugin.StorePriorityNative
+	return plugins.StorePriorityNative
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec { return nil }
+func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 
-func (p *Plugin) Open(rawCfg json.RawMessage) (plugin.CredentialStore, error) {
+func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var empty struct{}
 	if err := storeutil.DecodeStrictJSON(rawCfg, &empty); err != nil {
 		return nil, fmt.Errorf("configuration de Windows Credential Manager invalide : %w", err)
@@ -108,7 +108,7 @@ public static class Cred {
 "@
 ` + "$op = '%s'; $target = '%s'\n"
 
-func (s *Store) Put(ctx context.Context, kind plugin.CredentialKind, value string) error {
+func (s *Store) Put(ctx context.Context, kind plugins.CredentialKind, value string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -141,13 +141,13 @@ exit 0
 	case 0:
 		return nil
 	case 2:
-		return storeutil.StoreErrorf("add", s.Kind(), plugin.StoreStateDenied, "échec de CredWriteW")
+		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateDenied, "échec de CredWriteW")
 	default:
-		return storeutil.StoreErrorf("add", s.Kind(), plugin.StoreStateCorrupt, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateCorrupt, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
-func (s *Store) Get(ctx context.Context, kind plugin.CredentialKind) (string, error) {
+func (s *Store) Get(ctx context.Context, kind plugins.CredentialKind) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -178,17 +178,17 @@ exit 0
 		value := strings.TrimSuffix(res.Stdout, "\n")
 		value = strings.TrimSuffix(value, "\r")
 		if value == "" {
-			return "", storeutil.StoreErrorf("get", s.Kind(), plugin.StoreStateCorrupt, "valeur vide enregistrée pour %s", kind)
+			return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "valeur vide enregistrée pour %s", kind)
 		}
 		return value, nil
 	case 1:
-		return "", plugin.ErrCredentialNotFound
+		return "", plugins.ErrCredentialNotFound
 	default:
-		return "", storeutil.StoreErrorf("get", s.Kind(), plugin.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
-func (s *Store) Remove(ctx context.Context, kind plugin.CredentialKind) error {
+func (s *Store) Remove(ctx context.Context, kind plugins.CredentialKind) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -212,9 +212,9 @@ exit 0
 	case 0:
 		return nil
 	case 1:
-		return plugin.ErrCredentialNotFound
+		return plugins.ErrCredentialNotFound
 	default:
-		return storeutil.StoreErrorf("remove", s.Kind(), plugin.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
@@ -244,17 +244,17 @@ exit 3
 	case 0:
 		return nil
 	case 3:
-		return storeutil.StoreErrorf("verify", s.Kind(), plugin.StoreStateCorrupt, "sentinelle de vérification trouvée de façon inattendue dans Windows Credential Manager")
+		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateCorrupt, "sentinelle de vérification trouvée de façon inattendue dans Windows Credential Manager")
 	default:
-		return storeutil.StoreErrorf("verify", s.Kind(), plugin.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
-func (s *Store) Generation(ctx context.Context, kind plugin.CredentialKind) (string, error) {
+func (s *Store) Generation(ctx context.Context, kind plugins.CredentialKind) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := plugin.ValidateCredentialKind(kind); err != nil {
+	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return "", err
 	}
 	return "", nil

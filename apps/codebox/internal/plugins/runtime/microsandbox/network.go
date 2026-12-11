@@ -5,12 +5,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // curatedRegistryDestinations lists the HTTPS software package registries
 // added under NetworkModeRegistries for temporary dependency installation.
-var curatedRegistryDestinations = []plugin.EgressDestination{
+var curatedRegistryDestinations = []plugins.EgressDestination{
 	{Host: "crates.io", Port: "443"},
 	{Host: "deb.debian.org", Port: "443"},
 	{Host: "dl-cdn.alpinelinux.org", Port: "443"},
@@ -32,24 +32,24 @@ var curatedRegistryDestinations = []plugin.EgressDestination{
 
 // CuratedRegistryDestinations returns a copy of the curated package registries
 // permitted under NetworkModeRegistries.
-func CuratedRegistryDestinations() []plugin.EgressDestination {
-	return append([]plugin.EgressDestination(nil), curatedRegistryDestinations...)
+func CuratedRegistryDestinations() []plugins.EgressDestination {
+	return append([]plugins.EgressDestination(nil), curatedRegistryDestinations...)
 }
 
 // BootstrapDestinationsForImage returns the minimal outbound bootstrap hosts
 // required only when the caller explicitly overrides the prebaked guest image
 // back to an unbaked upstream base image. Prebaked images require zero runtime
 // package-manager network access under strict mode.
-func BootstrapDestinationsForImage(image string) []plugin.EgressDestination {
+func BootstrapDestinationsForImage(image string) []plugins.EgressDestination {
 	switch image {
 	case UpstreamBaseImage:
-		return []plugin.EgressDestination{
+		return []plugins.EgressDestination{
 			{Host: "dl-cdn.alpinelinux.org", Port: "80"},
 			{Host: "dl-cdn.alpinelinux.org", Port: "443"},
 			{Host: "registry.npmjs.org", Port: "443"},
 		}
 	case UpstreamBrowserBaseImage:
-		return []plugin.EgressDestination{
+		return []plugins.EgressDestination{
 			{Host: "github.com", Port: "443"},
 			{Host: "nodejs.org", Port: "443"},
 			{Host: "objects.githubusercontent.com", Port: "443"},
@@ -102,8 +102,8 @@ func NormalizeAllowedDestinationHost(raw string) (string, bool) {
 // destinations permitted under strict/registries egress modes from generic
 // core destinations, approved secret bindings, and optional unbaked image
 // bootstrap hosts.
-func StrictAllowedDestinations(image string, extra []plugin.EgressDestination, bindings []SecretBindingSpec) []plugin.EgressDestination {
-	seen := make(map[plugin.EgressDestination]struct{})
+func StrictAllowedDestinations(image string, extra []plugins.EgressDestination, bindings []SecretBindingSpec) []plugins.EgressDestination {
+	seen := make(map[plugins.EgressDestination]struct{})
 	add := func(host, port string) {
 		h, ok := NormalizeAllowedDestinationHost(host)
 		if !ok {
@@ -113,7 +113,7 @@ func StrictAllowedDestinations(image string, extra []plugin.EgressDestination, b
 		if p == "" {
 			p = "443"
 		}
-		seen[plugin.EgressDestination{Host: h, Port: p}] = struct{}{}
+		seen[plugins.EgressDestination{Host: h, Port: p}] = struct{}{}
 	}
 
 	for _, d := range BootstrapDestinationsForImage(image) {
@@ -140,7 +140,7 @@ func StrictAllowedDestinations(image string, extra []plugin.EgressDestination, b
 		add("release-assets.githubusercontent.com", "443")
 	}
 
-	out := make([]plugin.EgressDestination, 0, len(seen))
+	out := make([]plugins.EgressDestination, 0, len(seen))
 	for dest := range seen {
 		out = append(out, dest)
 	}
@@ -154,7 +154,7 @@ func StrictAllowedDestinations(image string, extra []plugin.EgressDestination, b
 }
 
 // AllowedDestinationKeys formats sorted "host:port" keys for reconcile state.
-func AllowedDestinationKeys(dests []plugin.EgressDestination) []string {
+func AllowedDestinationKeys(dests []plugins.EgressDestination) []string {
 	if len(dests) == 0 {
 		return nil
 	}

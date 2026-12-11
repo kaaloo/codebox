@@ -18,8 +18,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 //go:embed assets/pi-guest-prep.sh assets/pi-status-extension.ts
@@ -51,8 +51,8 @@ const (
 )
 
 var (
-	_ plugin.AgentPlugin     = (*Plugin)(nil)
-	_ plugin.LogPathProvider = (*Plugin)(nil)
+	_ plugins.AgentPlugin     = (*Plugin)(nil)
+	_ plugins.LogPathProvider = (*Plugin)(nil)
 
 	piGuestPrepScript   = mustAsset("assets/pi-guest-prep.sh")
 	piStatusExtensionTS = mustAsset("assets/pi-status-extension.ts")
@@ -75,17 +75,17 @@ func New() *Plugin { return &Plugin{} }
 // GuestLogPath returns Pi's guest log path for read-only `codebox logs`.
 func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "Pi",
 		Description: "Agent de code Pi en mode TUI autonome (isolation full uniquement, MCP distants).",
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.AgentCapabilities {
-	return plugin.AgentCapabilities{
-		SupportedProtocols:         []plugin.WireProtocol{plugin.ProtocolOpenAICompletions},
+func (p *Plugin) Capabilities() plugins.AgentCapabilities {
+	return plugins.AgentCapabilities{
+		SupportedProtocols:         []plugins.WireProtocol{plugins.ProtocolOpenAICompletions},
 		RequiresFullIsolation:      true,
 		RequiresReliableToolStream: true,
 		SupportsACP:                false,
@@ -95,23 +95,23 @@ func (p *Plugin) Capabilities() plugin.AgentCapabilities {
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec { return nil }
+func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 
 // ValidateSelection checks full-isolation requirement, unsupported browser MCPs,
 // wire protocol support, and data-driven streaming tool-call reliability.
-func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
+func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 	var empty struct{}
 	if err := agentutil.DecodeStrictJSON(input.AgentConfig, &empty); err != nil {
 		return fmt.Errorf("configuration de l'agent Pi invalide : %w", err)
 	}
 	iso := input.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
 		return fmt.Errorf("niveau d'isolation invalide %q pour Pi", iso)
 	}
-	if iso != plugin.IsolationFull {
+	if iso != plugins.IsolationFull {
 		return errors.New("Pi nécessite l'isolation full : il n'a pas de mode serveur ; utilisez --isolation full")
 	}
 	if len(input.BrowserMCPs) > 0 {
@@ -119,9 +119,9 @@ func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
 	}
 
 	caps := p.Capabilities()
-	byInstance := make(map[string]plugin.InferenceEndpoint, len(input.Endpoints))
+	byInstance := make(map[string]plugins.InferenceEndpoint, len(input.Endpoints))
 	for _, ep := range input.Endpoints {
-		if err := plugin.ValidatePluginID(ep.InstanceID); err != nil {
+		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
 			return fmt.Errorf("identifiant d'instance de fournisseur invalide : %w", err)
 		}
 		if _, dup := byInstance[ep.InstanceID]; dup {
@@ -174,29 +174,29 @@ func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
 
 // DefaultModel selects the first streaming-reliable default model (or first
 // streaming-reliable model) across endpoints.
-func (p *Plugin) DefaultModel(endpoints []plugin.InferenceEndpoint) string {
-	return agentutil.DefaultModelFromEndpoints(endpoints, func(m plugin.ModelSpec) bool {
+func (p *Plugin) DefaultModel(endpoints []plugins.InferenceEndpoint) string {
+	return agentutil.DefaultModelFromEndpoints(endpoints, func(m plugins.ModelSpec) bool {
 		return m.Capabilities.SupportsStreamingToolCalls()
 	})
 }
 
 // BuildGuestSpec renders Pi's managed models.json, settings.json, mcp.json,
 // prep script, readiness probe, and status extension without raw secrets.
-func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGuestSpec, error) {
+func (p *Plugin) BuildGuestSpec(input plugins.AgentRenderInput) (plugins.AgentGuestSpec, error) {
 	if err := p.ValidateSelection(input); err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 	modelsJSON, err := ComposeModelsConfig(input)
 	if err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 	settingsJSON, err := ComposeSettingsConfig()
 	if err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 	mcpJSON, err := ComposeMCPConfig(input.MCPConnectors)
 	if err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 	fingerprint := ConfigFingerprint(modelsJSON, settingsJSON, mcpJSON)
 	prepScript := string(piGuestPrepScript)
@@ -216,7 +216,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 	)
 
 	digest := computeConfigDigest(Version, fingerprint, prepScript)
-	return plugin.AgentGuestSpec{
+	return plugins.AgentGuestSpec{
 		BootEnv:          bootEnv,
 		PrepScript:       prepScript,
 		ReadinessProbe:   readinessProbe,
@@ -235,7 +235,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 // LaunchInteractive validates the selection, probes for saved Pi sessions in
 // the guest, and attaches Pi's TUI with --model (resolved to wire API model ID)
 // and --continue when prior sessions exist.
-func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugin.GuestSession, input plugin.AgentRenderInput) error {
+func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSession, input plugins.AgentRenderInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -266,7 +266,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugin.GuestSession
 }
 
 // ACPCommand always fails closed because Pi does not implement ACP.
-func (p *Plugin) ACPCommand(plugin.AgentRenderInput) (string, []string, error) {
+func (p *Plugin) ACPCommand(plugins.AgentRenderInput) (string, []string, error) {
 	return "", nil, errors.New("Pi ne prend pas en charge le protocole ACP")
 }
 

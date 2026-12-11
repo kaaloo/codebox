@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -1343,7 +1343,7 @@ func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
 
 	// Unknown CODEBOX_SECRET_SOURCE must fail closed with plugin.ErrSecretSourceUnconfigured.
 	t.Setenv("CODEBOX_SECRET_SOURCE", "nonexistent-source")
-	if err := configureGatewayProjectSecrets(host, reg, root); !errors.Is(err, plugin.ErrSecretSourceUnconfigured) {
+	if err := configureGatewayProjectSecrets(host, reg, root); !errors.Is(err, plugins.ErrSecretSourceUnconfigured) {
 		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want plugin.ErrSecretSourceUnconfigured", err)
 	}
 }

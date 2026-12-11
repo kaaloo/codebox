@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 var projectConfigCandidates = []string{
@@ -38,15 +38,15 @@ func findProjectConfigRel(projectRoot string) string {
 // OpenCode execution-relevant project file (config declaring plugins or MCP
 // servers, local declared plugin files, and auto-discovered .opencode/plugin[s]
 // .js/.ts files) for Core's content-hashed trust gate.
-func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugin.TrustInput, error) {
-	byPath := make(map[string]plugin.TrustInput)
+func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, error) {
+	byPath := make(map[string]plugins.TrustInput)
 	add := func(rel, kind, reason string) {
 		norm := filepath.ToSlash(filepath.Clean(rel))
 		if norm == "" || norm == "." {
 			return
 		}
 		if _, exists := byPath[norm]; !exists {
-			byPath[norm] = plugin.TrustInput{
+			byPath[norm] = plugins.TrustInput{
 				RelPath: norm,
 				Kind:    kind,
 				Reason:  reason,
@@ -67,11 +67,11 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugin.TrustInput, e
 
 		hasExecDecls := false
 		for _, key := range []string{"plugin", "plugins"} {
-			plugins, ok := cfg[key].([]any)
+			declaredPlugins, ok := cfg[key].([]any)
 			if !ok {
 				continue
 			}
-			for _, item := range plugins {
+			for _, item := range declaredPlugins {
 				ref, _ := item.(string)
 				if obj, ok := item.(map[string]any); ok {
 					ref, _ = obj["package"].(string)
@@ -152,7 +152,7 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugin.TrustInput, e
 		}
 	}
 
-	out := make([]plugin.TrustInput, 0, len(byPath))
+	out := make([]plugins.TrustInput, 0, len(byPath))
 	for _, input := range byPath {
 		out = append(out, input)
 	}

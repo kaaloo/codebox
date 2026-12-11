@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 //go:embed assets/status-core.ts
@@ -46,10 +46,10 @@ type statusBarConfigDoc struct {
 // config.json with an AgentPlugin's StatusBarFiles, returning a deterministic
 // version digest and tar.gz archive.
 func BuildStatusBarBundle(
-	agent plugin.AgentPlugin,
-	spec plugin.AgentGuestSpec,
+	agent plugins.AgentPlugin,
+	spec plugins.AgentGuestSpec,
 	projectName string,
-	endpoints []plugin.InferenceEndpoint,
+	endpoints []plugins.InferenceEndpoint,
 ) (StatusBarBundle, error) {
 	if agent == nil {
 		return StatusBarBundle{}, errors.New("plugin d'agent manquant pour la barre d'état")
@@ -129,7 +129,7 @@ func BuildStatusBarBundle(
 // InstallStatusBar transfers bundle into a running guest via sess and installs
 // it atomically at spec.StatusBarTarget with symlink, conflict, and SHA-256
 // verification guards.
-func InstallStatusBar(ctx context.Context, sess plugin.GuestSession, spec plugin.AgentGuestSpec, bundle StatusBarBundle) error {
+func InstallStatusBar(ctx context.Context, sess plugins.GuestSession, spec plugins.AgentGuestSpec, bundle StatusBarBundle) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 type modelsFile struct {
@@ -50,7 +50,7 @@ type mcpServer struct {
 // the provider-agnostic AgentRenderInput IR. Unreliable streaming models are
 // filtered out using ModelCapabilities rather than hardcoded model names, and
 // no raw secret ever enters the document.
-func ComposeModelsConfig(input plugin.AgentRenderInput) (string, error) {
+func ComposeModelsConfig(input plugins.AgentRenderInput) (string, error) {
 	providers := make(map[string]providerEntry, len(input.Endpoints))
 	for _, ep := range input.Endpoints {
 		inst := strings.TrimSpace(ep.InstanceID)
@@ -115,7 +115,7 @@ func ComposeModelsConfig(input plugin.AgentRenderInput) (string, error) {
 	}
 
 	if sel := strings.TrimSpace(input.SelectedModel); sel != "" {
-		if parsed, err := plugin.ParseStrictModelRef(sel); err == nil {
+		if parsed, err := plugins.ParseStrictModelRef(sel); err == nil {
 			if _, exists := providers[parsed.InstanceID]; !exists {
 				names := make([]string, 0, len(providers))
 				for name := range providers {
@@ -146,7 +146,7 @@ func ComposeSettingsConfig() (string, error) {
 
 // ComposeMCPConfig renders Pi's native ~/.pi/agent/mcp.json for curated remote
 // connectors.
-func ComposeMCPConfig(connectors []plugin.MCPConnector) (string, error) {
+func ComposeMCPConfig(connectors []plugins.MCPConnector) (string, error) {
 	servers := make(map[string]mcpServer, len(connectors))
 	for _, c := range connectors {
 		name := strings.TrimSpace(c.Name)
@@ -166,17 +166,17 @@ func ComposeMCPConfig(connectors []plugin.MCPConnector) (string, error) {
 // ResolveWireModelRef translates the selected (or default) "<instance>/<alias>"
 // model reference into the "<instance>/<apiModelID>" form Pi expects on
 // --model. Unknown aliases pass through unchanged so live catalog models work.
-func ResolveWireModelRef(input plugin.AgentRenderInput) string {
+func ResolveWireModelRef(input plugins.AgentRenderInput) string {
 	selection := strings.TrimSpace(input.SelectedModel)
 	if selection == "" {
-		selection = agentutil.DefaultModelFromEndpoints(input.Endpoints, func(m plugin.ModelSpec) bool {
+		selection = agentutil.DefaultModelFromEndpoints(input.Endpoints, func(m plugins.ModelSpec) bool {
 			return m.Capabilities.SupportsStreamingToolCalls()
 		})
 	}
 	if selection == "" {
 		return ""
 	}
-	parsed, err := plugin.ParseStrictModelRef(selection)
+	parsed, err := plugins.ParseStrictModelRef(selection)
 	if err != nil {
 		return selection
 	}
@@ -186,7 +186,7 @@ func ResolveWireModelRef(input plugin.AgentRenderInput) string {
 		}
 		if m, found := ep.FindModel(parsed.ModelID); found {
 			if wire := strings.TrimSpace(m.APIModelID); wire != "" {
-				return (plugin.ModelRef{InstanceID: parsed.InstanceID, ModelID: wire}).String()
+				return (plugins.ModelRef{InstanceID: parsed.InstanceID, ModelID: wire}).String()
 			}
 			return selection
 		}

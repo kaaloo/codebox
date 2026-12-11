@@ -16,13 +16,13 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // wizardRegistryOrDefault returns reg when provided, or builds the default
 // compiled-in plugin registry for callers that did not inject an explicit
 // InvocationContext (such as legacy unit-test helpers).
-func wizardRegistryOrDefault(reg *plugin.Registry) *plugin.Registry {
+func wizardRegistryOrDefault(reg *plugins.Registry) *plugins.Registry {
 	if reg != nil {
 		return reg
 	}
@@ -33,14 +33,14 @@ func wizardRegistryOrDefault(reg *plugin.Registry) *plugin.Registry {
 	return inv.Registry
 }
 
-func wizardRegistryFromContext(ctx context.Context) *plugin.Registry {
+func wizardRegistryFromContext(ctx context.Context) *plugins.Registry {
 	if inv, ok := invocationFromContext(ctx); ok && inv.Registry != nil {
 		return inv.Registry
 	}
 	return wizardRegistryOrDefault(nil)
 }
 
-func (o initOptions) registry() *plugin.Registry {
+func (o initOptions) registry() *plugins.Registry {
 	if o.Invocation != nil && o.Invocation.Registry != nil {
 		return o.Invocation.Registry
 	}
@@ -51,12 +51,12 @@ func (o initOptions) registry() *plugin.Registry {
 // reg in deterministic wizard order: the build default first, followed by the
 // standard curated ordering for built-ins, then any additional/synthetic
 // provider plugins sorted by ID.
-func wizardProviderOrder(reg *plugin.Registry) []plugin.ProviderPlugin {
+func wizardProviderOrder(reg *plugins.Registry) []plugins.ProviderPlugin {
 	reg = wizardRegistryOrDefault(reg)
 	if reg == nil {
 		return nil
 	}
-	providers := append([]plugin.ProviderPlugin(nil), reg.Providers()...)
+	providers := append([]plugins.ProviderPlugin(nil), reg.Providers()...)
 	defaultID := strings.TrimSpace(reg.Defaults().Provider)
 	rank := func(id string) int {
 		if defaultID != "" && id == defaultID {
@@ -84,7 +84,7 @@ func wizardProviderOrder(reg *plugin.Registry) []plugin.ProviderPlugin {
 }
 
 // wizardDefaultProviderID returns the preferred provider plugin ID from reg.
-func wizardDefaultProviderID(reg *plugin.Registry) string {
+func wizardDefaultProviderID(reg *plugins.Registry) string {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if p, err := reg.DefaultProvider(); err == nil {
@@ -100,7 +100,7 @@ func wizardDefaultProviderID(reg *plugin.Registry) string {
 // wizardProviderOptionLabel renders one provider plugin line in the setup
 // multi-select, preserving curated built-in descriptions and live local-server
 // detection while formatting any registered plugin from its PluginMeta.
-func wizardProviderOptionLabel(p plugin.ProviderPlugin, detectedLocal []codebox.LocalServerCandidate) string {
+func wizardProviderOptionLabel(p plugins.ProviderPlugin, detectedLocal []codebox.LocalServerCandidate) string {
 	meta := p.Meta()
 	switch meta.ID {
 	case string(codebox.ProviderOpenAICompatible):
@@ -123,7 +123,7 @@ func wizardProviderOptionLabel(p plugin.ProviderPlugin, detectedLocal []codebox.
 
 // wizardProviderDisplayName resolves the short French display label for kind
 // from reg, falling back truthfully to kind when unregistered.
-func wizardProviderDisplayName(reg *plugin.Registry, kind string) string {
+func wizardProviderDisplayName(reg *plugins.Registry, kind string) string {
 	trimmed := strings.TrimSpace(kind)
 	switch codebox.ProviderKind(trimmed) {
 	case codebox.ProviderOpenAICompatible:
@@ -144,7 +144,7 @@ func wizardProviderDisplayName(reg *plugin.Registry, kind string) string {
 	return trimmed
 }
 
-func wizardProviderRequiresHostLoopback(reg *plugin.Registry, kind string) bool {
+func wizardProviderRequiresHostLoopback(reg *plugins.Registry, kind string) bool {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if p, err := reg.Provider(strings.TrimSpace(kind)); err == nil {
@@ -154,13 +154,13 @@ func wizardProviderRequiresHostLoopback(reg *plugin.Registry, kind string) bool 
 	return codebox.ProviderKind(strings.TrimSpace(kind)) == codebox.ProviderLocal
 }
 
-func wizardProviderNonSecretFields(p plugin.ProviderPlugin) []plugin.FieldSpec {
+func wizardProviderNonSecretFields(p plugins.ProviderPlugin) []plugins.FieldSpec {
 	if p == nil {
 		return nil
 	}
-	var out []plugin.FieldSpec
+	var out []plugins.FieldSpec
 	for _, f := range p.ConfigFields() {
-		if f.Kind == plugin.FieldSecret || f.Advanced {
+		if f.Kind == plugins.FieldSecret || f.Advanced {
 			continue
 		}
 		out = append(out, f)
@@ -168,16 +168,16 @@ func wizardProviderNonSecretFields(p plugin.ProviderPlugin) []plugin.FieldSpec {
 	return out
 }
 
-func wizardProviderSecretField(p plugin.ProviderPlugin) (plugin.FieldSpec, bool) {
+func wizardProviderSecretField(p plugins.ProviderPlugin) (plugins.FieldSpec, bool) {
 	if p == nil {
-		return plugin.FieldSpec{}, false
+		return plugins.FieldSpec{}, false
 	}
 	for _, f := range p.ConfigFields() {
-		if f.Kind == plugin.FieldSecret {
+		if f.Kind == plugins.FieldSecret {
 			return f, true
 		}
 	}
-	return plugin.FieldSpec{}, false
+	return plugins.FieldSpec{}, false
 }
 
 // isDefaultFunc reports whether fn still points to def (i.e., was not stubbed
@@ -192,7 +192,7 @@ func isDefaultFunc(fn, def any) bool {
 
 // wizardPlatformNeedsConfig reports whether a custom ProviderPlugin still
 // needs interactive collection of its declared non-secret ConfigFields.
-func wizardPlatformNeedsConfig(p plugin.ProviderPlugin, cur codebox.SetupPlatform) bool {
+func wizardPlatformNeedsConfig(p plugins.ProviderPlugin, cur codebox.SetupPlatform) bool {
 	fields := wizardProviderNonSecretFields(p)
 	if len(fields) == 0 {
 		return false
@@ -221,7 +221,7 @@ func wizardPlatformNeedsConfig(p plugin.ProviderPlugin, cur codebox.SetupPlatfor
 			}
 		}
 	}
-	_, err := p.Resolve(plugin.ProviderInstanceConfig{
+	_, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:            cur.ID,
 		Kind:          cur.Kind,
 		Name:          cur.Name,
@@ -235,10 +235,10 @@ func wizardPlatformNeedsConfig(p plugin.ProviderPlugin, cur codebox.SetupPlatfor
 // mergePluginConfig merges newly prompted values onto existingConfig while
 // dropping any FieldSecret keys declared by fields, so unprompted advanced or
 // extra settings survive reconfiguration without ever persisting secrets.
-func mergePluginConfig(existingConfig, prompted map[string]any, fields []plugin.FieldSpec) (json.RawMessage, error) {
+func mergePluginConfig(existingConfig, prompted map[string]any, fields []plugins.FieldSpec) (json.RawMessage, error) {
 	secretKeys := make(map[string]bool)
 	for _, f := range fields {
-		if f.Kind == plugin.FieldSecret {
+		if f.Kind == plugins.FieldSecret {
 			secretKeys[f.Key] = true
 		}
 	}
@@ -267,7 +267,7 @@ func mergePluginConfig(existingConfig, prompted map[string]any, fields []plugin.
 // ProviderPlugin via PromptPluginFields, merges them onto existing unprompted
 // non-secret settings, and validates the resulting instance through
 // ProviderPlugin.Resolve. Secrets are never collected here.
-func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *bufio.Reader, current codebox.SetupPlatform) (codebox.SetupPlatform, error) {
+func promptSetupPluginConfig(ctx context.Context, p plugins.ProviderPlugin, in *bufio.Reader, current codebox.SetupPlatform) (codebox.SetupPlatform, error) {
 	fields := wizardProviderNonSecretFields(p)
 	if len(fields) == 0 {
 		return current, nil
@@ -316,7 +316,7 @@ func promptSetupPluginConfig(ctx context.Context, p plugin.ProviderPlugin, in *b
 		return current, cerr
 	}
 	updated.Config = mergedCfg
-	ep, err := p.Resolve(plugin.ProviderInstanceConfig{
+	ep, err := p.Resolve(plugins.ProviderInstanceConfig{
 		ID:            updated.ID,
 		Kind:          updated.Kind,
 		Name:          updated.Name,
@@ -351,10 +351,10 @@ func isBuiltinProviderKind(kind string) bool {
 	}
 }
 
-func providerInstanceConfigsFromSettings(settings []codebox.ProviderSettings) []plugin.ProviderInstanceConfig {
-	cfgs := make([]plugin.ProviderInstanceConfig, 0, len(settings))
+func providerInstanceConfigsFromSettings(settings []codebox.ProviderSettings) []plugins.ProviderInstanceConfig {
+	cfgs := make([]plugins.ProviderInstanceConfig, 0, len(settings))
 	for _, s := range settings {
-		cfg := plugin.ProviderInstanceConfig{
+		cfg := plugins.ProviderInstanceConfig{
 			ID:            strings.TrimSpace(s.ID),
 			Kind:          strings.TrimSpace(string(s.Kind)),
 			Name:          strings.TrimSpace(s.Name),
@@ -379,7 +379,7 @@ func providerInstanceConfigsFromSettings(settings []codebox.ProviderSettings) []
 // ProviderPlugins (enforcing core's host-disjointness, env-uniqueness, and
 // host-bound credentialRef invariants) so both built-in and third-party
 // synthetic provider plugins work end-to-end across setup and init.
-func resolveWizardProviders(reg *plugin.Registry, settings []codebox.ProviderSettings) ([]codebox.InferenceProvider, error) {
+func resolveWizardProviders(reg *plugins.Registry, settings []codebox.ProviderSettings) ([]codebox.InferenceProvider, error) {
 	reg = wizardRegistryOrDefault(reg)
 	if reg == nil {
 		return codebox.ResolveProviders(settings)
@@ -435,7 +435,7 @@ func resolveWizardProviders(reg *plugin.Registry, settings []codebox.ProviderSet
 // fetchWizardProviderCatalogue loads the selectable models for provider. Test
 // overrides of setupProviderCatalogueFn take precedence; otherwise it delegates
 // to fetchWizardProviderCatalogueCore.
-func fetchWizardProviderCatalogue(ctx context.Context, reg *plugin.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+func fetchWizardProviderCatalogue(ctx context.Context, reg *plugins.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
 	if !isDefaultFunc(setupProviderCatalogueFn, defaultSetupProviderCatalogue) {
 		return setupProviderCatalogueFn(provider)
 	}
@@ -445,7 +445,7 @@ func fetchWizardProviderCatalogue(ctx context.Context, reg *plugin.Registry, pro
 // fetchWizardProviderCatalogueCore resolves models for built-in providers via
 // their established HTTP/localhost loaders, and routes any custom
 // ProviderPlugin (keyed or keyless) through ProviderPlugin.ListModels.
-func fetchWizardProviderCatalogueCore(ctx context.Context, reg *plugin.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+func fetchWizardProviderCatalogueCore(ctx context.Context, reg *plugins.Registry, provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -468,7 +468,7 @@ func fetchWizardProviderCatalogueCore(ctx context.Context, reg *plugin.Registry,
 		}
 		if reg != nil {
 			if p, err := reg.Provider(string(provider.Kind)); err == nil {
-				ep, rerr := p.Resolve(plugin.ProviderInstanceConfig{
+				ep, rerr := p.Resolve(plugins.ProviderInstanceConfig{
 					ID:            provider.InstanceID(),
 					Kind:          string(provider.Kind),
 					Name:          provider.Name,
@@ -522,7 +522,7 @@ func fetchWizardProviderCatalogueCore(ctx context.Context, reg *plugin.Registry,
 // host-approved user settings through core.ValidateProjectProviders so both
 // built-in and custom ProviderPlugins enforce host-bound credentials and local
 // loopback approval.
-func validateWizardProjectProviders(reg *plugin.Registry, projectSettings, userSettings []codebox.ProviderSettings) error {
+func validateWizardProjectProviders(reg *plugins.Registry, projectSettings, userSettings []codebox.ProviderSettings) error {
 	if len(projectSettings) == 0 {
 		return nil
 	}
@@ -548,7 +548,7 @@ func validateWizardProjectProviders(reg *plugin.Registry, projectSettings, userS
 // validateWizardProviderKey probes key against provider using the owning
 // ProviderPlugin for custom plugins, while preserving codebox.ValidateProviderKey
 // for the built-in providers.
-func validateWizardProviderKey(ctx context.Context, reg *plugin.Registry, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {
+func validateWizardProviderKey(ctx context.Context, reg *plugins.Registry, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {
 	switch provider.Kind {
 	case codebox.ProviderOpenAICompatible, codebox.ProviderMistral, codebox.ProviderLocal:
 		return codebox.ValidateProviderKey(ctx, nil, provider, key)
@@ -556,7 +556,7 @@ func validateWizardProviderKey(ctx context.Context, reg *plugin.Registry, provid
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if p, err := reg.Provider(string(provider.Kind)); err == nil {
-			ep, rerr := p.Resolve(plugin.ProviderInstanceConfig{
+			ep, rerr := p.Resolve(plugins.ProviderInstanceConfig{
 				ID:            provider.InstanceID(),
 				Kind:          string(provider.Kind),
 				Name:          provider.Name,
@@ -582,7 +582,7 @@ func validateWizardProviderKey(ctx context.Context, reg *plugin.Registry, provid
 
 // providerKeyScreenHeaderWithRegistry renders the [1/3] key-entry screen from
 // the owning ProviderPlugin's metadata, capabilities, and secret FieldSpec.
-func providerKeyScreenHeaderWithRegistry(reg *plugin.Registry, provider codebox.InferenceProvider, fallback bool) string {
+func providerKeyScreenHeaderWithRegistry(reg *plugins.Registry, provider codebox.InferenceProvider, fallback bool) string {
 	switch provider.Kind {
 	case codebox.ProviderMistral:
 		return fmt.Sprintf(`[1/3] Clé Mistral AI
@@ -604,7 +604,7 @@ Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécu
 	reg = wizardRegistryOrDefault(reg)
 	var b strings.Builder
 	displayName := strings.TrimSpace(provider.Name)
-	var p plugin.ProviderPlugin
+	var p plugins.ProviderPlugin
 	if reg != nil {
 		if found, err := reg.Provider(string(provider.Kind)); err == nil {
 			p = found
@@ -638,12 +638,12 @@ Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécu
 // wizardAgentOrder lists OS-compatible AgentPlugins from reg in deterministic
 // wizard order: build default first, then Pi when present, then any remaining
 // agents sorted by ID.
-func wizardAgentOrder(reg *plugin.Registry) []plugin.AgentPlugin {
+func wizardAgentOrder(reg *plugins.Registry) []plugins.AgentPlugin {
 	reg = wizardRegistryOrDefault(reg)
 	if reg == nil {
 		return nil
 	}
-	agents := append([]plugin.AgentPlugin(nil), reg.Agents()...)
+	agents := append([]plugins.AgentPlugin(nil), reg.Agents()...)
 	defaultID := strings.TrimSpace(reg.Defaults().Agent)
 	rank := func(id string) int {
 		if defaultID != "" && id == defaultID {
@@ -668,7 +668,7 @@ func wizardAgentOrder(reg *plugin.Registry) []plugin.AgentPlugin {
 	return agents
 }
 
-func wizardDefaultAgentID(reg *plugin.Registry) string {
+func wizardDefaultAgentID(reg *plugins.Registry) string {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if ag, err := reg.DefaultAgent(); err == nil {
@@ -681,7 +681,7 @@ func wizardDefaultAgentID(reg *plugin.Registry) string {
 	return string(codebox.DefaultHarness)
 }
 
-func wizardAgentOptions(reg *plugin.Registry) []huh.Option[string] {
+func wizardAgentOptions(reg *plugins.Registry) []huh.Option[string] {
 	agents := wizardAgentOrder(reg)
 	defaultID := wizardDefaultAgentID(reg)
 	options := make([]huh.Option[string], 0, len(agents))
@@ -711,7 +711,7 @@ func wizardAgentOptions(reg *plugin.Registry) []huh.Option[string] {
 	return options
 }
 
-func wizardAgentDisplayName(reg *plugin.Registry, id string) string {
+func wizardAgentDisplayName(reg *plugins.Registry, id string) string {
 	trimmed := strings.TrimSpace(id)
 	if trimmed == "" {
 		trimmed = wizardDefaultAgentID(reg)
@@ -734,7 +734,7 @@ func wizardAgentDisplayName(reg *plugin.Registry, id string) string {
 	}
 }
 
-func wizardValidateAgentID(reg *plugin.Registry, raw string) (string, error) {
+func wizardValidateAgentID(reg *plugins.Registry, raw string) (string, error) {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	if trimmed == "" {
 		return wizardDefaultAgentID(reg), nil
@@ -759,7 +759,7 @@ func wizardValidateAgentID(reg *plugin.Registry, raw string) (string, error) {
 	return string(resolved), nil
 }
 
-func wizardAgentRequiresReliableToolStream(reg *plugin.Registry, id string) bool {
+func wizardAgentRequiresReliableToolStream(reg *plugins.Registry, id string) bool {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if ag, err := reg.ResolveAgent(strings.TrimSpace(id)); err == nil {
@@ -771,7 +771,7 @@ func wizardAgentRequiresReliableToolStream(reg *plugin.Registry, id string) bool
 
 // wizardValidateIsolationChoice checks whether value is compatible with the
 // chosen agent and runtime capabilities in reg.
-func wizardValidateIsolationChoice(reg *plugin.Registry, value string, answers codebox.InitAnswers) error {
+func wizardValidateIsolationChoice(reg *plugins.Registry, value string, answers codebox.InitAnswers) error {
 	iso, err := codebox.ResolveIsolation(value, "")
 	if err != nil {
 		return err
@@ -789,10 +789,10 @@ func wizardValidateIsolationChoice(reg *plugin.Registry, value string, answers c
 			}
 			rtID := string(effectiveInitRuntimeWithRegistry(reg, answers))
 			if rt, rerr := reg.ResolveRuntime(rtID); rerr == nil {
-				if cerr := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+				if cerr := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 					Runtime:   rt,
 					Agent:     ag,
-					Isolation: plugin.Isolation(iso),
+					Isolation: plugins.Isolation(iso),
 				}); cerr != nil {
 					return cerr
 				}
@@ -809,7 +809,7 @@ func wizardValidateIsolationChoice(reg *plugin.Registry, value string, answers c
 // wizardRuntimeOrderForOS lists RuntimePlugins from reg that support goos in
 // deterministic wizard order: build default first, agent-vm second, then any
 // additional/synthetic runtime plugins sorted by ID.
-func wizardRuntimeOrderForOS(reg *plugin.Registry, goos string) []plugin.RuntimePlugin {
+func wizardRuntimeOrderForOS(reg *plugins.Registry, goos string) []plugins.RuntimePlugin {
 	reg = wizardRegistryOrDefault(reg)
 	if reg == nil {
 		return nil
@@ -818,7 +818,7 @@ func wizardRuntimeOrderForOS(reg *plugin.Registry, goos string) []plugin.Runtime
 		goos = runtime.GOOS
 	}
 	all := reg.AllRuntimes()
-	filtered := make([]plugin.RuntimePlugin, 0, len(all))
+	filtered := make([]plugins.RuntimePlugin, 0, len(all))
 	for _, rt := range all {
 		if rt.Meta().SupportsPlatform(goos) {
 			filtered = append(filtered, rt)
@@ -848,7 +848,7 @@ func wizardRuntimeOrderForOS(reg *plugin.Registry, goos string) []plugin.Runtime
 	return filtered
 }
 
-func wizardDefaultRuntime(reg *plugin.Registry) codebox.Runtime {
+func wizardDefaultRuntime(reg *plugins.Registry) codebox.Runtime {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if rt, err := reg.DefaultRuntime(); err == nil {
@@ -861,7 +861,7 @@ func wizardDefaultRuntime(reg *plugin.Registry) codebox.Runtime {
 	return codebox.RuntimeMicrosandbox
 }
 
-func wizardRuntimeOptionsForOS(reg *plugin.Registry, goos string) []huh.Option[string] {
+func wizardRuntimeOptionsForOS(reg *plugins.Registry, goos string) []huh.Option[string] {
 	rts := wizardRuntimeOrderForOS(reg, goos)
 	defaultID := string(wizardDefaultRuntime(reg))
 	options := make([]huh.Option[string], 0, len(rts))
@@ -891,7 +891,7 @@ func wizardRuntimeOptionsForOS(reg *plugin.Registry, goos string) []huh.Option[s
 	return options
 }
 
-func wizardRuntimeDisplayName(reg *plugin.Registry, rt codebox.Runtime) string {
+func wizardRuntimeDisplayName(reg *plugins.Registry, rt codebox.Runtime) string {
 	trimmed := strings.TrimSpace(string(rt))
 	if trimmed == "" {
 		trimmed = string(wizardDefaultRuntime(reg))
@@ -913,7 +913,7 @@ func wizardRuntimeDisplayName(reg *plugin.Registry, rt codebox.Runtime) string {
 	return trimmed
 }
 
-func wizardValidateRuntimeID(reg *plugin.Registry, raw string) (codebox.Runtime, error) {
+func wizardValidateRuntimeID(reg *plugins.Registry, raw string) (codebox.Runtime, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "--microsandbox" || trimmed == "--agent-vm" {
 		target := strings.TrimPrefix(trimmed, "--")
@@ -947,17 +947,17 @@ func wizardValidateRuntimeID(reg *plugin.Registry, raw string) (codebox.Runtime,
 
 // wizardRuntimeNotice returns the trust notice (mounted workspace or custom
 // TrustNotice) and missing-prerequisite hint for rt from reg.
-func wizardRuntimeNotice(ctx context.Context, reg *plugin.Registry, rt codebox.Runtime) string {
+func wizardRuntimeNotice(ctx context.Context, reg *plugins.Registry, rt codebox.Runtime) string {
 	reg = wizardRegistryOrDefault(reg)
 	var lines []string
-	var p plugin.RuntimePlugin
+	var p plugins.RuntimePlugin
 	if reg != nil {
 		if found, err := reg.Runtime(string(rt)); err == nil {
 			p = found
 		}
 	}
 	if p != nil {
-		if p.Capabilities().WorkspaceMode == plugin.WorkspaceMounted {
+		if p.Capabilities().WorkspaceMode == plugins.WorkspaceMounted {
 			if p.Meta().ID == string(codebox.RuntimeAgentVM) {
 				lines = append(lines, "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.")
 			} else if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
@@ -988,7 +988,7 @@ func wizardRuntimeNotice(ctx context.Context, reg *plugin.Registry, rt codebox.R
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-func wizardRuntimeSupportsHostLoopback(reg *plugin.Registry, rt codebox.Runtime) bool {
+func wizardRuntimeSupportsHostLoopback(reg *plugins.Registry, rt codebox.Runtime) bool {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if p, err := reg.ResolveRuntime(string(rt)); err == nil {
@@ -998,25 +998,25 @@ func wizardRuntimeSupportsHostLoopback(reg *plugin.Registry, rt codebox.Runtime)
 	return rt == "" || rt == codebox.RuntimeMicrosandbox
 }
 
-func wizardRuntimeSupportsGitHubWorkflow(reg *plugin.Registry, rt codebox.Runtime) bool {
+func wizardRuntimeSupportsGitHubWorkflow(reg *plugins.Registry, rt codebox.Runtime) bool {
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
 		if p, err := reg.ResolveRuntime(string(rt)); err == nil {
 			caps := p.Capabilities()
-			return caps.WorkspaceMode == plugin.WorkspaceSealed && caps.SecretTransport == plugin.SecretTransportProxy
+			return caps.WorkspaceMode == plugins.WorkspaceSealed && caps.SecretTransport == plugins.SecretTransportProxy
 		}
 	}
 	return rt == "" || rt == codebox.RuntimeMicrosandbox
 }
 
-func effectiveInitRuntimeWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers) codebox.Runtime {
+func effectiveInitRuntimeWithRegistry(reg *plugins.Registry, answers codebox.InitAnswers) codebox.Runtime {
 	if answers.Runtime == "" {
 		return wizardDefaultRuntime(reg)
 	}
 	return answers.Runtime
 }
 
-func effectiveInitHarnessWithRegistry(reg *plugin.Registry, answers codebox.InitAnswers) string {
+func effectiveInitHarnessWithRegistry(reg *plugins.Registry, answers codebox.InitAnswers) string {
 	if strings.TrimSpace(answers.Harness) == "" {
 		return wizardDefaultAgentID(reg)
 	}
@@ -1027,10 +1027,10 @@ func effectiveInitHarnessWithRegistry(reg *plugin.Registry, answers codebox.Init
 // for a custom (non-builtin) RuntimePlugin or AgentPlugin during `codebox init`,
 // preserving any unprompted non-secret settings (such as advanced keys) already
 // present in existingRaw.
-func promptInitPluginConfigFields(ctx context.Context, meta plugin.PluginMeta, fields []plugin.FieldSpec, existingRaw json.RawMessage, in *bufio.Reader) (json.RawMessage, error) {
-	var promptable []plugin.FieldSpec
+func promptInitPluginConfigFields(ctx context.Context, meta plugins.PluginMeta, fields []plugins.FieldSpec, existingRaw json.RawMessage, in *bufio.Reader) (json.RawMessage, error) {
+	var promptable []plugins.FieldSpec
 	for _, f := range fields {
-		if f.Advanced || f.Kind == plugin.FieldSecret {
+		if f.Advanced || f.Kind == plugins.FieldSecret {
 			continue
 		}
 		promptable = append(promptable, f)

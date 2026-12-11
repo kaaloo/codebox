@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 //go:embed assets/opencode-config.json assets/guest-prep.sh assets/browser-guest-prep.sh assets/browser-guest-nss-trust.sh assets/opencode-status-tui.tsx
@@ -53,8 +53,8 @@ const (
 )
 
 var (
-	_ plugin.AgentPlugin     = (*Plugin)(nil)
-	_ plugin.LogPathProvider = (*Plugin)(nil)
+	_ plugins.AgentPlugin     = (*Plugin)(nil)
+	_ plugins.LogPathProvider = (*Plugin)(nil)
 
 	baseConfigJSON       = mustAsset("assets/opencode-config.json")
 	guestPrepScript      = mustAsset("assets/guest-prep.sh")
@@ -86,17 +86,17 @@ func New() *Plugin { return &Plugin{} }
 // GuestLogPath returns OpenCode's guest log path for read-only `codebox logs`.
 func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 
-func (p *Plugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{
+func (p *Plugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{
 		ID:          PluginID,
 		DisplayName: "OpenCode",
 		Description: "Agent de code OpenCode v2 (modes full et backend, ACP, MCP distants et navigateur).",
 	}
 }
 
-func (p *Plugin) Capabilities() plugin.AgentCapabilities {
-	return plugin.AgentCapabilities{
-		SupportedProtocols:         []plugin.WireProtocol{plugin.ProtocolOpenAICompletions},
+func (p *Plugin) Capabilities() plugins.AgentCapabilities {
+	return plugins.AgentCapabilities{
+		SupportedProtocols:         []plugins.WireProtocol{plugins.ProtocolOpenAICompletions},
 		RequiresFullIsolation:      false,
 		RequiresReliableToolStream: false,
 		SupportsACP:                true,
@@ -106,18 +106,18 @@ func (p *Plugin) Capabilities() plugin.AgentCapabilities {
 	}
 }
 
-func (p *Plugin) ConfigFields() []plugin.FieldSpec { return nil }
+func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 
 // ValidateSelection checks agent configuration, isolation mode, endpoint
 // protocols, model reference, and MCP descriptors before init or launch.
-func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
+func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 	var empty struct{}
 	if err := agentutil.DecodeStrictJSON(input.AgentConfig, &empty); err != nil {
 		return fmt.Errorf("configuration de l'agent OpenCode invalide : %w", err)
 	}
 	iso := input.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
 		return fmt.Errorf("niveau d'isolation invalide %q pour OpenCode", iso)
@@ -129,7 +129,7 @@ func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
 	caps := p.Capabilities()
 	seenInstances := make(map[string]bool, len(input.Endpoints))
 	for _, ep := range input.Endpoints {
-		if err := plugin.ValidatePluginID(ep.InstanceID); err != nil {
+		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
 			return fmt.Errorf("identifiant d'instance de fournisseur invalide : %w", err)
 		}
 		if seenInstances[ep.InstanceID] {
@@ -176,19 +176,19 @@ func (p *Plugin) ValidateSelection(input plugin.AgentRenderInput) error {
 }
 
 // DefaultModel chooses the preferred "<instanceID>/<modelID>" across endpoints.
-func (p *Plugin) DefaultModel(endpoints []plugin.InferenceEndpoint) string {
+func (p *Plugin) DefaultModel(endpoints []plugins.InferenceEndpoint) string {
 	return agentutil.DefaultModelFromEndpoints(endpoints, nil)
 }
 
 // BuildGuestSpec renders the runtime-agnostic OpenCode guest boot specification
 // from the resolved InferenceEndpoint IR without embedding any secret values.
-func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGuestSpec, error) {
+func (p *Plugin) BuildGuestSpec(input plugins.AgentRenderInput) (plugins.AgentGuestSpec, error) {
 	if err := p.ValidateSelection(input); err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 	configContent, err := ComposeConfigContent(input)
 	if err != nil {
-		return plugin.AgentGuestSpec{}, err
+		return plugins.AgentGuestSpec{}, err
 	}
 
 	bootEnv := map[string]string{
@@ -207,7 +207,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 
 	if needsBrowser {
 		prepScript = string(browserGuestPrep) + githubCLIInstallScript() + browserDevToolsStartScript()
-		sortedBrowsers := append([]plugin.BrowserMCP(nil), input.BrowserMCPs...)
+		sortedBrowsers := append([]plugins.BrowserMCP(nil), input.BrowserMCPs...)
 		sort.Slice(sortedBrowsers, func(i, j int) bool { return sortedBrowsers[i].ID < sortedBrowsers[j].ID })
 
 		ids := make([]string, 0, len(sortedBrowsers))
@@ -247,7 +247,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 		backendPort = input.BackendPort
 	}
 	digest := computeConfigDigest(Version, configContent, prepScript, browserFingerprint)
-	return plugin.AgentGuestSpec{
+	return plugins.AgentGuestSpec{
 		BootEnv:        bootEnv,
 		PrepScript:     prepScript,
 		ReadinessProbe: readinessProbe,
@@ -270,7 +270,7 @@ func (p *Plugin) BuildGuestSpec(input plugin.AgentRenderInput) (plugin.AgentGues
 // LaunchInteractive probes whether the guest holds an existing OpenCode
 // session and whether the installed CLI advertises --continue, then attaches
 // the foreground OpenCode TUI through sess.
-func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugin.GuestSession, input plugin.AgentRenderInput) error {
+func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSession, input plugins.AgentRenderInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -312,12 +312,12 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugin.GuestSession
 
 // ACPCommand returns the non-TTY command and arguments used by Core's ACP
 // broker inside a full-isolation guest.
-func (p *Plugin) ACPCommand(input plugin.AgentRenderInput) (string, []string, error) {
+func (p *Plugin) ACPCommand(input plugins.AgentRenderInput) (string, []string, error) {
 	iso := input.Isolation
 	if iso == "" {
-		iso = plugin.IsolationFull
+		iso = plugins.IsolationFull
 	}
-	if iso != plugin.IsolationFull {
+	if iso != plugins.IsolationFull {
 		return "", nil, errors.New("ACP avec OpenCode nécessite l'isolation full")
 	}
 	return "opencode", []string{"acp"}, nil

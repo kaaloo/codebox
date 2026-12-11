@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/internal/agentutil"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/packages/plugins/agentutil"
 )
 
 // ConfigConflict records a managed OpenCode field overridden by final-merge
@@ -23,7 +23,7 @@ type ConfigConflict struct {
 // ComposeConfigContent renders the full, deterministic OPENCODE_CONFIG_CONTENT
 // JSON document from the embedded baseline permissions/schema and the
 // provider-agnostic AgentRenderInput IR. No raw secret ever enters the output.
-func ComposeConfigContent(input plugin.AgentRenderInput) (string, error) {
+func ComposeConfigContent(input plugins.AgentRenderInput) (string, error) {
 	var base map[string]any
 	if err := json.Unmarshal(baseConfigJSON, &base); err != nil {
 		return "", fmt.Errorf("analyse de la configuration OpenCode embarquée : %w", err)
@@ -39,7 +39,7 @@ func ComposeConfigContent(input plugin.AgentRenderInput) (string, error) {
 		modelRef = agentutil.DefaultModelFromEndpoints(input.Endpoints, nil)
 	}
 	if modelRef != "" {
-		if parsed, err := plugin.ParseStrictModelRef(modelRef); err == nil {
+		if parsed, err := plugins.ParseStrictModelRef(modelRef); err == nil {
 			if _, exists := providers[parsed.InstanceID]; !exists {
 				ids := make([]string, 0, len(providers))
 				for id := range providers {
@@ -74,7 +74,7 @@ func ComposeConfigContent(input plugin.AgentRenderInput) (string, error) {
 	return string(out), nil
 }
 
-func buildProviderMap(endpoints []plugin.InferenceEndpoint) map[string]any {
+func buildProviderMap(endpoints []plugins.InferenceEndpoint) map[string]any {
 	providers := make(map[string]any, len(endpoints))
 	for _, ep := range endpoints {
 		inst := strings.TrimSpace(ep.InstanceID)
@@ -141,7 +141,7 @@ func buildProviderMap(endpoints []plugin.InferenceEndpoint) map[string]any {
 	return providers
 }
 
-func buildMCPMap(remote []plugin.MCPConnector, browsers []plugin.BrowserMCP) map[string]any {
+func buildMCPMap(remote []plugins.MCPConnector, browsers []plugins.BrowserMCP) map[string]any {
 	entries := make(map[string]any, len(remote)+len(browsers))
 	for _, c := range remote {
 		name := strings.TrimSpace(c.Name)
@@ -246,7 +246,7 @@ func managedProviderPolicies(providers map[string]any) []map[string]any {
 // DetectProjectConfigConflicts inspects the project's OpenCode config (if any,
 // read-only and symlink-confined) and reports managed fields (`model`, curated
 // `mcp.<name>`) that differ from the managed overlay.
-func DetectProjectConfigConflicts(projectRoot string, input plugin.AgentRenderInput) ([]ConfigConflict, error) {
+func DetectProjectConfigConflicts(projectRoot string, input plugins.AgentRenderInput) ([]ConfigConflict, error) {
 	rel := findProjectConfigRel(projectRoot)
 	if rel == "" {
 		return nil, nil

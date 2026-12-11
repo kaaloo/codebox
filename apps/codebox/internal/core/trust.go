@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const trustRecordSchemaVersion = 1
@@ -163,12 +163,12 @@ func checkTrustRecordPaths(stateDir, recordPath string) error {
 // DiscoverAllTrustInputs runs DiscoverTrustInputs across every registered
 // AgentPlugin so a repository-controlled manifest switching agents cannot
 // bypass trust review of another agent's auto-discovered execution surface.
-func DiscoverAllTrustInputs(projectRoot string, agents []plugin.AgentPlugin) ([]plugin.TrustInput, error) {
+func DiscoverAllTrustInputs(projectRoot string, agents []plugins.AgentPlugin) ([]plugins.TrustInput, error) {
 	canonical, err := canonicalProjectDir(projectRoot)
 	if err != nil {
 		return nil, err
 	}
-	byPath := make(map[string]plugin.TrustInput)
+	byPath := make(map[string]plugins.TrustInput)
 	for _, ag := range agents {
 		if ag == nil {
 			continue
@@ -188,7 +188,7 @@ func DiscoverAllTrustInputs(projectRoot string, agents []plugin.AgentPlugin) ([]
 			}
 		}
 	}
-	out := make([]plugin.TrustInput, 0, len(byPath))
+	out := make([]plugins.TrustInput, 0, len(byPath))
 	for _, in := range byPath {
 		out = append(out, in)
 	}
@@ -199,7 +199,7 @@ func DiscoverAllTrustInputs(projectRoot string, agents []plugin.AgentPlugin) ([]
 // DiscoverUnapprovedTrustInputs evaluates every discovered execution input
 // across agents against the host-local trust record, hashing each file through
 // Core's own symlink-confined regular-file reader.
-func DiscoverUnapprovedTrustInputs(stateDir, projectRoot string, agents []plugin.AgentPlugin) ([]UnapprovedTrustInput, error) {
+func DiscoverUnapprovedTrustInputs(stateDir, projectRoot string, agents []plugins.AgentPlugin) ([]UnapprovedTrustInput, error) {
 	canonical, err := canonicalProjectDir(projectRoot)
 	if err != nil {
 		return nil, err
@@ -256,7 +256,7 @@ func DiscoverUnapprovedTrustInputs(stateDir, projectRoot string, agents []plugin
 // ApproveReviewedTrustInputs records approval strictly for the exact file
 // hashes presented to the user, refusing if any reviewed file changed or if new
 // unapproved inputs appeared before approval completed.
-func ApproveReviewedTrustInputs(stateDir, projectRoot string, agents []plugin.AgentPlugin, reviewed []UnapprovedTrustInput) error {
+func ApproveReviewedTrustInputs(stateDir, projectRoot string, agents []plugins.AgentPlugin, reviewed []UnapprovedTrustInput) error {
 	canonical, err := canonicalProjectDir(projectRoot)
 	if err != nil {
 		return err
@@ -301,7 +301,7 @@ func ApproveReviewedTrustInputs(stateDir, projectRoot string, agents []plugin.Ag
 // ApproveAllTrustInputs records approval for every live execution input at its
 // current content hash and prunes approvals for deleted files so a deleted file
 // cannot silently inherit an old approval if recreated later.
-func ApproveAllTrustInputs(stateDir, projectRoot string, agents []plugin.AgentPlugin) error {
+func ApproveAllTrustInputs(stateDir, projectRoot string, agents []plugins.AgentPlugin) error {
 	canonical, err := canonicalProjectDir(projectRoot)
 	if err != nil {
 		return err
