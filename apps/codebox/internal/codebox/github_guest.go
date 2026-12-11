@@ -21,10 +21,10 @@ func (m *SealedGuestHost) validateAppliedGitHubOrigin(bindings []resolvedBinding
 	}
 	remote, err := ParseGitHubRemote(m.cfg.GitHubRemote.URL)
 	if err != nil || remote != m.cfg.GitHubRemote {
-		return fmt.Errorf("le flux de travail GitHub approuvé nécessite une origine GitHub.com prise en charge ; aucune modification du runtime n'a été effectuée")
+		return fmt.Errorf("approved GitHub workflow requires a supported GitHub.com origin; no runtime changes were made")
 	}
 	if applied != nil && applied.GitHubOrigin != "" && applied.GitHubOrigin != remote.URL {
-		return fmt.Errorf("l'origine approuvée du projet diffère de l'origine GitHub de la sandbox ; examinez et exportez les modifications de la sandbox avant de la recréer. Aucune modification du runtime n'a été effectuée")
+		return fmt.Errorf("approved project origin differs from the sandbox GitHub origin; review and export sandbox changes before recreating it. No runtime changes were made")
 	}
 	return nil
 }
@@ -56,7 +56,7 @@ func (m *SealedGuestHost) validateExistingGitHubPublicationPolicy(ctx context.Co
 	marker, stderr, code, err := m.guestExecCapture(ctx,
 		"cd "+shellQuote(msbGuestWorkspace)+" && git config --local --get codebox.github-workflow-origin")
 	if err != nil {
-		return fmt.Errorf("impossible de lire le marqueur du flux de travail GitHub de la sandbox : %w", err)
+		return fmt.Errorf("could not read sandbox GitHub workflow marker: %w", err)
 	}
 	if code == 1 || (code == 128 && strings.Contains(stderr, "can only be used inside a git repository")) {
 		// No repository yet, or no workflow marker: normal provisioning cases.
@@ -64,22 +64,22 @@ func (m *SealedGuestHost) validateExistingGitHubPublicationPolicy(ctx context.Co
 		return nil
 	}
 	if code != 0 || strings.TrimSpace(marker) == "" {
-		return fmt.Errorf("impossible de lire le marqueur du flux de travail GitHub de la sandbox (code %d) : %s", code, strings.TrimSpace(stderr))
+		return fmt.Errorf("could not read sandbox GitHub workflow marker (exit %d): %s", code, strings.TrimSpace(stderr))
 	}
 	if strings.TrimSpace(marker) != m.cfg.GitHubRemote.URL {
-		return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de repo distant avant de recréer la sandbox")
+		return fmt.Errorf("sandbox GitHub workflow is initialized for another origin; export sandbox changes and review the remote change before recreating the sandbox")
 	}
 	origin, err := m.guestOutput(ctx, "git remote get-url origin")
 	if err != nil {
-		return fmt.Errorf("le marqueur du flux de travail GitHub de la sandbox existe mais son origine ne peut pas être lue : %w", err)
+		return fmt.Errorf("sandbox GitHub workflow marker exists but its origin cannot be read: %w", err)
 	}
 	parsed, err := ParseGitHubRemote(strings.TrimSpace(origin))
 	if err != nil || parsed.URL != m.cfg.GitHubRemote.URL {
-		return fmt.Errorf("l'origine GitHub de la sandbox diffère de l'origine approuvée du projet sur le poste ; refus de la réécrire")
+		return fmt.Errorf("sandbox GitHub origin differs from the approved project origin on the host; refusing to overwrite it")
 	}
 	policy, err := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-snapshot-policy")
 	if err != nil || strings.TrimSpace(policy) != "remote-only-v1" {
-		return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de la sandbox : workspace apply ne les récupère pas")
+		return fmt.Errorf("GitHub: this environment was prepared with a legacy policy that could include local files in publishable commits. No history was rewritten. Revoke GitHub access with 'codebox bindings revoke github' to resume without publication, then recover uncommitted changes with 'codebox workspace apply'. Before recreating, also back up sandbox commits: workspace apply does not recover them")
 	}
 	return nil
 }
@@ -92,28 +92,28 @@ func (m *SealedGuestHost) configureGitHubWorkspace(ctx context.Context, bindings
 		return nil
 	}
 	if m.cfg.GitHubRemote.URL == "" || m.cfg.GitHubRemote.Repo == "" {
-		return fmt.Errorf("l'association GitHub est approuvée mais le projet n'a pas d'origine github.com prise en charge ; configurez l'origine ou révoquez l'association GitHub")
+		return fmt.Errorf("GitHub binding is approved but the project has no supported github.com origin; configure the origin or revoke the GitHub binding")
 	}
 	if err := m.guestShell(ctx, githubCLIInstallScript()); err != nil {
-		return fmt.Errorf("l'installation du CLI GitHub pinné dans la sandbox a échoué : %w", err)
+		return fmt.Errorf("failed to install pinned GitHub CLI in the sandbox: %w", err)
 	}
 
 	marker, markerErr := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-origin")
 	if markerErr == nil {
 		if strings.TrimSpace(marker) != m.cfg.GitHubRemote.URL {
-			return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de repo distant avant de recréer la sandbox")
+			return fmt.Errorf("sandbox GitHub workflow is initialized for another origin; export sandbox changes and review the remote change before recreating the sandbox")
 		}
 		origin, err := m.guestOutput(ctx, "git remote get-url origin")
 		if err != nil {
-			return fmt.Errorf("le marqueur du flux de travail GitHub de la sandbox existe mais son origine ne peut pas être lue : %w", err)
+			return fmt.Errorf("sandbox GitHub workflow marker exists but its origin cannot be read: %w", err)
 		}
 		parsed, err := ParseGitHubRemote(strings.TrimSpace(origin))
 		if err != nil || parsed.URL != m.cfg.GitHubRemote.URL {
-			return fmt.Errorf("l'origine GitHub de la sandbox diffère de l'origine approuvée du projet sur le poste ; refus de la réécrire")
+			return fmt.Errorf("sandbox GitHub origin differs from the approved project origin on the host; refusing to overwrite it")
 		}
 		policy, err := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-snapshot-policy")
 		if err != nil || strings.TrimSpace(policy) != "remote-only-v1" {
-			return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de la sandbox : workspace apply ne les récupère pas")
+			return fmt.Errorf("GitHub: this environment was prepared with a legacy policy that could include local files in publishable commits. No history was rewritten. Revoke GitHub access with 'codebox bindings revoke github' to resume without publication, then recover uncommitted changes with 'codebox workspace apply'. Before recreating, also back up sandbox commits: workspace apply does not recover them")
 		}
 		return nil
 	}
@@ -121,43 +121,43 @@ func (m *SealedGuestHost) configureGitHubWorkspace(ctx context.Context, bindings
 	if origin, err := m.guestOutput(ctx, "git remote get-url origin"); err == nil && strings.TrimSpace(origin) != "" {
 		parsed, parseErr := ParseGitHubRemote(strings.TrimSpace(origin))
 		if parseErr != nil || parsed.URL != m.cfg.GitHubRemote.URL {
-			return fmt.Errorf("la sandbox a déjà un repo distant d'origine différent ; examinez-le avant d'activer le flux de travail GitHub")
+			return fmt.Errorf("sandbox already has a different origin remote; review it before enabling the GitHub workflow")
 		}
-		return fmt.Errorf("la sandbox a un repo distant d'origine mais aucun marqueur de flux de travail GitHub codebox ; refus de réinitialiser son historique de branches")
+		return fmt.Errorf("sandbox has an origin remote but no codebox GitHub workflow marker; refusing to reset its branch history")
 	}
 	remotes, err := m.guestOutput(ctx, "git remote")
 	if err != nil {
-		return fmt.Errorf("impossible d'inspecter les repos distants Git de la sandbox : %w", err)
+		return fmt.Errorf("could not inspect sandbox Git remotes: %w", err)
 	}
 	if strings.TrimSpace(remotes) != "" {
-		return fmt.Errorf("la sandbox a un repo distant sans origine ; examinez sa configuration Git avant d'activer le flux de travail GitHub")
+		return fmt.Errorf("sandbox has a non-origin remote; review its Git configuration before enabling the GitHub workflow")
 	}
 
 	// Validate the stored token and distinct permission layers before changing
 	// the guest repository. gh honors the proxy-provided GITHUB_TOKEN value.
 	if _, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh auth status --hostname github.com"); err != nil {
-		return fmt.Errorf("l'identifiant GitHub n'a pas été accepté par github.com ; il est peut-être expiré, révoqué ou en attente d'approbation d'organisation")
+		return fmt.Errorf("GitHub credential was not accepted by github.com; it may be expired, revoked, or pending organization approval")
 	}
 	if _, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh auth setup-git --hostname github.com"); err != nil {
-		return fmt.Errorf("gh n'a pas pu configurer l'assistant d'identifiants Git HTTPS de la sandbox")
+		return fmt.Errorf("gh could not configure the sandbox Git HTTPS credential helper")
 	}
 	branchOutput, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh repo view "+shellQuote(m.cfg.GitHubRemote.Repo)+" --json defaultBranchRef --jq .defaultBranchRef.name")
 	if err != nil {
-		return fmt.Errorf("le compte GitHub est authentifié mais ne peut pas lire %s ; vérifiez l'accès au repo et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("GitHub account is authenticated but cannot read %s; check repository access and organization approval", m.cfg.GitHubRemote.Repo)
 	}
 	baseBranch := strings.TrimSpace(branchOutput)
 	if baseBranch == "" || baseBranch == "null" {
-		return fmt.Errorf("le repo GitHub %s n'a pas de branche par défaut", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("GitHub repository %s has no default branch", m.cfg.GitHubRemote.Repo)
 	}
 	if _, err := m.guestOutput(ctx, "git check-ref-format --branch "+shellQuote(baseBranch)); err != nil {
-		return fmt.Errorf("GitHub a renvoyé une branche par défaut invalide pour %s", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("GitHub returned an invalid default branch for %s", m.cfg.GitHubRemote.Repo)
 	}
 	pushPermission, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh api "+shellQuote("repos/"+m.cfg.GitHubRemote.Repo)+" --jq '.permissions.push // false'")
 	if err != nil {
-		return fmt.Errorf("le compte GitHub peut lire %s mais son droit d'écriture n'a pas pu être vérifié ; vérifiez la portée du token et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("GitHub account can read %s but its write permission could not be verified; check token scope and organization approval", m.cfg.GitHubRemote.Repo)
 	}
 	if strings.TrimSpace(pushPermission) != "true" {
-		return fmt.Errorf("le compte GitHub authentifié n'a pas de droits de push sur %s ; accordez un accès en écriture au repo. Un token à granularité fine doit aussi avoir Contents: read/write et Pull requests: read/write", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("authenticated GitHub account lacks push permission on %s; grant write access to the repository. A fine-grained token must also have Contents: read/write and Pull requests: read/write", m.cfg.GitHubRemote.Repo)
 	}
 	branch, err := GitHubBranchName(m.InstanceName())
 	if err != nil {
@@ -165,7 +165,7 @@ func (m *SealedGuestHost) configureGitHubWorkspace(ctx context.Context, bindings
 	}
 	script := githubSnapshotBranchScript(msbGuestWorkspace, m.cfg.GitHubRemote, baseBranch, branch)
 	if err := m.guestShell(ctx, script); err != nil {
-		return fmt.Errorf("préparation de la branche GitHub de %s interrompue sans publication : %w", m.cfg.GitHubRemote.Repo, err)
+		return fmt.Errorf("GitHub branch preparation for %s aborted without publication: %w", m.cfg.GitHubRemote.Repo, err)
 	}
 	// GitHub initialization replaces the filtered snapshot with the remote
 	// default-branch tree. Recovery starts from that actual initial tree, so
@@ -173,7 +173,7 @@ func (m *SealedGuestHost) configureGitHubWorkspace(ctx context.Context, bindings
 	if err := m.recordRecoveryBase(ctx); err != nil {
 		return err
 	}
-	fmt.Printf("Flux de travail GitHub de la sandbox prêt pour %s sur la branche %s. L'historique d'origine de la sandbox est conservé sur %s-snapshot-backup. Pushez les commits relus de la sandbox avec 'git push -u origin HEAD', puis ouvrez une PR en draft avec 'gh pr create --draft'.\n", m.cfg.GitHubRemote.Repo, branch, branch)
+	fmt.Printf("Sandbox GitHub workflow ready for %s on branch %s. Original sandbox history is preserved on %s-snapshot-backup. Push reviewed sandbox commits with 'git push -u origin HEAD', then open a draft PR with 'gh pr create --draft'.\n", m.cfg.GitHubRemote.Repo, branch, branch)
 	return nil
 }
 
@@ -186,7 +186,7 @@ func (m *SealedGuestHost) guestOutput(ctx context.Context, command string) (stri
 		return "", err
 	}
 	if code != 0 {
-		return "", fmt.Errorf("la commande dans la sandbox s'est terminée avec le code %d", code)
+		return "", fmt.Errorf("sandbox command exited with code %d", code)
 	}
 	return stdout, nil
 }

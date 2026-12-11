@@ -78,7 +78,7 @@ func (m *SealedGuestHost) ProvisionGuestWorkspace(ctx context.Context, opts Sync
 	if provisioned {
 		return nil
 	}
-	return m.transferIntoGuest(ctx, opts, "Copie du projet vers la sandbox")
+	return m.transferIntoGuest(ctx, opts, "Copying project into sandbox")
 }
 
 // SyncGuestWorkspace refreshes the guest working tree from the host checkout.
@@ -102,11 +102,11 @@ func (m *SealedGuestHost) SyncGuestWorkspace(ctx context.Context, opts SyncOptio
 		// to preserve, so the first transfer is what it needs. (A guest with
 		// a repository probes as provisioned, which is where the dirty check
 		// below applies.)
-		return m.transferIntoGuest(ctx, opts, "Copie du projet vers la sandbox")
+		return m.transferIntoGuest(ctx, opts, "Copying project into sandbox")
 	}
 	base := m.guestDiffBase()
 	if base == "HEAD" {
-		return fmt.Errorf("le workspace de la sandbox est antérieur au suivi de la base de récupération : une actualisation pourrait masquer du travail commité ; pushez ou récupérez ce travail, puis recréez la sandbox avant d'actualiser")
+		return fmt.Errorf("sandbox workspace predates recovery-base tracking: a refresh could hide committed work; push or recover that work, then recreate the sandbox before refreshing")
 	}
 	preserveBase := false
 	dirty, err := m.guestWorkingTreeDirty(ctx)
@@ -115,8 +115,8 @@ func (m *SealedGuestHost) SyncGuestWorkspace(ctx context.Context, opts SyncOptio
 	}
 	if dirty != "" {
 		if !opts.Force {
-			return fmt.Errorf("le workspace de la sandbox contient des modifications non commitées qu'une actualisation pourrait écraser ; "+
-				"exportez-les d'abord ('codebox workspace export') ou passez --force pour actualiser quand même :\n%s", dirty)
+			return fmt.Errorf("sandbox workspace contains uncommitted changes that a refresh could overwrite; "+
+				"export them first ('codebox workspace export') or pass --force to refresh anyway:\n%s", dirty)
 		}
 		preserveBase = true
 	}
@@ -126,13 +126,13 @@ func (m *SealedGuestHost) SyncGuestWorkspace(ctx context.Context, opts SyncOptio
 	}
 	if changed {
 		if !opts.Force {
-			return fmt.Errorf("le workspace de la sandbox contient des modifications commitées depuis le dernier transfert depuis le poste ; " +
-				"exportez-les ou récupérez-les d'abord ('codebox workspace export' ou 'codebox workspace apply'), pushez-les, ou passez --force pour actualiser quand même")
+			return fmt.Errorf("sandbox workspace contains committed changes since the last transfer from the host; " +
+				"export or recover them first ('codebox workspace export' or 'codebox workspace apply'), push them, or pass --force to refresh anyway")
 		}
 		preserveBase = true
 	}
 	opts.preserveRecoveryBase = preserveBase
-	return m.transferIntoGuest(ctx, opts, "Actualisation du projet dans la sandbox")
+	return m.transferIntoGuest(ctx, opts, "Refreshing project in sandbox")
 }
 
 // mergeRecordedOptIn folds the persisted per-file re-inclusions into the
@@ -150,13 +150,20 @@ func (m *SealedGuestHost) mergeRecordedOptIn(given map[string]bool) map[string]b
 		// fail closed by refusing to transfer at all is wrong here (the rules
 		// only ever ADD files), so the caller is told and the default-deny
 		// policy still applies to everything else.
-		fmt.Fprintf(os.Stderr, "Avertissement : impossible de lire les réintégrations de transfert enregistrées pour %s (%v) ; seul le filtre par défaut s'applique\n", m.InstanceName(), err)
+		fmt.Fprintf(os.Stderr, "Warning: could not read recorded transfer opt-ins for %s (%v); only the default filter applies\n", m.InstanceName(), err)
 		return out
 	}
 	for rel := range records {
 		out[rel] = true
 	}
 	return out
+}
+
+func pluralEnglish(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // transferIntoGuest resolves, filters, archives, and writes the transfer set.
@@ -179,9 +186,9 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 	// named cannot be excluded, and proceeding would mean guessing that it is
 	// harmless.
 	if len(manifest.UnmappedFindings) > 0 {
-		return fmt.Errorf("le détecteur de secrets a signalé %s dont le chemin n'a pas pu être associé à un fichier dans %s : le filtre ne peut pas déterminer quel candidat exclure : "+
-			"inspectez 'codebox workspace status' et résolvez les résultats non associés avant de réessayer",
-			pluralFrench(len(manifest.UnmappedFindings), "résultat", "résultats"), manifest.Root)
+		return fmt.Errorf("secret scanner reported %s whose path could not be mapped to a file in %s: the filter cannot determine which candidate to exclude: "+
+			"inspect 'codebox workspace status' and resolve the unmapped findings before retrying",
+			pluralEnglish(len(manifest.UnmappedFindings), "finding", "findings"), manifest.Root)
 	}
 	included := manifest.Included()
 	if len(included) == 0 {
@@ -190,15 +197,15 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 			// That is an empty project, not a filter decision, so the guest
 			// still gets a repository it can work in.
 			if !terminalLaunch {
-				opts.print(fmt.Sprintf("La source de transfert %s ne contient aucun fichier ; le workspace de la sandbox sera un repo vide.\n", manifest.Root))
+				opts.print(fmt.Sprintf("Transfer source %s contains no files; the sandbox workspace will be an empty repository.\n", manifest.Root))
 			}
 		} else {
-			candLabel := fmt.Sprintf("les %d fichiers candidats", manifest.CandidateCount())
+			candLabel := fmt.Sprintf("all %d candidate files", manifest.CandidateCount())
 			if manifest.CandidateCount() == 1 {
-				candLabel = "le seul fichier candidat"
+				candLabel = "the only candidate file"
 			}
-			return fmt.Errorf("le filtre de transfert a exclu %s de %s : la sandbox démarrerait avec un workspace vide ; "+
-				"réintégrez ce dont le projet a besoin avec 'codebox workspace allow <path>' (voir 'codebox workspace status' pour les raisons)",
+			return fmt.Errorf("transfer filter excluded %s from %s: the sandbox would start with an empty workspace; "+
+				"re-include what the project needs with 'codebox workspace allow <path>' (see 'codebox workspace status' for reasons)",
 				candLabel, manifest.Root)
 		}
 	}
@@ -207,10 +214,10 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 		return err
 	}
 	if !terminalLaunch {
-		opts.print(fmt.Sprintf("%s depuis %s : écriture de %s dans la sandbox...\n", headline, manifest.Root, FormatByteSize(int64(len(payload)))))
+		opts.print(fmt.Sprintf("%s from %s: writing %s to the sandbox...\n", headline, manifest.Root, FormatByteSize(int64(len(payload)))))
 	}
 	if err := m.guestWriteFile(ctx, msbTransferArchivePath, payload); err != nil {
-		return fmt.Errorf("l'écriture de la charge de transfert dans la sandbox a échoué : %w", err)
+		return fmt.Errorf("failed to write transfer payload to the sandbox: %w", err)
 	}
 	// Extraction is the only thing that creates content in /workspace, and it
 	// consumes the payload built from the filtered set above. A base-preserving
@@ -219,7 +226,7 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 	if opts.preserveRecoveryBase {
 		base := m.guestDiffBase()
 		if !isCommitSHA(base) {
-			return fmt.Errorf("la base de récupération de la sandbox a changé avant l'actualisation ; pushez ou récupérez le travail de la sandbox et recréez-la avant d'actualiser")
+			return fmt.Errorf("sandbox recovery base changed before refresh; push or recover the sandbox work and recreate it before refreshing")
 		}
 		stdout, stderr, code, err := m.guestExecCapture(ctx, guestRecoveryRefreshScript(
 			msbGuestWorkspace, msbTransferArchivePath, base, m.gitIdentityName(), m.gitIdentityEmail()))
@@ -227,7 +234,7 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 			return err
 		}
 		if code != 0 {
-			return fmt.Errorf("l'actualisation du workspace de la sandbox en préservant ses modifications a échoué : %s", strings.TrimSpace(stderr))
+			return fmt.Errorf("failed to refresh sandbox workspace while preserving its changes: %s", strings.TrimSpace(stderr))
 		}
 		refreshedBase := ""
 		for _, line := range strings.Split(stdout, "\n") {
@@ -236,7 +243,7 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 			}
 		}
 		if !isCommitSHA(refreshedBase) {
-			return fmt.Errorf("l'actualisation de la sandbox n'a pas renvoyé de base de comparaison de récupération valide")
+			return fmt.Errorf("sandbox refresh did not return a valid recovery comparison base")
 		}
 		// Store the comparison snapshot before repository initialization: even
 		// when the GitHub publication guard refuses a snapshot commit, the host
@@ -248,12 +255,12 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 		script := fmt.Sprintf("mkdir -p %s && tar -xzf %s -C %s && rm -f %s",
 			shellQuote(msbGuestWorkspace), shellQuote(msbTransferArchivePath), shellQuote(msbGuestWorkspace), shellQuote(msbTransferArchivePath))
 		if err := m.guestShell(ctx, script); err != nil {
-			return fmt.Errorf("l'extraction de la charge de transfert dans la sandbox a échoué : %w", err)
+			return fmt.Errorf("failed to extract transfer payload in the sandbox: %w", err)
 		}
 	}
 	if err := m.ensureGuestRepository(ctx); err != nil {
 		if marker, markerErr := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-origin"); markerErr == nil && strings.TrimSpace(marker) != "" {
-			return fmt.Errorf("GitHub : la copie du poste a été transférée dans la sandbox mais pas commitée sur la branche publiable. Relisez et récupérez ces changements avec 'codebox workspace apply' : %w", err)
+			return fmt.Errorf("GitHub: host copy was transferred to the sandbox but not committed to the publishable branch. Review and recover those changes with 'codebox workspace apply': %w", err)
 		}
 		return err
 	}
@@ -266,7 +273,7 @@ func (m *SealedGuestHost) transferIntoGuest(ctx context.Context, opts SyncOption
 		}
 	}
 	if !terminalLaunch {
-		opts.print(fmt.Sprintf("Workspace de la sandbox prêt : %s dans %s.\n", pluralFrench(len(included), "fichier", "fichiers"), msbGuestWorkspace))
+		opts.print(fmt.Sprintf("Sandbox workspace ready: %s in %s.\n", pluralEnglish(len(included), "file", "files"), msbGuestWorkspace))
 	}
 	return nil
 }
@@ -282,7 +289,7 @@ const guestRecoveryBaseRef = "refs/codebox/recovery-base"
 func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail string) string {
 	changedPath := "/tmp/codebox-refresh-changed"
 	incomingPath := "/tmp/codebox-refresh-incoming"
-	conflictMessage := "L’instantané du poste actualisé entre en conflit avec le travail de la sandbox. L’état d’avant l’actualisation a été restauré."
+	conflictMessage := "The refreshed host snapshot conflicts with sandbox work. The pre-refresh state has been restored."
 	applyProgram := "set -e; for file do" +
 		" if git diff --quiet \"$BACKUP\" -- \":(literal)$file\"; then :; else" +
 		" patch=$(mktemp /tmp/codebox-refresh-file.XXXXXX)" +
@@ -326,21 +333,21 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		" git add -f -- \"$p\"; fi; done; fi" +
 		"; TREE=$(git write-tree)" +
 		"; BACKUP=$(git -c user.name=" + shellQuote(gitName) + " -c user.email=" + shellQuote(gitEmail) +
-		" commit-tree \"$TREE\" -p HEAD -m " + shellQuote("codebox : sauvegarde de récupération avant actualisation") + ")" +
+		" commit-tree \"$TREE\" -p HEAD -m " + shellQuote("codebox: pre-refresh recovery backup") + ")" +
 		"; rollback() { git reset --hard \"$BACKUP\" && git clean -fd && git reset --mixed \"$ORIGINAL_HEAD\"; }" +
 		// Capture guest paths before extraction can overwrite any of them.
 		"; git diff --name-only --diff-filter=ADMT --no-renames -z \"$EFFECTIVE_BASE\" \"$BACKUP\" > " + shellQuote(changedPath) +
 		"; rm -rf " + shellQuote(incomingPath) + "; mkdir " + shellQuote(incomingPath) +
 		"; if ! tar -xzf " + shellQuote(archivePath) + " -C " + shellQuote(incomingPath) +
-		"; then rollback; printf '%s\\n' 'L’instantané du poste actualisé n’a pas pu être lu. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
+		"; then rollback; printf '%s\\n' 'The refreshed host snapshot could not be read. The pre-refresh state has been restored.' >&2; exit 1; fi" +
 		"; if ! mkdir -p " + shellQuote(workspace) + " || ! tar -xzf " + shellQuote(archivePath) + " -C " + shellQuote(workspace) +
-		"; then rollback; printf '%s\\n' 'L’instantané du poste actualisé n’a pas pu être extrait. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
+		"; then rollback; printf '%s\\n' 'The refreshed host snapshot could not be extracted. The pre-refresh state has been restored.' >&2; exit 1; fi" +
 		"; rm -f " + shellQuote(archivePath) +
 		// Additive extraction leaves guest content in place when the archive
 		// omits a path. Restore omitted paths to their base state, or remove
 		// additions, so leftover guest content cannot prove its own recovery.
 		"; if ! INCOMING=" + shellQuote(incomingPath) + " BASE=\"$EFFECTIVE_BASE\" xargs -0 -n 50 sh -c 'set -e; for file do if [ ! -e \"$INCOMING/$file\" ] && [ ! -L \"$INCOMING/$file\" ]; then if git cat-file -e \"$BASE:$file\" 2>/dev/null; then git restore --source=\"$BASE\" --worktree -- \":(literal)$file\"; else rm -f -- \"$file\"; fi; fi; done' sh < " + shellQuote(changedPath) +
-		"; then rollback; rm -rf " + shellQuote(incomingPath) + "; printf '%s\\n' 'Les modifications de la sandbox n’ont pas pu être comparées à l’instantané actualisé du poste. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
+		"; then rollback; rm -rf " + shellQuote(incomingPath) + "; printf '%s\\n' 'Sandbox changes could not be compared against the refreshed host snapshot. The pre-refresh state has been restored.' >&2; exit 1; fi" +
 		// The comparison base describes the refreshed host tree before guest
 		// work is reapplied. Later edits to refreshed files therefore remain
 		// visible while outstanding guest work stays distinguishable.
@@ -352,7 +359,7 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		" fi; done; fi" +
 		"; HOST_TREE=$(git write-tree)" +
 		"; REFRESH_BASE=$(git -c user.name=" + shellQuote(gitName) + " -c user.email=" + shellQuote(gitEmail) +
-		" commit-tree \"$HOST_TREE\" -p " + shellQuote(base) + " -m " + shellQuote("codebox : instantané de comparaison de récupération actualisé") + ")" +
+		" commit-tree \"$HOST_TREE\" -p " + shellQuote(base) + " -m " + shellQuote("codebox: refreshed recovery comparison snapshot") + ")" +
 		"; git add -A -N" +
 		// Apply each file independently: a host may already contain some, but
 		// not all, of the guest changes. Skip recovered content, then use a
@@ -397,11 +404,11 @@ func isCommitSHA(s string) bool {
 func (m *SealedGuestHost) recordRecoveryBase(ctx context.Context) error {
 	head, err := m.guestOutput(ctx, "git rev-parse HEAD")
 	if err != nil {
-		return fmt.Errorf("enregistrement de la base de récupération de la sandbox : %w", err)
+		return fmt.Errorf("record sandbox recovery base: %w", err)
 	}
 	sha := strings.TrimSpace(head)
 	if !isCommitSHA(sha) {
-		return fmt.Errorf("enregistrement de la base de récupération de la sandbox : HEAD inattendu %q", sha)
+		return fmt.Errorf("record sandbox recovery base: unexpected HEAD %q", sha)
 	}
 	return m.storeRecoveryBase(sha)
 }
@@ -409,7 +416,7 @@ func (m *SealedGuestHost) recordRecoveryBase(ctx context.Context) error {
 // storeRecoveryBase persists a validated guest commit as the comparison base.
 func (m *SealedGuestHost) storeRecoveryBase(sha string) error {
 	if !isCommitSHA(sha) {
-		return fmt.Errorf("enregistrement de la base de récupération de la sandbox : commit inattendu %q", sha)
+		return fmt.Errorf("record sandbox recovery base: unexpected commit %q", sha)
 	}
 	path := recoveryBasePath(m.stateDirOrDefault(), m.InstanceName())
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -446,7 +453,7 @@ func (m *SealedGuestHost) GuestRecoveryWarning(ctx context.Context) (string, err
 	if m.guestDiffBase() != "HEAD" {
 		return "", nil
 	}
-	return "Cet environnement a été créé avant le suivi des changements commités : les changements déjà commités dans la sandbox ne sont PAS inclus dans l'export ni dans la récupération. Sauvegardez ces commits (push ou récupération manuelle) avant de recréer la sandbox.", nil
+	return "This environment was created before committed-change tracking: changes already committed in the sandbox are NOT included in export or recovery. Back up those commits (push or manual recovery) before recreating the sandbox.", nil
 }
 
 // ensureGuestRepository makes the initial guest workspace a Git repository
@@ -463,11 +470,11 @@ func (m *SealedGuestHost) GuestRecoveryWarning(ctx context.Context) (string, err
 func guestRepositoryBootstrapScript(workspace, gitName, gitEmail string) string {
 	return "set -eu; cd " + shellQuote(workspace) +
 		"; if git config --local --get codebox.github-workflow-origin >/dev/null 2>&1 || git config --local --get codebox.github-workflow-branch >/dev/null 2>&1 || git config --local --get codebox.github-workflow-snapshot-policy >/dev/null 2>&1; then " +
-		"echo 'GitHub : publication automatique refusée. La copie du poste a été transférée dans la sandbox mais pas commitée sur la branche publiable. Relisez et récupérez ces changements avec codebox workspace apply.' >&2; exit 1; fi" +
+		"echo 'GitHub: automatic publication refused. The host copy was transferred to the sandbox but not committed to the publishable branch. Review and recover those changes with codebox workspace apply.' >&2; exit 1; fi" +
 		"; if ! git rev-parse --git-dir >/dev/null 2>&1; then git init -q; git symbolic-ref HEAD refs/heads/main; fi" +
 		"; git add -A" +
 		"; git -c user.name=" + shellQuote(gitName) + " -c user.email=" + shellQuote(gitEmail) +
-		" commit -q -m " + shellQuote("codebox : instantané initial de la sandbox depuis l’arbre de travail du poste") + " --allow-empty"
+		" commit -q -m " + shellQuote("codebox: initial sandbox snapshot from host working tree") + " --allow-empty"
 }
 
 func (m *SealedGuestHost) ensureGuestRepository(ctx context.Context) error {
@@ -504,7 +511,7 @@ func (m *SealedGuestHost) guestWorkspaceProvisioned(ctx context.Context) (bool, 
 		return false, err
 	}
 	if code != 0 {
-		return false, fmt.Errorf("impossible de déterminer si le workspace de la sandbox est provisionné")
+		return false, fmt.Errorf("could not determine whether the sandbox workspace is provisioned")
 	}
 	return strings.TrimSpace(stdout) == "yes", nil
 }
@@ -580,9 +587,9 @@ func (m *SealedGuestHost) guestWorkingTreeDirty(ctx context.Context) (string, er
 	if code != 0 {
 		detail := strings.TrimSpace(stderr)
 		if detail == "" {
-			detail = "git status a échoué dans le workspace de la sandbox"
+			detail = "git status failed in the sandbox workspace"
 		}
-		return "", fmt.Errorf("impossible de lire l'état du workspace de la sandbox : %s", detail)
+		return "", fmt.Errorf("could not read sandbox workspace status: %s", detail)
 	}
 	return strings.TrimSpace(stdout), nil
 }
@@ -602,7 +609,7 @@ func (m *SealedGuestHost) guestChangesSinceBase(ctx context.Context, base string
 	case 1:
 		return true, nil
 	default:
-		return false, fmt.Errorf("impossible de comparer le workspace de la sandbox à sa base de récupération : %s", strings.TrimSpace(stderr))
+		return false, fmt.Errorf("could not compare sandbox workspace to its recovery base: %s", strings.TrimSpace(stderr))
 	}
 }
 
@@ -613,7 +620,7 @@ func (m *SealedGuestHost) guestShell(ctx context.Context, command string) error 
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("la commande dans la sandbox s'est terminée avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return fmt.Errorf("sandbox command exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	return nil
 }
@@ -635,7 +642,7 @@ func (m *SealedGuestHost) exportGuestDiff(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if code != 0 {
-		return "", fmt.Errorf("la sandbox n'a pas pu produire de diff (code %d) : %s", code, strings.TrimSpace(stderr))
+		return "", fmt.Errorf("sandbox could not produce diff (exit %d): %s", code, strings.TrimSpace(stderr))
 	}
 	return stdout, nil
 }

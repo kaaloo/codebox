@@ -534,7 +534,7 @@ func TestResolveMCPSelection(t *testing.T) {
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, path, codebox.ProjectManifest{MCPConnectors: []string{"browser"}}); err != nil {
 		t.Fatal(err)
 	}
-	if ids, err := resolveMCPSelection(root); err == nil || len(ids) != 0 || !strings.Contains(err.Error(), "MCP géré inconnu") {
+	if ids, err := resolveMCPSelection(root); err == nil || len(ids) != 0 || !strings.Contains(err.Error(), "unknown managed MCP") {
 		t.Fatalf("invalid manifest selection = %v, %v; want a hard validation error", ids, err)
 	}
 }
@@ -875,18 +875,18 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), manifest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enforceHostResourceLimits(defaults, root); err == nil || !strings.Contains(err.Error(), "dépasse la capacité détectée du poste") {
+	if _, err := enforceHostResourceLimits(defaults, root); err == nil || !strings.Contains(err.Error(), "exceeds detected host capacity") {
 		t.Fatalf("over-cap manifest should be rejected, got %v", err)
 	}
 	t.Run("over-cap CPU environment value", func(t *testing.T) {
 		t.Setenv("CODEBOX_CPUS", "5")
-		if _, err := enforceHostResourceLimits(codebox.Config{CPUs: 5, MemoryMB: 4096}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "dépasse la capacité détectée du poste") {
+		if _, err := enforceHostResourceLimits(codebox.Config{CPUs: 5, MemoryMB: 4096}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "exceeds detected host capacity") {
 			t.Fatalf("over-cap CPU environment value should be rejected, got %v", err)
 		}
 	})
 	t.Run("over-cap memory environment value", func(t *testing.T) {
 		t.Setenv("CODEBOX_MEMORY_MB", "10G")
-		if _, err := enforceHostResourceLimits(codebox.Config{CPUs: 1, MemoryMB: 10240}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "dépasse la capacité détectée du poste") {
+		if _, err := enforceHostResourceLimits(codebox.Config{CPUs: 1, MemoryMB: 10240}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "exceeds detected host capacity") {
 			t.Fatalf("over-cap memory environment value should be rejected, got %v", err)
 		}
 	})

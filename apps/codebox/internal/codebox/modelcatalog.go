@@ -43,11 +43,11 @@ type ModelChoice struct {
 // Availability is determined separately from the live or cached catalogue.
 func DefaultOpenAICompatibleModels() []ModelChoice {
 	return []ModelChoice{
-		{ID: "gpt-4o", OpenCodeID: "gpt-4o", Name: "GPT-4o", Description: "généraliste multimodal", Context: 128000, Output: 16384, Vision: true},
-		{ID: "gpt-4.1", OpenCodeID: "gpt-4.1", Name: "GPT-4.1", Description: "spécialisé code et raisonnement", Context: 1047576, Output: 32768, Default: true, Vision: true},
-		{ID: "o4-mini", OpenCodeID: "o4-mini", Name: "o4-mini", Description: "raisonnement rapide pour les tâches complexes", Context: 200000, Output: 100000, Vision: true},
-		{ID: "gpt-4.1-mini", OpenCodeID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", Description: "modèle léger et rapide, sait lire des images", Context: 1047576, Output: 32768, Vision: true},
-		{ID: "gpt-4o-mini", OpenCodeID: "gpt-4o-mini", Name: "GPT-4o Mini", Description: "modèle léger et économique, sait lire des images", Context: 128000, Output: 16384, Vision: true},
+		{ID: "gpt-4o", OpenCodeID: "gpt-4o", Name: "GPT-4o", Description: "general-purpose multimodal", Context: 128000, Output: 16384, Vision: true},
+		{ID: "gpt-4.1", OpenCodeID: "gpt-4.1", Name: "GPT-4.1", Description: "specialized in coding and reasoning", Context: 1047576, Output: 32768, Default: true, Vision: true},
+		{ID: "o4-mini", OpenCodeID: "o4-mini", Name: "o4-mini", Description: "fast reasoning for complex tasks", Context: 200000, Output: 100000, Vision: true},
+		{ID: "gpt-4.1-mini", OpenCodeID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", Description: "fast lightweight model with image support", Context: 1047576, Output: 32768, Vision: true},
+		{ID: "gpt-4o-mini", OpenCodeID: "gpt-4o-mini", Name: "GPT-4o Mini", Description: "cost-effective lightweight model with image support", Context: 128000, Output: 16384, Vision: true},
 	}
 }
 
@@ -162,11 +162,11 @@ func FetchCatalogue(ctx context.Context, client *http.Client, apiKey, url string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Catalogue{}, fmt.Errorf("échec de la requête au catalogue de modèles : HTTP %d", resp.StatusCode)
+		return Catalogue{}, fmt.Errorf("model catalog request failed: HTTP %d", resp.StatusCode)
 	}
 	var raw catalogueJSON
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
-		return Catalogue{}, fmt.Errorf("analyse du catalogue de modèles : %w", err)
+		return Catalogue{}, fmt.Errorf("parse model catalog: %w", err)
 	}
 	return catalogueFromEntries(raw.Data), nil
 }
@@ -238,7 +238,7 @@ func (c CatalogueCache) readCache() (Catalogue, error) {
 	}
 	var raw cacheRecordJSON
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return Catalogue{}, fmt.Errorf("analyse du cache du catalogue : %w", err)
+		return Catalogue{}, fmt.Errorf("parse catalog cache: %w", err)
 	}
 	return catalogueFromEntries(raw.Models), nil
 }

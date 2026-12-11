@@ -70,8 +70,8 @@ const piAPI = "openai-completions"
 // OpenCode keeps offering it for existing setups while Pi drops it from its
 // selectable set.
 var piUnsupportedModels = map[string]string{
-	"qwen3-coder":                       "Qwen3 Coder 30B est instable en streaming",
-	"Qwen/Qwen3-Coder-30B-A3B-Instruct": "Qwen3 Coder 30B est instable en streaming",
+	"qwen3-coder":                       "Qwen3 Coder 30B is unreliable in streaming",
+	"Qwen/Qwen3-Coder-30B-A3B-Instruct": "Qwen3 Coder 30B is unreliable in streaming",
 }
 
 // PiUnsupportedModelReason reports why a model an overlay selected cannot run
@@ -167,13 +167,13 @@ func piEffectiveOverlay(o ManagedOverlay) ManagedOverlay {
 func ComposePiModelsConfig(o ManagedOverlay) (string, error) {
 	if selected := strings.TrimSpace(o.Model); selected != "" {
 		if reason := PiUnsupportedModelReason(selected); reason != "" {
-			return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+			return "", fmt.Errorf("%s. This model is excluded for Pi: choose another main model, or OpenCode", reason)
 		}
 	}
 	o = piEffectiveOverlay(o)
 	providers := piProviders(o)
 	if len(providers) == 0 {
-		return "", fmt.Errorf("aucune plateforme d'inférence à configurer pour Pi")
+		return "", fmt.Errorf("no inference provider to configure for Pi")
 	}
 	if err := validatePiModelPlatform(o, providers); err != nil {
 		return "", err
@@ -205,7 +205,7 @@ func validatePiModelPlatform(o ManagedOverlay, providers map[string]piProvider) 
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return fmt.Errorf("le modèle %q appartient à la plateforme %q, qui n'est pas configurée pour ce projet ; plateformes configurées : %s. Choisissez un modèle de l'une d'elles (codebox init --model …), ou retirez le modèle du manifeste pour prendre celui de la plateforme connectée", ref, kind, strings.Join(names, ", "))
+	return fmt.Errorf("model %q belongs to provider %q, which is not configured for this project; configured providers: %s. Choose a model from one of them (codebox init --model …), or remove the model from the manifest to use the connected provider's model", ref, kind, strings.Join(names, ", "))
 }
 
 // piProviders builds the provider blocks of models.json. A platform appears only

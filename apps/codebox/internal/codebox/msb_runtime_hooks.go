@@ -8,7 +8,7 @@ import (
 
 // ErrMicrosandboxNotCompiled is returned when Microsandbox runtime operations
 // are invoked in a binary built with `-tags no_microsandbox`.
-var ErrMicrosandboxNotCompiled = errors.New("le plugin runtime Microsandbox n'est pas compilé dans ce binaire (-tags no_microsandbox)")
+var ErrMicrosandboxNotCompiled = errors.New("Microsandbox runtime plugin is not compiled into this binary (-tags no_microsandbox)")
 
 // MSBRuntimeHooks decouples pure-Go codebox host services (diagnostics,
 // preflight, setup wizard, and -print-msb-sdk-version) from the CGO

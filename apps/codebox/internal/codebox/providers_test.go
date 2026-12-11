@@ -138,8 +138,8 @@ func TestValidateProviderKeyClassifiesHTTPFailures(t *testing.T) {
 		{name: "429 is temporary", status: 429, wantUnreach: true, wantDetailPart: "429"},
 		{name: "500 is temporary", status: 500, wantUnreach: true, wantDetailPart: "500"},
 		{name: "502 is temporary", status: 502, wantUnreach: true, wantDetailPart: "502"},
-		{name: "200 without a data array is incompatible", status: 200, body: `{"models":[]}`, wantIncompat: true, wantDetailPart: "tableau de données"},
-		{name: "200 with invalid JSON is incompatible", status: 200, body: `<html>portal</html>`, wantIncompat: true, wantDetailPart: "pas une liste de modèles"},
+		{name: "200 without a data array is incompatible", status: 200, body: `{"models":[]}`, wantIncompat: true, wantDetailPart: "model data array"},
+		{name: "200 with invalid JSON is incompatible", status: 200, body: `<html>portal</html>`, wantIncompat: true, wantDetailPart: "not a model list"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,7 +250,7 @@ func TestValidateProviderKeyTransportFailuresStayUnreachable(t *testing.T) {
 		if !probe.Unreachable || probe.Incompatible {
 			t.Fatalf("a timeout must be unreachable, got %+v", probe)
 		}
-		if !strings.Contains(probe.Detail, "délai dépassé") {
+		if !strings.Contains(probe.Detail, "timed out") {
 			t.Fatalf("the timeout must be identifiable in the detail: %q", probe.Detail)
 		}
 	})
@@ -396,7 +396,7 @@ func TestCheckLaunchProviderKey(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for revoked provider key")
 		}
-		if !strings.Contains(err.Error(), "refusée ou révoquée") || !strings.Contains(err.Error(), "codebox auth add openai-compatible") {
+		if !strings.Contains(err.Error(), "rejected or revoked") || !strings.Contains(err.Error(), "codebox auth add openai-compatible") {
 			t.Fatalf("unexpected revoked key error: %v", err)
 		}
 		if strings.Contains(err.Error(), secret) {
@@ -563,7 +563,7 @@ func TestResolveProvidersSupportsMultipleOpenAICompatibleInstances(t *testing.T)
 		settings[0],
 		{ID: "openai-alt", Kind: ProviderOpenAICompatible, Name: "Alt", BaseURL: DefaultOpenAICompatibleBaseURL},
 	}
-	if _, err := ResolveProviders(dupHosts); err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
+	if _, err := ResolveProviders(dupHosts); err == nil || !strings.Contains(err.Error(), "share host") {
 		t.Fatalf("ResolveProviders must reject shared host across instances, got %v", err)
 	}
 

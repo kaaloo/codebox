@@ -233,7 +233,7 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 		}
 		id := p.InstanceID()
 		if seenIDs[id] {
-			return nil, fmt.Errorf("la plateforme %s est configurée plusieurs fois", id)
+			return nil, fmt.Errorf("provider %s is configured multiple times", id)
 		}
 		seenIDs[id] = true
 		if err := ValidateProviderCredentialRef(p, p.CredentialRef); err != nil {
@@ -241,18 +241,18 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 		}
 		if !p.NoKey {
 			if prev, dup := hosts[p.Host]; dup {
-				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, id, p.Host)
+				return nil, fmt.Errorf("providers %s and %s share host %s: a credential must have a single destination", prev, id, p.Host)
 			}
 			hosts[p.Host] = id
 			if prev, dup := guestEnvs[p.APIKeyEnv]; dup {
-				return nil, fmt.Errorf("les plateformes %s et %s partagent la variable d'environnement %s", prev, id, p.APIKeyEnv)
+				return nil, fmt.Errorf("providers %s and %s share environment variable %s", prev, id, p.APIKeyEnv)
 			}
 			guestEnvs[p.APIKeyEnv] = id
 		}
 		out = append(out, p)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("au moins une plateforme d'inférence est requise")
+		return nil, fmt.Errorf("at least one inference provider is required")
 	}
 	return out, nil
 }
@@ -266,7 +266,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 	switch s.Kind {
 	case ProviderMistral:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != mistralBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
+			return InferenceProvider{}, fmt.Errorf("Mistral AI uses a fixed endpoint; remove the custom base URL")
 		}
 		host, err := providerHost(mistralBaseURL)
 		if err != nil {
@@ -284,7 +284,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 	case ProviderOpenAICompatible:
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
-			return InferenceProvider{}, fmt.Errorf("une plateforme compatible OpenAI a besoin d'un nom")
+			return InferenceProvider{}, fmt.Errorf("an OpenAI-compatible provider requires a name")
 		}
 		base, err := normalizeProviderBaseURL(s.BaseURL)
 		if err != nil {
@@ -302,7 +302,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 	case ProviderLocal:
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
-			name = "Serveur local"
+			name = "Local server"
 		}
 		base, port, err := normalizeLocalBaseURL(s.BaseURL)
 		if err != nil {
@@ -314,7 +314,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 			Host: LocalModelHost, LocalPort: port, NoKey: true, Config: cloneRawJSON(s.Config),
 		}, nil
 	default:
-		return InferenceProvider{}, fmt.Errorf("type de plateforme d'inférence inconnu %q", s.Kind)
+		return InferenceProvider{}, fmt.Errorf("unknown inference provider kind %q", s.Kind)
 	}
 }
 
@@ -330,35 +330,35 @@ func LocalGuestBaseURL(port int) string {
 func normalizeLocalBaseURL(raw string) (string, int, error) {
 	base := normalizeBaseURL(raw)
 	if base == "" {
-		return "", 0, fmt.Errorf("une URL de base locale (http://localhost:<port>/v1) est requise pour un serveur local")
+		return "", 0, fmt.Errorf("a local base URL (http://localhost:<port>/v1) is required for a local server")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", 0, fmt.Errorf("URL de base locale invalide : %w", err)
+		return "", 0, fmt.Errorf("invalid local base URL: %w", err)
 	}
 	if u.Scheme != "http" {
-		return "", 0, fmt.Errorf("un serveur local doit utiliser http://localhost:<port>/v1")
+		return "", 0, fmt.Errorf("local server must use http://localhost:<port>/v1")
 	}
 	if u.User != nil {
-		return "", 0, fmt.Errorf("l'URL de base locale ne doit pas contenir d'identifiants")
+		return "", 0, fmt.Errorf("local base URL must not contain credentials")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", 0, fmt.Errorf("l'URL de base locale ne doit pas contenir de chaîne de requête ni de fragment")
+		return "", 0, fmt.Errorf("local base URL must not contain a query string or fragment")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host != "localhost" && host != "127.0.0.1" {
-		return "", 0, fmt.Errorf("un serveur local doit cibler localhost ou 127.0.0.1, pas %q", host)
+		return "", 0, fmt.Errorf("local server must target localhost or 127.0.0.1, not %q", host)
 	}
 	portStr := u.Port()
 	if portStr == "" {
-		return "", 0, fmt.Errorf("l'URL de base locale doit préciser un port (par exemple http://localhost:11434/v1)")
+		return "", 0, fmt.Errorf("local base URL must specify a port (for example http://localhost:11434/v1)")
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
-		return "", 0, fmt.Errorf("port local invalide %q", portStr)
+		return "", 0, fmt.Errorf("invalid local port %q", portStr)
 	}
 	if u.Path != "/v1" {
-		return "", 0, fmt.Errorf("l'URL de base locale doit se terminer par /v1")
+		return "", 0, fmt.Errorf("local base URL must end with /v1")
 	}
 	return fmt.Sprintf("http://localhost:%d/v1", port), port, nil
 }
@@ -377,23 +377,23 @@ func normalizeBaseURL(raw string) string {
 func normalizeProviderBaseURL(raw string) (string, error) {
 	base := normalizeBaseURL(raw)
 	if base == "" {
-		return "", fmt.Errorf("une URL de base est requise pour une plateforme compatible OpenAI")
+		return "", fmt.Errorf("a base URL is required for an OpenAI-compatible provider")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", fmt.Errorf("URL de base invalide : %w", err)
+		return "", fmt.Errorf("invalid base URL: %w", err)
 	}
 	if u.Scheme != "https" {
-		return "", fmt.Errorf("l'URL de base doit utiliser https")
+		return "", fmt.Errorf("base URL must use https")
 	}
 	if u.User != nil {
-		return "", fmt.Errorf("l'URL de base ne doit pas contenir d'identifiants")
+		return "", fmt.Errorf("base URL must not contain credentials")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("l'URL de base ne doit pas contenir de chaîne de requête ni de fragment")
+		return "", fmt.Errorf("base URL must not contain a query string or fragment")
 	}
 	if port := u.Port(); port != "" && port != "443" {
-		return "", fmt.Errorf("l'URL de base doit utiliser le port https par défaut")
+		return "", fmt.Errorf("base URL must use the default https port")
 	}
 	base = strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/")
 	if _, err := providerHost(base); err != nil {
@@ -409,20 +409,20 @@ func normalizeProviderBaseURL(raw string) (string, error) {
 func providerHost(base string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", fmt.Errorf("URL de base invalide : %w", err)
+		return "", fmt.Errorf("invalid base URL: %w", err)
 	}
 	if u.Scheme != "https" {
-		return "", fmt.Errorf("l'URL de base doit utiliser https")
+		return "", fmt.Errorf("base URL must use https")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return "", fmt.Errorf("l'URL de base n'a pas d'hôte")
+		return "", fmt.Errorf("base URL has no host")
 	}
 	if net.ParseIP(host) != nil {
-		return "", fmt.Errorf("l'URL de base doit nommer un hôte DNS, pas une adresse IP")
+		return "", fmt.Errorf("base URL must name a DNS host, not an IP address")
 	}
 	if !isDNSName(host) {
-		return "", fmt.Errorf("%q n'est pas un nom DNS que le proxy de secrets peut autoriser", host)
+		return "", fmt.Errorf("%q is not a DNS name that the secret proxy can allow", host)
 	}
 	return host, nil
 }
@@ -440,7 +440,7 @@ func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error
 	ref = strings.TrimSpace(ref)
 	if provider.Kind == ProviderLocal {
 		if ref != "" {
-			return fmt.Errorf("un serveur local n'utilise pas de clé d'API ; supprimez credentialRef %q", ref)
+			return fmt.Errorf("a local server does not use an API key; remove credentialRef %q", ref)
 		}
 		return nil
 	}
@@ -449,7 +449,7 @@ func ValidateProviderCredentialRef(provider InferenceProvider, ref string) error
 	}
 	expected := ProviderCredentialRef(provider)
 	if ref != expected {
-		return fmt.Errorf("credentialRef %q n'appartient pas à la plateforme %s et à l'hôte %s ; référence attendue : %s", ref, provider.Kind, provider.Host, expected)
+		return fmt.Errorf("credentialRef %q does not belong to provider %s and host %s; expected: %s", ref, provider.Kind, provider.Host, expected)
 	}
 	return nil
 }
@@ -508,7 +508,7 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if p.Kind == ProviderLocal {
 			if !approvedLocalPorts[p.LocalPort] {
 				return fmt.Errorf(
-					"le serveur local du projet (port %d) n'est pas approuvé dans vos réglages locaux ; un repo ne peut pas ouvrir un port loopback du poste sans approbation sur le poste",
+					"project local server (port %d) is not approved in your local settings; a repository cannot open a host loopback port without local approval",
 					p.LocalPort,
 				)
 			}
@@ -525,7 +525,7 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if !approvedUserInstances[key] {
 			ref := ProviderCredentialRef(p)
 			return fmt.Errorf(
-				"la plateforme compatible OpenAI du projet (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux pour un identifiant hérité ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",
+				"project OpenAI-compatible provider (%s) does not specify credentialRef and its host is not approved in your local settings for a legacy credential; add credentialRef %q to the project manifest and save the key with 'codebox auth add %s'",
 				p.Host, ref, ref,
 			)
 		}
@@ -692,7 +692,7 @@ func validateModelsEndpointKey(ctx context.Context, client *http.Client, key, en
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return CredentialProbe{Unreachable: true, Detail: "délai dépassé : l'endpoint n'a pas répondu à temps"}
+			return CredentialProbe{Unreachable: true, Detail: "timed out: endpoint did not respond in time"}
 		}
 		return CredentialProbe{Unreachable: true, Detail: err.Error()}
 	}
@@ -703,25 +703,25 @@ func validateModelsEndpointKey(ctx context.Context, client *http.Client, key, en
 			Data []json.RawMessage `json:"data"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
-			return CredentialProbe{Incompatible: true, Detail: "HTTP 200 avec un corps qui n'est pas une liste de modèles"}
+			return CredentialProbe{Incompatible: true, Detail: "HTTP 200 with a body that is not a model list"}
 		}
 		if raw.Data == nil {
-			return CredentialProbe{Incompatible: true, Detail: "HTTP 200 sans tableau de données de modèles"}
+			return CredentialProbe{Incompatible: true, Detail: "HTTP 200 without a model data array"}
 		}
 		return CredentialProbe{}
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		// A redirect almost always means a wrong base URL (moved API root,
 		// missing path segment). It is never followed, so the Authorization
 		// header cannot be replayed to another host.
-		return CredentialProbe{Incompatible: true, Detail: fmt.Sprintf("HTTP %d (redirection non suivie : l'en-tête Authorization n'est jamais renvoyé vers un autre hôte)", resp.StatusCode)}
+		return CredentialProbe{Incompatible: true, Detail: fmt.Sprintf("HTTP %d (redirect not followed: Authorization header is never forwarded to another host)", resp.StatusCode)}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d : la clé n'a pas été acceptée", resp.StatusCode)}
+		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d: key was not accepted", resp.StatusCode)}
 	case resp.StatusCode == http.StatusNotFound:
-		return CredentialProbe{Incompatible: true, Detail: "HTTP 404 : aucune route de modèles à cette URL de base (vérifiez la racine de l'API, par exemple https://host/v1)"}
+		return CredentialProbe{Incompatible: true, Detail: "HTTP 404: no models route at this base URL (check the API root, for example https://host/v1)"}
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return CredentialProbe{Unreachable: true, Detail: "HTTP 429 : débit limité (temporaire ; réessayez plus tard)"}
+		return CredentialProbe{Unreachable: true, Detail: "HTTP 429: rate limited (temporary; retry later)"}
 	case resp.StatusCode >= 500:
-		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d : erreur serveur (temporaire ; réessayez plus tard)", resp.StatusCode)}
+		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d: server error (temporary; retry later)", resp.StatusCode)}
 	default:
 		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}

@@ -198,7 +198,7 @@ func ValidateMCPConnectorIDs(ids []string) ([]string, error) {
 		if _, remote := mcpCatalogue[id]; !remote {
 			if _, local := browserMPCCatalogue[id]; !local {
 				if _, removed := RemovedMCPIDs[id]; !removed {
-					return nil, fmt.Errorf("MCP géré inconnu %q (catalogue géré : data-gouv, chrome-devtools)", id)
+					return nil, fmt.Errorf("unknown managed MCP %q (managed catalogue: data-gouv, chrome-devtools)", id)
 				}
 			}
 		}
@@ -218,7 +218,7 @@ func ValidateMCPNewSelection(ids []string) ([]string, error) {
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
 		if reason, removed := RemovedMCPIDs[id]; removed {
-			return nil, fmt.Errorf("le MCP %q est refusé : %s", id, reason)
+			return nil, fmt.Errorf("MCP %q is refused: %s", id, reason)
 		}
 	}
 	return ValidateMCPConnectorIDs(ids)

@@ -18,6 +18,24 @@ var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|ca
 
 var frenchInternalProse = regexp.MustCompile(`[àâäéèêëîïôöùûüçÀÂÄÉÈÊËÎÏÔÖÙÛÜÇ]|(?i)\b(impossible|invalide|introuvable|requis|requise|manquant|manquante|échec|erreur|refusé|refusée|inconnu|inconnue|non supporté|doit être|ne peut pas|aucun|aucune|veuillez|vérifiez)\b`)
 
+// internalCodeboxUIHelperFiles lists the interactive UI helper files in
+// apps/codebox/internal/codebox that remain French until the CLI catalog layer
+// migrates them to apps/codebox/internal/ui18n.
+var internalCodeboxUIHelperFiles = map[string]bool{
+	"diagnostics.go":     true,
+	"dns_diagnostics.go": true,
+	"health.go":          true,
+	"initwizard.go":      true,
+	"launchtiming.go":    true,
+	"launchux.go":        true,
+	"mcp.go":             true,
+	"mcp_health.go":      true,
+	"setupkvm_unix.go":   true,
+	"setuppreflight.go":  true,
+	"setupwizard.go":     true,
+	"transfer.go":        true,
+}
+
 // TestUserFacingStringsAvoidEnglish guards the remaining unmigrated French UI
 // packages until their respective i18n catalog layers migrate them to
 // packages/i18n.
@@ -29,6 +47,14 @@ func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 		root := root
 		t.Run(root, func(t *testing.T) {
 			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
+				if root == "." && !internalCodeboxUIHelperFiles[filepath.Base(path)] {
+					return
+				}
+				// mcp.go keeps its user-facing catalogue/step UI constants for
+				// Layer 5 while its validation errors are already English.
+				if root == "." && filepath.Base(path) == "mcp.go" {
+					return
+				}
 				ast.Inspect(file, func(node ast.Node) bool {
 					switch node := node.(type) {
 					case *ast.CallExpr:
@@ -59,12 +85,13 @@ func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 }
 
 // TestNonUIStringsAvoidFrench guards the English-only lower-level packages,
-// server internals, and internal/core error paths so French prose cannot creep
-// back into non-UI code.
+// server internals, internal/core error paths, and non-UI internal/codebox
+// files so French prose cannot creep back into non-UI code.
 func TestNonUIStringsAvoidFrench(t *testing.T) {
 	t.Parallel()
 
 	roots := []string{
+		".",
 		"../../../../packages/plugins",
 		"../../../../packages/secrets",
 		"../../../../apps/codebox-server",
@@ -75,6 +102,9 @@ func TestNonUIStringsAvoidFrench(t *testing.T) {
 		root := root
 		t.Run(root, func(t *testing.T) {
 			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
+				if root == "." && internalCodeboxUIHelperFiles[filepath.Base(path)] {
+					return
+				}
 				ast.Inspect(file, func(node ast.Node) bool {
 					switch node := node.(type) {
 					case *ast.CallExpr:

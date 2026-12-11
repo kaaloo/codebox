@@ -95,7 +95,7 @@ func decodeStrictJSONValue(data []byte, dst any, disallowUnknown bool) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("contenu JSON supplémentaire après l'objet principal")
+		return errors.New("unexpected trailing JSON after top-level object")
 	}
 	return nil
 }
@@ -109,30 +109,30 @@ func ReadUserSettings(fs FS, path string) (UserSettings, error) {
 		if os.IsNotExist(err) {
 			return UserSettings{SchemaVersion: userSettingsSchemaVersion}, nil
 		}
-		return UserSettings{}, fmt.Errorf("lecture des paramètres utilisateur : %w", err)
+		return UserSettings{}, fmt.Errorf("reading user settings: %w", err)
 	}
 	var raw any
 	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : JSON invalide : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: invalid JSON: %w", path, err)
 	}
 	if _, ok := raw.(map[string]any); !ok {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : un objet JSON est attendu", path)
+		return UserSettings{}, fmt.Errorf("user settings %s: expected a JSON object", path)
 	}
-	if err := core.CheckNoSecretFields("paramètres utilisateur", raw, false); err != nil {
+	if err := core.CheckNoSecretFields("user settings", raw, false); err != nil {
 		return UserSettings{}, err
 	}
 	var header struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: %w", path, err)
 	}
-	if err := checkExactSchemaVersion("paramètres utilisateur", header.SchemaVersion, userSettingsSchemaVersion, "codebox setup"); err != nil {
+	if err := checkExactSchemaVersion("user settings", header.SchemaVersion, userSettingsSchemaVersion, "codebox setup"); err != nil {
 		return UserSettings{}, err
 	}
 	var c core.UserSettings
 	if err := decodeStrictJSONValue(data, &c, true); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: %w", path, err)
 	}
 	if err := core.ValidateUserSettings(c); err != nil {
 		return UserSettings{}, err
@@ -143,36 +143,36 @@ func ReadUserSettings(fs FS, path string) (UserSettings, error) {
 func parseProjectManifestBytes(path string, data []byte) (ProjectManifest, error) {
 	var raw any
 	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : JSON invalide : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: invalid JSON: %w", path, err)
 	}
 	if _, ok := raw.(map[string]any); !ok {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : un objet JSON est attendu", path)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: expected a JSON object", path)
 	}
-	if err := core.CheckNoSecretFields("manifeste de projet", raw, true); err != nil {
+	if err := core.CheckNoSecretFields("project manifest", raw, true); err != nil {
 		return ProjectManifest{}, err
 	}
 	var header struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
-	if err := checkExactSchemaVersion("manifeste de projet", header.SchemaVersion, projectManifestSchemaVersion, "codebox init --replace"); err != nil {
+	if err := checkExactSchemaVersion("project manifest", header.SchemaVersion, projectManifestSchemaVersion, "codebox init --replace"); err != nil {
 		return ProjectManifest{}, err
 	}
 	var c core.ProjectManifest
 	if err := decodeStrictJSONValue(data, &c, true); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
 	if err := core.ValidateProjectManifest(c); err != nil {
 		return ProjectManifest{}, err
 	}
 	pm, err := FromCoreProjectManifest(c)
 	if err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
 	if err := ValidateProjectSecretsManifest(pm.Secrets); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
 	return pm, nil
 }
@@ -187,7 +187,7 @@ func ReadProjectManifest(fs FS, path string) (ProjectManifest, error) {
 			return ProjectManifest{}, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return ProjectManifest{}, fmt.Errorf("%s est un lien symbolique ou un fichier non régulier ; refus de lecture", path)
+			return ProjectManifest{}, fmt.Errorf("%s is a symlink or non-regular file; refusing to read", path)
 		}
 	}
 	data, err := fs.ReadFile(path)
@@ -209,16 +209,16 @@ func ReadLockfile(fs FS, path string) (Lockfile, error) {
 	}
 	var lf Lockfile
 	if err := json.Unmarshal(data, &lf); err != nil {
-		return Lockfile{}, fmt.Errorf("fichier de verrouillage %s : %w", path, err)
+		return Lockfile{}, fmt.Errorf("lockfile %s: %w", path, err)
 	}
 	var raw any
 	if err := decodeStrictJSONValue(data, &raw, false); err != nil {
-		return Lockfile{}, fmt.Errorf("fichier de verrouillage %s : JSON invalide : %w", path, err)
+		return Lockfile{}, fmt.Errorf("lockfile %s: invalid JSON: %w", path, err)
 	}
-	if err := core.CheckNoSecretFields("fichier de verrouillage du projet", raw, false); err != nil {
+	if err := core.CheckNoSecretFields("project lockfile", raw, false); err != nil {
 		return Lockfile{}, err
 	}
-	if err := checkSchemaVersion("fichier de verrouillage", lf.SchemaVersion, maxSupportedLockfileSchema); err != nil {
+	if err := checkSchemaVersion("lockfile", lf.SchemaVersion, maxSupportedLockfileSchema); err != nil {
 		return Lockfile{}, err
 	}
 	return lf, nil
@@ -231,7 +231,7 @@ func ValidateDependencySet(pm ProjectManifest, lf Lockfile) error {
 		return nil
 	}
 	if !isUpdateID(pm.DependencySetID) || pm.DependencySetID != lf.DependencySetID {
-		return fmt.Errorf("le manifeste de projet et le fichier de verrouillage appartiennent à des ensembles de dépendances différents ; réparez la paire avant le lancement")
+		return fmt.Errorf("project manifest and lockfile belong to different dependency sets; repair the pair before launching")
 	}
 	return nil
 }
@@ -243,15 +243,15 @@ func ValidateDependencySet(pm ProjectManifest, lf Lockfile) error {
 func atomicWrite(fs FS, path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := fs.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("création de %s : %w", dir, err)
+		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	name, err := fs.WriteTemp(dir, filepath.Base(path), data, perm)
 	if err != nil {
-		return fmt.Errorf("écriture de %s : %w", path, err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := fs.RenameTmp(name, path); err != nil {
 		_ = fs.Remove(name)
-		return fmt.Errorf("écriture de %s : %w", path, err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }
@@ -262,7 +262,7 @@ func WriteUserSettings(fs FS, path string, us UserSettings) error {
 	if c.Language != "" {
 		_, code, err := i18n.ParseSupported(c.Language)
 		if err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", c.Language)
+			return fmt.Errorf("user settings.language: unsupported language %q (expected: en or fr)", c.Language)
 		}
 		c.Language = code
 	}

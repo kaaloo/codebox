@@ -38,7 +38,7 @@ func TestProvisionGuestWorkspaceWritesFilteredPayload(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(wantRoot); err == nil {
 		wantRoot = resolved
 	}
-	if !strings.Contains(printed.String(), "depuis "+wantRoot) {
+	if !strings.Contains(printed.String(), "from "+wantRoot) {
 		t.Fatalf("transfer headline must name the source directory %q, got:\n%s", wantRoot, printed.String())
 	}
 	if len(client.written) != 1 {
@@ -134,7 +134,7 @@ func TestSyncRefusesOverCommittedGuestChanges(t *testing.T) {
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
-	if err == nil || !strings.Contains(err.Error(), "modifications commitées") {
+	if err == nil || !strings.Contains(err.Error(), "committed changes") {
 		t.Fatalf("a refresh over committed guest work must be refused: %v", err)
 	}
 	if len(client.written) != 0 {
@@ -218,7 +218,7 @@ func TestSyncRefusesLegacyGuestWithoutRecoveryBase(t *testing.T) {
 	writeFile(t, m.cfg.WorkspaceDir, "main.go", "package main\n")
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Force: true, Print: func(string) {}})
-	if err == nil || !strings.Contains(err.Error(), "antérieur au suivi de la base de récupération") {
+	if err == nil || !strings.Contains(err.Error(), "predates recovery-base tracking") {
 		t.Fatalf("a legacy refresh must be refused rather than risk hiding commits: %v", err)
 	}
 	if len(client.written) != 0 {
@@ -240,13 +240,13 @@ func TestSyncRefusesEmptyTransferSet(t *testing.T) {
 	if err == nil {
 		t.Fatal("an empty transfer set must be refused rather than provision an empty workspace")
 	}
-	if !strings.Contains(err.Error(), "a exclu le seul fichier candidat") {
+	if !strings.Contains(err.Error(), "excluded the only candidate file") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	writeFile(t, m.cfg.WorkspaceDir, ".env.local", "Y=2\n")
 	err = m.SyncGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
-	if err == nil || !strings.Contains(err.Error(), "a exclu les 2 fichiers candidats") {
+	if err == nil || !strings.Contains(err.Error(), "excluded all 2 candidate files") {
 		t.Fatalf("unexpected plural error: %v", err)
 	}
 }
@@ -284,10 +284,10 @@ func TestEnsureGuestRepositoryDoesNotAutoCommitOnPublishableBranch(t *testing.T)
 	before := strings.TrimSpace(gitTestOutput(t, guest, "status", "--porcelain"))
 
 	out, err := runShellTest(guestRepositoryBootstrapScript(guest, "Guest", "guest@example.test"), guest)
-	if err != nil && !strings.Contains(string(out), "publication automatique refusée") {
+	if err != nil && !strings.Contains(string(out), "automatic publication refused") {
 		t.Fatalf("execute guest repository bootstrap: %v: %s", err, out)
 	}
-	if err == nil || !strings.Contains(string(out), "publication automatique refusée") {
+	if err == nil || !strings.Contains(string(out), "automatic publication refused") {
 		t.Fatalf("initialized GitHub workflow must block the automatic host-snapshot commit: %v: %s", err, out)
 	}
 	if got := strings.TrimSpace(gitTestOutput(t, guest, "rev-parse", "HEAD")); got != agentCommit {
@@ -354,7 +354,7 @@ func TestProvisionEmptySourceCreatesEmptyRepository(t *testing.T) {
 	if err := m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(s string) { out.WriteString(s) }}); err != nil {
 		t.Fatalf("an empty source must still provision: %v", err)
 	}
-	if !strings.Contains(out.String(), "repo vide") {
+	if !strings.Contains(out.String(), "empty repository") {
 		t.Fatalf("the empty case must be stated plainly: %q", out.String())
 	}
 	if !hasCall(client, "exec "+msbSandbox) {
@@ -456,7 +456,7 @@ func TestWorkspaceOpsRefuseLegacyBindMount(t *testing.T) {
 			if err == nil {
 				t.Fatal("the operation must refuse a host-mounted workspace")
 			}
-			if !strings.Contains(err.Error(), "monté depuis le poste") {
+			if !strings.Contains(err.Error(), "mounted from the host") {
 				t.Fatalf("the refusal must name the cause: %v", err)
 			}
 			if len(client.written) != 0 {
@@ -479,7 +479,7 @@ func TestWorkspaceOpsRefuseUnprovenProvenance(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unproven workspace must be refused")
 	}
-	if !strings.Contains(err.Error(), "n'est pas un stockage propre à la sandbox") {
+	if !strings.Contains(err.Error(), "is not sandbox-owned storage") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -489,7 +489,7 @@ func TestWorkspaceOpsRefuseUnprovenProvenance(t *testing.T) {
 func TestWorkspaceOpsRefuseMissingInstance(t *testing.T) {
 	m := newTestSealedGuestHost(t, &fakeGuestRuntime{exists: false})
 	err := m.SyncGuestWorkspace(context.Background(), SyncOptions{Print: func(string) {}})
-	if err == nil || !strings.Contains(err.Error(), "n'existe pas encore") {
+	if err == nil || !strings.Contains(err.Error(), "does not exist yet") {
 		t.Fatalf("expected an actionable not-found error, got %v", err)
 	}
 }
@@ -505,7 +505,7 @@ func TestSyncHonoursRecordedOptInWithoutTheFlag(t *testing.T) {
 	gitInitForTransfer(t, m.cfg.WorkspaceDir)
 
 	store := TransferOptInStore{Path: TransferOptInPath(m.StateDir, m.InstanceName()), FS: DefaultFS}
-	if err := store.Allow(".env", "fichier .env (refusé par défaut)"); err != nil {
+	if err := store.Allow(".env", "dotenv file (denied by default)"); err != nil {
 		t.Fatal(err)
 	}
 	// No OptIn in the options: the recorded decision must still apply.
@@ -607,7 +607,7 @@ func TestGuestRecoveryWarning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(warning, "commités") || !strings.Contains(warning, "Sauvegardez") {
+		if !strings.Contains(warning, "committed") || !strings.Contains(warning, "Back up") {
 			t.Fatalf("the legacy limitation must be explicit: %q", warning)
 		}
 	})
@@ -735,7 +735,7 @@ git commit -q -am 'agent work'
 
 			out, err := runShellTest(guestRecoveryRefreshScript(guest, archive, base, "T", "t@example.test"), guest)
 			if tc.wantErr {
-				if err == nil || !strings.Contains(string(out), "a été restauré") {
+				if err == nil || !strings.Contains(string(out), "has been restored") {
 					t.Fatalf("conflicting refresh must fail after restoring the backup: %v: %s", err, out)
 				}
 			} else {
@@ -1000,7 +1000,7 @@ git commit -q -am 'agent work'
 	}
 
 	out, err := runShellTest(guestRecoveryRefreshScript(guest, archive, base, "T", "t@example.test"), guest)
-	if err == nil || !strings.Contains(string(out), "a été restauré") {
+	if err == nil || !strings.Contains(string(out), "has been restored") {
 		t.Fatalf("conflicting refresh must fail after restoring the backup: %v: %s", err, out)
 	}
 	if got := strings.TrimSpace(gitTestOutput(t, guest, "rev-parse", "HEAD")); got != originalHead {
@@ -1121,7 +1121,7 @@ git commit -q -am 'agent work'
 	}
 
 	out, err := runShellTest(guestRecoveryRefreshScript(guest, archive, base, "T", "t@example.test"), guest)
-	if err == nil || !strings.Contains(string(out), "n’a pas pu être extrait") || !strings.Contains(string(out), "a été restauré") {
+	if err == nil || !strings.Contains(string(out), "could not be extracted") || !strings.Contains(string(out), "has been restored") {
 		t.Fatalf("extraction failure must roll back explicitly: %v: %s", err, out)
 	}
 	if strings.Contains(string(out), guestRecoveryBasePrefix) {
@@ -1185,7 +1185,7 @@ git commit -q -am 'agent work'
 		t.Fatalf("recovery refresh: %v: %s", err, out)
 	}
 	out, err = runShellTest(guestRepositoryBootstrapScript(guest, "T", "t@example.test"), guest)
-	if err == nil || !strings.Contains(string(out), "publication automatique refusée") {
+	if err == nil || !strings.Contains(string(out), "automatic publication refused") {
 		t.Fatalf("the publication guard must refuse the snapshot commit: %v: %s", err, out)
 	}
 	if got := strings.TrimSpace(gitTestOutput(t, guest, "rev-parse", "HEAD")); got != originalHead {

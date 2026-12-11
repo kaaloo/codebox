@@ -335,7 +335,7 @@ func TestParseInitArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateInitOptions(duplicate); err == nil || !strings.Contains(err.Error(), "sélectionné plusieurs fois") {
+	if err := validateInitOptions(duplicate); err == nil || !strings.Contains(err.Error(), "selected more than once") {
 		t.Fatalf("duplicate skill selection error = %v", err)
 	}
 	for _, args := range [][]string{{"--cpus", "many"}, {"--memory-mb", "x"}, {"--root"}, {"--bogus"}} {

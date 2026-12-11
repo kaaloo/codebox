@@ -1547,7 +1547,7 @@ func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("run(init --yes) = %d, %v", code, err)
 	}
-	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
+	if strings.Contains(stderr, "was not read") || strings.Contains(stderr, "config import-env") {
 		t.Fatalf("codebox init must not emit .env warning: %q", stderr)
 	}
 	if value, present := os.LookupEnv(probeKey); present {
@@ -1579,7 +1579,7 @@ func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 			_, _ = run([]string{})
 		})
 	})
-	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
+	if strings.Contains(stderr, "was not read") || strings.Contains(stderr, "config import-env") {
 		t.Fatalf("launching unconfigured project must not emit .env warning: %q", stderr)
 	}
 	if err := os.Chdir(root); err != nil {
@@ -1595,7 +1595,7 @@ func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("run(trust status) = %d, %v", code, err)
 	}
-	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
+	if strings.Contains(stderr, "was not read") || strings.Contains(stderr, "config import-env") {
 		t.Fatalf("regular commands must not emit .env warning (#561), got: %q", stderr)
 	}
 }

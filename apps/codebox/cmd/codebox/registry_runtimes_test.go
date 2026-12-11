@@ -134,7 +134,7 @@ func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
 		t.Fatalf("Open(): %v", err)
 	}
 	err = inst.Start(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "fichier dotenv") {
+	if err == nil || !strings.Contains(err.Error(), "dotenv file") {
 		t.Fatalf("expected production agent-vm workspace gate to block .env file, got %v", err)
 	}
 }

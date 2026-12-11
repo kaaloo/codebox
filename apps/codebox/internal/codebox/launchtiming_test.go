@@ -23,7 +23,7 @@ func TestLaunchHygieneDetailStaysInNonInteractiveLogs(t *testing.T) {
 			output := captureStderr(t, func() {
 				h.NoteWorkspaceHygiene(context.Background())
 			})
-			if strings.Contains(output, "fichier .env (exclu du transfert)") == terminal {
+			if strings.Contains(output, ".env file (excluded from transfer)") == terminal {
 				t.Fatalf("incorrect launch hygiene output: %q", output)
 			}
 		})

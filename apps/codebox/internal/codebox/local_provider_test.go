@@ -31,7 +31,7 @@ func TestResolveLocalProviderValidation(t *testing.T) {
 
 	// Default display name when omitted.
 	unnamed, err := ResolveProvider(ProviderSettings{Kind: ProviderLocal, BaseURL: "http://localhost:1234/v1"})
-	if err != nil || unnamed.Name != "Serveur local" || unnamed.LocalPort != 1234 {
+	if err != nil || unnamed.Name != "Local server" || unnamed.LocalPort != 1234 {
 		t.Fatalf("unnamed local provider = %+v, err=%v", unnamed, err)
 	}
 

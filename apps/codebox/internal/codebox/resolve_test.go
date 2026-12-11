@@ -269,7 +269,7 @@ func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 	fs := newMapFS()
 	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "agent-vm"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
-	if err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
+	if err == nil || !strings.Contains(err.Error(), "newer than supported by this version") {
 		t.Fatalf("err = %v, want unsupported-schema error", err)
 	}
 }
@@ -278,7 +278,7 @@ func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 	fs := newMapFS()
 	fs.WriteFile("/x/settings.json", []byte(`{"defaultRuntime": "agent-vm"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
-	if err == nil || !strings.Contains(err.Error(), "schemaVersion manquant ou invalide") {
+	if err == nil || !strings.Contains(err.Error(), "missing or invalid schemaVersion") {
 		t.Fatalf("err = %v, want missing-schema error", err)
 	}
 }
@@ -357,7 +357,7 @@ func TestProjectManifestV9CleanBreakAndRoundTrip(t *testing.T) {
 
 	// Future schema v10 is rejected.
 	fs.files[path] = []byte(`{"schemaVersion":10}`)
-	if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
+	if _, err := ReadProjectManifest(fs, path); err == nil || !strings.Contains(err.Error(), "newer than supported by this version") {
 		t.Fatalf("unsupported future manifest schema error = %v", err)
 	}
 }
@@ -383,7 +383,7 @@ func TestReadLockfileNewerSchemaRejected(t *testing.T) {
 	fs := newMapFS()
 	fs.files["/root/.codebox/lock.json"] = []byte(`{"schemaVersion": 4, "entries": {}}`)
 	_, err := ReadLockfile(fs, "/root/.codebox/lock.json")
-	if err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
+	if err == nil || !strings.Contains(err.Error(), "newer than supported by this version") {
 		t.Fatalf("err = %v, want unsupported-schema error", err)
 	}
 }

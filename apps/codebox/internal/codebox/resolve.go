@@ -333,7 +333,7 @@ func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) 
 	rtCfgMap := map[string]any{}
 	if trimmed := bytes.TrimSpace(pm.RuntimeConfig); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if err := json.Unmarshal(trimmed, &rtCfgMap); err != nil {
-			return core.ProjectManifest{}, fmt.Errorf("configuration runtime invalide : %w", err)
+			return core.ProjectManifest{}, fmt.Errorf("invalid runtime config: %w", err)
 		}
 	}
 	if pm.CPUs != 0 {
@@ -469,7 +469,7 @@ func FromCoreProjectManifest(c core.ProjectManifest) (ProjectManifest, error) {
 				NetworkMode string         `json:"networkMode"`
 			}
 			if err := json.Unmarshal(trimmed, &known); err != nil {
-				return ProjectManifest{}, fmt.Errorf("configuration runtime.%s invalide : %w", c.Runtime.ID, err)
+				return ProjectManifest{}, fmt.Errorf("invalid runtime.%s config: %w", c.Runtime.ID, err)
 			}
 			pm.CPUs = known.CPUs
 			pm.MemoryMB = known.MemoryMB
@@ -579,32 +579,32 @@ func ValidateProjectSecretsManifest(s *ProjectSecretsManifest) error {
 	src := strings.TrimSpace(s.Source)
 	if src == "" || src == "gateway" {
 		if !validCanonicalUUIDv4(s.ProjectID) {
-			return fmt.Errorf("secrets de projet : projectId doit être un UUIDv4 canonique en minuscules")
+			return fmt.Errorf("project secrets: projectId must be a canonical lowercase UUIDv4")
 		}
 	} else if err := plugins.ValidatePluginID(src); err != nil {
-		return fmt.Errorf("secrets de projet : source invalide : %w", err)
+		return fmt.Errorf("project secrets: invalid source: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, hint := range s.Bindings {
 		if err := ValidateComponentPathForManifest(hint.Component); err != nil {
-			return fmt.Errorf("liaison de secrets de projet : %w", err)
+			return fmt.Errorf("project secret binding: %w", err)
 		}
 		if !validSecretIdentifier(hint.Name) {
-			return fmt.Errorf("liaison de secrets de projet : nom de variable invalide %q", hint.Name)
+			return fmt.Errorf("project secret binding: invalid variable name %q", hint.Name)
 		}
 		id := hint.Component + "\x00" + hint.Name
 		if seen[id] {
-			return fmt.Errorf("liaison de secrets de projet : %s en double dans %s", hint.Name, hint.Component)
+			return fmt.Errorf("project secret binding: duplicate %s in %s", hint.Name, hint.Component)
 		}
 		seen[id] = true
 		switch hint.Delivery {
 		case "", "proxy":
 		case "guest":
 			if len(hint.Destinations) > 0 || hint.GuestEnv != "" {
-				return fmt.Errorf("liaison de secrets de projet %s (%s) : la livraison vers la sandbox ne doit déclarer ni destinations ni guestEnv", hint.Name, hint.Component)
+				return fmt.Errorf("project secret binding %s (%s): guest delivery must not declare destinations or guestEnv", hint.Name, hint.Component)
 			}
 		default:
-			return fmt.Errorf("liaison de secrets de projet %s (%s) : livraison non prise en charge %q", hint.Name, hint.Component, hint.Delivery)
+			return fmt.Errorf("project secret binding %s (%s): unsupported delivery %q", hint.Name, hint.Component, hint.Delivery)
 		}
 	}
 	return nil
@@ -647,10 +647,10 @@ func validCanonicalUUIDv4(id string) bool {
 // checkSchemaVersion rejects a version this build cannot interpret.
 func checkSchemaVersion(kind string, got, max int) error {
 	if got < 1 {
-		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", kind, got)
+		return fmt.Errorf("%s: missing or invalid schemaVersion (%d)", kind, got)
 	}
 	if got > max {
-		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", kind, got, max)
+		return fmt.Errorf("%s: schemaVersion %d is newer than supported by this version (%d); update codebox to read it", kind, got, max)
 	}
 	return nil
 }
@@ -668,15 +668,15 @@ func (e legacySchemaError) Unwrap() error { return ErrLegacySchema }
 
 func checkExactSchemaVersion(kind string, got, want int, regenerateHint string) error {
 	if got < 1 {
-		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", kind, got)
+		return fmt.Errorf("%s: missing or invalid schemaVersion (%d)", kind, got)
 	}
 	if got < want {
 		return legacySchemaError{
-			msg: fmt.Sprintf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", kind, got, want, regenerateHint),
+			msg: fmt.Sprintf("%s: schemaVersion %d is no longer supported (expected: %d); run '%s' to regenerate the configuration", kind, got, want, regenerateHint),
 		}
 	}
 	if got > want {
-		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", kind, got, want)
+		return fmt.Errorf("%s: schemaVersion %d is newer than supported by this version (%d); update codebox to read it", kind, got, want)
 	}
 	return nil
 }
@@ -779,7 +779,7 @@ func checkNoSecretFields(kind string, raw map[string]any) error {
 		return nil
 	}
 	sort.Strings(offenders)
-	return fmt.Errorf("%s : %s ne doit pas apparaître dans un fichier géré ; utilisez credentialRef pour nommer un identifiant stocké", kind, strings.Join(offenders, ", "))
+	return fmt.Errorf("%s: %s must not appear in a managed file; use credentialRef to reference a stored credential", kind, strings.Join(offenders, ", "))
 }
 
 // ExplainEntry is one row of the `config explain` output.

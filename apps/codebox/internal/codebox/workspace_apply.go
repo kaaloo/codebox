@@ -92,7 +92,7 @@ func (m *SealedGuestHost) CollectGuestChanges(ctx context.Context) ([]GuestChang
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("la sandbox n'a pas pu lister ses modifications (code %d) : %s", code, strings.TrimSpace(stderr))
+		return nil, fmt.Errorf("sandbox could not list its changes (exit %d): %s", code, strings.TrimSpace(stderr))
 	}
 	stats := parseNumstatZ(numstatOut)
 	diffOut, stderr, code, err := m.guestExecCapture(ctx,
@@ -101,7 +101,7 @@ func (m *SealedGuestHost) CollectGuestChanges(ctx context.Context) ([]GuestChang
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("la sandbox n'a pas pu produire un diff (code %d) : %s", code, strings.TrimSpace(stderr))
+		return nil, fmt.Errorf("sandbox could not produce a diff (exit %d): %s", code, strings.TrimSpace(stderr))
 	}
 	if len(stats) == 0 && strings.TrimSpace(diffOut) == "" {
 		// The diff is empty, but a guest that reverted a file recovered
@@ -112,7 +112,7 @@ func (m *SealedGuestHost) CollectGuestChanges(ctx context.Context) ([]GuestChang
 	}
 	sections := splitDiffSections(diffOut)
 	if len(sections) != len(stats) {
-		return nil, fmt.Errorf("le workspace de la sandbox a changé pendant sa lecture (%d fichiers listés, %d dans le patch) ; relancez la commande", len(stats), len(sections))
+		return nil, fmt.Errorf("sandbox workspace changed while reading (%d files listed, %d in patch); re-run the command", len(stats), len(sections))
 	}
 	changes := make([]GuestChange, 0, len(sections))
 	for i, section := range sections {
@@ -201,19 +201,19 @@ func (m *SealedGuestHost) guestContentDigests(ctx context.Context, rels []string
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("la sandbox n'a pas pu lire les fichiers récupérés (code %d) : %s", code, strings.TrimSpace(stderr))
+		return nil, fmt.Errorf("sandbox could not read recovered files (exit %d): %s", code, strings.TrimSpace(stderr))
 	}
 	var lines []string
 	if trimmed := strings.TrimSpace(stdout); trimmed != "" {
 		lines = strings.Split(trimmed, "\n")
 	}
 	if len(lines) != len(rels) {
-		return nil, fmt.Errorf("le workspace de la sandbox a changé pendant sa lecture (%d fichiers demandés, %d répondus) ; relancez la commande", len(rels), len(lines))
+		return nil, fmt.Errorf("sandbox workspace changed while reading (%d files requested, %d returned); re-run the command", len(rels), len(lines))
 	}
 	for i, rel := range rels {
 		digest := strings.TrimSpace(lines[i])
 		if digest == "" {
-			return nil, fmt.Errorf("la sandbox n'a renvoyé aucun hash pour %s", rel)
+			return nil, fmt.Errorf("sandbox returned no hash for %s", rel)
 		}
 		out[rel] = digest
 	}
@@ -485,7 +485,7 @@ func (m *SealedGuestHost) GuestBranchStatus(ctx context.Context) (GuestBranchSta
 		return GuestBranchStatus{}, err
 	}
 	if code != 0 {
-		return GuestBranchStatus{}, fmt.Errorf("échec de `git for-each-ref refs/heads` dans la sandbox : %s", strings.TrimSpace(stderr))
+		return GuestBranchStatus{}, fmt.Errorf("`git for-each-ref refs/heads` failed in the sandbox: %s", strings.TrimSpace(stderr))
 	}
 	remotesOut, stderr, code, err := m.guestExecCapture(ctx,
 		prefix+"git for-each-ref --format="+shellQuote("%(refname:short)%00%(committerdate:unix)")+" refs/remotes/origin")
@@ -493,7 +493,7 @@ func (m *SealedGuestHost) GuestBranchStatus(ctx context.Context) (GuestBranchSta
 		return GuestBranchStatus{}, err
 	}
 	if code != 0 {
-		return GuestBranchStatus{}, fmt.Errorf("échec de `git for-each-ref refs/remotes/origin` dans la sandbox : %s", strings.TrimSpace(stderr))
+		return GuestBranchStatus{}, fmt.Errorf("`git for-each-ref refs/remotes/origin` failed in the sandbox: %s", strings.TrimSpace(stderr))
 	}
 	remoteBranches := parseGuestLocalBranches(remotesOut)
 	reflogsOut, stderr, code, err := m.guestExecCapture(ctx,
@@ -502,7 +502,7 @@ func (m *SealedGuestHost) GuestBranchStatus(ctx context.Context) (GuestBranchSta
 		return GuestBranchStatus{}, err
 	}
 	if code != 0 {
-		return GuestBranchStatus{}, fmt.Errorf("échec de `git reflog --all` dans la sandbox : %s", strings.TrimSpace(stderr))
+		return GuestBranchStatus{}, fmt.Errorf("`git reflog --all` failed in the sandbox: %s", strings.TrimSpace(stderr))
 	}
 	pushedRemoteRefs := parseGuestPushedRemoteRefs(reflogsOut)
 	sessionRemotes := make([]guestLocalBranch, 0, len(remoteBranches))
@@ -609,7 +609,7 @@ func (s ApplyRecordStore) Load() (map[string]string, error) {
 	}
 	var raw appliedGuestChangeFile
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("enregistrement des modifications appliquées %s : %w", s.Path, err)
+		return nil, fmt.Errorf("applied-changes record %s: %w", s.Path, err)
 	}
 	for rel, digest := range raw.Digests {
 		if rel != "" && digest != "" {
@@ -646,7 +646,7 @@ func (s ApplyRecordStore) LoadRecoveredBaselines() (map[string]RecoveredBaseline
 	}
 	var raw appliedGuestChangeFile
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("enregistrement des modifications appliquées %s : %w", s.Path, err)
+		return nil, fmt.Errorf("applied-changes record %s: %w", s.Path, err)
 	}
 	for rel, digest := range raw.RecoveredContent {
 		if rel != "" && digest != "" {
@@ -704,7 +704,7 @@ func (s ApplyRecordStore) mutate(change func(*appliedGuestChangeFile)) error {
 			return err
 		}
 	} else if err := json.Unmarshal(data, &file); err != nil {
-		return fmt.Errorf("enregistrement des modifications appliquées %s : %w", s.Path, err)
+		return fmt.Errorf("applied-changes record %s: %w", s.Path, err)
 	}
 	change(&file)
 	file.SchemaVersion = appliedGuestChangeSchemaVersion
@@ -874,7 +874,7 @@ func (p applyPolicy) check(ctx context.Context, c GuestChange) string {
 	// Structural first: an explicit per-file decision cannot override it,
 	// the same way the forward filter refuses to record one.
 	if path.Base(c.Rel) == ".git" || strings.HasPrefix(c.Rel, ".git/") {
-		return "les métadonnées Git ne franchissent jamais la frontière d'isolation"
+		return "Git metadata never crosses the isolation boundary"
 	}
 	// A recorded re-inclusion is the user's explicit call that this path may
 	// cross the boundary; it holds in both directions.
@@ -882,7 +882,7 @@ func (p applyPolicy) check(ctx context.Context, c GuestChange) string {
 		return ""
 	}
 	if isDotenvName(path.Base(c.Rel)) {
-		return "fichier dotenv (refusé par défaut)"
+		return "dotenv file (denied by default)"
 	}
 	if entry, ok := p.entries[c.Rel]; ok {
 		if entry.Included {
@@ -898,10 +898,10 @@ func (p applyPolicy) check(ctx context.Context, c GuestChange) string {
 	// to copy it in, so writing it out would create files the user's own
 	// gitignore calls derived state.
 	if p.gitIgnored(ctx, c.Rel) {
-		return "ignoré par git (état local ou dérivé)"
+		return "ignored by git (local or derived state)"
 	}
 	if patchContentSize(string(c.Patch)) > DefaultTransferMaxFileBytes {
-		return "au-delà du plafond de transfert par fichier"
+		return "exceeds per-file transfer size cap"
 	}
 	return ""
 }
@@ -931,7 +931,7 @@ func ApplyGuestPatches(ctx context.Context, root string, files []GuestChange) (a
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return nil, nil, fmt.Errorf("le CLI 'git' est requis pour appliquer les modifications à votre dossier mais est introuvable dans le PATH")
+		return nil, nil, fmt.Errorf("the 'git' CLI is required to apply changes to your folder but was not found in PATH")
 	}
 	dir, err := os.MkdirTemp("", "codebox-apply-")
 	if err != nil {
@@ -999,23 +999,23 @@ func (m *SealedGuestHost) ReadGuestFile(ctx context.Context, rel string) ([]byte
 		return nil, 0, err
 	}
 	if code != 0 {
-		return nil, 0, fmt.Errorf("la sandbox n'a pas pu lire %s (code %d) : %s", rel, code, strings.TrimSpace(stderr))
+		return nil, 0, fmt.Errorf("sandbox could not read %s (exit %d): %s", rel, code, strings.TrimSpace(stderr))
 	}
 	nl := strings.IndexByte(stdout, '\n')
 	if nl < 0 {
-		return nil, 0, fmt.Errorf("la sandbox n'a renvoyé aucun en-tête de fichier pour %s", rel)
+		return nil, 0, fmt.Errorf("sandbox returned no file header for %s", rel)
 	}
 	fields := strings.Fields(stdout[:nl])
 	if len(fields) != 2 {
-		return nil, 0, fmt.Errorf("la sandbox a renvoyé un en-tête de fichier illisible pour %s : %q", rel, stdout[:nl])
+		return nil, 0, fmt.Errorf("sandbox returned unreadable file header for %s: %q", rel, stdout[:nl])
 	}
 	mode64, err := strconv.ParseUint(fields[0], 8, 32)
 	if err != nil {
-		return nil, 0, fmt.Errorf("la sandbox a renvoyé des permissions illisibles pour %s : %q", rel, fields[0])
+		return nil, 0, fmt.Errorf("sandbox returned unreadable permissions for %s: %q", rel, fields[0])
 	}
 	content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(stdout[nl+1:]))
 	if err != nil {
-		return nil, 0, fmt.Errorf("la sandbox a renvoyé un contenu illisible pour %s : %v", rel, err)
+		return nil, 0, fmt.Errorf("sandbox returned unreadable content for %s: %v", rel, err)
 	}
 	return content, os.FileMode(mode64).Perm(), nil
 }
@@ -1369,11 +1369,11 @@ func BackupGuestChangesForRecreate(ctx context.Context, m *SealedGuestHost, host
 // reverted (or deleted) state.
 func syntheticReversalPatch(ctx context.Context, m *SealedGuestHost, hostRoot string, synthetic []GuestChange) ([]byte, error) {
 	if strings.TrimSpace(hostRoot) == "" {
-		return nil, fmt.Errorf("dossier du projet introuvable pour sauvegarder les fichiers réinitialisés")
+		return nil, fmt.Errorf("project directory not found to back up reverted files")
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return nil, fmt.Errorf("le CLI 'git' est requis pour sauvegarder les fichiers réinitialisés mais est introuvable dans le PATH")
+		return nil, fmt.Errorf("the 'git' CLI is required to back up reverted files but was not found in PATH")
 	}
 	dir, err := os.MkdirTemp("", "codebox-recreate-backup-")
 	if err != nil {
@@ -1390,7 +1390,7 @@ func syntheticReversalPatch(ctx context.Context, m *SealedGuestHost, hostRoot st
 	}
 	for _, c := range synthetic {
 		if !safeGuestRel(c.Rel) {
-			return nil, fmt.Errorf("chemin dans la sandbox refusé pour la sauvegarde : %s", c.Rel)
+			return nil, fmt.Errorf("sandbox path refused for backup: %s", c.Rel)
 		}
 		hostData, hostMode, hostExists, err := readHostRegularFileForBackup(hostRoot, c.Rel)
 		if err != nil {
@@ -1438,7 +1438,7 @@ func syntheticReversalPatch(ctx context.Context, m *SealedGuestHost, hostRoot st
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-			return nil, fmt.Errorf("impossible de générer le patch de sauvegarde des fichiers réinitialisés : %s (%w)", strings.TrimSpace(errBuf.String()), err)
+			return nil, fmt.Errorf("could not generate backup patch for reverted files: %s (%w)", strings.TrimSpace(errBuf.String()), err)
 		}
 	}
 	return outBuf.Bytes(), nil
@@ -1464,16 +1464,16 @@ func readHostRegularFileForBackup(hostRoot, rel string) ([]byte, os.FileMode, bo
 			return nil, 0, false, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, 0, false, fmt.Errorf("lien symbolique refusé pour la sauvegarde de %s", rel)
+			return nil, 0, false, fmt.Errorf("symlink refused for backup of %s", rel)
 		}
 		if i < len(parts)-1 {
 			if !info.IsDir() {
-				return nil, 0, false, fmt.Errorf("chemin parent non répertoire pour %s", rel)
+				return nil, 0, false, fmt.Errorf("non-directory parent path for %s", rel)
 			}
 			continue
 		}
 		if !info.Mode().IsRegular() {
-			return nil, 0, false, fmt.Errorf("fichier non ordinaire refusé pour la sauvegarde de %s", rel)
+			return nil, 0, false, fmt.Errorf("non-regular file refused for backup of %s", rel)
 		}
 		data, err := os.ReadFile(cur)
 		if err != nil {

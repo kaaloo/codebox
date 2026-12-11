@@ -160,7 +160,7 @@ func TestStartRejectsOversizedStdin(t *testing.T) {
 	dir := t.TempDir()
 	payload := strings.Repeat("x", maxStdinPayload+1)
 	err := (OSStarter{}).Start(strings.NewReader(payload), filepath.Join(dir, "log"), "/bin/cat")
-	if err == nil || !strings.Contains(err.Error(), "la charge utile sur stdin dépasse") {
+	if err == nil || !strings.Contains(err.Error(), "stdin payload exceeds") {
 		t.Fatalf("expected oversized-payload error, got %v", err)
 	}
 }

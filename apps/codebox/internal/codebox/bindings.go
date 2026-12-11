@@ -255,32 +255,32 @@ func validateSecretBindings(bindings []msbSecretBinding) error {
 	hostFor := map[string]CredentialKind{}
 	for _, b := range bindings {
 		if b.GuestEnv == "" || b.HostEnv == "" {
-			return fmt.Errorf("liaison %s : les noms de variables de la sandbox et du poste sont requis", b.Kind)
+			return fmt.Errorf("binding %s: guest and host variable names are required", b.Kind)
 		}
 		if prev, dup := guestEnvs[b.GuestEnv]; dup {
-			return fmt.Errorf("les liaisons %s et %s partagent la variable de sandbox %s", prev, b.Kind, b.GuestEnv)
+			return fmt.Errorf("bindings %s and %s share guest variable %s", prev, b.Kind, b.GuestEnv)
 		}
 		guestEnvs[b.GuestEnv] = b.Kind
 		if len(b.AllowHosts) == 0 {
-			return fmt.Errorf("liaison %s : au moins un hôte autorisé est requis", b.Kind)
+			return fmt.Errorf("binding %s: at least one allowed host is required", b.Kind)
 		}
 		allowSet := make(map[string]bool, len(b.AllowHosts))
 		for _, host := range b.AllowHosts {
 			if !isDNSName(host) {
-				return fmt.Errorf("liaison %s : %q n'est pas un nom DNS", b.Kind, host)
+				return fmt.Errorf("binding %s: %q is not a DNS name", b.Kind, host)
 			}
 			if prev, dup := hostFor[host]; dup {
-				return fmt.Errorf("les liaisons %s et %s autorisent toutes deux l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, b.Kind, host)
+				return fmt.Errorf("bindings %s and %s both allow host %s: a credential must have a single destination", prev, b.Kind, host)
 			}
 			hostFor[host] = b.Kind
 			allowSet[host] = true
 		}
 		for _, host := range b.AllowPlaceholderFor {
 			if !isDNSName(host) {
-				return fmt.Errorf("liaison %s : l'hôte de passage du marqueur %q n'est pas un nom DNS", b.Kind, host)
+				return fmt.Errorf("binding %s: placeholder passthrough host %q is not a DNS name", b.Kind, host)
 			}
 			if allowSet[host] {
-				return fmt.Errorf("liaison %s : l'hôte %s figure à la fois dans les destinations substituées et dans les hôtes de passage du marqueur", b.Kind, host)
+				return fmt.Errorf("binding %s: host %s appears in both substituted destinations and placeholder passthrough hosts", b.Kind, host)
 			}
 		}
 	}
@@ -379,7 +379,7 @@ func readStoredWith(ctx context.Context, kind CredentialKind, from string) (stri
 	case "":
 		return readStoredCredential(ctx, kind)
 	default:
-		return "", "", fmt.Errorf("trousseau d'identifiants inconnu %q", from)
+		return "", "", fmt.Errorf("unknown credential store %q", from)
 	}
 }
 
@@ -740,7 +740,7 @@ func resolveOpenAICompatibleWith(read credentialReader, ctx context.Context, cfg
 	if ref := strings.TrimSpace(cfg.CredentialRef); ref != "" {
 		v, s, rerr := read(ctx, CredentialKind(ref), from)
 		if rerr != nil {
-			return "", "", "", "", fmt.Errorf("credentialRef %q : %w (enregistrez-la avec 'codebox auth add %s', ou corrigez la référence)", ref, rerr, ref)
+			return "", "", "", "", fmt.Errorf("credentialRef %q: %w (store it with 'codebox auth add %s', or fix the reference)", ref, rerr, ref)
 		}
 		return v, bindingSourceStore, s, ref, nil
 	}
@@ -754,7 +754,7 @@ func resolveOpenAICompatibleWith(read credentialReader, ctx context.Context, cfg
 	if !isNotFound(rerr) {
 		return "", "", "", "", rerr
 	}
-	return "", "", "", "", fmt.Errorf("%w: aucun identifiant compatible OpenAI trouvé : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add openai-compatible'", ErrCredentialNotFound, OpenAICompatibleAPIKeyEnv)
+	return "", "", "", "", fmt.Errorf("%w: no OpenAI-compatible credential found: export %s in the environment, or store one with 'codebox auth add openai-compatible'", ErrCredentialNotFound, OpenAICompatibleAPIKeyEnv)
 }
 
 // resolveProviderWith resolves one inference platform's key. An explicit
@@ -774,7 +774,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 				}
 				v, s, rerr := read(ctx, CredentialKind(ref), from)
 				if rerr != nil {
-					return "", "", "", "", fmt.Errorf("credentialRef %q pour %s : %w ; reconfigurez cette plateforme avec 'codebox init'", ref, provider.InstanceID(), rerr)
+					return "", "", "", "", fmt.Errorf("credentialRef %q for %s: %w; reconfigure this provider with 'codebox init'", ref, provider.InstanceID(), rerr)
 				}
 				return v, bindingSourceStore, s, ref, nil
 			}
@@ -793,7 +793,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 					return "", "", "", "", rerr
 				}
 			}
-			return "", "", "", "", fmt.Errorf("%w: aucun identifiant trouvé pour %s : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add %s'", ErrCredentialNotFound, provider.InstanceID(), provider.APIKeyEnv, hostRef)
+			return "", "", "", "", fmt.Errorf("%w: no credential found for %s: export %s in the environment, or store one with 'codebox auth add %s'", ErrCredentialNotFound, provider.InstanceID(), provider.APIKeyEnv, hostRef)
 		}
 		if strings.TrimSpace(os.Getenv("CODEBOX_CREDENTIAL_REF")) != "" && strings.TrimSpace(cfg.CredentialRef) != "" {
 			if err := ValidateProviderCredentialRef(provider, cfg.CredentialRef); err != nil {
@@ -807,7 +807,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 			}
 			v, s, rerr := read(ctx, CredentialKind(ref), from)
 			if rerr != nil {
-				return "", "", "", "", fmt.Errorf("credentialRef %q pour %s : %w ; reconfigurez cette plateforme avec 'codebox init'", ref, provider.Kind, rerr)
+				return "", "", "", "", fmt.Errorf("credentialRef %q for %s: %w; reconfigure this provider with 'codebox init'", ref, provider.Kind, rerr)
 			}
 			return v, bindingSourceStore, s, ref, nil
 		}
@@ -830,7 +830,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 		if !isNotFound(rerr) {
 			return "", "", "", "", rerr
 		}
-		return "", "", "", "", fmt.Errorf("%w: aucun identifiant %s trouvé : exportez %s dans l'environnement, ou enregistrez-en un avec 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
+		return "", "", "", "", fmt.Errorf("%w: no %s credential found: export %s in the environment, or store one with 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
 	}
 	if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
 		if err := ValidateProviderCredentialRef(provider, ref); err != nil {
@@ -838,7 +838,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 		}
 		v, s, rerr := read(ctx, CredentialKind(ref), from)
 		if rerr != nil {
-			return "", "", "", "", fmt.Errorf("credentialRef %q pour %s : %w ; reconfigurez cette plateforme avec 'codebox init'", ref, provider.Kind, rerr)
+			return "", "", "", "", fmt.Errorf("credentialRef %q for %s: %w; reconfigure this provider with 'codebox init'", ref, provider.Kind, rerr)
 		}
 		return v, bindingSourceStore, s, ref, nil
 	}
@@ -854,7 +854,7 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 	if !isNotFound(rerr) {
 		return "", "", "", "", rerr
 	}
-	return "", "", "", "", fmt.Errorf("%w: aucun identifiant %s trouvé : importez %s pour cette plateforme, ou enregistrez-en un avec 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
+	return "", "", "", "", fmt.Errorf("%w: no %s credential found: set %s for this provider, or store one with 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
 }
 
 // ResolveProviderKeysWith resolves the key of every configured platform, in
@@ -873,7 +873,7 @@ func ResolveProviderKeysWith(read credentialReader, ctx context.Context, cfg Con
 	out := make(map[string]string, len(providers))
 	for _, p := range providers {
 		if p.Kind == ProviderLocal {
-			return nil, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+			return nil, fmt.Errorf("a local model server is only supported with Microsandbox")
 		}
 		v, _, _, _, err := resolveProviderWith(read, ctx, cfg, p, from)
 		if err != nil {
@@ -980,9 +980,9 @@ func checkLaunchProviderKeyWith(
 		authTarget = strings.TrimSpace(target.CredentialRef)
 	}
 	if source == bindingSourceEnv {
-		return fmt.Errorf("la clé API de %s fournie par %s a été refusée ou révoquée (%s) ; mettez à jour %s ou enregistrez une nouvelle clé avec 'codebox auth add %s'", target.Name, target.APIKeyEnv, detail, target.APIKeyEnv, authTarget)
+		return fmt.Errorf("API key for %s provided by %s was rejected or revoked (%s); update %s or store a new key with 'codebox auth add %s'", target.Name, target.APIKeyEnv, detail, target.APIKeyEnv, authTarget)
 	}
-	return fmt.Errorf("la clé API de %s enregistrée a été refusée ou révoquée (%s) ; enregistrez une nouvelle clé avec 'codebox auth add %s'", target.Name, detail, authTarget)
+	return fmt.Errorf("stored API key for %s was rejected or revoked (%s); store a new key with 'codebox auth add %s'", target.Name, detail, authTarget)
 }
 
 // withHostSecrets publishes each resolved value under its binding's host
@@ -1001,7 +1001,7 @@ func withHostSecrets(bindings []resolvedBinding, fn func() error) (err error) {
 		prev, ok := os.LookupEnv(b.HostEnv)
 		saved = append(saved, prior{prev, ok})
 		if err := os.Setenv(b.HostEnv, b.value); err != nil {
-			return fmt.Errorf("publication de la variable de transport %s : %w", b.Kind, err)
+			return fmt.Errorf("publishing transport variable %s: %w", b.Kind, err)
 		}
 	}
 	defer func() {

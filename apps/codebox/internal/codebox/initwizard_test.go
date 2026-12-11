@@ -266,7 +266,7 @@ func TestInitPlanEnforcesHostResourceCeiling(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wizard := InitWizard{HostResources: &host}
 			_, err := wizard.Plan(InitAnswers{Root: root, CPUs: tc.cpus, MemoryMB: tc.memory})
-			if err == nil || !strings.Contains(err.Error(), "dépasse la capacité détectée du poste") {
+			if err == nil || !strings.Contains(err.Error(), "exceeds detected host capacity") {
 				t.Fatalf("Plan error = %v, want host capacity rejection", err)
 			}
 		})
@@ -281,7 +281,7 @@ func TestInitPlanAddsResourceWarningsToReview(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 	review := FormatInitReview(plan)
-	for _, warning := range []string{"les 8 processeurs logiques du poste", "80.0 % de la mémoire détectée"} {
+	for _, warning := range []string{"all 8 logical CPUs on this host", "80.0% of detected host memory"} {
 		if !strings.Contains(review, warning) {
 			t.Errorf("review lacks warning %q: %s", warning, review)
 		}
