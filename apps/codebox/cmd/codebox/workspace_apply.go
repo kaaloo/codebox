@@ -8,6 +8,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // runWorkspaceApply implements `codebox workspace apply` (issue #173): it
@@ -41,13 +42,13 @@ func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string
 		fmt.Fprintln(os.Stderr, warning)
 	}
 	if len(review.Changes) == 0 {
-		fmt.Println("L'agent n'a pas modifié de fichiers dans la sandbox.")
+		fmt.Println(ui18n.T("workspace.apply.no_changes"))
 		return 0, nil
 	}
 	fmt.Print(formatApplyList(review.Changes, review.Recovered, review.Refused))
 	applicable := review.Applicable()
 	if len(applicable) == 0 {
-		fmt.Println("\nAucun fichier à appliquer.")
+		fmt.Printf("\n%s\n", ui18n.T("workspace.apply.nothing_to_apply"))
 		return 0, nil
 	}
 
@@ -57,7 +58,7 @@ func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string
 		if err != nil {
 			// An aborted question applies nothing; the changes stay in the
 			// isolated machine and the command can be run again.
-			fmt.Println("\nAucun fichier appliqué.")
+			fmt.Printf("\n%s\n", ui18n.T("workspace.apply.none_applied"))
 			return 0, nil
 		}
 		switch choice {
@@ -65,11 +66,11 @@ func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string
 		case "detail":
 			selected, err = workspaceApplyDetailFn(applicable)
 			if err != nil {
-				fmt.Println("\nAucun fichier appliqué.")
+				fmt.Printf("\n%s\n", ui18n.T("workspace.apply.none_applied"))
 				return 0, nil
 			}
 			if len(selected) == 0 {
-				fmt.Println("\nAucun fichier sélectionné ; rien n'a été appliqué.")
+				fmt.Printf("\n%s\n", ui18n.T("workspace.apply.none_selected"))
 				return 0, nil
 			}
 		default: // "none"
@@ -100,21 +101,20 @@ func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string
 	}
 
 	if len(applied) > 0 {
-		noun, participle := "fichier", "appliqué"
-		if len(applied) > 1 {
-			noun, participle = "fichiers", "appliqués"
-		}
-		fmt.Printf("\n%d %s %s à votre dossier. Relisez-les puis commitez quand vous voulez.\n", len(applied), noun, participle)
+		fmt.Printf("\n%s\n", ui18n.Tp("workspace.apply.applied_count", len(applied), nil))
 	}
 	for _, c := range conflicted {
-		fmt.Printf("\n%s a aussi été modifié dans votre dossier : il n'est pas appliqué.\n", c.Rel)
+		fmt.Printf("\n%s\n", ui18n.Tf("workspace.apply.conflicted", map[string]any{"Path": c.Rel}))
 	}
 	if preservePath != "" {
-		fmt.Printf("Le patch est conservé dans %s pour une application manuelle.\n", preservePath)
+		fmt.Println(ui18n.Tf("workspace.apply.patch_preserved", map[string]any{"Path": preservePath}))
 	}
 	for _, c := range review.Changes {
 		if reason := review.Refused[c.Rel]; reason != "" {
-			fmt.Printf("\n%s n'est pas appliqué : %s.\n", c.Rel, reason)
+			fmt.Printf("\n%s\n", ui18n.Tf("workspace.apply.refused", map[string]any{
+				"Path":   c.Rel,
+				"Reason": reason,
+			}))
 		}
 	}
 	return 0, nil
@@ -125,11 +125,7 @@ func runWorkspaceApply(host *codebox.SealedGuestHost, sourceDir, instance string
 // note for the files that cannot be applied.
 func formatApplyList(changes []codebox.GuestChange, recovered map[string]bool, refused map[string]string) string {
 	var b strings.Builder
-	noun := "fichier"
-	if len(changes) > 1 {
-		noun = "fichiers"
-	}
-	fmt.Fprintf(&b, "Modifications de l'agent dans la sandbox : %d %s\n\n", len(changes), noun)
+	fmt.Fprintf(&b, "%s\n\n", ui18n.Tp("workspace.apply.list_header", len(changes), nil))
 	width := 0
 	for _, c := range changes {
 		if len(c.Rel) > width {
@@ -139,9 +135,9 @@ func formatApplyList(changes []codebox.GuestChange, recovered map[string]bool, r
 	for _, c := range changes {
 		fmt.Fprintf(&b, "  %s %-*s %s", guestChangeMarker(c.Status), width, c.Rel, guestChangeCounts(c))
 		if recovered[c.Rel] {
-			b.WriteString("   (déjà récupéré)")
+			b.WriteString("   " + ui18n.T("workspace.apply.already_recovered"))
 		} else if reason := refused[c.Rel]; reason != "" {
-			b.WriteString("   (exclu : " + reason + ")")
+			b.WriteString("   " + ui18n.Tf("workspace.apply.excluded_tag", map[string]any{"Reason": reason}))
 		}
 		b.WriteByte('\n')
 	}
@@ -161,10 +157,10 @@ func guestChangeMarker(status byte) string {
 
 func guestChangeCounts(c codebox.GuestChange) string {
 	if c.Binary {
-		return "binaire"
+		return ui18n.T("workspace.apply.binary")
 	}
 	if c.Synthetic {
-		return "rétabli"
+		return ui18n.T("workspace.apply.restored")
 	}
 	return fmt.Sprintf("+%d −%d", c.Additions, c.Deletions)
 }
@@ -176,15 +172,15 @@ var workspaceApplyChoiceFn = func() (string, error) {
 	err := huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().
 			Options(
-				huh.NewOption("Appliquer tout à votre dossier", "all"),
-				huh.NewOption("Voir le détail (fichier par fichier, avec choix)", "detail"),
-				huh.NewOption("Ne rien appliquer", "none"),
+				huh.NewOption(ui18n.T("workspace.apply.option_all"), "all"),
+				huh.NewOption(ui18n.T("workspace.apply.option_detail"), "detail"),
+				huh.NewOption(ui18n.T("workspace.apply.option_none"), "none"),
 			).Value(&choice),
 	)))
 	return choice, err
 }
 
-// workspaceApplyDetailFn asks the per-file question after "Voir le détail".
+// workspaceApplyDetailFn asks the per-file question after selecting the detail view.
 // Every applicable file starts selected: the screen's default is to apply
 // everything, and the detail view narrows it down.
 var workspaceApplyDetailFn = func(applicable []codebox.GuestChange) ([]codebox.GuestChange, error) {
@@ -195,7 +191,7 @@ var workspaceApplyDetailFn = func(applicable []codebox.GuestChange) ([]codebox.G
 		selected = append(selected, c.Rel)
 	}
 	err := huhRun(huh.NewForm(huh.NewGroup(
-		keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().Title("Fichiers à appliquer").Height(len(options) + 10).Options(options...).Value(&selected)),
+		keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().Title(ui18n.T("workspace.apply.detail_title")).Height(len(options) + 10).Options(options...).Value(&selected)),
 	)))
 	if err != nil {
 		return nil, err

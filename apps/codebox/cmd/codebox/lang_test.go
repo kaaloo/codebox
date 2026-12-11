@@ -59,6 +59,9 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 	}
 
 	// 2. Persist French via BCP-47 variant (canonicalized to "fr") and verify sibling fields survive.
+	// `config lang <code|auto>` switches the active locale before printing its
+	// confirmation, so setting French confirms in French and setting English
+	// confirms in English.
 	code, err, out = captureRunOutput(t, "config", "lang", "fr-CA")
 	if code != 0 || err != nil {
 		t.Fatalf("config lang fr-CA = (%d, %v), want (0, nil)", code, err)
@@ -75,6 +78,15 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 	}
 	if us.Git.Name != "Ada" || us.Git.Email != "ada@example.test" {
 		t.Fatalf("config lang clobbered Git identity: %+v", us.Git)
+	}
+
+	// 2b. `config lang` reports persisted user preference.
+	code, err, out = captureRunOutput(t, "config", "lang")
+	if code != 0 || err != nil {
+		t.Fatalf("config lang (saved fr) = (%d, %v), want (0, nil)", code, err)
+	}
+	if strings.TrimSpace(out) != "fr (user)" {
+		t.Fatalf("config lang (saved fr) output = %q, want %q", strings.TrimSpace(out), "fr (user)")
 	}
 
 	// 3. `config explain` reflects saved user language.
@@ -107,14 +119,23 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 		t.Fatalf("expected language flag en row in config explain:\n%s", out)
 	}
 
-	// 5. `config lang auto` clears persisted language and falls back to OS locale.
+	// 4b. Setting English via BCP-47 variant confirms in English.
+	code, err, out = captureRunOutput(t, "config", "lang", "en-GB")
+	if code != 0 || err != nil {
+		t.Fatalf("config lang en-GB = (%d, %v), want (0, nil)", code, err)
+	}
+	if strings.TrimSpace(out) != "language: en" {
+		t.Fatalf("config lang en-GB output = %q, want %q", strings.TrimSpace(out), "language: en")
+	}
+
+	// 5. `config lang auto` clears persisted language and falls back to OS locale (FR -> confirms in FR).
 	t.Setenv("LANG", "fr_FR.UTF-8")
 	code, err, out = captureRunOutput(t, "config", "lang", "auto")
 	if code != 0 || err != nil {
-		t.Fatalf("config lang auto = (%d, %v), want (0, nil)", code, err)
+		t.Fatalf("config lang auto (OS fr) = (%d, %v), want (0, nil)", code, err)
 	}
 	if strings.TrimSpace(out) != "langue : auto (fr, os)" {
-		t.Fatalf("config lang auto output = %q, want %q", strings.TrimSpace(out), "langue : auto (fr, os)")
+		t.Fatalf("config lang auto (OS fr) output = %q, want %q", strings.TrimSpace(out), "langue : auto (fr, os)")
 	}
 	rawJSON, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -124,26 +145,108 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 		t.Fatalf("settings.json still contains language key after auto:\n%s", string(rawJSON))
 	}
 
-	// 6. Fail-closed rejections (French errors matching Layer 1 AGENTS.md policy).
+	// 5b. `config lang auto` without OS locale falls back to EN default and confirms in EN.
+	t.Setenv("LANG", "")
+	code, err, out = captureRunOutput(t, "config", "lang", "auto")
+	if code != 0 || err != nil {
+		t.Fatalf("config lang auto (default en) = (%d, %v), want (0, nil)", code, err)
+	}
+	if strings.TrimSpace(out) != "language: auto (en, default)" {
+		t.Fatalf("config lang auto (default en) output = %q, want %q", strings.TrimSpace(out), "language: auto (en, default)")
+	}
+
+	// 6. Fail-closed rejections under English default.
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	for _, tc := range []struct {
 		args        []string
 		wantContain string
 	}{
-		{[]string{"--lang", "de", "config", "lang"}, "langue non prise en charge"},
-		{[]string{"--lang", "en", "--lang", "fr", "config", "lang"}, "exactement une langue"},
-		{[]string{"config", "lang", "de"}, "langue non prise en charge"},
-		{[]string{"config", "lang", "en", "fr"}, "Usage : codebox config lang"},
+		{[]string{"--lang", "de", "config", "lang"}, "unsupported language"},
+		{[]string{"--lang", "en", "--lang", "fr", "config", "lang"}, "Select exactly one language"},
+		{[]string{"config", "lang", "de"}, "unsupported language"},
+		{[]string{"config", "lang", "en", "fr"}, "Usage: codebox config lang"},
 	} {
 		code, err, _ = captureRunOutput(t, tc.args...)
 		if code != 2 || err == nil || !strings.Contains(err.Error(), tc.wantContain) {
-			t.Errorf("run(%v) = (%d, %v), want exit 2 containing %q", tc.args, code, err, tc.wantContain)
+			t.Errorf("EN run(%v) = (%d, %v), want exit 2 containing %q", tc.args, code, err, tc.wantContain)
 		}
 	}
 
+	// 7. Fail-closed rejections under French active locale.
+	t.Run("french fail-closed errors", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		for _, tc := range []struct {
+			args        []string
+			wantContain string
+		}{
+			{[]string{"--lang", "de", "config", "lang"}, "langue non prise en charge"},
+			{[]string{"--lang", "en", "--lang", "fr", "config", "lang"}, "Sélectionnez exactement une langue"},
+			{[]string{"--lang", "fr", "config", "lang", "de"}, "langue non prise en charge"},
+			{[]string{"--lang", "fr", "config", "lang", "en", "fr"}, "Usage : codebox config lang"},
+		} {
+			code, err, _ := captureRunOutput(t, tc.args...)
+			if code != 2 || err == nil || !strings.Contains(err.Error(), tc.wantContain) {
+				t.Errorf("FR run(%v) = (%d, %v), want exit 2 containing %q", tc.args, code, err, tc.wantContain)
+			}
+		}
+	})
+
+	// 8. Invalid CODEBOX_LANG fails closed in English default and French locale.
 	t.Setenv(i18n.EnvLang, "es")
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
+	code, err, _ = captureRunOutput(t, "config", "lang")
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "unsupported language") {
+		t.Errorf("invalid CODEBOX_LANG (EN) = (%d, %v), want exit 2 with English error", code, err)
+	}
+	i18ntest.UseLocale(t, i18n.LocaleFrench)
 	code, err, _ = captureRunOutput(t, "config", "lang")
 	if code != 2 || err == nil || !strings.Contains(err.Error(), "langue non prise en charge") {
-		t.Errorf("invalid CODEBOX_LANG = (%d, %v), want exit 2 with French error", code, err)
+		t.Errorf("invalid CODEBOX_LANG (FR) = (%d, %v), want exit 2 with French error", code, err)
+	}
+}
+
+func TestUsageAndConfigSubcommandsRenderENAndFR(t *testing.T) {
+	setupTestEnv(t)
+	i18ntest.ClearLocaleEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+	code, err, enUsage := captureRunOutput(t, "--lang", "en", "help")
+	if code != 0 || err != nil {
+		t.Fatalf("run(--lang en help) = (%d, %v), want (0, nil)", code, err)
+	}
+	for _, want := range []string{
+		"codebox — manage the isolated coding sandbox",
+		"Commands:",
+		"Plugin selection (runtime, agent, credential store):",
+		"Isolation:",
+	} {
+		if !strings.Contains(enUsage, want) {
+			t.Errorf("EN usage missing %q:\n%s", want, enUsage)
+		}
+	}
+
+	code, err, frUsage := captureRunOutput(t, "--lang", "fr", "help")
+	if code != 0 || err != nil {
+		t.Fatalf("run(--lang fr help) = (%d, %v), want (0, nil)", code, err)
+	}
+	for _, want := range []string{
+		"codebox — gérer la sandbox de codage isolée",
+		"Commandes :",
+		"Sélection des plugins (runtime, agent, trousseau) :",
+		"Isolation :",
+	} {
+		if !strings.Contains(frUsage, want) {
+			t.Errorf("FR usage missing %q:\n%s", want, frUsage)
+		}
+	}
+
+	code, err, _ = captureRunOutput(t, "--lang", "en", "config", "bogus")
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "Unknown config command: bogus") {
+		t.Errorf("EN unknown config subcmd = (%d, %v)", code, err)
+	}
+	code, err, _ = captureRunOutput(t, "--lang", "fr", "config", "bogus")
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "Commande config inconnue : bogus") {
+		t.Errorf("FR unknown config subcmd = (%d, %v)", code, err)
 	}
 }
 

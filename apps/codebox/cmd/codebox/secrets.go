@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,7 +14,18 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
+
+// secretsWrappedError attaches a localized user-facing message while preserving
+// error unwrapping semantics for errors.Is / errors.As.
+type secretsWrappedError struct {
+	msg string
+	err error
+}
+
+func (e secretsWrappedError) Error() string { return e.msg }
+func (e secretsWrappedError) Unwrap() error { return e.err }
 
 type projectSecretsImportOptions struct {
 	Root     string
@@ -40,7 +52,7 @@ var projectSecretsCredentialStoreFn = func(fallback bool) (codebox.CredentialSto
 	}
 	store := codebox.DefaultCredentialStore()
 	if store == nil {
-		return nil, fmt.Errorf("aucun trousseau natif n'est disponible ; n'utilisez --fallback qu'après avoir accepté le magasin en clair réservé à votre utilisateur")
+		return nil, errors.New(ui18n.T("secrets.error.no_native_store"))
 	}
 	return store, nil
 }
@@ -54,19 +66,19 @@ func parseProjectSecretsImportArgs(args []string) (projectSecretsImportOptions, 
 		switch a {
 		case "--root", "--profile", "--file":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return opts, fmt.Errorf("%s exige une valeur", a)
+				return opts, errors.New(ui18n.Tf("secrets.error.flag_requires_value", map[string]any{"Flag": a}))
 			}
 			i++
 			value := args[i]
 			switch a {
 			case "--root":
 				if seen[a] {
-					return opts, fmt.Errorf("--root ne peut être indiqué qu'une fois")
+					return opts, errors.New(ui18n.Tf("secrets.error.flag_once", map[string]any{"Flag": a}))
 				}
 				opts.Root = value
 			case "--profile":
 				if seen[a] {
-					return opts, fmt.Errorf("--profile ne peut être indiqué qu'une fois")
+					return opts, errors.New(ui18n.Tf("secrets.error.flag_once", map[string]any{"Flag": a}))
 				}
 				opts.Profile = value
 			case "--file":
@@ -75,7 +87,7 @@ func parseProjectSecretsImportArgs(args []string) (projectSecretsImportOptions, 
 			seen[a] = true
 		case "--apply", "--yes", "--fallback":
 			if seen[a] {
-				return opts, fmt.Errorf("%s ne peut être indiqué qu'une fois", a)
+				return opts, errors.New(ui18n.Tf("secrets.error.flag_once", map[string]any{"Flag": a}))
 			}
 			seen[a] = true
 			switch a {
@@ -87,11 +99,11 @@ func parseProjectSecretsImportArgs(args []string) (projectSecretsImportOptions, 
 				opts.Fallback = true
 			}
 		default:
-			return opts, fmt.Errorf("option inconnue de secrets import %q", a)
+			return opts, errors.New(ui18n.Tf("secrets.import.error.unknown_flag", map[string]any{"Flag": a}))
 		}
 	}
 	if opts.Yes && !opts.Apply {
-		return opts, fmt.Errorf("--yes exige --apply")
+		return opts, errors.New(ui18n.T("secrets.import.error.yes_requires_apply"))
 	}
 	return opts, nil
 }
@@ -115,19 +127,12 @@ func secretsCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 	case "login", "logout", "check", "init", "push", "members":
 		return secretsRemoteCmdWithInvocation(inv, args)
 	default:
-		return 2, fmt.Errorf("commande inconnue de secrets %q", args[0])
+		return 2, errors.New(ui18n.Tf("secrets.error.unknown_subcommand", map[string]any{"Subcommand": args[0]}))
 	}
 }
 
 func printSecretsUsage() {
-	fmt.Println("Usage : codebox secrets import [--root PATH] --profile NAME [--file PATH ...] [--apply [--yes]] [--fallback]")
-	fmt.Println("       codebox secrets bindings list | approve <profile> <component> <NAME> --destination <host> | revoke <profile> <component> <NAME>")
-	fmt.Println("       codebox secrets profile <name> | --clear")
-	fmt.Println("       codebox secrets login [--terminal] | logout | check | init | push | members <list|add|remove>")
-	fmt.Println("La preview est en lecture seule. --apply enregistre les valeurs littérales dans le périmètre projet/profil/fichier sélectionné ; il n'approuve ni ne livre aucune valeur à la sandbox.")
-	fmt.Println("Approuver une liaison (secrets bindings approve) est l'étape distincte, locale au poste, qui autorise le proxy de la sandbox à exposer une valeur importée vers des destinations précises.")
-	fmt.Println("Les secrets de développement partagés passent par ProConnect et le codebox-server ; les secrets de production sont hors périmètre.")
-	fmt.Println("Sans --file, un terminal interactif propose une découverte bornée des fichiers dotenv. Un usage non interactif doit nommer chaque --file.")
+	fmt.Println(ui18n.T("secrets.usage"))
 }
 
 func projectSecretsImportCmd(args []string) (int, error) {
@@ -143,10 +148,10 @@ func projectSecretsImportCmd(args []string) (int, error) {
 	}
 	tty := projectSecretsTTYFn()
 	if !opts.Apply && opts.Yes {
-		return 2, fmt.Errorf("--yes exige --apply")
+		return 2, errors.New(ui18n.T("secrets.import.error.yes_requires_apply"))
 	}
 	if opts.Apply && !opts.Yes && !tty {
-		return 2, fmt.Errorf("l'application non interactive exige --yes explicitement")
+		return 2, errors.New(ui18n.T("secrets.import.error.noninteractive_requires_yes"))
 	}
 	project, err := codebox.DiscoverProject(opts.Root)
 	if err != nil {
@@ -154,7 +159,7 @@ func projectSecretsImportCmd(args []string) (int, error) {
 	}
 	if opts.Profile == "" {
 		if !tty {
-			return 2, fmt.Errorf("l'import non interactif exige --profile NAME")
+			return 2, errors.New(ui18n.T("secrets.import.error.noninteractive_requires_profile"))
 		}
 		opts.Profile, err = projectSecretsAskProfile()
 		if err != nil {
@@ -162,17 +167,17 @@ func projectSecretsImportCmd(args []string) (int, error) {
 		}
 	}
 	if !codebox.IsValidProjectSecretProfile(opts.Profile) {
-		return 2, fmt.Errorf("le profil doit se composer de 1 à 64 lettres ASCII, chiffres, tirets ou tirets bas")
+		return 2, errors.New(ui18n.T("secrets.import.error.invalid_profile"))
 	}
 	if strings.EqualFold(opts.Profile, "production") || strings.EqualFold(opts.Profile, "prod") {
-		fmt.Fprintln(os.Stderr, "Attention : profil de production sélectionné explicitement ; vérifiez qu'il s'agit bien des identifiants du projet voulus.")
+		fmt.Fprintln(os.Stderr, ui18n.T("secrets.import.warn_production_profile"))
 	}
 	if opts.Apply && opts.Fallback {
-		fmt.Fprintln(os.Stderr, "Attention : --fallback enregistre les valeurs dans un fichier JSON local équivalent à du texte en clair ; codebox ne chiffre pas ce fichier.")
+		fmt.Fprintln(os.Stderr, ui18n.T("secrets.import.warn_fallback"))
 	}
 	if len(opts.Files) == 0 {
 		if !tty {
-			return 2, fmt.Errorf("l'import non interactif exige un ou plusieurs arguments --file PATH")
+			return 2, errors.New(ui18n.T("secrets.import.error.noninteractive_requires_file"))
 		}
 		candidates, err := discoverProjectDotenvFiles(project.Root)
 		if err != nil {
@@ -201,33 +206,42 @@ func projectSecretsImportCmd(args []string) (int, error) {
 		// journal and cleanup. Apply runs that recovery before showing a new
 		// preview; preview-only commands remain read-only.
 		if err := store.Recover(ctx); err != nil {
-			return 1, fmt.Errorf("récupérez l'opération précédente sur les secrets du projet avant la preview : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.recover_failed", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 	}
 	for i := range files {
 		file := &files[i]
 		preview, err := store.Preview(ctx, opts.Profile, file.Component, file.Parsed.Values)
 		if err != nil {
-			return 1, fmt.Errorf("preview %s : %w", file.Component, err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.preview_failed", map[string]any{
+					"Component": file.Component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
 		file.Preview = preview
 		printProjectSecretsPreview(project.Root, opts.Profile, *file, preview)
 	}
 	if !opts.Apply {
-		fmt.Println("Preview uniquement. Aucune valeur d'identifiant n'a été affichée ni enregistrée. Utilisez --apply pour continuer.")
+		fmt.Println(ui18n.T("secrets.import.preview_only"))
 		return 0, nil
 	}
 	if !opts.Yes {
-		description := "Les fichiers sources restent inchangés. Cela n'approuve pas la livraison par le runtime."
+		description := ui18n.T("secrets.import.confirm.description")
 		if opts.Fallback {
-			description += " Le magasin de fichiers sélectionné équivaut à du texte en clair et n'est protégé que par les permissions du système de fichiers."
+			description = ui18n.T("secrets.import.confirm.description_fallback")
 		}
-		confirm, err := projectSecretsConfirmFn("Enregistrer ces valeurs ?", description, false)
+		confirm, err := projectSecretsConfirmFn(ui18n.T("secrets.import.confirm.title"), description, false)
 		if err != nil {
 			return 1, err
 		}
 		if !confirm {
-			fmt.Println("Annulé. Aucun identifiant enregistré.")
+			fmt.Println(ui18n.T("secrets.import.cancelled"))
 			return 0, nil
 		}
 	}
@@ -235,11 +249,14 @@ func projectSecretsImportCmd(args []string) (int, error) {
 	// Re-read every source and fail closed before the first store write.
 	freshFiles, err := readProjectSecretsFiles(project.Root, opts.Files)
 	if err != nil {
-		return 1, fmt.Errorf("revérifiez les fichiers dotenv sélectionnés : %w", err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("secrets.import.error.recheck_files", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 	for i := range files {
 		if i >= len(freshFiles) || files[i].Component != freshFiles[i].Component || files[i].Fingerprint != freshFiles[i].Fingerprint {
-			return 1, fmt.Errorf("%s a changé après la preview ; relancez l'import pour en revoir le contenu actuel", files[i].Component)
+			return 1, errors.New(ui18n.Tf("secrets.import.error.changed_after_preview", map[string]any{"Component": files[i].Component}))
 		}
 		freshFiles[i].Preview = files[i].Preview
 	}
@@ -248,27 +265,48 @@ func projectSecretsImportCmd(args []string) (int, error) {
 		result, err := store.ImportIfRevision(ctx, opts.Profile, file.Component, file.Parsed.Values, file.Preview.Revision)
 		if err != nil {
 			if result.Committed {
-				return 1, fmt.Errorf("%s enregistré, mais le nettoyage est en attente : %w", file.Component, err)
+				return 1, secretsWrappedError{
+					msg: ui18n.Tf("secrets.import.error.cleanup_pending", map[string]any{
+						"Component": file.Component,
+						"Err":       err,
+					}),
+					err: err,
+				}
 			}
-			return 1, fmt.Errorf("échec de l'import de %s ; les fichiers listés avant peuvent déjà être enregistrés : %w", file.Component, err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.import_failed", map[string]any{
+					"Component": file.Component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
-		fmt.Printf("%s enregistré (%d valeurs ajoutées, %d modifiées, %d inchangées, %d supprimées).\n", file.Component, result.Added, result.Replaced, result.Unchanged, result.Removed)
+		fmt.Println(ui18n.Tf("secrets.import.stored_component", map[string]any{
+			"Component": file.Component,
+			"Added":     result.Added,
+			"Replaced":  result.Replaced,
+			"Unchanged": result.Unchanged,
+			"Removed":   result.Removed,
+		}))
 	}
-	fmt.Println("Secrets enregistrés pour ce projet/profil. La livraison par le runtime reste désactivée tant qu'elle n'est pas configurée séparément.")
+	fmt.Println(ui18n.T("secrets.import.done"))
 	return 0, nil
 }
 
 func projectSecretsAskProfile() (string, error) {
 	var profile string
 	err := huhRun(huh.NewForm(huh.NewGroup(
-		huh.NewInput().Title("Profil d'environnement").Description("Utilisez development/test par défaut. La production n'est choisie qu'explicitement.").Value(&profile),
+		huh.NewInput().
+			Title(ui18n.T("secrets.import.profile_prompt.title")).
+			Description(ui18n.T("secrets.import.profile_prompt.description")).
+			Value(&profile),
 	)))
 	return strings.TrimSpace(profile), err
 }
 
 func projectSecretsSelectFiles(candidates []string) ([]string, error) {
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("aucun fichier dotenv candidat trouvé dans le projet")
+		return nil, errors.New(ui18n.T("secrets.import.error.no_candidates"))
 	}
 	options := make([]huh.Option[string], len(candidates))
 	for i, candidate := range candidates {
@@ -282,7 +320,7 @@ func projectSecretsSelectFiles(candidates []string) ([]string, error) {
 		return nil, err
 	}
 	if len(selected) == 0 {
-		return nil, fmt.Errorf("aucun fichier dotenv sélectionné")
+		return nil, errors.New(ui18n.T("secrets.import.error.none_selected"))
 	}
 	return selected, nil
 }
@@ -292,8 +330,8 @@ func projectSecretsSelectFiles(candidates []string) ([]string, error) {
 // confirms the list.
 func newDotenvFilesMultiSelect(options []huh.Option[string], value *[]string) *huh.MultiSelect[string] {
 	return huh.NewMultiSelect[string]().
-		Title("Fichiers dotenv").
-		Description("Choisissez les fichiers du projet dont vous voulez importer les secrets ; la détection ne les lit ni ne les importe automatiquement. Espace ou x pour cocher/décocher ; Entrée pour valider la liste.").
+		Title(ui18n.T("secrets.import.files_prompt.title")).
+		Description(ui18n.T("secrets.import.files_prompt.description")).
 		Options(options...).
 		Value(value)
 }
@@ -313,7 +351,7 @@ func discoverProjectDotenvFiles(root string) ([]string, error) {
 		}
 		scanned++
 		if scanned > maxScannedEntries {
-			return fmt.Errorf("la découverte des fichiers du projet a dépassé %d entrées ; sélectionnez les fichiers dotenv explicitement avec --file", maxScannedEntries)
+			return errors.New(ui18n.Tf("secrets.import.error.too_many_entries", map[string]any{"Max": maxScannedEntries}))
 		}
 		if entry.IsDir() {
 			if path != root && skipDirs[strings.ToLower(entry.Name())] {
@@ -339,12 +377,15 @@ func discoverProjectDotenvFiles(root string) ([]string, error) {
 		}
 		candidates = append(candidates, filepath.ToSlash(rel))
 		if len(candidates) > maxCandidates {
-			return fmt.Errorf("le projet contient plus de %d fichiers dotenv candidats ; sélectionnez les fichiers explicitement avec --file", maxCandidates)
+			return errors.New(ui18n.Tf("secrets.import.error.too_many_candidates", map[string]any{"Max": maxCandidates}))
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("découverte des fichiers dotenv candidats : %w", err)
+		return nil, secretsWrappedError{
+			msg: ui18n.Tf("secrets.import.error.discover_failed", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 	sort.Strings(candidates)
 	return candidates, nil
@@ -355,7 +396,7 @@ func readProjectSecretsFiles(root string, inputs []string) ([]projectSecretsFile
 	files := make([]projectSecretsFile, 0, len(inputs))
 	for _, input := range inputs {
 		if input == "" {
-			return nil, fmt.Errorf("le chemin dotenv ne doit pas être vide")
+			return nil, errors.New(ui18n.T("secrets.import.error.empty_path"))
 		}
 		path := input
 		if !filepath.IsAbs(path) {
@@ -363,55 +404,82 @@ func readProjectSecretsFiles(root string, inputs []string) ([]projectSecretsFile
 		}
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			return nil, fmt.Errorf("résolution du chemin dotenv : %w", err)
+			return nil, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.resolve_path", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 		before, err := os.Lstat(abs)
 		if err != nil {
-			return nil, fmt.Errorf("lecture du fichier dotenv sélectionné %s : %w", input, err)
+			return nil, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.read_file", map[string]any{
+					"Path": input,
+					"Err":  err,
+				}),
+				err: err,
+			}
 		}
 		if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
-			return nil, fmt.Errorf("le fichier dotenv sélectionné %s doit être un fichier ordinaire, sans lien symbolique", input)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.not_regular_file", map[string]any{"Path": input}))
 		}
 		canonical, err := filepath.EvalSymlinks(abs)
 		if err != nil {
-			return nil, fmt.Errorf("résolution du fichier dotenv sélectionné %s : %w", input, err)
+			return nil, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.resolve_file", map[string]any{
+					"Path": input,
+					"Err":  err,
+				}),
+				err: err,
+			}
 		}
 		rel, err := filepath.Rel(root, canonical)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return nil, fmt.Errorf("le fichier dotenv sélectionné doit se résoudre à l'intérieur de la racine du projet")
+			return nil, errors.New(ui18n.T("secrets.import.error.outside_root"))
 		}
 		component := filepath.ToSlash(rel)
 		if seen[component] {
-			return nil, fmt.Errorf("le fichier dotenv %s a été sélectionné plusieurs fois", component)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.duplicate_file", map[string]any{"Component": component}))
 		}
 		if !codebox.IsProjectDotenvName(filepath.Base(component)) {
-			return nil, fmt.Errorf("le fichier sélectionné %s n'appartient pas à la famille de noms dotenv", component)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.not_dotenv_name", map[string]any{"Component": component}))
 		}
 		file, err := os.Open(abs)
 		if err != nil {
-			return nil, fmt.Errorf("ouverture du fichier dotenv sélectionné %s : %w", component, err)
+			return nil, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.open_file", map[string]any{
+					"Component": component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
 		afterOpen, statErr := file.Stat()
 		afterLstat, lstatErr := os.Lstat(abs)
 		if statErr != nil || lstatErr != nil || afterLstat.Mode()&os.ModeSymlink != 0 || !os.SameFile(before, afterOpen) || !os.SameFile(afterLstat, afterOpen) || !afterOpen.Mode().IsRegular() {
 			file.Close()
-			return nil, fmt.Errorf("le fichier dotenv sélectionné a changé pendant son ouverture")
+			return nil, errors.New(ui18n.T("secrets.import.error.changed_during_open"))
 		}
 		if afterOpen.Size() > codebox.MaxProjectDotenvBytes {
 			file.Close()
-			return nil, fmt.Errorf("le fichier dotenv sélectionné %s dépasse la limite d'import de 1 MiB", component)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.too_large", map[string]any{"Component": component}))
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, codebox.MaxProjectDotenvBytes+1))
 		closeErr := file.Close()
 		if readErr != nil || closeErr != nil {
-			return nil, fmt.Errorf("échec de la lecture du fichier dotenv sélectionné %s", component)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.read_failed", map[string]any{"Component": component}))
 		}
 		if len(data) > codebox.MaxProjectDotenvBytes {
-			return nil, fmt.Errorf("le fichier dotenv sélectionné %s dépasse la limite d'import de 1 MiB", component)
+			return nil, errors.New(ui18n.Tf("secrets.import.error.too_large", map[string]any{"Component": component}))
 		}
 		parsed, err := codebox.ParseProjectDotenv(data)
 		if err != nil {
-			return nil, fmt.Errorf("analyse de %s : %w", component, err)
+			return nil, secretsWrappedError{
+				msg: ui18n.Tf("secrets.import.error.parse_failed", map[string]any{
+					"Component": component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
 		seen[component] = true
 		files = append(files, projectSecretsFile{Component: component, Parsed: parsed, Fingerprint: sha256.Sum256(data)})
@@ -426,11 +494,20 @@ func printProjectSecretsPreview(root, profile string, file projectSecretsFile, r
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	fmt.Printf("Projet %s | profil %s | %s\n", displayProjectPath(root), profile, file.Component)
-	fmt.Printf("  Variables : %s\n", strings.Join(keys, ", "))
-	fmt.Printf("  Plan : %d valeurs ajoutées, %d modifiées, %d inchangées, %d supprimées\n", result.Added, result.Replaced, result.Unchanged, result.Removed)
+	fmt.Println(ui18n.Tf("secrets.import.preview.header", map[string]any{
+		"Project":   displayProjectPath(root),
+		"Profile":   profile,
+		"Component": file.Component,
+	}))
+	fmt.Println(ui18n.Tf("secrets.import.preview.variables", map[string]any{"Keys": strings.Join(keys, ", ")}))
+	fmt.Println(ui18n.Tf("secrets.import.preview.plan", map[string]any{
+		"Added":     result.Added,
+		"Replaced":  result.Replaced,
+		"Unchanged": result.Unchanged,
+		"Removed":   result.Removed,
+	}))
 	if len(file.Parsed.Duplicates) > 0 {
-		fmt.Printf("  Affectations en double (la dernière définition l'emporte) : %s\n", strings.Join(file.Parsed.Duplicates, ", "))
+		fmt.Println(ui18n.Tf("secrets.import.preview.duplicates", map[string]any{"Duplicates": strings.Join(file.Parsed.Duplicates, ", ")}))
 	}
 }
 

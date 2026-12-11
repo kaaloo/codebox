@@ -15,6 +15,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
+	"github.com/etalab-ia/codebox/packages/i18n"
 )
 
 // The host->guest transfer boundary (P22). The sealed workspace has no bind
@@ -208,26 +211,30 @@ func (m TransferManifest) Summary() string {
 	var b strings.Builder
 	included := m.Included()
 	excluded := m.Excluded()
-	fmt.Fprintf(&b, "Transfert vers la sandbox : %s, %s\n", pluralFrench(len(included), "fichier", "fichiers"), FormatByteSize(m.TotalBytes()))
+	files := ui18n.Tp("transfer.files", len(included), nil)
+	b.WriteString(ui18n.Tf("transfer.summary.header", map[string]any{
+		"Files": files,
+		"Size":  FormatByteSize(m.TotalBytes()),
+	}) + "\n")
 	if m.GitManaged {
-		b.WriteString("Ensemble source : l'arbre de travail Git (fichiers suivis, non suivis et ignorés ; les métadonnées .git ne sont pas transférées).\n")
+		b.WriteString(ui18n.T("transfer.summary.source_git") + "\n")
 	} else {
-		b.WriteString("Ensemble source : l'arborescence de répertoires (aucun repo Git à cette racine).\n")
+		b.WriteString(ui18n.T("transfer.summary.source_dir") + "\n")
 	}
 	if m.GitleaksMissing {
-		b.WriteString("Avertissement : la détection de secrets n'a pas pu s'exécuter ; le filtre sur les noms de fichiers .env s'est appliqué.\n")
+		b.WriteString(ui18n.T("transfer.summary.scanner_missing") + "\n")
 	}
 	if len(m.UnmappedFindings) > 0 {
-		b.WriteString("Avertissement : ces résultats de détection de secrets n'ont pas pu être associés à un fichier ; le transfert est refusé tant qu'ils ne sont pas résolus :\n")
+		b.WriteString(ui18n.T("transfer.summary.unmapped_findings") + "\n")
 		for _, f := range m.UnmappedFindings {
 			fmt.Fprintf(&b, "  %s\n", f)
 		}
 	}
 	for _, w := range m.Warnings {
-		fmt.Fprintf(&b, "Remarque : %s\n", w)
+		b.WriteString(ui18n.Tf("transfer.summary.note", map[string]any{"Warning": w}) + "\n")
 	}
 	if len(excluded) > 0 {
-		b.WriteString("\nExclus par le filtre par défaut :\n")
+		b.WriteString("\n" + ui18n.T("transfer.summary.excluded_header") + "\n")
 		for _, e := range excluded {
 			fmt.Fprintf(&b, "  %s (%s)\n", e.Rel, e.Reason)
 		}
@@ -301,7 +308,10 @@ func ResolveTransferSet(ctx context.Context, root string, opts TransferOptions) 
 			if err != nil {
 				// An unreadable path is a resolution note, not a failure:
 				// the file simply does not cross.
-				man.Warnings = append(man.Warnings, fmt.Sprintf("chemin illisible ignoré %s : %v", relTo(abs, path), err))
+				man.Warnings = append(man.Warnings, ui18n.Tf("transfer.warning.unreadable_path", map[string]any{
+					"Path":  relTo(abs, path),
+					"Error": err.Error(),
+				}))
 				if d != nil && d.IsDir() {
 					return fs.SkipDir
 				}
@@ -332,7 +342,10 @@ func ResolveTransferSet(ctx context.Context, root string, opts TransferOptions) 
 		seen[c.rel] = true
 		entry, err := classifyTransferCandidate(abs, c.rel, c.ignored, man.GitManaged, findingsByPath[c.rel], opts)
 		if err != nil {
-			man.Warnings = append(man.Warnings, fmt.Sprintf("ignoré %s : %v", c.rel, err))
+			man.Warnings = append(man.Warnings, ui18n.Tf("transfer.warning.skipped_path", map[string]any{
+				"Path":  c.rel,
+				"Error": err.Error(),
+			}))
 			continue
 		}
 		man.Entries = append(man.Entries, entry)
@@ -358,10 +371,10 @@ func classifyTransferCandidate(root, rel string, ignored, gitManaged bool, findi
 		// rather than emitting an opaque skip.
 		if gitManaged {
 			entry.Exclusion = TransferExclusionSubmodule
-			entry.Reason = "sous-module (gitlink) ; son propre repo n'est pas transféré"
+			entry.Reason = ui18n.T("transfer.reason.submodule")
 			return entry, nil
 		}
-		return entry, fmt.Errorf("entrée de répertoire")
+		return entry, fmt.Errorf("directory entry")
 	}
 	entry.Size = info.Size()
 	entry.Mode = info.Mode().Perm()
@@ -379,7 +392,7 @@ func classifyTransferCandidate(root, rel string, ignored, gitManaged bool, findi
 		if optIn && overridable {
 			entry.Included = true
 			entry.OptIn = true
-			entry.Reason = "réintégré par une décision explicite fichier par fichier ; la règle du filtre était : " + reason
+			entry.Reason = ui18n.Tf("transfer.reason.opt_in", map[string]any{"Reason": reason})
 			return entry, nil
 		}
 		entry.Exclusion = category
@@ -390,27 +403,27 @@ func classifyTransferCandidate(root, rel string, ignored, gitManaged bool, findi
 	name := filepath.Base(rel)
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
-		return exclude(TransferExclusionSymlink, "lien symbolique ; non transféré dans la sandbox", false)
+		return exclude(TransferExclusionSymlink, ui18n.T("transfer.reason.symlink"), false)
 	case !info.Mode().IsRegular():
 		// A FIFO, socket or device node: reading it can block forever, and
 		// none of them carries project content worth transferring.
-		return exclude(TransferExclusionIrregular, "fichier non ordinaire (socket, périphérique ou FIFO) ; non transféré", false)
+		return exclude(TransferExclusionIrregular, ui18n.T("transfer.reason.irregular"), false)
 	case name == ".git" || strings.HasPrefix(rel, ".git/"):
-		return exclude(TransferExclusionGitMetadata, "métadonnées Git ; le repo de la sandbox est créé à l'intérieur de celle-ci", false)
+		return exclude(TransferExclusionGitMetadata, ui18n.T("transfer.reason.git_metadata"), false)
 	case isDotenvName(name):
-		return exclude(TransferExclusionDotenv, "fichier .env (refusé par défaut)", true)
+		return exclude(TransferExclusionDotenv, ui18n.T("transfer.reason.dotenv"), true)
 	case len(findings) > 0:
 		// The rule identifier stays (it says what was found); the tool that
 		// reported it does not (the user decides about secrets, not about a
 		// scanner, issue #172).
-		return exclude(TransferExclusionSecret, fmt.Sprintf("secret détecté : %s", findings[0].RuleID), true)
+		return exclude(TransferExclusionSecret, ui18n.Tf("transfer.reason.secret", map[string]any{"Rule": findings[0].RuleID}), true)
 	case ignored:
-		return exclude(TransferExclusionGitIgnored, "ignoré par Git (état local ou dérivé) ; réintégrez-le explicitement si la sandbox en a besoin", true)
+		return exclude(TransferExclusionGitIgnored, ui18n.T("transfer.reason.git_ignored"), true)
 	case info.Size() > opts.MaxFileBytes:
-		return exclude(TransferExclusionSizeCap, fmt.Sprintf("au-dessus de la limite de transfert par fichier (%s)", FormatByteSize(opts.MaxFileBytes)), false)
+		return exclude(TransferExclusionSizeCap, ui18n.Tf("transfer.reason.size_cap", map[string]any{"MaxSize": FormatByteSize(opts.MaxFileBytes)}), false)
 	}
 	entry.Included = true
-	entry.Reason = "inclus"
+	entry.Reason = ui18n.T("transfer.reason.included")
 	return entry, nil
 }
 
@@ -426,7 +439,7 @@ func gitListFiles(ctx context.Context, root string, flags ...string) ([]string, 
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files dans %s : %w", root, err)
+		return nil, fmt.Errorf("git ls-files in %s: %w", root, err)
 	}
 	var paths []string
 	for _, p := range strings.Split(string(out), "\x00") {
@@ -527,26 +540,27 @@ func relativize(base, abs string) string {
 	return NormalizeTransferPath(filepath.ToSlash(rel))
 }
 
-// FormatByteSize renders a byte count in French (o, Ko, Mo, Go) for the review
-// screen and transfer logs.
+// FormatByteSize renders a byte count using localized units (B, KiB, MiB, GiB
+// in English; o, Ko, Mo, Go with comma decimals in French) for review screens
+// and transfer logs.
 func FormatByteSize(n int64) string {
+	formatDecimal := func(v float64) string {
+		s := fmt.Sprintf("%.1f", v)
+		if i18n.ActiveCode() == i18n.CodeFrench {
+			return strings.Replace(s, ".", ",", 1)
+		}
+		return s
+	}
 	switch {
 	case n >= 1<<30:
-		return strings.Replace(fmt.Sprintf("%.1f Go", float64(n)/(1<<30)), ".", ",", 1)
+		return ui18n.Tf("transfer.size.gib", map[string]any{"Value": formatDecimal(float64(n) / (1 << 30))})
 	case n >= 1<<20:
-		return strings.Replace(fmt.Sprintf("%.1f Mo", float64(n)/(1<<20)), ".", ",", 1)
+		return ui18n.Tf("transfer.size.mib", map[string]any{"Value": formatDecimal(float64(n) / (1 << 20))})
 	case n >= 1<<10:
-		return strings.Replace(fmt.Sprintf("%.1f Ko", float64(n)/(1<<10)), ".", ",", 1)
+		return ui18n.Tf("transfer.size.kib", map[string]any{"Value": formatDecimal(float64(n) / (1 << 10))})
 	default:
-		return fmt.Sprintf("%d o", n)
+		return ui18n.Tf("transfer.size.b", map[string]any{"Value": n})
 	}
-}
-
-func pluralFrench(n int, singular, plural string) string {
-	if n == 0 || n == 1 {
-		return fmt.Sprintf("%d %s", n, singular)
-	}
-	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // NormalizeTransferPath canonicalizes a user-supplied path into the
@@ -650,10 +664,10 @@ func BuildTransferArchive(man TransferManifest) ([]byte, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("transfert %s : le chemin n'est plus un fichier ordinaire (%s)", e.Rel, info.Mode().Type())
+			return nil, fmt.Errorf("transfer %s: path is no longer a regular file (%s)", e.Rel, info.Mode().Type())
 		}
 		if info.Size() != e.Size {
-			return nil, fmt.Errorf("transfert %s : la taille du fichier a changé depuis la résolution de l'ensemble de transfert (%d -> %d octets) ; relancez la synchronisation", e.Rel, e.Size, info.Size())
+			return nil, fmt.Errorf("transfer %s: file size changed since transfer set was resolved (%d -> %d bytes); re-run sync", e.Rel, e.Size, info.Size())
 		}
 		file, err := os.Open(abs)
 		if err != nil {
@@ -735,7 +749,7 @@ func (s TransferOptInStore) Load() (map[string]TransferOptInRecord, error) {
 	}
 	var raw transferOptInFile
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("fichier de réintégration de transfert %s : %w", s.Path, err)
+		return nil, fmt.Errorf("transfer opt-in file %s: %w", s.Path, err)
 	}
 	for _, r := range raw.Paths {
 		if r.Rel != "" {

@@ -65,8 +65,13 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 	assertHint("MCPs", newProjectMCPsMultiSelect(
 		[]huh.Option[string]{huh.NewOption("data-gouv", "data-gouv")}, &mcpValue, codebox.MCPStepTitle))
 	dotenvValue := []string{}
-	assertHint("Fichiers dotenv", newDotenvFilesMultiSelect(
-		[]huh.Option[string]{huh.NewOption(".env", ".env")}, &dotenvValue))
+	dotenvContent := huh.NewGroup(newDotenvFilesMultiSelect(
+		[]huh.Option[string]{huh.NewOption(".env", ".env")}, &dotenvValue)).Content()
+	for _, want := range []string{"Space or x to toggle", "Enter to confirm the list"} {
+		if !strings.Contains(dotenvContent, want) {
+			t.Fatalf("Dotenv files must announce %q in its description, got:\n%s", want, dotenvContent)
+		}
+	}
 }
 
 // TestProjectMCPsScreenUsesWizardTexts pins QA #301 bloquant 2: the huh MCP

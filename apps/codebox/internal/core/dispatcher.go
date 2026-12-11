@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -715,7 +716,7 @@ func (d *Dispatcher) Stop(ctx context.Context) ([]string, error) {
 		stopped = append(stopped, rt.Meta().ID)
 	}
 	if len(stopped) == 0 && firstErr == nil {
-		_, _ = fmt.Fprintln(d.stdout, "Aucune sandbox codebox n'est en cours d'exécution pour ce projet.")
+		_, _ = fmt.Fprintln(d.stdout, ui18n.T("dispatcher.stop.none_running_project"))
 	}
 	return stopped, firstErr
 }
@@ -741,7 +742,7 @@ func (d *Dispatcher) StopAll(ctx context.Context) ([]string, error) {
 		}
 	}
 	if len(stopped) == 0 && firstErr == nil {
-		_, _ = fmt.Fprintln(d.stdout, "Aucune sandbox codebox n'est en cours d'exécution.")
+		_, _ = fmt.Fprintln(d.stdout, ui18n.T("dispatcher.stop_all.none_running"))
 	}
 	return stopped, firstErr
 }
@@ -1187,11 +1188,11 @@ func (d *Dispatcher) Check(ctx context.Context) error {
 			return err
 		}
 		_, _ = fmt.Fprintln(d.stdout, state)
-		agentName := "l'agent"
+		agentName := ui18n.T("dispatcher.check.default_agent")
 		if a, aerr := d.resolveAgent(); aerr == nil {
 			agentName = a.Meta().DisplayName
 		}
-		_, _ = fmt.Fprintf(d.stdout, "isolation complète : la session %s s'exécute de façon interactive dans la sandbox (aucun endpoint de santé).\n", agentName)
+		_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.check.full_isolation", map[string]any{"Agent": agentName}))
 		if rt.Capabilities().SupportsPortForward {
 			d.probePublishedPorts(ctx, rtID, inst)
 		}
@@ -1225,7 +1226,7 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst 
 	}
 	applied, err := pi.PortMappings(ctx)
 	if err != nil {
-		_, _ = fmt.Fprintf(d.stdout, "accessibilité des ports : impossible de lire les mappages appliqués de la sandbox en cours d'exécution (%v) ; les ports configurés ne sont pas testés.\n", err)
+		_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.read_failed", map[string]any{"Error": err.Error()}))
 		return
 	}
 	appliedSet := make(map[plugins.PortMapping]bool, len(applied))
@@ -1243,14 +1244,21 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst 
 			live = append(live, pm)
 			continue
 		}
-		_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : configuré mais non transmis par la sandbox en cours d'exécution ; lancez 'codebox recreate --runtime %s' pour l'appliquer.\n", pm.Host, pm.Guest, rtID)
+		_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.not_forwarded", map[string]any{
+			"Host":    pm.Host,
+			"Guest":   pm.Guest,
+			"Runtime": rtID,
+		}))
 	}
 	for _, pm := range applied {
 		if pm.Host == bp && pm.Guest == bp {
 			continue
 		}
 		if !desiredSet[pm] {
-			_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : encore transmis jusqu'à la recréation de la sandbox (retiré des mappages de ports du projet).\n", pm.Host, pm.Guest)
+			_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.stale_forwarded", map[string]any{
+				"Host":  pm.Host,
+				"Guest": pm.Guest,
+			}))
 		}
 	}
 	d.probePortMappings(ctx, live)
@@ -1273,7 +1281,11 @@ func (d *Dispatcher) probePortMappings(ctx context.Context, mappings []plugins.P
 	for _, pm := range mappings {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : non testé ; le budget de test des ports (%s) a été consommé par les mappages précédents.\n", pm.Host, pm.Guest, d.portProbeBudget)
+			_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.budget_exhausted", map[string]any{
+				"Host":   pm.Host,
+				"Guest":  pm.Guest,
+				"Budget": d.portProbeBudget.String(),
+			}))
 			continue
 		}
 		timeout := 2 * time.Second
@@ -1284,17 +1296,28 @@ func (d *Dispatcher) probePortMappings(ctx context.Context, mappings []plugins.P
 		req, err := http.NewRequestWithContext(pctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", pm.Host), nil)
 		if err != nil {
 			cancel()
-			_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : impossible de construire la sonde : %v\n", pm.Host, pm.Guest, err)
+			_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.probe_build_failed", map[string]any{
+				"Host":  pm.Host,
+				"Guest": pm.Guest,
+				"Error": err.Error(),
+			}))
 			continue
 		}
 		resp, err := client.Do(req)
 		cancel()
 		if err != nil {
-			_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : aucune réponse de la redirection du poste.\n", pm.Host, pm.Guest)
+			_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.no_response", map[string]any{
+				"Host":  pm.Host,
+				"Guest": pm.Guest,
+			}))
 			continue
 		}
 		_ = resp.Body.Close()
-		_, _ = fmt.Fprintf(d.stdout, "port %d (sandbox %d) : joignable (%s)\n", pm.Host, pm.Guest, resp.Status)
+		_, _ = fmt.Fprintln(d.stdout, ui18n.Tf("dispatcher.ports.reachable", map[string]any{
+			"Host":   pm.Host,
+			"Guest":  pm.Guest,
+			"Status": resp.Status,
+		}))
 	}
 }
 

@@ -73,12 +73,12 @@ func TestMSBRuntimeHooksUnsetFailClosedAndDoctorReportsUncompiled(t *testing.T) 
 	}).toolchainSection(context.Background())
 	found := false
 	for _, item := range section.Items {
-		if item.Name != "SDK Microsandbox" {
+		if item.Name != "Microsandbox SDK" {
 			continue
 		}
 		found = true
-		if item.Value != "non compilé" {
-			t.Fatalf("SDK Microsandbox value = %q, want %q", item.Value, "non compilé")
+		if item.Value != "not compiled" {
+			t.Fatalf("Microsandbox SDK value = %q, want %q", item.Value, "not compiled")
 		}
 		if !strings.Contains(item.Detail, "-tags no_microsandbox") {
 			t.Fatalf("SDK Microsandbox detail = %q, want mention of -tags no_microsandbox", item.Detail)

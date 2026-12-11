@@ -528,7 +528,7 @@ func TestTransferSummaryStaysToolAgnostic(t *testing.T) {
 		GitleaksDetail:  "secret scanner download failed: https://github.com/gitleaks/gitleaks/...",
 	}
 	summary := man.Summary()
-	if !strings.Contains(summary, "la détection de secrets n'a pas pu s'exécuter") {
+	if !strings.Contains(summary, "secret detection could not run") {
 		t.Fatalf("summary must say the detection did not run: %s", summary)
 	}
 	assertToolAgnostic(t, summary)

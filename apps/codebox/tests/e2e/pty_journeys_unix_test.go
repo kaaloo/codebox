@@ -331,7 +331,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if strings.Contains(portsOut, secretCanary) {
 		t.Fatalf("dotenv canary leaked into ports output:\n%s", portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
+	if !strings.Contains(portsOut, "No preview ports published by default") {
 		t.Errorf("unexpected default ports output:\n%s", portsOut)
 	}
 
@@ -352,7 +352,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("codebox ports list after remove failed: %v\n%s", err, portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
+	if !strings.Contains(portsOut, "No preview ports published by default") {
 		t.Errorf("ports list after removing last mapping = %q, want empty notice", portsOut)
 	}
 }

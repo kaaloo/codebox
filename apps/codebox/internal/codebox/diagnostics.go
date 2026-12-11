@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // This file implements the P21 assembled diagnostics model. It is a
@@ -162,12 +164,12 @@ func redactDiagnosticPaths(report *DiagnosticsReport, projectDir, stateDir strin
 func (d Diagnostics) hostSection(ctx context.Context, fs FS, res SetupPreflight) DiagnosticSection {
 	disk := humanFreeBytes(res.DiskFreeBytes)
 	if res.DiskDetail != "" {
-		disk = "échec du contrôle"
+		disk = ui18n.T("diag.value.check_failed")
 	}
 	items := []DiagnosticItem{
-		{Name: "Plateforme", Value: res.Platform, Status: DiagnosticInfo},
-		{Name: "Virtualisation", Value: yesNo(res.VirtualizationOK), Detail: res.VirtualizationDetail, Status: statusFor(res.VirtualizationOK)},
-		{Name: "Espace disque libre", Value: disk, Detail: res.DiskDetail, Status: statusFor(res.DiskOK)},
+		{Name: ui18n.T("diag.item.platform"), Value: res.Platform, Status: DiagnosticInfo},
+		{Name: ui18n.T("diag.item.virtualization"), Value: yesNo(res.VirtualizationOK), Detail: res.VirtualizationDetail, Status: statusFor(res.VirtualizationOK)},
+		{Name: ui18n.T("diag.item.free_disk_space"), Value: disk, Detail: res.DiskDetail, Status: statusFor(res.DiskOK)},
 	}
 	var hostDNS HostDNSInfo
 	goos := ""
@@ -184,30 +186,30 @@ func (d Diagnostics) hostSection(ctx context.Context, fs FS, res SetupPreflight)
 		hostDNS = InspectHostDNS(ctx, goos, run, fs)
 	}
 	if hostDNS.LinkLocalIPv6Only {
-		detail := "le poste n'expose qu'un serveur DNS IPv6 lien-local (fréquent en partage de connexion), que Microsandbox ne sait pas encore relayer ; configurez un DNS routable puis lancez 'codebox restart', ou utilisez CODEBOX_DNS_NAMESERVERS=9.9.9.9"
+		detail := ui18n.T("diag.dns.link_local_detail")
 		if goos == "darwin" {
-			detail = "le poste n'expose qu'un serveur DNS IPv6 lien-local (fréquent en partage de connexion), que Microsandbox ne sait pas encore relayer ; ex. 'networksetup -setdnsservers Wi-Fi 9.9.9.9 2620:fe::fe' puis 'codebox restart', ou CODEBOX_DNS_NAMESERVERS=9.9.9.9"
+			detail = ui18n.T("diag.dns.link_local_detail_darwin")
 		}
 		items = append(items, DiagnosticItem{
-			Name:   "DNS du poste",
+			Name:   ui18n.T("diag.item.host_dns"),
 			Value:  strings.Join(hostDNS.Nameservers, ", "),
 			Detail: detail,
 			Status: DiagnosticWarn,
 		})
 	} else if len(hostDNS.Nameservers) > 0 {
 		items = append(items, DiagnosticItem{
-			Name:   "DNS du poste",
+			Name:   ui18n.T("diag.item.host_dns"),
 			Value:  strings.Join(hostDNS.Nameservers, ", "),
 			Status: DiagnosticOK,
 		})
 	}
-	return DiagnosticSection{Title: "Capacité du poste", Items: items}
+	return DiagnosticSection{Title: ui18n.T("diag.section.host"), Items: items}
 }
 
 func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projectDir string, res SetupPreflight) DiagnosticSection {
-	section := DiagnosticSection{Title: "Runtime et état de l'instance du projet"}
+	section := DiagnosticSection{Title: ui18n.T("diag.section.runtime")}
 	section.Items = append(section.Items, DiagnosticItem{
-		Name:   "Runtime Microsandbox géré",
+		Name:   ui18n.T("diag.item.managed_msb_runtime"),
 		Value:  yesNo(res.RuntimeInstalled),
 		Detail: runtimeInstallDetail(res.RuntimeInstalled),
 		Status: runtimeInstalledStatus(res.RuntimeInstalled),
@@ -216,45 +218,45 @@ func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projec
 	if externalConfigured {
 		if err := ValidateInstalledMSBRuntime(ctx); err != nil {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name: "Runtime Microsandbox explicite", Value: "échec", Detail: err.Error(), Status: DiagnosticFailed,
+				Name: ui18n.T("diag.item.explicit_msb_runtime"), Value: ui18n.T("diag.value.failed"), Detail: err.Error(), Status: DiagnosticFailed,
 			})
 		} else {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name: "Runtime Microsandbox explicite", Value: "validé", Detail: "chemins et version vérifiés ; aucun fichier modifié", Status: DiagnosticOK,
+				Name: ui18n.T("diag.item.explicit_msb_runtime"), Value: ui18n.T("diag.value.validated"), Detail: ui18n.T("diag.runtime.explicit_ok_detail"), Status: DiagnosticOK,
 			})
 		}
 	} else if res.RuntimeInstalled {
 		if err := ValidateInstalledMSBRuntime(ctx); err != nil {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name: "Intégrité du runtime géré", Value: "échec", Detail: err.Error(), Status: DiagnosticFailed,
+				Name: ui18n.T("diag.item.managed_runtime_integrity"), Value: ui18n.T("diag.value.failed"), Detail: err.Error(), Status: DiagnosticFailed,
 			})
 		} else {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name: "Intégrité du runtime géré", Value: "validé", Detail: "marqueur de provenance et fichiers requis vérifiés", Status: DiagnosticOK,
+				Name: ui18n.T("diag.item.managed_runtime_integrity"), Value: ui18n.T("diag.value.validated"), Detail: ui18n.T("diag.runtime.integrity_ok_detail"), Status: DiagnosticOK,
 			})
 		}
 	} else {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Runtime sélectionné", Value: "non installé", Detail: "doctor n'a rien installé ni réparé", Status: DiagnosticInfo,
+			Name: ui18n.T("diag.item.selected_runtime"), Value: ui18n.T("diag.value.not_installed"), Detail: ui18n.T("diag.runtime.not_installed_doctor_detail"), Status: DiagnosticInfo,
 		})
 	}
 	project, err := DiscoverProject(projectDir)
 	if err != nil {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Instance du projet", Value: "indisponible", Detail: err.Error(), Status: DiagnosticWarn,
+			Name: ui18n.T("diag.item.project_instance"), Value: ui18n.T("diag.value.unavailable"), Detail: err.Error(), Status: DiagnosticWarn,
 		})
 		return section
 	}
 	state, err := readStoredInstanceMetadata(fs, stateDir, project.InstanceName())
 	if err != nil {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Instance du projet", Value: project.InstanceName(), Detail: err.Error(), Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.project_instance"), Value: project.InstanceName(), Detail: err.Error(), Status: DiagnosticWarn})
 		return section
 	}
-	section.Items = append(section.Items, DiagnosticItem{Name: "Instance du projet", Value: project.InstanceName(), Status: DiagnosticInfo})
+	section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.project_instance"), Value: project.InstanceName(), Status: DiagnosticInfo})
 	if state == nil {
-		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la sandbox", Value: "aucun", Detail: "aucune instance gérée n'a été créée pour ce projet", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.sandbox_state"), Value: ui18n.T("diag.value.none_masc"), Detail: ui18n.T("diag.runtime.no_instance_detail"), Status: DiagnosticInfo})
 	} else {
-		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la sandbox", Value: "configuré", Detail: "les réglages fixés à la création sont enregistrés pour cette instance", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.sandbox_state"), Value: ui18n.T("diag.value.configured_masc"), Detail: ui18n.T("diag.runtime.configured_detail"), Status: DiagnosticOK})
 	}
 	return section
 }
@@ -268,24 +270,24 @@ func runtimeInstalledStatus(installed bool) DiagnosticStatus {
 
 func runtimeInstallDetail(installed bool) string {
 	if installed {
-		return "marqueur de provenance et fichiers requis présents"
+		return ui18n.T("diag.runtime.installed_detail")
 	}
-	return "non installé ; téléchargé automatiquement au premier lancement ('codebox')"
+	return ui18n.T("diag.runtime.auto_download_detail")
 }
 
 func (d Diagnostics) toolchainSection(ctx context.Context) DiagnosticSection {
-	section := DiagnosticSection{Title: "Toolchain du poste"}
+	section := DiagnosticSection{Title: ui18n.T("diag.section.toolchain")}
 	for _, tool := range []string{"git", "go", "node", "opencode"} {
 		section.Items = append(section.Items, d.toolItem(ctx, tool))
 	}
 	sdkVersion := MSBSDKVersion()
-	sdkDetail := "version du SDK embarqué ; le runtime géré doit correspondre"
+	sdkDetail := ui18n.T("diag.toolchain.sdk_detail")
 	if sdkVersion == "" {
-		sdkVersion = "non compilé"
-		sdkDetail = "plugin Microsandbox exclu à la compilation (-tags no_microsandbox)"
+		sdkVersion = ui18n.T("diag.value.not_compiled")
+		sdkDetail = ui18n.T("diag.toolchain.sdk_excluded_detail")
 	}
 	section.Items = append(section.Items, DiagnosticItem{
-		Name:   "SDK Microsandbox",
+		Name:   ui18n.T("diag.item.msb_sdk"),
 		Value:  sdkVersion,
 		Detail: sdkDetail,
 		Status: DiagnosticInfo,
@@ -301,11 +303,11 @@ func (d Diagnostics) toolItem(ctx context.Context, tool string) DiagnosticItem {
 	path, err := lookPath(tool)
 	if err != nil {
 		status := DiagnosticFailed
-		detail := "installez-le ou ajoutez-le au PATH"
+		detail := ui18n.T("diag.toolchain.install_or_path")
 		if tool == "go" {
-			status, detail = DiagnosticInfo, "facultatif sur un poste utilisant un binaire codebox précompilé"
+			status, detail = DiagnosticInfo, ui18n.T("diag.toolchain.go_optional")
 		}
-		return DiagnosticItem{Name: tool, Value: "introuvable", Detail: detail, Status: status}
+		return DiagnosticItem{Name: tool, Value: ui18n.T("diag.value.not_found"), Detail: detail, Status: status}
 	}
 	run := d.Run
 	if run == nil {
@@ -316,23 +318,23 @@ func (d Diagnostics) toolItem(ctx context.Context, tool string) DiagnosticItem {
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	res, runErr := run(probeCtx, path, versionProbeArgs(tool)...)
-	value := "trouvé"
+	value := ui18n.T("diag.value.found")
 	status := DiagnosticOK
 	detail := ""
 	if runErr != nil || res.ExitCode != 0 {
-		value = "inutilisable"
+		value = ui18n.T("diag.value.unusable")
 		status = DiagnosticFailed
 		if tool == "go" {
 			status = DiagnosticInfo
 		}
-		detail = fmt.Sprintf("échec de la sonde de version (code de sortie %d)", res.ExitCode)
+		detail = ui18n.Tf("diag.toolchain.version_probe_exit", map[string]any{"Code": res.ExitCode})
 		if runErr != nil {
-			detail = "impossible de lancer la sonde de version"
+			detail = ui18n.T("diag.toolchain.version_probe_start_failed")
 		}
 	} else if version := firstVersionToken(res.Stdout + res.Stderr); version != "" {
 		value = version
 	} else {
-		detail = "la sortie de version n'a pas été reconnue"
+		detail = ui18n.T("diag.toolchain.version_unrecognized")
 	}
 	return DiagnosticItem{Name: tool, Value: value, Detail: detail, Status: status}
 }
@@ -377,10 +379,9 @@ func (d Diagnostics) unreachedFallbackItem(kind CredentialKind) (DiagnosticItem,
 		return DiagnosticItem{}, false
 	}
 	return DiagnosticItem{
-		Name:  "Clé du magasin fichier",
-		Value: "présente, non lue",
-		Detail: fmt.Sprintf("le magasin %s n'a pas pu être lu, donc le magasin fichier contenant %q n'a pas été consulté ; "+
-			"déclarez-le avec 'codebox auth use-fallback %s', exportez OPENAI_COMPATIBLE_API_KEY ou ouvrez une session trousseau sur ce poste", kind, kind, kind),
+		Name:   ui18n.T("diag.item.file_store_key"),
+		Value:  ui18n.T("diag.value.present_unread"),
+		Detail: ui18n.Tf("diag.provider.unreached_fallback_detail", map[string]any{"Kind": string(kind)}),
 		Status: DiagnosticWarn,
 	}, true
 }
@@ -448,17 +449,17 @@ func (d Diagnostics) resolveDiagnosticOpenAICompatibleProvider(fs FS, projectDir
 }
 
 func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir string) DiagnosticSection {
-	section := DiagnosticSection{Title: "Vérification OpenAI-compatible"}
+	section := DiagnosticSection{Title: ui18n.T("diag.section.provider")}
 	provider, credRef, configured, err := d.resolveDiagnosticOpenAICompatibleProvider(fs, projectDir)
 	if err != nil {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Endpoint OpenAI-compatible", Value: "invalide", Detail: "configuration de plateforme invalide ou non approuvée", Status: DiagnosticFailed,
+			Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.invalid"), Detail: ui18n.T("diag.provider.invalid_config_detail"), Status: DiagnosticFailed,
 		})
 		return section
 	}
 	if !configured {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Endpoint OpenAI-compatible", Value: "non configuré", Detail: "aucune plateforme compatible OpenAI n'est active dans la configuration", Status: DiagnosticInfo,
+			Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.not_configured_masc"), Detail: ui18n.T("diag.provider.none_active_detail"), Status: DiagnosticInfo,
 		})
 		return section
 	}
@@ -475,9 +476,9 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir stri
 	if effectiveRef != "" {
 		if verr := ValidateProviderCredentialRef(provider, effectiveRef); verr != nil {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name:   "Endpoint OpenAI-compatible",
-				Value:  "invalide",
-				Detail: "la référence d'identifiant ne correspond pas à l'hôte configuré (" + provider.Host + ")",
+				Name:   ui18n.T("diag.item.openai_endpoint"),
+				Value:  ui18n.T("diag.value.invalid"),
+				Detail: ui18n.Tf("diag.provider.ref_mismatch_detail", map[string]any{"Host": provider.Host}),
 				Status: DiagnosticFailed,
 			})
 			return section
@@ -487,7 +488,7 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir stri
 	read := func(rctx context.Context, kind CredentialKind, from string) (string, string, error) {
 		if kind == CredentialOpenAICompatible && d.ReadOpenAICompatible != nil {
 			v, rerr := d.ReadOpenAICompatible(rctx)
-			return v, "trousseau", rerr
+			return v, "keyring", rerr
 		}
 		if d.ReadCredential != nil {
 			return d.ReadCredential(rctx, kind)
@@ -508,18 +509,28 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir stri
 	key, bindingSrc, _, _, resolveErr := resolveProviderWith(read, readCtx, cfg, provider, "")
 	cancelRead()
 	key = strings.TrimSpace(key)
-	source := "trousseau"
+	source := ui18n.T("diag.provider.source_keyring")
 	if bindingSrc == bindingSourceEnv {
-		source = "variable d'environnement"
+		source = ui18n.T("diag.provider.source_env")
 	}
 
 	if resolveErr != nil {
 		if !errors.Is(resolveErr, ErrCredentialNotFound) && !errors.Is(resolveErr, ErrFileStoreAbsent) && !errors.Is(resolveErr, ErrFileStoreNotConsented) {
 			var storeErr *StoreError
 			if errors.As(resolveErr, &storeErr) {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{
+					Name:   ui18n.T("diag.item.openai_keyring"),
+					Value:  storeErr.State,
+					Detail: ui18n.Tf("diag.provider.store_read_failed_detail", map[string]any{"Kind": storeErr.Kind}),
+					Status: DiagnosticWarn,
+				})
 			} else {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau OpenAI-compatible", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{
+					Name:   ui18n.T("diag.item.openai_keyring"),
+					Value:  ui18n.T("diag.value.unverified"),
+					Detail: ui18n.T("diag.provider.key_read_failed_detail"),
+					Status: DiagnosticWarn,
+				})
 			}
 			fallbackKind := CredentialOpenAICompatible
 			if effectiveRef != "" {
@@ -532,12 +543,12 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir stri
 	}
 	if key == "" {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Clé OpenAI-compatible", Value: "non configurée", Detail: "définissez OPENAI_COMPATIBLE_API_KEY, enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'", Status: DiagnosticWarn,
+			Name: ui18n.T("diag.item.openai_key"), Value: ui18n.T("diag.value.not_configured_fem"), Detail: ui18n.T("diag.provider.key_missing_detail"), Status: DiagnosticWarn,
 		})
 		return section
 	}
 	section.Items = append(section.Items, DiagnosticItem{
-		Name: "Clé OpenAI-compatible", Value: "présente", Detail: source + " ; la valeur de la clé n'est jamais affichée", Status: DiagnosticOK,
+		Name: ui18n.T("diag.item.openai_key"), Value: ui18n.T("diag.value.present_fem"), Detail: ui18n.Tf("diag.provider.key_present_detail", map[string]any{"Source": source}), Status: DiagnosticOK,
 	})
 	probe := d.ProbeProvider
 	if probe == nil {
@@ -557,43 +568,43 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS, projectDir stri
 	probeDetail := strings.ReplaceAll(result.Detail, key, "[redacted]")
 	switch {
 	case result.Rejected:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.rejected"), Detail: probeDetail, Status: DiagnosticFailed})
 	case result.Incompatible:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "incompatible", Detail: probeDetail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.incompatible"), Detail: probeDetail, Status: DiagnosticFailed})
 	case result.Unreachable:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.unreachable"), Detail: probeDetail, Status: DiagnosticWarn})
 	default:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint OpenAI-compatible", Value: "vérifié", Detail: "le catalogue de modèles (" + provider.Host + ") a accepté la clé", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.openai_endpoint"), Value: ui18n.T("diag.value.verified"), Detail: ui18n.Tf("diag.provider.endpoint_verified_detail", map[string]any{"Host": provider.Host}), Status: DiagnosticOK})
 	}
 	return section
 }
 
 func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projectDir string) DiagnosticSection {
-	section := DiagnosticSection{Title: "Skills et MCP du projet"}
+	section := DiagnosticSection{Title: ui18n.T("diag.section.project")}
 	project, err := DiscoverProject(projectDir)
 	if err != nil {
-		return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: "Projet", Value: "indisponible", Detail: err.Error(), Status: DiagnosticFailed}}}
+		return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: ui18n.T("diag.item.project"), Value: ui18n.T("diag.value.unavailable"), Detail: err.Error(), Status: DiagnosticFailed}}}
 	}
 	manifestPath := ProjectManifestPath(project.Root)
 	manifest, err := ReadProjectManifest(fs, manifestPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: "Projet", Value: project.Name, Detail: "aucun manifeste .codebox ; lancez 'codebox init'", Status: DiagnosticInfo}}}
+			return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: ui18n.T("diag.item.project"), Value: project.Name, Detail: ui18n.T("diag.project.no_manifest_detail"), Status: DiagnosticInfo}}}
 		}
-		return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: "Projet", Value: project.Name, Detail: err.Error(), Status: DiagnosticFailed}}}
+		return DiagnosticSection{Title: section.Title, Items: []DiagnosticItem{{Name: ui18n.T("diag.item.project"), Value: project.Name, Detail: err.Error(), Status: DiagnosticFailed}}}
 	}
 	runtimeName := manifest.Runtime
 	if runtimeName == "" {
-		runtimeName = "par défaut (microsandbox)"
+		runtimeName = ui18n.T("diag.project.default_runtime")
 	}
 	isolation := manifest.Isolation
 	if isolation == "" {
-		isolation = "par défaut (full)"
+		isolation = ui18n.T("diag.project.default_isolation")
 	}
 	section.Items = append(section.Items,
-		DiagnosticItem{Name: "Projet", Value: project.Name, Detail: "projet actuel", Status: DiagnosticInfo},
-		DiagnosticItem{Name: "Runtime déclaré", Value: runtimeName, Status: DiagnosticInfo},
-		DiagnosticItem{Name: "Isolation déclarée", Value: isolation, Status: DiagnosticInfo},
+		DiagnosticItem{Name: ui18n.T("diag.item.project"), Value: project.Name, Detail: ui18n.T("diag.project.current_detail"), Status: DiagnosticInfo},
+		DiagnosticItem{Name: ui18n.T("diag.item.declared_runtime"), Value: runtimeName, Status: DiagnosticInfo},
+		DiagnosticItem{Name: ui18n.T("diag.item.declared_isolation"), Value: isolation, Status: DiagnosticInfo},
 	)
 	for _, p := range manifest.Providers {
 		if p.Kind != ProviderLocal {
@@ -602,7 +613,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 		resolved, resolveErr := ResolveProvider(p)
 		if resolveErr != nil {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name: "Serveur de modèles local", Value: "invalide", Detail: resolveErr.Error(), Status: DiagnosticWarn,
+				Name: ui18n.T("diag.item.local_model_server"), Value: ui18n.T("diag.value.invalid"), Detail: resolveErr.Error(), Status: DiagnosticWarn,
 			})
 			break
 		}
@@ -618,16 +629,16 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 		label := fmt.Sprintf("%s (%s)", resolved.Name, resolved.BaseURL)
 		if probeErr != nil {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name:   "Serveur de modèles local",
+				Name:   ui18n.T("diag.item.local_model_server"),
 				Value:  label,
-				Detail: "inaccessible ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server none --yes'",
+				Detail: ui18n.T("diag.project.local_server_unreachable_detail"),
 				Status: DiagnosticWarn,
 			})
 		} else {
 			section.Items = append(section.Items, DiagnosticItem{
-				Name:   "Serveur de modèles local",
+				Name:   ui18n.T("diag.item.local_model_server"),
 				Value:  label,
-				Detail: fmt.Sprintf("joignable (%d modèle(s) ; port du poste %d)", len(models), resolved.LocalPort),
+				Detail: ui18n.Tp("diag.project.local_server_reachable_detail", len(models), map[string]any{"Port": resolved.LocalPort}),
 				Status: DiagnosticOK,
 			})
 		}
@@ -635,55 +646,55 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 	}
 	if _, err := fs.ReadFile(ProjectUpdateJournalPath(project.Root)); err == nil {
 		section.Items = append(section.Items, DiagnosticItem{
-			Name: "Mise à jour du projet en attente", Value: "récupération nécessaire", Detail: "doctor n'a ni récupéré ni modifié la transaction ; lancez 'codebox update --recover'", Status: DiagnosticWarn,
+			Name: ui18n.T("diag.item.pending_project_update"), Value: ui18n.T("diag.value.recovery_needed"), Detail: ui18n.T("diag.project.pending_update_detail"), Status: DiagnosticWarn,
 		})
 	} else if !os.IsNotExist(err) {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Mise à jour du projet en attente", Value: "illisible", Detail: err.Error(), Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.pending_project_update"), Value: ui18n.T("diag.value.unreadable"), Detail: err.Error(), Status: DiagnosticWarn})
 	}
 
 	packages, ids, localOnly, err := ReadProjectSkillDiagnosticState(fs, project.Root, stateDir, project.InstanceName())
 	if err != nil {
-		value := "erreur"
+		value := ui18n.T("diag.value.error")
 		detail := err.Error()
 		if len(ids) > 0 {
-			value = fmt.Sprintf("%d sélectionnés ; non prêts", len(ids))
+			value = ui18n.Tp("diag.project.selected_not_ready", len(ids), nil)
 			detail = strings.Join(ids, ", ") + ": " + err.Error()
 		}
-		section.Items = append(section.Items, DiagnosticItem{Name: "Skills", Value: value, Detail: detail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skills"), Value: value, Detail: detail, Status: DiagnosticFailed})
 		if localOnly {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du repo", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skill_storage"), Value: ui18n.T("diag.value.on_this_host"), Detail: ui18n.T("diag.project.skill_storage_local_detail"), Status: DiagnosticInfo})
 		} else if len(ids) > 0 {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "versionné", Detail: "le manifeste et le fichier de verrouillage sont dans le projet", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skill_storage"), Value: ui18n.T("diag.value.versioned"), Detail: ui18n.T("diag.project.skill_storage_versioned_detail"), Status: DiagnosticInfo})
 		}
 	} else if len(ids) == 0 {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Skills", Value: "aucun sélectionné", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skills"), Value: ui18n.T("diag.value.none_selected"), Status: DiagnosticInfo})
 	} else {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Skills", Value: fmt.Sprintf("%d sélectionnés", len(ids)), Detail: strings.Join(ids, ", "), Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skills"), Value: ui18n.Tp("diag.project.selected_count", len(ids), nil), Detail: strings.Join(ids, ", "), Status: DiagnosticOK})
 		for _, pkg := range packages {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Artefact de skill", Value: pkg.ID, Detail: shortDigest(pkg.Lock.SHA256), Status: DiagnosticOK})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skill_artifact"), Value: pkg.ID, Detail: shortDigest(pkg.Lock.SHA256), Status: DiagnosticOK})
 		}
 		if localOnly {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du repo", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skill_storage"), Value: ui18n.T("diag.value.on_this_host"), Detail: ui18n.T("diag.project.skill_storage_local_detail"), Status: DiagnosticInfo})
 		} else {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "versionné", Detail: "le manifeste et le fichier de verrouillage sont dans le projet", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.skill_storage"), Value: ui18n.T("diag.value.versioned"), Detail: ui18n.T("diag.project.skill_storage_versioned_detail"), Status: DiagnosticInfo})
 		}
 	}
 
 	selected, err := ValidateMCPConnectorIDs(manifest.MCPConnectors)
 	if err != nil {
-		section.Items = append(section.Items, DiagnosticItem{Name: "MCPs", Value: "erreur", Detail: err.Error(), Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.mcps"), Value: ui18n.T("diag.value.error"), Detail: err.Error(), Status: DiagnosticFailed})
 	} else if len(selected) == 0 {
-		section.Items = append(section.Items, DiagnosticItem{Name: "MCPs", Value: "aucun sélectionné", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.mcps"), Value: ui18n.T("diag.value.none_selected"), Status: DiagnosticInfo})
 	} else {
-		section.Items = append(section.Items, DiagnosticItem{Name: "MCPs", Value: fmt.Sprintf("%d sélectionnés", len(selected)), Detail: strings.Join(selected, ", "), Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.mcps"), Value: ui18n.Tp("diag.project.selected_count", len(selected), nil), Detail: strings.Join(selected, ", "), Status: DiagnosticInfo})
 		for _, choice := range MCPSelections() {
 			if !containsMCPConnector(selected, choice.ID) {
 				continue
 			}
 			if choice.Local {
-				section.Items = append(section.Items, DiagnosticItem{Name: "MCP sandbox " + choice.ID, Value: "sélectionné", Detail: "la disponibilité suppose un test d'intégration sandbox actif", Status: DiagnosticInfo})
+				section.Items = append(section.Items, DiagnosticItem{Name: ui18n.Tf("diag.item.mcp_sandbox", map[string]any{"ID": choice.ID}), Value: ui18n.T("diag.value.selected"), Detail: ui18n.T("diag.project.mcp_sandbox_detail"), Status: DiagnosticInfo})
 			} else {
-				section.Items = append(section.Items, DiagnosticItem{Name: "MCP distant " + choice.ID, Value: "sélectionné", Detail: "l'établissement de la connexion n'est pas testé par setup doctor", Status: DiagnosticInfo})
+				section.Items = append(section.Items, DiagnosticItem{Name: ui18n.Tf("diag.item.mcp_remote", map[string]any{"ID": choice.ID}), Value: ui18n.T("diag.value.selected"), Detail: ui18n.T("diag.project.mcp_remote_detail"), Status: DiagnosticInfo})
 			}
 		}
 	}
@@ -691,7 +702,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 }
 
 func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir string) DiagnosticSection {
-	section := DiagnosticSection{Title: "Stockage des identifiants"}
+	section := DiagnosticSection{Title: ui18n.T("diag.section.credentials")}
 	journal, err := ReadSetupJournal(fs, stateDir)
 	verifyStore := d.VerifyStore
 	if verifyStore == nil {
@@ -704,17 +715,17 @@ func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir stri
 	cancel()
 	if storeErr == nil {
 		// The probe does not write, so it cannot promise a write will land.
-		section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: storeKind, Detail: "sonde en lecture seule réussie ; une collection verrouillée peut encore refuser les écritures", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.keyring_availability"), Value: storeKind, Detail: ui18n.T("diag.cred.readonly_probe_ok_detail"), Status: DiagnosticOK})
 	} else {
 		var typed *StoreError
 		if errors.As(storeErr, &typed) {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: typed.State, Detail: "le magasin " + typed.Kind + " n'a pas pu être vérifié", Status: DiagnosticWarn})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.keyring_availability"), Value: typed.State, Detail: ui18n.Tf("diag.cred.store_verify_failed_detail", map[string]any{"Kind": typed.Kind}), Status: DiagnosticWarn})
 		} else {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: "non vérifié", Detail: "échec de la sonde en lecture seule", Status: DiagnosticWarn})
+			section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.keyring_availability"), Value: ui18n.T("diag.value.unverified"), Detail: ui18n.T("diag.cred.readonly_probe_failed_detail"), Status: DiagnosticWarn})
 		}
 	}
 	if journal.StoreKind != "" {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau", Value: journal.StoreKind, Detail: "type seul ; aucune valeur secrète n'est affichée", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.keyring"), Value: journal.StoreKind, Detail: ui18n.T("diag.cred.store_kind_only_detail"), Status: DiagnosticInfo})
 	}
 	// The inventory comes from the store, never from the journal: a setup
 	// that finishes removes its journal, so the journal cannot prove that a
@@ -727,9 +738,9 @@ func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir stri
 	// journal contents alone cannot distinguish.
 	section.Items = append(section.Items, setupJournalItem(fs, stateDir, journal, err))
 	if us, err := d.userSettings(fs); err != nil {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Paramètres utilisateur", Value: "erreur", Detail: err.Error(), Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.user_settings"), Value: ui18n.T("diag.value.error"), Detail: err.Error(), Status: DiagnosticFailed})
 	} else if us.CredentialRef != "" {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Référence de clé par défaut", Value: "configurée", Detail: "nom de la référence omis du rapport", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: ui18n.T("diag.item.default_key_ref"), Value: ui18n.T("diag.value.configured_fem"), Detail: ui18n.T("diag.cred.ref_omitted_detail"), Status: DiagnosticInfo})
 	}
 	return section
 }
@@ -747,7 +758,7 @@ func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir stri
 // all is not a failure: the run path resolves credentials from the consented
 // file fallback there, so doctor still reports that inventory.
 func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
-	detail := "lu depuis le trousseau ; seuls les types sont indiqués, les valeurs ne sont jamais affichées"
+	detail := ui18n.T("diag.cred.read_from_keyring_detail")
 	read := d.ReadCredential
 	if read == nil {
 		read = func(ctx context.Context, kind CredentialKind) (string, string, error) {
@@ -782,56 +793,69 @@ func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
 	}
 	if len(stored) == 0 && len(absent) == 0 {
 		// Nothing was read at all, so nothing is known about the inventory.
-		return DiagnosticItem{Name: "Clés enregistrées", Value: "non lues", Status: DiagnosticWarn,
-			Detail: "le trousseau a refusé toutes les lectures, ce qui ne prouve pas qu'aucune clé n'est enregistrée"}
+		return DiagnosticItem{
+			Name:   ui18n.T("diag.item.stored_keys"),
+			Value:  ui18n.T("diag.value.not_read"),
+			Status: DiagnosticWarn,
+			Detail: ui18n.T("diag.cred.all_reads_refused_detail"),
+		}
 	}
-	value := "aucune"
+	value := ui18n.T("diag.value.none_fem")
 	status := DiagnosticInfo
 	if len(stored) > 0 {
 		value = strings.Join(stored, ", ")
 		if len(stores) > 0 {
-			detail = fmt.Sprintf("lu depuis le trousseau %s ; seuls les types sont indiqués, les valeurs ne sont jamais affichées", strings.Join(stores, " et "))
+			detail = ui18n.Tf("diag.cred.read_from_stores_detail", map[string]any{
+				"Stores": strings.Join(stores, " "+ui18n.T("diag.list.and")+" "),
+			})
 		}
 		status = DiagnosticOK
 	}
 	if len(stored) == 0 && len(unreadable) == 0 {
-		detail = "le magasin ne contient aucun des types connus ; enregistrez une clé avec 'codebox auth add openai-compatible' ou lancez 'codebox setup'"
+		detail = ui18n.T("diag.cred.none_stored_detail")
 	}
 	if len(unreadable) > 0 {
 		if len(stored) == 0 {
-			value = "inconnues"
+			value = ui18n.T("diag.value.unknown_fem_pl")
 		} else {
-			value += " (partiel)"
+			value = ui18n.Tf("diag.cred.partial_value", map[string]any{"Value": value})
 		}
 		return DiagnosticItem{
-			Name: "Clés enregistrées", Value: value, Status: DiagnosticWarn,
-			Detail: fmt.Sprintf("%s ; illisibles : %s (le magasin a refusé la lecture, ce qui ne prouve pas l'absence)", detail, strings.Join(unreadable, ", ")),
+			Name:   ui18n.T("diag.item.stored_keys"),
+			Value:  value,
+			Status: DiagnosticWarn,
+			Detail: ui18n.Tf("diag.cred.unreadable_detail", map[string]any{
+				"Detail":     detail,
+				"Unreadable": strings.Join(unreadable, ", "),
+			}),
 		}
 	}
-	return DiagnosticItem{Name: "Clés enregistrées", Value: value, Detail: detail, Status: status}
+	return DiagnosticItem{Name: ui18n.T("diag.item.stored_keys"), Value: value, Detail: detail, Status: status}
 }
 
 // setupJournalItem reports the wizard's progress record as what it is: a
 // resume marker. Its absence proves neither setup history nor credential absence.
 func setupJournalItem(fs FS, stateDir string, journal SetupJournal, readErr error) DiagnosticItem {
 	if readErr != nil {
-		return DiagnosticItem{Name: "Journal de setup", Value: "erreur", Detail: readErr.Error(), Status: DiagnosticFailed}
+		return DiagnosticItem{Name: ui18n.T("diag.item.setup_journal"), Value: ui18n.T("diag.value.error"), Detail: readErr.Error(), Status: DiagnosticFailed}
 	}
 	if _, err := fs.ReadFile(SetupJournalPath(stateDir)); err != nil {
 		if os.IsNotExist(err) {
-			return DiagnosticItem{Name: "Journal de setup", Value: "absent", Detail: "aucun point de reprise de setup n'est présent ; le journal n'est pas un inventaire des clés enregistrées", Status: DiagnosticInfo}
+			return DiagnosticItem{Name: ui18n.T("diag.item.setup_journal"), Value: ui18n.T("diag.value.absent"), Detail: ui18n.T("diag.journal.absent_detail"), Status: DiagnosticInfo}
 		}
-		return DiagnosticItem{Name: "Journal de setup", Value: "illisible", Detail: "le fichier journal n'a pas pu être lu", Status: DiagnosticWarn}
+		return DiagnosticItem{Name: ui18n.T("diag.item.setup_journal"), Value: ui18n.T("diag.value.unreadable"), Detail: ui18n.T("diag.journal.unreadable_detail"), Status: DiagnosticWarn}
 	}
 	value := string(journal.Stage)
 	if value == "" {
-		value = "en cours"
+		value = ui18n.T("diag.value.in_progress")
 	}
-	detail := "setup interrompu : relancez 'codebox setup' pour reprendre"
+	detail := ui18n.T("diag.journal.interrupted_detail")
 	if len(journal.CredentialKinds) > 0 {
-		detail = fmt.Sprintf("setup interrompu : %s enregistrés à ce stade ; le trousseau fait foi sur ce qui est réellement stocké", strings.Join(journal.CredentialKinds, ", "))
+		detail = ui18n.Tf("diag.journal.interrupted_kinds_detail", map[string]any{
+			"Kinds": strings.Join(journal.CredentialKinds, ", "),
+		})
 	}
-	return DiagnosticItem{Name: "Journal de setup", Value: value, Detail: detail, Status: DiagnosticWarn}
+	return DiagnosticItem{Name: ui18n.T("diag.item.setup_journal"), Value: value, Detail: detail, Status: DiagnosticWarn}
 }
 
 func verifyCredentialStore(ctx context.Context, preferred string) (string, error) {
@@ -847,7 +871,7 @@ func verifyCredentialStore(ctx context.Context, preferred string) (string, error
 	}
 	store := DefaultCredentialStore()
 	if store == nil {
-		return "none", errors.New("trousseau natif non pris en charge sur cette plateforme")
+		return "none", errors.New("native credential store is not supported on this platform")
 	}
 	if err := store.Verify(ctx); err != nil {
 		return store.Kind(), err
@@ -916,21 +940,21 @@ func statusFor(ok bool) DiagnosticStatus {
 
 func yesNo(ok bool) string {
 	if ok {
-		return "ok"
+		return ui18n.T("diag.value.ok")
 	}
-	return "échec"
+	return ui18n.T("diag.value.failed")
 }
 
 func humanFreeBytes(n int64) string {
 	switch {
 	case n < 0:
-		return "inconnu"
+		return ui18n.T("diag.value.unknown_masc")
 	case n >= 1<<30:
-		return fmt.Sprintf("%.1f Go", float64(n)/(1<<30))
+		return ui18n.Tf("diag.size.gib", map[string]any{"Value": fmt.Sprintf("%.1f", float64(n)/(1<<30))})
 	case n >= 1<<20:
-		return fmt.Sprintf("%.1f Mo", float64(n)/(1<<20))
+		return ui18n.Tf("diag.size.mib", map[string]any{"Value": fmt.Sprintf("%.1f", float64(n)/(1<<20))})
 	default:
-		return fmt.Sprintf("%d o", n)
+		return ui18n.Tf("diag.size.b", map[string]any{"Value": n})
 	}
 }
 
@@ -946,7 +970,7 @@ func (r DiagnosticsReport) SummaryPath() string {
 		}
 	}
 	if len(failed) == 0 {
-		return "ok"
+		return ui18n.T("diag.value.ok")
 	}
-	return "échec : " + strings.Join(failed, ", ")
+	return ui18n.Tf("diag.summary.failed", map[string]any{"Items": strings.Join(failed, ", ")})
 }

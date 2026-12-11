@@ -8,6 +8,8 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -80,15 +82,25 @@ func TestInvocationContextPrecedenceAndConflicts(t *testing.T) {
 			t.Fatalf("explicit native resolution = %+v, want %s/native/!fallback", resolvedFlag, nativeID)
 		}
 
-		// 3. Conflicting global and subcommand store flags are rejected.
-		if _, err := invFlag.WithCredentialStore("file", false); err == nil {
-			t.Fatal("expected conflict between global native store and subcommand file store")
+		// 3. Conflicting global and subcommand store flags are rejected (EN and FR).
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		if _, err := invFlag.WithCredentialStore("file", false); err == nil || !strings.Contains(err.Error(), "Select exactly one credential store.") {
+			t.Fatalf("expected English conflict between global native store and subcommand file store, got %v", err)
 		}
 
-		// 4. --fallback + non-file --credential-store is rejected.
-		if _, err := newInvocation(reg, nativeID, true); err == nil {
-			t.Fatal("expected conflict between --fallback and native --credential-store")
+		// 4. --fallback + non-file --credential-store is rejected (EN and FR).
+		if _, err := newInvocation(reg, nativeID, true); err == nil || !strings.Contains(err.Error(), "--fallback and --credential-store") {
+			t.Fatalf("expected English conflict between --fallback and native --credential-store, got %v", err)
 		}
+		t.Run("french conflicts", func(t *testing.T) {
+			i18ntest.UseLocale(t, i18n.LocaleFrench)
+			if _, err := invFlag.WithCredentialStore("file", false); err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un trousseau") {
+				t.Fatalf("expected French store conflict, got %v", err)
+			}
+			if _, err := newInvocation(reg, nativeID, true); err == nil || !strings.Contains(err.Error(), "sont incompatibles") {
+				t.Fatalf("expected French fallback conflict, got %v", err)
+			}
+		})
 	}
 
 	// 5. Context round-trip preserves InvocationContext and StoreScope.
@@ -198,7 +210,7 @@ func TestModelRefIsLocalMatchesCustomInstanceID(t *testing.T) {
 	if modelRefIsLocal("openrouter/gpt-4.1", providers) {
 		t.Fatal("openrouter/gpt-4.1 must not be recognized as local")
 	}
-	// Verify error messages remain French when invalid store is passed.
+	// Verify error mentions the unknown store when an invalid store is passed.
 	reg, err := newPluginRegistry()
 	if err != nil {
 		t.Fatal(err)

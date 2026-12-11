@@ -1,17 +1,19 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 func portsCommand(args []string) (int, error) {
 	if len(args) == 0 || args[0] == "list" {
 		if len(args) > 1 {
-			return 2, fmt.Errorf("usage : codebox ports list | add <host[:guest]> | remove <host>")
+			return 2, errors.New(ui18n.T("ports.usage"))
 		}
 		pc, err := codebox.DiscoverProject(".")
 		if err != nil {
@@ -19,13 +21,13 @@ func portsCommand(args []string) (int, error) {
 		}
 		pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root))
 		if err != nil {
-			return 1, fmt.Errorf("lire la configuration des ports du projet : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("ports.read_config_failed"), err)
 		}
 		if err := codebox.ValidatePortMappings(pm.Ports); err != nil {
-			return 1, fmt.Errorf("configuration des ports du projet invalide : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("ports.invalid_config"), err)
 		}
 		if len(pm.Ports) == 0 {
-			fmt.Println("Aucun port de preview publié par défaut. Ajoutez-en un à la demande avec 'codebox ports add <port>'.")
+			fmt.Println(ui18n.T("ports.empty"))
 			return 0, nil
 		}
 		for _, p := range pm.Ports {
@@ -34,7 +36,7 @@ func portsCommand(args []string) (int, error) {
 		return 0, nil
 	}
 	if len(args) != 2 || (args[0] != "add" && args[0] != "remove") {
-		return 2, fmt.Errorf("usage : codebox ports list | add <host[:guest]> | remove <host>")
+		return 2, errors.New(ui18n.T("ports.usage"))
 	}
 	pc, err := codebox.DiscoverProject(".")
 	if err != nil {
@@ -43,17 +45,17 @@ func portsCommand(args []string) (int, error) {
 	path := codebox.ProjectManifestPath(pc.Root)
 	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, path)
 	if err != nil {
-		return 1, fmt.Errorf("lire la configuration des ports du projet : %w", err)
+		return 1, fmt.Errorf("%s %w", ui18n.T("ports.read_config_failed"), err)
 	}
 	if err := codebox.ValidatePortMappings(pm.Ports); err != nil {
-		return 1, fmt.Errorf("configuration des ports du projet invalide : %w", err)
+		return 1, fmt.Errorf("%s %w", ui18n.T("ports.invalid_config"), err)
 	}
 	ports := append([]codebox.PortMapping(nil), pm.Ports...)
 	switch args[0] {
 	case "add":
 		parts := strings.Split(args[1], ":")
 		if len(parts) > 2 {
-			return 2, fmt.Errorf("la correspondance de port doit être host ou host:guest")
+			return 2, errors.New(ui18n.T("ports.invalid_mapping"))
 		}
 		host, err := parsePort(parts[0])
 		if err != nil {
@@ -68,7 +70,7 @@ func portsCommand(args []string) (int, error) {
 		}
 		for _, p := range ports {
 			if p.Host == host {
-				return 2, fmt.Errorf("le port du poste %d est déjà configuré ; supprimez-le avant de le remapper", host)
+				return 2, errors.New(ui18n.Tf("ports.already_configured", map[string]any{"Port": host}))
 			}
 		}
 		ports = append(ports, codebox.PortMapping{Host: host, Guest: guest})
@@ -87,7 +89,7 @@ func portsCommand(args []string) (int, error) {
 			filtered = append(filtered, p)
 		}
 		if !found {
-			return 1, fmt.Errorf("le port du poste %d n'est pas configuré", host)
+			return 1, errors.New(ui18n.Tf("ports.not_configured", map[string]any{"Port": host}))
 		}
 		ports = filtered
 	}
@@ -97,16 +99,16 @@ func portsCommand(args []string) (int, error) {
 	if err := codebox.WriteProjectPorts(codebox.DefaultFS, path, ports); err != nil {
 		return 1, err
 	}
-	fmt.Printf("Enregistré %d correspondance(s) de port de preview dans %s.\n", len(ports), path)
-	fmt.Println("Les changements ne s'appliquent qu'à la création de la sandbox Microsandbox ; un redémarrage ordinaire ne les appliquera pas.")
-	fmt.Println("Pour les appliquer, lancez 'codebox recreate --runtime microsandbox' après avoir confirmé que les fichiers et sessions propres à la sandbox peuvent être perdus.")
+	fmt.Println(ui18n.Tp("ports.saved", len(ports), map[string]any{"Path": path}))
+	fmt.Println(ui18n.T("ports.apply_on_create_only"))
+	fmt.Println(ui18n.T("ports.apply_recreate_hint"))
 	return 0, nil
 }
 
 func parsePort(value string) (uint16, error) {
 	n, err := strconv.ParseUint(value, 10, 16)
 	if err != nil || n == 0 {
-		return 0, fmt.Errorf("port TCP %q invalide : un nombre de 1 à 65535 est attendu", value)
+		return 0, errors.New(ui18n.Tf("ports.invalid_tcp_port", map[string]any{"Port": value}))
 	}
 	return uint16(n), nil
 }

@@ -27,10 +27,10 @@ func TestBindingsApproveRecordsNothingWhenItCannotResolve(t *testing.T) {
 		t.Fatalf("approving an unimported variable must fail: code=%d err=%v", code, err)
 	}
 	// The message must not claim an approval was recorded.
-	if strings.Contains(err.Error(), "l'approbation a été enregistrée") {
+	if strings.Contains(err.Error(), "approval was recorded") {
 		t.Fatalf("nothing was recorded, so the message must not say it was: %v", err)
 	}
-	if !strings.Contains(err.Error(), "rien n'a été enregistré") {
+	if !strings.Contains(err.Error(), "nothing was recorded") {
 		t.Fatalf("the refusal must state that no state changed: %v", err)
 	}
 

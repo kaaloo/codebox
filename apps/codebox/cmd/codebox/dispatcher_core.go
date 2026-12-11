@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
@@ -562,7 +564,7 @@ func buildCoreLaunchDispatcher(
 			if isLaunchAction(action) {
 				return nil, nil, err
 			}
-			fmt.Fprintf(os.Stderr, "Attention : les secrets de développement partagés ne sont pas configurés (%v)\n", err)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("dispatch.warn.shared_secrets_unconfigured", map[string]any{"Err": err}))
 		}
 	}
 
@@ -672,7 +674,7 @@ func buildCoreLaunchDispatcher(
 // plugin.WorkspaceSealed.
 func resolveSealedWorkspaceRuntimeID(reg *plugins.Registry, requested string) (string, error) {
 	if reg == nil {
-		return "", fmt.Errorf("registre de plugins manquant")
+		return "", errors.New("missing plugin registry")
 	}
 	if req := strings.TrimSpace(requested); req != "" {
 		rt, err := reg.ResolveRuntime(req)
@@ -680,7 +682,7 @@ func resolveSealedWorkspaceRuntimeID(reg *plugins.Registry, requested string) (s
 			return "", err
 		}
 		if rt.Capabilities().WorkspaceMode != plugins.WorkspaceSealed {
-			return "", fmt.Errorf("le runtime %s n'utilise pas de workspace isolé ; la commande workspace s'applique uniquement aux runtimes à workspace isolé", rt.Meta().DisplayName)
+			return "", errors.New(ui18n.Tf("dispatch.err.workspace_requires_sealed", map[string]any{"Runtime": rt.Meta().DisplayName}))
 		}
 		return rt.Meta().ID, nil
 	}
@@ -692,7 +694,7 @@ func resolveSealedWorkspaceRuntimeID(reg *plugins.Registry, requested string) (s
 			return rt.Meta().ID, nil
 		}
 	}
-	return "", fmt.Errorf("aucun runtime à workspace isolé n'est disponible dans cette compilation")
+	return "", errors.New(ui18n.T("dispatch.err.no_sealed_runtime"))
 }
 
 // waitLaunchReadyCore waits for full or backend readiness after StartOrReconcile,
@@ -718,7 +720,7 @@ func waitLaunchReadyCore(ctx context.Context, cfg codebox.Config, launch *codebo
 		health.Progress = os.Stderr
 	}
 	if err := codebox.WaitHealthy(ctx, endpoint, cfg.Username, cfg.Password, health, nil); err != nil {
-		return fmt.Errorf("%w\n  Lancez 'codebox logs' pour inspecter le backend", err)
+		return wrapLocalizedError(ui18n.Tf("dispatch.err.backend_unhealthy_hint", map[string]any{"Err": err}), err)
 	}
 	return nil
 }
@@ -739,7 +741,7 @@ func coreLifecycleCmd(d *core.Dispatcher, runtimeID, action string, follow bool)
 	case "shell":
 		err = d.Shell(ctx, runtimeID)
 	default:
-		return 2, fmt.Errorf("action non prise en charge %q", action)
+		return 2, fmt.Errorf("unsupported action %q", action)
 	}
 	return 0, err
 }

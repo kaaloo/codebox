@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 func TestParseDNSNameservers(t *testing.T) {
@@ -164,11 +167,20 @@ func TestCheckGuestDNS(t *testing.T) {
 			t.Fatal("expected diagnostic when guest DNS fails while host resolves")
 		}
 		msg := diag.Error()
-		for _, want := range []string{DefaultOpenAICompatibleHost, "IPv6 lien-local", "fe80::1%en0", "networksetup -setdnsservers", "codebox restart", "CODEBOX_DNS_NAMESERVERS"} {
+		for _, want := range []string{DefaultOpenAICompatibleHost, "link-local IPv6", "fe80::1%en0", "networksetup -setdnsservers", "codebox restart", "CODEBOX_DNS_NAMESERVERS"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("diagnostic missing %q:\n%s", want, msg)
 			}
 		}
+		t.Run("french locale", func(t *testing.T) {
+			i18ntest.UseLocale(t, i18n.LocaleFrench)
+			frMsg := diag.Error()
+			for _, want := range []string{DefaultOpenAICompatibleHost, "IPv6 lien-local", "fe80::1%en0", "Contournement"} {
+				if !strings.Contains(frMsg, want) {
+					t.Errorf("French diagnostic missing %q:\n%s", want, frMsg)
+				}
+			}
+		})
 	})
 
 	t.Run("guest fails while host has routable DNS points to restart", func(t *testing.T) {
@@ -190,7 +202,7 @@ func TestCheckGuestDNS(t *testing.T) {
 			t.Fatal("expected diagnostic when guest DNS is stale")
 		}
 		msg := diag.Error()
-		for _, want := range []string{DefaultOpenAICompatibleHost, "démarrage", "codebox restart"} {
+		for _, want := range []string{DefaultOpenAICompatibleHost, "startup", "codebox restart"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("diagnostic missing %q:\n%s", want, msg)
 			}
@@ -215,7 +227,7 @@ func TestCheckGuestDNS(t *testing.T) {
 		if diag == nil {
 			t.Fatal("expected diagnostic when guest DNS probe times out while host resolves")
 		}
-		if !strings.Contains(diag.Error(), "IPv6 lien-local") {
+		if !strings.Contains(diag.Error(), "link-local IPv6") {
 			t.Fatalf("unexpected diagnostic: %s", diag.Error())
 		}
 	})
@@ -378,23 +390,23 @@ func TestDiagnosticsReportsLinkLocalIPv6HostDNS(t *testing.T) {
 	}.Collect(context.Background())
 	var found bool
 	for _, sec := range report.Sections {
-		if sec.Title != "Capacité du poste" {
+		if sec.Title != "Host capability" {
 			continue
 		}
 		for _, item := range sec.Items {
-			if item.Name == "DNS du poste" {
+			if item.Name == "Host DNS" {
 				found = true
 				if item.Status != DiagnosticWarn {
 					t.Fatalf("host DNS status = %v, want warn", item.Status)
 				}
-				if !strings.Contains(item.Detail, "IPv6 lien-local") || !strings.Contains(item.Detail, "networksetup") {
+				if !strings.Contains(item.Detail, "link-local IPv6") || !strings.Contains(item.Detail, "networksetup") {
 					t.Fatalf("unexpected host DNS detail: %q", item.Detail)
 				}
 			}
 		}
 	}
 	if !found {
-		t.Fatal("missing DNS du poste item in diagnostics report")
+		t.Fatal("missing Host DNS item in diagnostics report")
 	}
 }
 

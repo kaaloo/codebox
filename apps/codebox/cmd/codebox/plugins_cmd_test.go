@@ -47,13 +47,13 @@ func TestWritePluginsReportTextAndJSON(t *testing.T) {
 	}
 	text := textBuf.String()
 	for _, want := range []string{
-		"Plugins compilés (plateforme : " + reg.GOOS() + ")",
-		"Runtimes :",
-		"Agents :",
-		"Fournisseurs d'inférence :",
-		"Trousseaux d'identifiants :",
-		"Sources de secrets de projet :",
-		"[défaut]",
+		"Compiled-in plugins (platform: " + reg.GOOS() + ")",
+		"Runtimes:",
+		"Agents:",
+		"Inference providers:",
+		"Credential stores:",
+		"Project secret sources:",
+		"[default]",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
@@ -86,7 +86,7 @@ func TestWritePluginsReportTextAndJSON(t *testing.T) {
 	if code, err := writePluginsReport(&foreignText, foreignReg, false); err != nil || code != 0 {
 		t.Fatalf("writePluginsReport(plan9 text) = (%d, %v)", code, err)
 	}
-	if !strings.Contains(foreignText.String(), "non pris en charge sur plan9") {
+	if !strings.Contains(foreignText.String(), "unsupported on plan9") {
 		t.Errorf("expected unsupported-OS notice for plan9:\n%s", foreignText.String())
 	}
 	foreignReport := buildPluginsReport(foreignReg)
@@ -192,5 +192,45 @@ func TestPluginsCmdLocalizesMetadataAcrossLanguages(t *testing.T) {
 	}
 	if enFile.DisplayName == frFile.DisplayName {
 		t.Fatalf("file store display name did not localize: en=%q fr=%q", enFile.DisplayName, frFile.DisplayName)
+	}
+
+	enText := captureStdout(t, func() {
+		code, err := run([]string{"--lang", "en", "plugins"})
+		if err != nil || code != 0 {
+			t.Fatalf("run(--lang en plugins) = (%d, %v)", code, err)
+		}
+	})
+	for _, want := range []string{
+		"Compiled-in plugins (platform: ",
+		"Runtimes:",
+		"Agents:",
+		"Inference providers:",
+		"Credential stores:",
+		"Project secret sources:",
+		"[default]",
+	} {
+		if !strings.Contains(enText, want) {
+			t.Errorf("en text report missing %q:\n%s", want, enText)
+		}
+	}
+
+	frText := captureStdout(t, func() {
+		code, err := run([]string{"--lang", "fr", "plugins"})
+		if err != nil || code != 0 {
+			t.Fatalf("run(--lang fr plugins) = (%d, %v)", code, err)
+		}
+	})
+	for _, want := range []string{
+		"Plugins compilés (plateforme : ",
+		"Runtimes :",
+		"Agents :",
+		"Fournisseurs d'inférence :",
+		"Trousseaux d'identifiants :",
+		"Sources de secrets de projet :",
+		"[défaut]",
+	} {
+		if !strings.Contains(frText, want) {
+			t.Errorf("fr text report missing %q:\n%s", want, frText)
+		}
 	}
 }

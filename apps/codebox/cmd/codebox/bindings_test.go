@@ -5,9 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -119,9 +122,16 @@ func TestBindingsRevokeRoutesThroughCoreRevokeInstanceBinding(t *testing.T) {
 	}
 	inv := InvocationContext{Registry: reg}
 
-	code, err := bindingsCmdWithInvocation(inv, []string{"revoke", "github"}, instance)
+	var code int
+	var err error
+	out := captureStdout(t, func() {
+		code, err = bindingsCmdWithInvocation(inv, []string{"revoke", "github"}, instance)
+	})
 	if code != 0 || err != nil {
 		t.Fatalf("bindingsCmdWithInvocation(revoke github) = (%d, %v), want (0, nil)", code, err)
+	}
+	if !strings.Contains(out, "Binding github revoked on running instance "+instance) {
+		t.Fatalf("unexpected revoke output (en): %q", out)
 	}
 	approvals, err := codebox.ReadBindingApprovals(codebox.DefaultFS, approvalsPath)
 	if err != nil {
@@ -144,4 +154,31 @@ func TestBindingsRevokeRoutesThroughCoreRevokeInstanceBinding(t *testing.T) {
 	if code != 1 || err == nil || !errors.Is(err, codebox.ErrLookupFailed) {
 		t.Fatalf("bindings revoke on lookup failure = (%d, %v), want (1, ErrLookupFailed)", code, err)
 	}
+}
+
+func TestBindingsListLocaleOutput(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv("LOCALAPPDATA", stateDir)
+
+	enOut := captureStdout(t, func() {
+		if code, err := bindingsCmd([]string{"list"}, "cb-locale"); code != 0 || err != nil {
+			t.Fatalf("bindings list (en): code=%d err=%v", code, err)
+		}
+	})
+	if !strings.Contains(enOut, "Credential bindings for cb-locale:") || !strings.Contains(enOut, "not approved") {
+		t.Fatalf("bindings list (en) = %q", enOut)
+	}
+
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		frOut := captureStdout(t, func() {
+			if code, err := bindingsCmd([]string{"list"}, "cb-locale"); code != 0 || err != nil {
+				t.Fatalf("bindings list (fr): code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(frOut, "Liaisons d'identifiants pour cb-locale :") || !strings.Contains(frOut, "non approuvé") {
+			t.Fatalf("bindings list (fr) = %q", frOut)
+		}
+	})
 }

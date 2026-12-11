@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 func TestGuestReadableApprovalRefusesAnUndeliverableValue(t *testing.T) {
@@ -23,7 +26,17 @@ func TestGuestReadableApprovalRefusesAnUndeliverableValue(t *testing.T) {
 	if code != 1 || err == nil {
 		t.Fatalf("an undeliverable value must be refused at approval: code=%d err=%v", code, err)
 	}
-	if !strings.Contains(err.Error(), "DB_PASSWORD") || !strings.Contains(err.Error(), "livraison proxy") {
+	if !strings.Contains(err.Error(), "DB_PASSWORD") || !strings.Contains(err.Error(), "proxy delivery") {
 		t.Fatalf("the refusal must name the variable and the alternative: %v", err)
 	}
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		code, err := secretsBindingsCmd([]string{"approve", "development", ".env", "DB_PASSWORD", "--delivery", "guest", "--yes", "--root", root})
+		if code != 1 || err == nil {
+			t.Fatalf("an undeliverable value must be refused at approval (fr): code=%d err=%v", code, err)
+		}
+		if !strings.Contains(err.Error(), "DB_PASSWORD") || !strings.Contains(err.Error(), "livraison proxy") {
+			t.Fatalf("french refusal must name the variable and the alternative: %v", err)
+		}
+	})
 }

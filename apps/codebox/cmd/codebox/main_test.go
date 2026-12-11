@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -433,6 +435,7 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 
 func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
 	setupTestEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	origProbe := probeLocalModelServerFn
 	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
 	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
@@ -451,7 +454,7 @@ func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
 			t.Fatalf("modelsListProvider(local): %v", err)
 		}
 	})
-	for _, want := range []string{"modèles Ollama (live)", "qwen2.5:3b", "llama3.2:3b"} {
+	for _, want := range []string{"Ollama models (live)", "qwen2.5:3b", "llama3.2:3b"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("models list output missing %q:\n%s", want, out)
 		}
@@ -578,14 +581,15 @@ func TestOpenCodeAttachArgsStartsNewWithoutPriorSession(t *testing.T) {
 // TestParseArgsRejectsCode covers the deliberate break with the old CLI: the
 // `code` command is gone and the error explains the replacement.
 func TestParseArgsRejectsCode(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	_, err := parseArgs([]string{"code"})
 	if err == nil {
 		t.Fatal("expected an error for the removed `code` command")
 	}
-	if !strings.Contains(err.Error(), "'code' a été supprimée") {
+	if !strings.Contains(err.Error(), "'code' command has been removed") {
 		t.Fatalf("error = %q, want the migration message", err)
 	}
-	if !strings.Contains(err.Error(), "Microsandbox/full par défaut") {
+	if !strings.Contains(err.Error(), "Microsandbox/full by default") {
 		t.Fatalf("error = %q, want the default guest TUI behavior", err)
 	}
 }
@@ -601,8 +605,9 @@ func TestParseArgsRejectsUnknown(t *testing.T) {
 // TestParseArgsRejectsDocker covers the removal of the Docker runtime: --docker
 // is no longer a known flag and must be reported as such.
 func TestParseArgsRejectsDocker(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	_, err := parseArgs([]string{"--docker"})
-	if err == nil || !strings.Contains(err.Error(), "Argument inconnu : --docker") {
+	if err == nil || !strings.Contains(err.Error(), "Unknown argument: --docker") {
 		t.Fatalf("error = %v, want an unknown-argument error for --docker", err)
 	}
 }
@@ -610,21 +615,23 @@ func TestParseArgsRejectsDocker(t *testing.T) {
 // TestParseArgsRejectsTart covers the removal of the Tart runtime: --tart and
 // the removed Tart guest subcommands must be rejected as unknown arguments.
 func TestParseArgsRejectsTart(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	for _, arg := range []string{"--tart", "__guest-bootstrap", "__guest-prepare", "__guest-secrets"} {
 		_, err := parseArgs([]string{arg})
-		if err == nil || !strings.Contains(err.Error(), "Argument inconnu : "+arg) {
+		if err == nil || !strings.Contains(err.Error(), "Unknown argument: "+arg) {
 			t.Fatalf("parseArgs([%q]) = %v, want an unknown-argument error", arg, err)
 		}
 	}
 }
 
 func TestParseArgsConflictingRuntimes(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	for _, args := range [][]string{
 		{"--runtime", "microsandbox", "--runtime", "agent-vm"},
 		{"--runtime=agent-vm", "--runtime=microsandbox"},
 	} {
 		_, err := parseArgs(args)
-		if err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
+		if err == nil || !strings.Contains(err.Error(), "Select exactly one runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
 		}
 	}
@@ -737,6 +744,7 @@ func TestWorkspaceSourceDefaultsToProjectRoot(t *testing.T) {
 }
 
 func TestWorkspaceDirOverrideWarning(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	root := t.TempDir()
 	other := t.TempDir()
 	pc := codebox.ProjectContext{Root: root, Name: "proj"}
@@ -744,9 +752,16 @@ func TestWorkspaceDirOverrideWarning(t *testing.T) {
 	// Diverging WORKSPACE_DIR surfaces the override and both paths.
 	divergent := codebox.Config{WorkspaceDir: other, WorkspaceDirSet: true, WorkspaceDirEnv: "WORKSPACE_DIR"}
 	warn := workspaceDirOverrideWarning(divergent, pc, nil)
-	if !strings.Contains(warn, "WORKSPACE_DIR="+other) || !strings.Contains(warn, root) {
-		t.Fatalf("expected override warning naming WORKSPACE_DIR, effective source, and project root, got %q", warn)
+	if !strings.Contains(warn, "Warning:") || !strings.Contains(warn, "WORKSPACE_DIR="+other) || !strings.Contains(warn, root) {
+		t.Fatalf("expected English override warning naming WORKSPACE_DIR, effective source, and project root, got %q", warn)
 	}
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		frWarn := workspaceDirOverrideWarning(divergent, pc, nil)
+		if !strings.Contains(frWarn, "Avertissement :") || !strings.Contains(frWarn, "WORKSPACE_DIR="+other) || !strings.Contains(frWarn, root) {
+			t.Fatalf("expected French override warning, got %q", frWarn)
+		}
+	})
 
 	// Matching override stays silent.
 	matching := codebox.Config{WorkspaceDir: root + string(os.PathSeparator), WorkspaceDirSet: true, WorkspaceDirEnv: "WORKSPACE_DIR"}
@@ -1011,16 +1026,28 @@ func TestConfigExplainUsesCoreResolverAndPluginFlags(t *testing.T) {
 }
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
-	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env", "--tart", "Tart"} {
-		if strings.Contains(out, hidden) {
-			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
-		}
-	}
-	for _, visible := range []string{"\n  stats ", "\n  ports "} {
-		if !strings.Contains(out, visible) {
-			t.Errorf("default usage() should list %q, got:\n%s", visible, out)
-		}
+	for _, tc := range []struct {
+		name string
+		tag  string
+		lang func(*testing.T)
+	}{
+		{"en", "en", func(t *testing.T) { i18ntest.UseLocale(t, i18n.LocaleEnglish) }},
+		{"fr", "fr", func(t *testing.T) { i18ntest.UseLocale(t, i18n.LocaleFrench) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.lang(t)
+			out := captureStdout(t, func() { usage() })
+			for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env", "--tart", "Tart"} {
+				if strings.Contains(out, hidden) {
+					t.Errorf("default usage(%s) must hide %q, got:\n%s", tc.tag, hidden, out)
+				}
+			}
+			for _, visible := range []string{"\n  stats ", "\n  ports "} {
+				if !strings.Contains(out, visible) {
+					t.Errorf("default usage(%s) should list %q, got:\n%s", tc.tag, visible, out)
+				}
+			}
+		})
 	}
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{

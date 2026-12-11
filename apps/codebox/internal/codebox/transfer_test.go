@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // gitInitForTransfer makes dir a Git worktree with one commit, so the
@@ -89,7 +92,7 @@ func TestTransferExcludesDotenvByDefault(t *testing.T) {
 			reason = e.Reason
 		}
 	}
-	if !strings.Contains(reason, "fichier .env") {
+	if !strings.Contains(reason, ".env file") {
 		t.Fatalf(".env exclusion reason = %q", reason)
 	}
 }
@@ -152,7 +155,7 @@ func TestTransferExcludesIgnoredAndSymlinks(t *testing.T) {
 	if state["debug.log"].Included {
 		t.Fatal("an ignored file must not cross")
 	}
-	if !strings.Contains(state["debug.log"].Reason, "ignoré par Git") {
+	if !strings.Contains(state["debug.log"].Reason, "ignored by Git") {
 		t.Fatalf("ignored reason = %q", state["debug.log"].Reason)
 	}
 	if state["link"].Included {
@@ -171,7 +174,7 @@ func TestTransferOptInIsPerFileAndRecorded(t *testing.T) {
 	gitInitForTransfer(t, dir)
 
 	store := TransferOptInStore{Path: filepath.Join(t.TempDir(), "transfer-optin.json"), FS: DefaultFS}
-	if err := store.Allow(".env", "fichier .env (refusé par défaut)"); err != nil {
+	if err := store.Allow(".env", ".env file (refused by default)"); err != nil {
 		t.Fatal(err)
 	}
 	records, err := store.Load()
@@ -458,7 +461,7 @@ func TestTransferWithoutGitleaksStillFiltersNames(t *testing.T) {
 	if !man.GitleaksMissing {
 		t.Fatal("the manifest must report that detection did not run")
 	}
-	if !strings.Contains(man.Summary(), "la détection de secrets n'a pas pu s'exécuter") {
+	if !strings.Contains(man.Summary(), "secret detection could not run") {
 		t.Fatalf("the summary must warn: %q", man.Summary())
 	}
 	if strings.Contains(strings.ToLower(man.Summary()), "gitleaks") {
@@ -774,5 +777,45 @@ func TestTransferUserVisibleTextNamesNoScanner(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "codebox workspace status") {
 		t.Fatalf("the remediation command must keep its name: %v", err)
+	}
+}
+
+func TestTransferManifestSummaryCLDRPluralsENAndFR(t *testing.T) {
+	makeManifest := func(n int) TransferManifest {
+		entries := make([]TransferEntry, 0, n)
+		for i := 0; i < n; i++ {
+			entries = append(entries, TransferEntry{
+				Rel:      "file.txt",
+				Size:     10,
+				Included: true,
+			})
+		}
+		return TransferManifest{Entries: entries, GitManaged: true}
+	}
+
+	cases := []struct {
+		count  int
+		wantEN string
+		wantFR string
+	}{
+		{0, "Transfer to sandbox: 0 files, 0 B", "Transfert vers la sandbox : 0 fichier, 0 o"},
+		{1, "Transfer to sandbox: 1 file, 10 B", "Transfert vers la sandbox : 1 fichier, 10 o"},
+		{2, "Transfer to sandbox: 2 files, 20 B", "Transfert vers la sandbox : 2 fichiers, 20 o"},
+	}
+
+	for _, tc := range cases {
+		man := makeManifest(tc.count)
+		t.Run(tc.wantEN, func(t *testing.T) {
+			i18ntest.UseLocale(t, i18n.LocaleEnglish)
+			if got := man.Summary(); !strings.Contains(got, tc.wantEN) {
+				t.Fatalf("EN Summary(%d) = %q, want substring %q", tc.count, got, tc.wantEN)
+			}
+		})
+		t.Run(tc.wantFR, func(t *testing.T) {
+			i18ntest.UseLocale(t, i18n.LocaleFrench)
+			if got := man.Summary(); !strings.Contains(got, tc.wantFR) {
+				t.Fatalf("FR Summary(%d) = %q, want substring %q", tc.count, got, tc.wantFR)
+			}
+		})
 	}
 }

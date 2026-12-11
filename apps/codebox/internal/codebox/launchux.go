@@ -7,12 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"golang.org/x/term"
 )
 
 // LaunchUX is the state for the first-launch experience of issue #172.
 //
-// The contract is one sentence per phase, in French, with the technical detail
+// The contract is one localized sentence per phase, with the technical detail
 // kept out of the terminal: someone opening a project for the first time
 // needs to know that the machine is running and why it took a minute, not to
 // read a transfer log. Two things implement that split:
@@ -28,7 +29,7 @@ import (
 // A nil *LaunchUX is valid and means the legacy behaviour: verbose, no summary.
 type LaunchUX struct {
 	// Terminal reports that this launch is driving a real terminal, which is
-	// where the concise French checklist belongs. On a pipe or in a CI log the
+	// where the concise localized checklist belongs. On a pipe or in a CI log the
 	// verbose per-phase output is left in place instead: nobody is reading a
 	// summary there and a log wants the detail.
 	Terminal bool
@@ -105,7 +106,7 @@ func (u *LaunchUX) RecordTransfer(manifest TransferManifest) {
 		// The copy line cannot say "and nothing looked like a secret" when
 		// nothing checked. Say what did not happen, without naming the tool:
 		// the user decides about secrets, not about a scanner.
-		u.AddWarning("les fichiers du projet n'ont pas pu être vérifiés : aucun secret recherché. Détail dans codebox doctor.")
+		u.AddWarning("%s", ui18n.T("launch.warning.secrets_unscanned"))
 	}
 }
 
@@ -182,14 +183,18 @@ func (u *LaunchUX) Say(format string, args ...any) {
 // be announced as an installation.
 func (u *LaunchUX) LaunchLine() string {
 	if u.IsFirstStart() {
-		return "  Premier démarrage : installation des outils, " + LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchCold) + "."
+		return "  " + ui18n.Tf("launch.line.first_start", map[string]any{
+			"Duration": LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchCold),
+		})
 	}
 	if u.TimingStore != nil {
 		if _, _, ok := u.TimingStore.Observation(u.TimingKey, LaunchWarm); ok {
-			return "  Démarrage : " + LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchWarm) + "."
+			return "  " + ui18n.Tf("launch.line.warm_start", map[string]any{
+				"Duration": LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchWarm),
+			})
 		}
 	}
-	return "  Démarrage de la sandbox…"
+	return "  " + ui18n.T("launch.line.starting")
 }
 
 // Observe records the complete successful runtime start, including reconciliation.
@@ -202,7 +207,7 @@ func (u *LaunchUX) Observe(elapsed time.Duration) {
 		kind = LaunchCold
 	}
 	if err := u.TimingStore.Observe(u.TimingKey, kind, elapsed); err != nil {
-		u.AddWarning("durée non enregistrée ; voir les droits du répertoire d'état")
+		u.AddWarning("%s", ui18n.T("launch.warning.timing_not_saved"))
 	}
 }
 
@@ -229,7 +234,7 @@ func (u *LaunchUX) AnnounceWarmStart() {
 	fmt.Fprintln(os.Stderr, u.LaunchLine())
 }
 
-// Checklist is the French launch summary. Lines appear only for phases that
+// Checklist is the localized launch summary. Lines appear only for phases that
 // actually ran, so a partial or failed launch never reports more than it did.
 func (u *LaunchUX) Checklist() []string {
 	if u == nil {
@@ -241,21 +246,21 @@ func (u *LaunchUX) Checklist() []string {
 	}
 	if u.skillsDone {
 		if len(u.skillNames) > 0 {
-			lines = append(lines, "  ✓ Skills : "+strings.Join(u.skillNames, ", "))
+			lines = append(lines, "  ✓ "+ui18n.Tf("launch.checklist.skills", map[string]any{"Names": strings.Join(u.skillNames, ", ")}))
 		} else {
-			lines = append(lines, "  ✓ Skills : aucune")
+			lines = append(lines, "  ✓ "+ui18n.T("launch.checklist.skills_none"))
 		}
 	}
 	if u.mcpDone {
 		if len(u.mcpNames) > 0 {
-			lines = append(lines, "  ✓ MCP : "+strings.Join(u.mcpNames, ", "))
+			lines = append(lines, "  ✓ "+ui18n.Tf("launch.checklist.mcp", map[string]any{"Names": strings.Join(u.mcpNames, ", ")}))
 		} else {
-			lines = append(lines, "  ✓ MCP : aucun")
+			lines = append(lines, "  ✓ "+ui18n.T("launch.checklist.mcp_none"))
 		}
 	}
 	lines = append(lines, "  ✓ "+u.agentLine())
 	if len(u.warnings) > 0 {
-		lines = append(lines, "  ⚠ "+strings.Join(u.warnings, " ; "))
+		lines = append(lines, "  ⚠ "+strings.Join(u.warnings, ui18n.T("launch.checklist.warning_sep")))
 	}
 	return lines
 }
@@ -263,13 +268,16 @@ func (u *LaunchUX) Checklist() []string {
 func (u *LaunchUX) agentLine() string {
 	switch {
 	case u.AgentRuntime != "" && u.modelDisplay != "":
-		return "Agent prêt (" + u.AgentRuntime + ", " + u.modelDisplay + ")"
+		return ui18n.Tf("launch.agent.ready_runtime_model", map[string]any{
+			"Runtime": u.AgentRuntime,
+			"Model":   u.modelDisplay,
+		})
 	case u.AgentRuntime != "":
-		return "Agent prêt (" + u.AgentRuntime + ")"
+		return ui18n.Tf("launch.agent.ready_detail", map[string]any{"Detail": u.AgentRuntime})
 	case u.modelDisplay != "":
-		return "Agent prêt (" + u.modelDisplay + ")"
+		return ui18n.Tf("launch.agent.ready_detail", map[string]any{"Detail": u.modelDisplay})
 	default:
-		return "Agent prêt"
+		return ui18n.T("launch.agent.ready")
 	}
 }
 
@@ -279,20 +287,26 @@ func (u *LaunchUX) agentLine() string {
 func (u *LaunchUX) transferLine() string {
 	var excluded []string
 	if u.dotenvExcluded > 0 {
-		excluded = append(excluded, pluralFrench(u.dotenvExcluded, "fichier .env", "fichiers .env"))
+		excluded = append(excluded, ui18n.Tp("launch.transfer.dotenv_files", u.dotenvExcluded, nil))
 	}
 	if u.secretExcluded > 0 {
-		excluded = append(excluded, pluralFrench(u.secretExcluded, "fichier sensible", "fichiers sensibles"))
+		excluded = append(excluded, ui18n.Tp("launch.transfer.sensitive_files", u.secretExcluded, nil))
 	}
-	copied := pluralFrench(u.copiedFiles, "fichier", "fichiers")
+	copied := ui18n.Tp("transfer.files", u.copiedFiles, nil)
 	if len(excluded) == 0 {
-		return fmt.Sprintf("Copie du projet (%s)", copied)
+		return ui18n.Tf("launch.transfer.copied", map[string]any{"Copied": copied})
 	}
-	excludedWord := "exclus"
-	if u.dotenvExcluded+u.secretExcluded == 1 {
-		excludedWord = "exclu"
+	excludedSummary := excluded[0]
+	if len(excluded) == 2 {
+		excludedSummary = ui18n.Tf("launch.transfer.excluded_pair", map[string]any{
+			"First":  excluded[0],
+			"Second": excluded[1],
+		})
 	}
-	return fmt.Sprintf("Copie du projet (%s ; %s %s)", copied, strings.Join(excluded, " et "), excludedWord)
+	return ui18n.Tp("launch.transfer.copied_with_excluded", u.dotenvExcluded+u.secretExcluded, map[string]any{
+		"Copied":   copied,
+		"Excluded": excludedSummary,
+	})
 }
 
 // SecretsUnscanned reports whether the secret detector failed to run during the

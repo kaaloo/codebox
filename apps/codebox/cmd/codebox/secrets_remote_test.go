@@ -15,6 +15,8 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/secrets"
 )
 
@@ -96,9 +98,20 @@ func TestSecretsLogoutRemovesSession(t *testing.T) {
 	if _, ok := store.values[codebox.CredentialCodeboxServer]; ok {
 		t.Fatal("session token was not removed")
 	}
-	if !strings.Contains(buf.String(), "Déconnecté") {
+	if !strings.Contains(buf.String(), "Signed out") {
 		t.Fatalf("output = %q", buf.String())
 	}
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		frStore := &fakeCredentialStore{values: map[codebox.CredentialKind]string{codebox.CredentialCodeboxServer: "token-1"}}
+		frBuf := withRemoteSeams(t, "https://gateway.example", frStore)
+		if code, err := secretsLogoutCmd(nil); err != nil || code != 0 {
+			t.Fatalf("secretsLogoutCmd (fr) = %d, %v", code, err)
+		}
+		if !strings.Contains(frBuf.String(), "Déconnecté") {
+			t.Fatalf("french logout output = %q", frBuf.String())
+		}
+	})
 }
 
 func TestSecretsLogoutStartsProConnectAndRemovesCredentials(t *testing.T) {
@@ -178,7 +191,7 @@ func TestSecretsLogoutRemovesLocalCredentialsWhenProConnectFails(t *testing.T) {
 			t.Errorf("credential %s survived local logout", kind)
 		}
 	}
-	if !strings.Contains(buf.String(), "ProConnect") || !strings.Contains(buf.String(), "Déconnecté") {
+	if !strings.Contains(buf.String(), "ProConnect") || !strings.Contains(buf.String(), "Signed out") {
 		t.Fatalf("upstream-failure output = %q", buf.String())
 	}
 }
@@ -332,9 +345,15 @@ func TestEnsureDeclaredBindingApprovalsFailsClosed(t *testing.T) {
 		projectSecretsStateDirFn, projectSecretsTTYFn, projectSecretsConfirmFn = oldState, oldTTY, oldConfirm
 	})
 
-	if err := ensureDeclaredBindingApprovals(root); err == nil || !strings.Contains(err.Error(), "pas approuvées") {
+	if err := ensureDeclaredBindingApprovals(root); err == nil || !strings.Contains(err.Error(), "not approved") {
 		t.Fatalf("error = %v, want fail-closed approval error", err)
 	}
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		if err := ensureDeclaredBindingApprovals(root); err == nil || !strings.Contains(err.Error(), "pas approuvées") {
+			t.Fatalf("french error = %v, want fail-closed approval error", err)
+		}
+	})
 }
 
 func TestFilterDevelopmentDotenvPathsRejectsProduction(t *testing.T) {
@@ -471,7 +490,7 @@ func TestSecretsPushRefusesEmptyDiscoveredBundle(t *testing.T) {
 	if err == nil || code == 0 {
 		t.Fatalf("secretsPushCmd = %d, %v; want refusal", code, err)
 	}
-	if !strings.Contains(err.Error(), "lot vide") && !strings.Contains(err.Error(), "aucun fichier dotenv de développement") {
+	if !strings.Contains(err.Error(), "empty bundle") && !strings.Contains(err.Error(), "no development dotenv files") {
 		t.Fatalf("unexpected error = %v", err)
 	}
 }

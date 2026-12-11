@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // workspaceCmd implements `codebox workspace <subcommand>` (P22): the
@@ -39,7 +41,7 @@ func workspaceCmdWithInvocation(
 	overlay codebox.ManagedOverlay,
 ) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox workspace status | sync [--force] | allow <path> | deny <path> | export [--out <file>] | apply [--all] | recover")
+		fmt.Fprintln(os.Stderr, ui18n.T("workspace.usage"))
 		return 2, nil
 	}
 	stateDir := codebox.DefaultStateDir()
@@ -90,7 +92,7 @@ func workspaceCmdWithInvocation(
 			}
 			// An unrecognized flag must not be ignored: `sync --forc` running
 			// an unforced sync is the confusing half of a typo.
-			return 2, fmt.Errorf("option workspace sync inconnue : %s (attendu : --force)", a)
+			return 2, errors.New(ui18n.Tf("workspace.sync.unknown_option", map[string]any{"Option": a}))
 		}
 		host, err := openSealedHost()
 		if err != nil {
@@ -102,30 +104,30 @@ func workspaceCmdWithInvocation(
 		return 0, nil
 	case "allow":
 		if len(args) != 2 {
-			return 2, fmt.Errorf("workspace allow exige exactement un chemin relatif à la racine du projet")
+			return 2, errors.New(ui18n.T("workspace.allow.requires_single_path"))
 		}
 		return workspaceAllowCmd(store, cfg.WorkspaceDir, args[1])
 	case "deny":
 		if len(args) != 2 {
-			return 2, fmt.Errorf("workspace deny exige exactement un chemin relatif à la racine du projet")
+			return 2, errors.New(ui18n.T("workspace.deny.requires_single_path"))
 		}
 		if err := store.Revoke(codebox.NormalizeTransferPath(args[1])); err != nil {
 			return 1, err
 		}
-		fmt.Printf("%s repasse sous le filtre de refus par défaut.\n", codebox.NormalizeTransferPath(args[1]))
+		fmt.Println(ui18n.Tf("workspace.deny.revoked", map[string]any{"Path": codebox.NormalizeTransferPath(args[1])}))
 		return 0, nil
 	case "export":
 		out := ""
 		if len(args) > 1 {
 			if args[1] != "--out" {
-				return 2, fmt.Errorf("option workspace export inconnue : %s (attendu : --out <file>)", args[1])
+				return 2, errors.New(ui18n.Tf("workspace.export.unknown_option", map[string]any{"Option": args[1]}))
 			}
 			if len(args) < 3 {
-				return 2, fmt.Errorf("workspace export --out exige un chemin de fichier")
+				return 2, errors.New(ui18n.T("workspace.export.out_requires_path"))
 			}
 			out = args[2]
 			if len(args) > 3 {
-				return 2, fmt.Errorf("workspace export accepte un seul --out <file>")
+				return 2, errors.New(ui18n.T("workspace.export.single_out_only"))
 			}
 		}
 		host, err := openSealedHost()
@@ -142,10 +144,10 @@ func workspaceCmdWithInvocation(
 			return 1, err
 		}
 		if path == "" {
-			fmt.Println("Le workspace de la sandbox n'a aucune modification à livrer.")
+			fmt.Println(ui18n.T("workspace.export.no_changes"))
 			return 0, nil
 		}
-		fmt.Printf("Modifications de la sandbox écrites pour relecture : %s\nAppliquez-les avec 'git apply' après relecture, ou pushez-les via le workflow GitHub (P13).\n", path)
+		fmt.Println(ui18n.Tf("workspace.export.written", map[string]any{"Path": path}))
 		return 0, nil
 	case "apply":
 		applyAll := false
@@ -156,7 +158,7 @@ func workspaceCmdWithInvocation(
 			}
 			// An unrecognized flag must not be ignored: `apply --al`
 			// skipping the review screen is the confusing half of a typo.
-			return 2, fmt.Errorf("option workspace apply inconnue : %s (attendu : --all)", a)
+			return 2, errors.New(ui18n.Tf("workspace.apply.unknown_option", map[string]any{"Option": a}))
 		}
 		host, err := openSealedHost()
 		if err != nil {
@@ -165,7 +167,7 @@ func workspaceCmdWithInvocation(
 		return runWorkspaceApply(host, cfg.WorkspaceDir, instance, applyAll)
 	case "recover":
 		if len(args) != 1 {
-			return 2, fmt.Errorf("workspace recover n'accepte aucune option")
+			return 2, errors.New(ui18n.T("workspace.recover.no_options"))
 		}
 		inv, err = inv.EnsureRegistry()
 		if err != nil {
@@ -182,7 +184,7 @@ func workspaceCmdWithInvocation(
 		guestHost := codebox.NewSealedGuestHost(cfg, effectiveInst, overlay, nil, true)
 		if projectRoot != "" {
 			if cerr := configureGatewayProjectSecretsWithInvocation(inv, guestHost, projectRoot); cerr != nil {
-				fmt.Fprintf(os.Stderr, "Attention : les secrets de développement partagés ne sont pas configurés (%v)\n", cerr)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("workspace.recover.shared_secrets_warning", map[string]any{"Error": cerr}))
 			}
 		}
 		launchCtx, err := buildCoreLaunchContext(inv, cfg, rtID, instance, "", projectRoot, overlay)
@@ -200,7 +202,7 @@ func workspaceCmdWithInvocation(
 		}
 		return 0, nil
 	default:
-		return 2, fmt.Errorf("commande workspace inconnue : %s (attendu : status, sync, allow, deny, export, apply ou recover)", args[0])
+		return 2, errors.New(ui18n.Tf("workspace.unknown_command", map[string]any{"Command": args[0]}))
 	}
 }
 
@@ -215,34 +217,37 @@ func workspaceStatusCmd(sourceDir, instance string, records map[string]codebox.T
 	if err != nil {
 		return 1, err
 	}
-	fmt.Printf("Workspace de la sandbox pour %s\n\n", instance)
+	fmt.Printf("%s\n\n", ui18n.Tf("workspace.status.header", map[string]any{"Instance": instance}))
 	fmt.Print(man.Summary())
 	// The plan requires the user to SEE the filtered set, not just its size:
 	// a review screen that only counts files cannot be reviewed.
 	included := man.Included()
 	if len(included) > 0 {
-		fmt.Println("\nFranchiront la frontière vers la sandbox :")
+		fmt.Printf("\n%s\n", ui18n.T("workspace.status.crossing_header"))
 		const maxListed = 200
 		for i, e := range included {
 			if i == maxListed {
-				fmt.Printf("  ... et %d de plus\n", len(included)-maxListed)
+				fmt.Printf("  %s\n", ui18n.Tf("workspace.status.more_files", map[string]any{"Count": len(included) - maxListed}))
 				break
 			}
 			fmt.Printf("  %s (%s)\n", e.Rel, codebox.FormatByteSize(e.Size))
 		}
 	}
 	if len(records) > 0 {
-		fmt.Println("\nRé-inclusions par fichier consignées :")
+		fmt.Printf("\n%s\n", ui18n.T("workspace.status.opt_ins_header"))
 		rels := make([]string, 0, len(records))
 		for rel := range records {
 			rels = append(rels, rel)
 		}
 		sort.Strings(rels)
 		for _, rel := range rels {
-			fmt.Printf("  %s (recorded %s)\n", rel, records[rel].RecordedAt)
+			fmt.Printf("  %s\n", ui18n.Tf("workspace.status.opt_in_item", map[string]any{
+				"Path":       rel,
+				"RecordedAt": records[rel].RecordedAt,
+			}))
 		}
 	}
-	fmt.Println("\nLe dossier du projet sur le poste n'est pas monté dans la sandbox ; les fichiers ne franchissent la frontière que par ce transfert filtré.")
+	fmt.Printf("\n%s\n", ui18n.T("workspace.status.not_mounted_note"))
 	return 0, nil
 }
 
@@ -252,7 +257,7 @@ func workspaceStatusCmd(sourceDir, instance string, records map[string]codebox.T
 func workspaceAllowCmd(store codebox.TransferOptInStore, sourceDir, rawPath string) (int, error) {
 	rel := codebox.NormalizeTransferPath(rawPath)
 	if rel == "" {
-		return 2, fmt.Errorf("workspace allow exige un chemin relatif à la racine du projet")
+		return 2, errors.New(ui18n.T("workspace.allow.requires_relative_path"))
 	}
 	// Resolve first so the decision is recorded against a path the filter
 	// actually evaluated; an unknown path would create a rule that never
@@ -270,18 +275,24 @@ func workspaceAllowCmd(store codebox.TransferOptInStore, sourceDir, rawPath stri
 		}
 	}
 	if found == nil {
-		return 1, fmt.Errorf("%s ne fait pas partie de l'ensemble de transfert de ce projet (les chemins sont relatifs à la racine du projet, séparés par des barres obliques)", rel)
+		return 1, errors.New(ui18n.Tf("workspace.allow.not_in_transfer_set", map[string]any{"Path": rel}))
 	}
 	if found.Included {
-		fmt.Printf("%s franchit déjà la frontière vers la sandbox ; aucune décision nécessaire.\n", rel)
+		fmt.Println(ui18n.Tf("workspace.allow.already_included", map[string]any{"Path": rel}))
 		return 0, nil
 	}
 	if !found.Overridable {
-		return 1, fmt.Errorf("%s est exclu pour une raison structurelle qu'une décision fichier par fichier ne peut pas contourner : %s", rel, found.Reason)
+		return 1, errors.New(ui18n.Tf("workspace.allow.structural_exclusion", map[string]any{
+			"Path":   rel,
+			"Reason": found.Reason,
+		}))
 	}
 	if err := store.Allow(rel, found.Reason); err != nil {
 		return 1, err
 	}
-	fmt.Printf("%s est désormais ré-inclus (règle contournée : %s).\nIl franchira la frontière au prochain 'codebox workspace sync'.\n", rel, found.Reason)
+	fmt.Println(ui18n.Tf("workspace.allow.recorded", map[string]any{
+		"Path":   rel,
+		"Reason": found.Reason,
+	}))
 	return 0, nil
 }

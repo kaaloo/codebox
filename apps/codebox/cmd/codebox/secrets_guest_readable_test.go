@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 func TestSecretsBindingsApproveGuestReadable(t *testing.T) {
@@ -24,7 +26,7 @@ func TestSecretsBindingsApproveGuestReadable(t *testing.T) {
 			t.Fatalf("approve guest: code=%d err=%v", code, err)
 		}
 	})
-	for _, want := range []string{"LISIBLE DANS LA SANDBOX", "y compris l'agent", "instantané"} {
+	for _, want := range []string{"GUEST-READABLE", "including the agent", "snapshot"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the warning must mention %q: %q", want, out)
 		}
@@ -51,9 +53,20 @@ func TestSecretsBindingsApproveGuestReadable(t *testing.T) {
 			t.Fatalf("list: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "LISIBLE DANS LA SANDBOX") || !strings.Contains(out, "instantané") {
+	if !strings.Contains(out, "GUEST-READABLE") || !strings.Contains(out, "snapshot") {
 		t.Fatalf("the listing must show the delivery mode and its consequence: %q", out)
 	}
+	t.Run("french list", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		frOut := captureSecretsStdout(t, func() {
+			if code, err := secretsBindingsCmd([]string{"list", "--root", root}); code != 0 || err != nil {
+				t.Fatalf("list (fr): code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(frOut, "LISIBLE DANS LA SANDBOX") || !strings.Contains(frOut, "instantané") {
+			t.Fatalf("french listing must show the delivery mode and its consequence: %q", frOut)
+		}
+	})
 
 	// The recorded binding carries the mode, and no guest variable.
 	projectStore, err := codebox.NewProjectSecretStore(root, projectSecretsStateDirFn(), store)
@@ -91,10 +104,10 @@ func TestRevokeMessageMatchesTheDeliveryMode(t *testing.T) {
 			t.Fatalf("revoke guest: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "reste lisible dans la sandbox en cours") || !strings.Contains(out, "instantané") {
+	if !strings.Contains(out, "remains readable in the running sandbox") || !strings.Contains(out, "snapshot") {
 		t.Fatalf("a guest-readable revocation must state what actually remains: %q", out)
 	}
-	if strings.Contains(out, "marqueur inerte") {
+	if strings.Contains(out, "inert placeholder") {
 		t.Fatalf("the guest-readable revocation must not reuse the proxy wording: %q", out)
 	}
 
@@ -103,7 +116,33 @@ func TestRevokeMessageMatchesTheDeliveryMode(t *testing.T) {
 			t.Fatalf("revoke proxy: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "marqueur inerte") {
+	if !strings.Contains(out, "inert placeholder") {
 		t.Fatalf("a proxy revocation keeps its own wording: %q", out)
 	}
+
+	t.Run("french revoke messages", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		if code, err := secretsBindingsCmd([]string{"approve", "development", ".env", "DB_PASSWORD", "--delivery", "guest", "--yes", "--root", root}); code != 0 || err != nil {
+			t.Fatalf("re-approve guest: code=%d err=%v", code, err)
+		}
+		if code, err := secretsBindingsCmd([]string{"approve", "development", ".env", "API_KEY", "--destination", "api.example.com", "--yes", "--root", root}); code != 0 || err != nil {
+			t.Fatalf("re-approve proxy: code=%d err=%v", code, err)
+		}
+		frGuest := captureSecretsStdout(t, func() {
+			if code, err := secretsBindingsCmd([]string{"revoke", "development", ".env", "DB_PASSWORD", "--root", root}); code != 0 || err != nil {
+				t.Fatalf("revoke guest (fr): code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(frGuest, "reste lisible dans la sandbox en cours") || !strings.Contains(frGuest, "instantané") {
+			t.Fatalf("french guest-readable revocation mismatch: %q", frGuest)
+		}
+		frProxy := captureSecretsStdout(t, func() {
+			if code, err := secretsBindingsCmd([]string{"revoke", "development", ".env", "API_KEY", "--root", root}); code != 0 || err != nil {
+				t.Fatalf("revoke proxy (fr): code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(frProxy, "marqueur inerte") {
+			t.Fatalf("french proxy revocation mismatch: %q", frProxy)
+		}
+	})
 }

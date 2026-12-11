@@ -10,6 +10,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -37,9 +38,9 @@ func exitScreen(ctx context.Context, d *core.Dispatcher, sealedHost *codebox.Sea
 			running = r
 		}
 	}
-	fmt.Println("\nSession terminée.")
+	fmt.Println("\n" + ui18n.T("exit.session_ended"))
 	if !running {
-		fmt.Println("Pour reprendre cette session : codebox")
+		fmt.Println(ui18n.T("exit.resume_hint"))
 		return
 	}
 	// Only sealed-workspace guests hold work worth recovering; mounted-workspace
@@ -49,7 +50,7 @@ func exitScreen(ctx context.Context, d *core.Dispatcher, sealedHost *codebox.Sea
 		exitRecoveryBlock(ctx, sealedHost, instance, cfg.WorkspaceDir)
 	}
 	exitStopQuestion(ctx, inst, cfg, codebox.Runtime(runtimeID), launch)
-	fmt.Println("Pour reprendre cette session : codebox")
+	fmt.Println(ui18n.T("exit.resume_hint"))
 }
 
 // guestBranchLine renders the branch report of the exit screen (#306). It
@@ -60,15 +61,15 @@ func exitScreen(ctx context.Context, d *core.Dispatcher, sealedHost *codebox.Sea
 func guestBranchLine(status codebox.GuestBranchStatus) string {
 	switch {
 	case status.Pushed && status.PRURL != "" && status.PRDraft:
-		return fmt.Sprintf("Branche pushée : %s, pull request en draft : %s", status.Branch, status.PRURL)
+		return ui18n.Tf("exit.branch.pushed_draft_pr", map[string]any{"Branch": status.Branch, "URL": status.PRURL})
 	case status.Pushed && status.PRURL != "":
-		return fmt.Sprintf("Branche pushée : %s, pull request : %s", status.Branch, status.PRURL)
+		return ui18n.Tf("exit.branch.pushed_pr", map[string]any{"Branch": status.Branch, "URL": status.PRURL})
 	case status.Pushed && !status.PRKnown:
-		return fmt.Sprintf("Branche pushée : %s (pull request non vérifiée : gh ou réseau indisponible)", status.Branch)
+		return ui18n.Tf("exit.branch.pushed_pr_unverified", map[string]any{"Branch": status.Branch})
 	case status.Pushed:
-		return fmt.Sprintf("Branche pushée : %s", status.Branch)
+		return ui18n.Tf("exit.branch.pushed", map[string]any{"Branch": status.Branch})
 	case status.Branch != "":
-		return fmt.Sprintf("Branche créée dans la sandbox mais non pushée : %s", status.Branch)
+		return ui18n.Tf("exit.branch.unpushed", map[string]any{"Branch": status.Branch})
 	default:
 		return ""
 	}
@@ -82,7 +83,7 @@ func exitRecoveryBlock(ctx context.Context, host *codebox.SealedGuestHost, insta
 	status, err := host.GuestBranchStatus(ctx)
 	if err != nil {
 		status = codebox.GuestBranchStatus{}
-		fmt.Fprintln(os.Stderr, "Impossible de lire les branches de la sandbox ; l'état du push et de la pull request n'a pas pu être vérifié.")
+		fmt.Fprintln(os.Stderr, ui18n.T("exit.err.read_branches"))
 	} else if line := guestBranchLine(status); line != "" {
 		fmt.Println(line)
 	}
@@ -96,18 +97,14 @@ func exitRecoveryBlock(ctx context.Context, host *codebox.SealedGuestHost, insta
 	if err != nil {
 		// A read failure must not read as "nothing to recover": the work is
 		// still in the isolated machine, and only the reading failed.
-		fmt.Fprintln(os.Stderr, "Impossible de lire les modifications de la sandbox ; lancez 'codebox workspace apply' pour les vérifier.")
+		fmt.Fprintln(os.Stderr, ui18n.T("exit.err.read_changes"))
 		return
 	}
 	if len(unrecovered) == 0 {
 		return
 	}
-	noun, agree := "fichier", ""
-	if len(unrecovered) > 1 {
-		noun, agree = "fichiers", "s"
-	}
 	if !exitIsTTYFn() {
-		fmt.Printf("L'agent a modifié %d %s dans la sandbox, non récupéré%s dans votre dossier. Lancez 'codebox workspace apply' pour les récupérer.\n", len(unrecovered), noun, agree)
+		fmt.Println(ui18n.Tp("exit.unrecovered_non_tty", len(unrecovered), nil))
 		return
 	}
 	choice, err := exitRecoveryChoiceFn(len(unrecovered))
@@ -115,7 +112,7 @@ func exitRecoveryBlock(ctx context.Context, host *codebox.SealedGuestHost, insta
 		return
 	}
 	if _, err := runWorkspaceApply(host, sourceDir, instance, false); err != nil {
-		fmt.Fprintf(os.Stderr, "La récupération a échoué : %v\n", err)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("exit.err.recovery_failed", map[string]any{"Err": err}))
 	}
 }
 
@@ -123,16 +120,12 @@ func exitRecoveryBlock(ctx context.Context, host *codebox.SealedGuestHost, insta
 // options). It is a var so tests can drive the flow without a terminal.
 var exitRecoveryChoiceFn = func(count int) (string, error) {
 	choice := "later"
-	noun, agree := "fichier", ""
-	if count > 1 {
-		noun, agree = "fichiers", "s"
-	}
 	err := huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().
-			Title(fmt.Sprintf("L'agent a modifié %d %s dans la sandbox, non récupéré%s dans votre dossier.", count, noun, agree)).
+			Title(ui18n.Tp("exit.recovery_prompt.title", count, nil)).
 			Options(
-				huh.NewOption("Les récupérer maintenant (codebox workspace apply)", "apply"),
-				huh.NewOption("Plus tard", "later"),
+				huh.NewOption(ui18n.T("exit.recovery_prompt.apply"), "apply"),
+				huh.NewOption(ui18n.T("exit.recovery_prompt.later"), "later"),
 			).Value(&choice),
 	)))
 	return choice, err
@@ -143,51 +136,49 @@ var exitRecoveryChoiceFn = func(count int) (string, error) {
 // is immediate, at the price of the reserved memory.
 func exitStopQuestion(ctx context.Context, inst plugins.RuntimeInstance, cfg codebox.Config, rt codebox.Runtime, launch *codebox.LaunchUX) {
 	if !exitIsTTYFn() {
-		fmt.Println("La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter.")
+		fmt.Println(ui18n.T("exit.stop.non_tty_running"))
 		return
 	}
-	keep := "Non (recommandé) : la reprise est immédiate"
+	keep := ui18n.T("exit.stop.keep")
 	if mem := reservedMemoryPhrase(cfg, rt); mem != "" {
-		keep += " ; elle garde " + mem + " de mémoire réservés"
+		keep = ui18n.Tf("exit.stop.keep_with_memory", map[string]any{"Memory": mem})
 	}
-	keep += "."
-	stop := "Oui : la mémoire est libérée"
+	stop := ui18n.T("exit.stop.yes")
 	if dur := resumeDurationPhrase(rt, launch); dur != "" {
-		stop += " ; la prochaine reprise prend " + dur
+		stop = ui18n.Tf("exit.stop.yes_with_duration", map[string]any{"Duration": dur})
 	}
-	stop += "."
 	if wizardHuhFn() {
-		stopNow, err := huhConfirm("Arrêter la sandbox ?", keep+"\n"+stop, false)
+		stopNow, err := huhConfirm(ui18n.T("exit.stop.title"), keep+"\n"+stop, false)
 		if err == nil && stopNow {
 			if err := inst.Stop(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "L'arrêt a échoué : %v\n", err)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("exit.stop.failed", map[string]any{"Err": err}))
 				return
 			}
-			fmt.Println("La sandbox est arrêtée.")
+			fmt.Println(ui18n.T("exit.stop.stopped"))
 		} else {
-			fmt.Println("La sandbox reste démarrée.")
+			fmt.Println(ui18n.T("exit.stop.kept_running"))
 		}
 		return
 	}
-	fmt.Println("\nArrêter la sandbox ?")
+	fmt.Println("\n" + ui18n.T("exit.stop.title"))
 	fmt.Println("  " + keep)
 	fmt.Println("  " + stop)
 	switch strings.ToLower(strings.TrimSpace(exitStopPromptFn())) {
 	case "o", "oui", "y", "yes":
 		if err := inst.Stop(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "L'arrêt a échoué : %v\n", err)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("exit.stop.failed", map[string]any{"Err": err}))
 			return
 		}
-		fmt.Println("La sandbox est arrêtée.")
+		fmt.Println(ui18n.T("exit.stop.stopped"))
 	default:
-		fmt.Println("La sandbox reste démarrée.")
+		fmt.Println(ui18n.T("exit.stop.kept_running"))
 	}
 }
 
-// exitStopPromptFn prints the (o/N) prompt and reads the answer. It is a var
-// so tests can answer without a terminal.
+// exitStopPromptFn prints the localized yes/no prompt and reads the answer. It
+// is a var so tests can answer without a terminal.
 var exitStopPromptFn = func() string {
-	fmt.Print("(o/N) ")
+	fmt.Print(ui18n.T("cli.prompt.yn"))
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return reply
 }
@@ -202,25 +193,25 @@ func reservedMemoryPhrase(cfg codebox.Config, rt codebox.Runtime) string {
 		if cfg.AgentVMMemoryGB <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("%d Go", cfg.AgentVMMemoryGB)
+		return ui18n.Tf("exit.memory.gb_whole", map[string]any{"Whole": cfg.AgentVMMemoryGB})
 	}
 	return ""
 }
 
-// formatMemoryMB renders a megabyte figure the way the wizard writes it in
-// French: whole gibibytes as "4 Go", fractions with a French decimal comma.
+// formatMemoryMB renders a megabyte figure in the active locale: whole
+// gibibytes as "4 GB" / "4 Go", fractions with the locale decimal separator.
 func formatMemoryMB(mb int) string {
 	if mb <= 0 {
 		return ""
 	}
 	if mb%1024 == 0 {
-		return fmt.Sprintf("%d Go", mb/1024)
+		return ui18n.Tf("exit.memory.gb_whole", map[string]any{"Whole": mb / 1024})
 	}
 	frac := (mb % 1024) * 10 / 1024
 	if frac == 0 {
-		return fmt.Sprintf("%d Go", mb/1024)
+		return ui18n.Tf("exit.memory.gb_whole", map[string]any{"Whole": mb / 1024})
 	}
-	return fmt.Sprintf("%d,%d Go", mb/1024, frac)
+	return ui18n.Tf("exit.memory.gb_frac", map[string]any{"Whole": mb / 1024, "Frac": frac})
 }
 
 // resumeDurationPhrase names the cost of the next cold resume, or "" when
@@ -233,10 +224,10 @@ func resumeDurationPhrase(rt codebox.Runtime, launch *codebox.LaunchUX) string {
 		return ""
 	}
 	if launch == nil || launch.TimingKey == "" || launch.TimingStore == nil {
-		return "environ 30 secondes"
+		return ui18n.T("exit.resume.default_duration")
 	}
 	if _, _, ok := launch.TimingStore.Observation(launch.TimingKey, codebox.LaunchWarm); !ok {
-		return "environ 30 secondes"
+		return ui18n.T("exit.resume.default_duration")
 	}
 	return codebox.LaunchDurationPhrase(launch.TimingStore, launch.TimingKey, codebox.LaunchWarm)
 }

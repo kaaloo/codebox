@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // launchTimingsFile records how long launches actually took on this machine,
@@ -153,7 +155,7 @@ func (s *LaunchTimingStore) Observe(key string, kind LaunchKind, took time.Durat
 		return err
 	}
 	if err := s.fs.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("création du répertoire des durées de démarrage : %w", err)
+		return fmt.Errorf("create launch timings directory: %w", err)
 	}
 	return atomicWrite(s.fs, s.path(), append(data, '\n'), 0o600)
 }
@@ -197,14 +199,12 @@ func FormatLaunchSeconds(seconds int64) string {
 	switch {
 	case seconds <= 0:
 		return ""
-	case seconds == 1:
-		return "1 seconde"
 	case seconds < 60:
-		return fmt.Sprintf("%d secondes", seconds)
+		return ui18n.Tp("launch.duration.seconds", seconds, nil)
 	case seconds < 90:
-		return "environ 1 minute"
+		return ui18n.Tp("launch.duration.about_minutes", 1, nil)
 	default:
-		return fmt.Sprintf("environ %d minutes", seconds/60)
+		return ui18n.Tp("launch.duration.about_minutes", seconds/60, nil)
 	}
 }
 
@@ -214,12 +214,15 @@ func LaunchDurationPhrase(store *LaunchTimingStore, key string, kind LaunchKind)
 	low, high, ok := store.Observation(key, kind)
 	if !ok {
 		if kind == LaunchCold {
-			return "cela peut prendre plusieurs minutes"
+			return ui18n.T("launch.duration.cold_unmeasured")
 		}
-		return "durée pas encore mesurée sur ce poste"
+		return ui18n.T("launch.duration.warm_unmeasured")
 	}
 	if low == high || high == 0 {
 		return FormatLaunchSeconds(low)
 	}
-	return fmt.Sprintf("%s à %s", FormatLaunchSeconds(low), FormatLaunchSeconds(high))
+	return ui18n.Tf("launch.duration.range", map[string]any{
+		"Low":  FormatLaunchSeconds(low),
+		"High": FormatLaunchSeconds(high),
+	})
 }

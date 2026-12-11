@@ -97,7 +97,7 @@ func TestStatsShowPrintsExactlyTheQueuedPayload(t *testing.T) {
 	if !strings.Contains(out, string(encoded)) {
 		t.Fatalf("stats show must print the queued event verbatim:\n%s", out)
 	}
-	if !strings.Contains(out, "File d'envoi : 1 événement(s)") {
+	if !strings.Contains(out, "Pending queue: 1 event") {
 		t.Fatalf("queue count missing:\n%s", out)
 	}
 	if strings.Contains(out, "projet-sensible-99") {
@@ -225,7 +225,7 @@ func TestStatsShowUsesThePendingJournalDecision(t *testing.T) {
 			t.Fatalf("stats show: %v", err)
 		}
 	})
-	if !strings.Contains(out, "Consentement        accepté") {
+	if !strings.Contains(out, "Consent      accepted") {
 		t.Fatalf("a pending acceptance must be displayed: %s", out)
 	}
 }

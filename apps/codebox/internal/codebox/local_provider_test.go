@@ -290,7 +290,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 	findItem := func(report DiagnosticsReport) *DiagnosticItem {
 		for _, sec := range report.Sections {
 			for i := range sec.Items {
-				if sec.Items[i].Name == "Serveur de modèles local" {
+				if sec.Items[i].Name == "Local model server" {
 					return &sec.Items[i]
 				}
 			}
@@ -310,7 +310,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 		},
 	}).Collect(context.Background())
 	okItem := findItem(okReport)
-	if okItem == nil || okItem.Status != DiagnosticOK || !strings.Contains(okItem.Detail, "joignable") {
+	if okItem == nil || okItem.Status != DiagnosticOK || !strings.Contains(okItem.Detail, "reachable") {
 		t.Fatalf("reachable local server diagnostic = %+v, want DiagnosticOK", okItem)
 	}
 

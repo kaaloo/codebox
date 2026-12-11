@@ -9,6 +9,8 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -108,16 +110,17 @@ func newExitScreenDispatcher(t *testing.T, rt *exitScreenBackend) *core.Dispatch
 }
 
 func TestFormatMemoryMB(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	cases := []struct {
 		mb   int
 		want string
 	}{
-		{4096, "4 Go"},
-		{2048, "2 Go"},
-		{1024, "1 Go"},
-		{2560, "2,5 Go"},
-		{1000, "0,9 Go"},
-		{1029, "1 Go"}, // the fraction rounds away
+		{4096, "4 GB"},
+		{2048, "2 GB"},
+		{1024, "1 GB"},
+		{2560, "2.5 GB"},
+		{1000, "0.9 GB"},
+		{1029, "1 GB"}, // the fraction rounds away
 		{0, ""},
 		{-512, ""},
 	}
@@ -129,14 +132,15 @@ func TestFormatMemoryMB(t *testing.T) {
 }
 
 func TestReservedMemoryPhrase(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	cases := []struct {
 		name string
 		cfg  codebox.Config
 		rt   codebox.Runtime
 		want string
 	}{
-		{"microsandbox sizes from MemoryMB", codebox.Config{MemoryMB: 4096}, codebox.RuntimeMicrosandbox, "4 Go"},
-		{"agent-vm sizes from its gigabytes", codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM, "8 Go"},
+		{"microsandbox sizes from MemoryMB", codebox.Config{MemoryMB: 4096}, codebox.RuntimeMicrosandbox, "4 GB"},
+		{"agent-vm sizes from its gigabytes", codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM, "8 GB"},
 		{"zero agent-vm memory reports none", codebox.Config{}, codebox.RuntimeAgentVM, ""},
 	}
 	for _, tc := range cases {
@@ -149,6 +153,7 @@ func TestReservedMemoryPhrase(t *testing.T) {
 }
 
 func TestResumeDurationPhrase(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	store := codebox.NewLaunchTimingStore(codebox.DefaultFS, t.TempDir())
 	if err := store.Observe("single", codebox.LaunchWarm, 25*time.Second); err != nil {
 		t.Fatal(err)
@@ -167,12 +172,12 @@ func TestResumeDurationPhrase(t *testing.T) {
 		want   string
 	}{
 		{"agent-vm announces nothing", codebox.RuntimeAgentVM, nil, ""},
-		{"nil launch falls back", codebox.RuntimeMicrosandbox, nil, "environ 30 secondes"},
-		{"empty key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingStore: store}, "environ 30 secondes"},
-		{"nil store falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "k"}, "environ 30 secondes"},
-		{"unmeasured key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "unmeasured", TimingStore: store}, "environ 30 secondes"},
-		{"single measurement", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "single", TimingStore: store}, "25 secondes"},
-		{"measured range", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "range", TimingStore: store}, "20 secondes à 40 secondes"},
+		{"nil launch falls back", codebox.RuntimeMicrosandbox, nil, "about 30 seconds"},
+		{"empty key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingStore: store}, "about 30 seconds"},
+		{"nil store falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "k"}, "about 30 seconds"},
+		{"unmeasured key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "unmeasured", TimingStore: store}, "about 30 seconds"},
+		{"single measurement", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "single", TimingStore: store}, "25 seconds"},
+		{"measured range", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "range", TimingStore: store}, "20 seconds to 40 seconds"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,12 +206,13 @@ func TestGuestChangeMarker(t *testing.T) {
 }
 
 func TestFormatApplyList(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	two := []codebox.GuestChange{
 		{Rel: "src/app.js", Status: 'M', Additions: 12, Deletions: 3},
 		{Rel: "README.md", Status: 'A', Additions: 84, Deletions: 0},
 	}
 	if got, want := formatApplyList(two, nil, nil),
-		"Modifications de l'agent dans la sandbox : 2 fichiers\n\n"+
+		"Agent changes in the sandbox: 2 files\n\n"+
 			"  ~ src/app.js +12 \u22123\n"+
 			"  + README.md  +84 \u22120\n"; got != want {
 		t.Errorf("formatApplyList =\n%q\nwant\n%q", got, want)
@@ -214,36 +220,37 @@ func TestFormatApplyList(t *testing.T) {
 
 	recovered := map[string]bool{"src/app.js": true}
 	if got, want := formatApplyList(two, recovered, nil),
-		"Modifications de l'agent dans la sandbox : 2 fichiers\n\n"+
-			"  ~ src/app.js +12 \u22123   (déjà récupéré)\n"+
+		"Agent changes in the sandbox: 2 files\n\n"+
+			"  ~ src/app.js +12 \u22123   (already recovered)\n"+
 			"  + README.md  +84 \u22120\n"; got != want {
 		t.Errorf("formatApplyList(recovered) =\n%q\nwant\n%q", got, want)
 	}
 
-	refused := map[string]string{"README.md": "hors du projet"}
+	refused := map[string]string{"README.md": "outside project"}
 	if got, want := formatApplyList(two, nil, refused),
-		"Modifications de l'agent dans la sandbox : 2 fichiers\n\n"+
+		"Agent changes in the sandbox: 2 files\n\n"+
 			"  ~ src/app.js +12 \u22123\n"+
-			"  + README.md  +84 \u22120   (exclu : hors du projet)\n"; got != want {
+			"  + README.md  +84 \u22120   (excluded: outside project)\n"; got != want {
 		t.Errorf("formatApplyList(refused) =\n%q\nwant\n%q", got, want)
 	}
 
 	binary := []codebox.GuestChange{{Rel: "logo.png", Status: 'A', Binary: true}}
 	if got, want := formatApplyList(binary, nil, nil),
-		"Modifications de l'agent dans la sandbox : 1 fichier\n\n"+
-			"  + logo.png binaire\n"; got != want {
+		"Agent changes in the sandbox: 1 file\n\n"+
+			"  + logo.png binary\n"; got != want {
 		t.Errorf("formatApplyList(binary) =\n%q\nwant\n%q", got, want)
 	}
 
 	synthetic := []codebox.GuestChange{{Rel: "src/app.js", Status: 'M', Synthetic: true}}
 	if got, want := formatApplyList(synthetic, nil, nil),
-		"Modifications de l'agent dans la sandbox : 1 fichier\n\n"+
-			"  ~ src/app.js rétabli\n"; got != want {
+		"Agent changes in the sandbox: 1 file\n\n"+
+			"  ~ src/app.js restored\n"; got != want {
 		t.Errorf("formatApplyList(synthetic) =\n%q\nwant\n%q", got, want)
 	}
 }
 
 func TestExitStopQuestionCostLines(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, true)
 	forceExitStopReply(t, "\n") // the default keeps the machine running
 
@@ -266,32 +273,32 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			cfg:      codebox.Config{MemoryMB: 4096},
 			rt:       codebox.RuntimeMicrosandbox,
 			launch:   nil,
-			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n",
-			stopLine: "  Oui : la mémoire est libérée ; la prochaine reprise prend environ 30 secondes.\n",
+			keepLine: "  No (recommended): resume is immediate; it keeps 4 GB of memory reserved.\n",
+			stopLine: "  Yes: memory is freed; the next resume takes about 30 seconds.\n",
 		},
 		{
 			name:     "agent-vm announces its own memory and no resume delay",
 			cfg:      codebox.Config{AgentVMMemoryGB: 8},
 			rt:       codebox.RuntimeAgentVM,
 			launch:   nil,
-			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 8 Go de mémoire réservés.\n",
-			stopLine: "  Oui : la mémoire est libérée.\n",
+			keepLine: "  No (recommended): resume is immediate; it keeps 8 GB of memory reserved.\n",
+			stopLine: "  Yes: memory is freed.\n",
 		},
 		{
 			name:     "agent-vm with zero memory announces neither reserved memory nor resume delay",
 			cfg:      codebox.Config{},
 			rt:       codebox.RuntimeAgentVM,
 			launch:   nil,
-			keepLine: "  Non (recommandé) : la reprise est immédiate.\n",
-			stopLine: "  Oui : la mémoire est libérée.\n",
+			keepLine: "  No (recommended): resume is immediate.\n",
+			stopLine: "  Yes: memory is freed.\n",
 		},
 		{
 			name:     "a measured resume replaces the fallback figure",
 			cfg:      codebox.Config{MemoryMB: 4096},
 			rt:       codebox.RuntimeMicrosandbox,
 			launch:   measuredLaunch,
-			keepLine: "  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n",
-			stopLine: "  Oui : la mémoire est libérée ; la prochaine reprise prend 25 secondes.\n",
+			keepLine: "  No (recommended): resume is immediate; it keeps 4 GB of memory reserved.\n",
+			stopLine: "  Yes: memory is freed; the next resume takes 25 seconds.\n",
 		},
 	}
 	for _, tc := range cases {
@@ -300,7 +307,7 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			out := captureStdout(t, func() {
 				exitStopQuestion(context.Background(), b, tc.cfg, tc.rt, tc.launch)
 			})
-			if !strings.Contains(out, "\nArrêter la sandbox ?\n") {
+			if !strings.Contains(out, "\nStop the sandbox?\n") {
 				t.Errorf("question missing from:\n%s", out)
 			}
 			if !strings.Contains(out, tc.keepLine) {
@@ -317,19 +324,20 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 }
 
 func TestExitScreenStopAnswerStopsTheMachine(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, true)
-	forceExitStopReply(t, "o\n")
+	forceExitStopReply(t, "y\n")
 	b := &exitScreenBackend{running: true}
 	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
 		exitScreen(context.Background(), d, nil, codebox.Config{MemoryMB: 4096}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
-	want := "\nSession terminée.\n" +
-		"\nArrêter la sandbox ?\n" +
-		"  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n" +
-		"  Oui : la mémoire est libérée ; la prochaine reprise prend environ 30 secondes.\n" +
-		"La sandbox est arrêtée.\n" +
-		"Pour reprendre cette session : codebox\n"
+	want := "\nSession ended.\n" +
+		"\nStop the sandbox?\n" +
+		"  No (recommended): resume is immediate; it keeps 4 GB of memory reserved.\n" +
+		"  Yes: memory is freed; the next resume takes about 30 seconds.\n" +
+		"The sandbox is stopped.\n" +
+		"To resume this session: codebox\n"
 	if out != want {
 		t.Errorf("exitScreen output =\n%q\nwant\n%q", out, want)
 	}
@@ -339,6 +347,7 @@ func TestExitScreenStopAnswerStopsTheMachine(t *testing.T) {
 }
 
 func TestExitScreenAnswers(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, true)
 	cases := []struct {
 		name    string
@@ -346,13 +355,14 @@ func TestExitScreenAnswers(t *testing.T) {
 		stops   bool
 		closing string
 	}{
-		{"empty keeps", "\n", false, "La sandbox reste démarrée.\n"},
-		{"n keeps", "n\n", false, "La sandbox reste démarrée.\n"},
-		{"N keeps", "N\n", false, "La sandbox reste démarrée.\n"},
-		{"anything else keeps", "peut-être\n", false, "La sandbox reste démarrée.\n"},
-		{"o stops", "o\n", true, "La sandbox est arrêtée.\n"},
-		{"OUI stops", " OUI \n", true, "La sandbox est arrêtée.\n"},
-		{"yes stops", "yes\n", true, "La sandbox est arrêtée.\n"},
+		{"empty keeps", "\n", false, "The sandbox remains running.\n"},
+		{"n keeps", "n\n", false, "The sandbox remains running.\n"},
+		{"N keeps", "N\n", false, "The sandbox remains running.\n"},
+		{"anything else keeps", "maybe\n", false, "The sandbox remains running.\n"},
+		{"o stops", "o\n", true, "The sandbox is stopped.\n"},
+		{"OUI stops", " OUI \n", true, "The sandbox is stopped.\n"},
+		{"y stops", "y\n", true, "The sandbox is stopped.\n"},
+		{"yes stops", "yes\n", true, "The sandbox is stopped.\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,9 +383,10 @@ func TestExitScreenAnswers(t *testing.T) {
 }
 
 func TestExitScreenStopFailureIsReported(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, true)
-	forceExitStopReply(t, "o\n")
-	b := &exitScreenBackend{running: true, stopErr: errors.New("la machine n'a pas répondu")}
+	forceExitStopReply(t, "y\n")
+	b := &exitScreenBackend{running: true, stopErr: errors.New("machine did not respond")}
 	d := newExitScreenDispatcher(t, b)
 	var out, errOut string
 	out = captureStdout(t, func() {
@@ -383,13 +394,13 @@ func TestExitScreenStopFailureIsReported(t *testing.T) {
 			exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 		})
 	})
-	if !strings.Contains(errOut, "L'arrêt a échoué : la machine n'a pas répondu") {
+	if !strings.Contains(errOut, "Stop failed: machine did not respond") {
 		t.Errorf("failure missing from stderr:\n%s", errOut)
 	}
-	if !strings.Contains(out, "Pour reprendre cette session : codebox") {
+	if !strings.Contains(out, "To resume this session: codebox") {
 		t.Errorf("resume line missing from stdout:\n%s", out)
 	}
-	if strings.Contains(out, "La sandbox est arrêtée.") || strings.Contains(out, "La sandbox reste démarrée.") {
+	if strings.Contains(out, "The sandbox is stopped.") || strings.Contains(out, "The sandbox remains running.") {
 		t.Errorf("a stop verdict was printed despite the failure:\n%s", out)
 	}
 	if b.stopped {
@@ -398,15 +409,16 @@ func TestExitScreenStopFailureIsReported(t *testing.T) {
 }
 
 func TestExitScreenNonTTYSkipsTheQuestions(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, false)
 	b := &exitScreenBackend{running: true}
 	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
 		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
-	want := "\nSession terminée.\n" +
-		"La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter.\n" +
-		"Pour reprendre cette session : codebox\n"
+	want := "\nSession ended.\n" +
+		"The sandbox remains running; run 'codebox stop' to stop it.\n" +
+		"To resume this session: codebox\n"
 	if out != want {
 		t.Errorf("exitScreen output =\n%q\nwant\n%q", out, want)
 	}
@@ -416,13 +428,14 @@ func TestExitScreenNonTTYSkipsTheQuestions(t *testing.T) {
 }
 
 func TestExitScreenNotRunningSkipsEverything(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceExitTTY(t, true) // the questions must be skipped because it is not running, not because of the pipe
 	b := &exitScreenBackend{running: false}
 	d := newExitScreenDispatcher(t, b)
 	out := captureStdout(t, func() {
 		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
-	want := "\nSession terminée.\nPour reprendre cette session : codebox\n"
+	want := "\nSession ended.\nTo resume this session: codebox\n"
 	if out != want {
 		t.Errorf("exitScreen output =\n%q\nwant\n%q", out, want)
 	}
@@ -455,13 +468,14 @@ func TestWorkspaceApplyUsageListsTheCommand(t *testing.T) {
 
 func TestWorkspaceApplyRejectsUnknownOption(t *testing.T) {
 	setupTestEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	var code int
 	var err error
 	code, err = workspaceCmd([]string{"apply", "--al"}, codebox.Config{}, "exit-test")
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
-	if err == nil || err.Error() != "option workspace apply inconnue : --al (attendu : --all)" {
+	if err == nil || err.Error() != "unknown workspace apply option: --al (expected: --all)" {
 		t.Fatalf("err = %v, want the unknown-option rejection", err)
 	}
 }
@@ -469,6 +483,7 @@ func TestWorkspaceApplyRejectsUnknownOption(t *testing.T) {
 // TestGuestBranchLine pins the exit screen's branch wording (#306): the
 // states must stay distinct and none may announce a false state.
 func TestGuestBranchLine(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	cases := []struct {
 		name   string
 		status codebox.GuestBranchStatus
@@ -482,27 +497,27 @@ func TestGuestBranchLine(t *testing.T) {
 		{
 			"pushed with a draft PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: true},
-			"Branche pushée : my-fix, pull request en draft : https://github.com/o/r/pull/12",
+			"Branch pushed: my-fix, draft pull request: https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with a ready PR is not called a draft",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: false},
-			"Branche pushée : my-fix, pull request : https://github.com/o/r/pull/12",
+			"Branch pushed: my-fix, pull request: https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with an unverifiable PR state",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: false},
-			"Branche pushée : my-fix (pull request non vérifiée : gh ou réseau indisponible)",
+			"Branch pushed: my-fix (pull request not verified: gh or network unavailable)",
 		},
 		{
 			"pushed without a PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true},
-			"Branche pushée : my-fix",
+			"Branch pushed: my-fix",
 		},
 		{
 			"created but never pushed",
 			codebox.GuestBranchStatus{Branch: "my-fix"},
-			"Branche créée dans la sandbox mais non pushée : my-fix",
+			"Branch created in the sandbox but not pushed: my-fix",
 		},
 	}
 	for _, tc := range cases {
@@ -511,5 +526,38 @@ func TestGuestBranchLine(t *testing.T) {
 				t.Errorf("guestBranchLine = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestExitScreenFrenchRendering(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleFrench)
+	if got := formatMemoryMB(2560); got != "2,5 Go" {
+		t.Errorf("formatMemoryMB(2560) in FR = %q, want %q", got, "2,5 Go")
+	}
+	if got := reservedMemoryPhrase(codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM); got != "8 Go" {
+		t.Errorf("reservedMemoryPhrase(8 GB) in FR = %q, want %q", got, "8 Go")
+	}
+	if got := resumeDurationPhrase(codebox.RuntimeMicrosandbox, nil); got != "environ 30 secondes" {
+		t.Errorf("resumeDurationPhrase fallback in FR = %q, want %q", got, "environ 30 secondes")
+	}
+	if got := guestBranchLine(codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: true}); got != "Branche pushée : my-fix, pull request en draft : https://github.com/o/r/pull/12" {
+		t.Errorf("guestBranchLine in FR = %q", got)
+	}
+
+	forceExitTTY(t, true)
+	forceExitStopReply(t, "o\n")
+	b := &exitScreenBackend{running: true}
+	d := newExitScreenDispatcher(t, b)
+	out := captureStdout(t, func() {
+		exitScreen(context.Background(), d, nil, codebox.Config{MemoryMB: 4096}, string(codebox.RuntimeMicrosandbox), "inst", nil)
+	})
+	want := "\nSession terminée.\n" +
+		"\nArrêter la sandbox ?\n" +
+		"  Non (recommandé) : la reprise est immédiate ; elle garde 4 Go de mémoire réservés.\n" +
+		"  Oui : la mémoire est libérée ; la prochaine reprise prend environ 30 secondes.\n" +
+		"La sandbox est arrêtée.\n" +
+		"Pour reprendre cette session : codebox\n"
+	if out != want {
+		t.Errorf("exitScreen FR output =\n%q\nwant\n%q", out, want)
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
@@ -57,7 +60,7 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 	if strings.Contains(diagnosticText(report), secret) {
 		t.Fatalf("diagnostics exposed the credential value: %q", diagnosticText(report))
 	}
-	if !strings.Contains(diagnosticText(report), "Endpoint OpenAI-compatible") {
+	if !strings.Contains(diagnosticText(report), "OpenAI-compatible endpoint") {
 		t.Fatalf("provider section missing: %q", diagnosticText(report))
 	}
 
@@ -87,7 +90,7 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 		t.Fatalf("probe detail exposed the credential value: %q", diagnosticText(probeReport))
 	}
 	for _, section := range report.Sections {
-		if section.Title != "Toolchain du poste" {
+		if section.Title != "Host toolchain" {
 			continue
 		}
 		for _, item := range section.Items {
@@ -138,7 +141,7 @@ func TestDiagnosticsProjectSectionsReportSelectionsWithoutFetching(t *testing.T)
 		ReadCredential:       noStoredCredentials(),
 	}.Collect(context.Background())
 	text := diagnosticText(report)
-	for _, want := range []string{"Skills et MCP du projet", "official/rgaa", "data-gouv", "Runtime Microsandbox géré"} {
+	for _, want := range []string{"Project skills and MCP", "official/rgaa", "data-gouv", "Managed Microsandbox runtime"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("diagnostics missing %q: %q", want, text)
 		}
@@ -182,7 +185,7 @@ func TestDiagnosticsStoredCredentialAndJournalUseResolvedStateDir(t *testing.T) 
 	if strings.Contains(text, secret) || !strings.Contains(text, "native") || !strings.Contains(text, "openai-compatible") {
 		t.Fatalf("credential/storage diagnostics missing kinds or exposing secret: %q", text)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "openai-compatible" {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys"); got.Value != "openai-compatible" {
 		t.Fatalf("the stored credential must come from the store, not only the journal: %+v", got)
 	}
 }
@@ -218,10 +221,10 @@ func TestDiagnosticsReportsStoredCredentialAfterSetupJournalRemoved(t *testing.T
 	if strings.Contains(text, "none recorded in setup journal") {
 		t.Fatalf("doctor still concludes from the journal: %q", text)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "openai-compatible" || got.Status != DiagnosticOK {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys"); got.Value != "openai-compatible" || got.Status != DiagnosticOK {
 		t.Fatalf("doctor did not confirm the credential from the store: %+v", got)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Journal de setup"); got.Value != "absent" {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Setup journal"); got.Value != "absent" {
 		t.Fatalf("an absent journal must be reported as absent, not as an empty inventory: %+v", got)
 	}
 }
@@ -246,10 +249,10 @@ func TestDiagnosticsDoesNotTrustJournalAsCredentialInventory(t *testing.T) {
 			return "", "native", ErrCredentialNotFound
 		},
 	}.Collect(context.Background())
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "aucune" {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys"); got.Value != "none" {
 		t.Fatalf("an empty store must report none even when the journal lists a kind: %+v", got)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Journal de setup"); got.Value != string(StageCredential) {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Setup journal"); got.Value != string(StageCredential) {
 		t.Fatalf("a present journal must still report the interrupted stage: %+v", got)
 	}
 }
@@ -272,11 +275,11 @@ func TestDiagnosticsReportsUnreadableCredentialKindSeparately(t *testing.T) {
 		},
 	}.Collect(context.Background())
 	text := diagnosticText(report)
-	if !strings.Contains(text, "illisibles : github") {
+	if !strings.Contains(text, "unreadable: github") {
 		t.Fatalf("a refused read must be named as unreadable: %q", text)
 	}
-	got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées")
-	if got.Status != DiagnosticWarn || got.Value != "inconnues" || strings.Contains(got.Detail, "aucun des types connus") {
+	got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys")
+	if got.Status != DiagnosticWarn || got.Value != "unknown" || strings.Contains(got.Detail, "none of the known types") {
 		t.Fatalf("an unreadable kind must leave the inventory unknown, not empty: %+v", got)
 	}
 }
@@ -291,7 +294,7 @@ func TestDiagnosticsPartialCredentialInventoryPreservesKnownKinds(t *testing.T) 
 				return "secret-value-canary", "native", nil
 			}}
 			got := d.storedCredentialsItem(context.Background())
-			if got.Status != DiagnosticWarn || !strings.HasSuffix(got.Value, " (partiel)") {
+			if got.Status != DiagnosticWarn || !strings.HasSuffix(got.Value, " (partial)") {
 				t.Fatalf("an incomplete inventory must be marked partial: %+v", got)
 			}
 			for _, kind := range KnownCredentialKinds() {
@@ -299,7 +302,7 @@ func TestDiagnosticsPartialCredentialInventoryPreservesKnownKinds(t *testing.T) 
 					t.Fatalf("confirmed kind %s missing: %+v", kind, got)
 				}
 			}
-			if strings.Contains(got.Value, string(unreadableKind)) || !strings.Contains(got.Detail, "illisibles : "+string(unreadableKind)) {
+			if strings.Contains(got.Value, string(unreadableKind)) || !strings.Contains(got.Detail, "unreadable: "+string(unreadableKind)) {
 				t.Fatalf("unreadable kind must not be counted as stored: %+v", got)
 			}
 			if strings.Contains(got.Value+got.Detail, "canary") {
@@ -316,7 +319,7 @@ func TestDiagnosticsAbsentJournalDoesNotInventSetupHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := setupJournalItem(DefaultFS, state, journal, nil)
-	if got.Value != "absent" || got.Status != DiagnosticInfo || got.Detail != "aucun point de reprise de setup n'est présent ; le journal n'est pas un inventaire des clés enregistrées" {
+	if got.Value != "absent" || got.Status != DiagnosticInfo || got.Detail != "no setup resume point is present; the journal is not an inventory of stored keys" {
 		t.Fatalf("missing journal on a fresh host must not imply setup ran: %+v", got)
 	}
 }
@@ -338,11 +341,11 @@ func TestDiagnosticsReportsNotReadWhenEveryCredentialReadIsRefused(t *testing.T)
 			return "", "", &StoreError{Op: "get", Kind: "native", State: "unavailable", Err: errors.New("daemon not running")}
 		},
 	}.Collect(context.Background())
-	got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées")
-	if got.Value != "non lues" || got.Status != DiagnosticWarn {
+	got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys")
+	if got.Value != "not read" || got.Status != DiagnosticWarn {
 		t.Fatalf("a store that refused every read must not claim an inventory: %+v", got)
 	}
-	if strings.Contains(got.Detail, "aucun des types connus") {
+	if strings.Contains(got.Detail, "none of the known types") {
 		t.Fatalf("refused reads must not be reported as absence: %+v", got)
 	}
 }
@@ -373,7 +376,7 @@ func TestDiagnosticsReportsFileFallbackInventoryWithoutNativeStore(t *testing.T)
 	if strings.Contains(text, secret) {
 		t.Fatalf("diagnostics exposed the credential value: %q", text)
 	}
-	got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées")
+	got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys")
 	if got.Value != "openai-compatible" || got.Status != DiagnosticOK {
 		t.Fatalf("the file fallback inventory must still be reported: %+v", got)
 	}
@@ -413,7 +416,7 @@ func TestDiagnosticsCredentialInventoryReadsUnderABoundedContext(t *testing.T) {
 	if deadlines != len(KnownCredentialKinds()) {
 		t.Fatalf("every known kind must be read under a deadline, got %d", deadlines)
 	}
-	if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "non lues" {
+	if got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys"); got.Value != "not read" {
 		t.Fatalf("a store that never answered must not claim an inventory: %+v", got)
 	}
 }
@@ -459,7 +462,7 @@ func TestDiagnosticsDoesNotMutateInterruptedProjectUpdate(t *testing.T) {
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 		t.Fatalf("doctor created the project update lock %s: %v", lockPath, err)
 	}
-	if !strings.Contains(diagnosticText(report), "Mise à jour du projet en attente") {
+	if !strings.Contains(diagnosticText(report), "Pending project update") {
 		t.Fatalf("doctor did not report the pending update without recovering it: %q", diagnosticText(report))
 	}
 }
@@ -496,11 +499,11 @@ func TestDiagnosticsValidatesExplicitRuntimeWithoutManagedInstall(t *testing.T) 
 		ReadCredential:       noStoredCredentials(),
 	}.Collect(context.Background())
 	for _, section := range report.Sections {
-		if section.Title != "Runtime et état de l'instance du projet" {
+		if section.Title != "Runtime and project instance state" {
 			continue
 		}
 		for _, item := range section.Items {
-			if item.Name == "Runtime Microsandbox explicite" && item.Status == DiagnosticOK {
+			if item.Name == "Explicit Microsandbox runtime" && item.Status == DiagnosticOK {
 				return
 			}
 		}
@@ -534,8 +537,8 @@ func TestDiagnosticsNamesAnUnreachedFallbackCredential(t *testing.T) {
 		},
 	}.Collect(context.Background())
 
-	got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Clé du magasin fichier")
-	if got.Value != "présente, non lue" || got.Status != DiagnosticWarn {
+	got := diagnosticItemFrom(t, report, "OpenAI-compatible check", "File store key")
+	if got.Value != "present, unread" || got.Status != DiagnosticWarn {
 		t.Fatalf("the unreached fallback must be reported: %+v", got)
 	}
 	for _, want := range []string{"auth use-fallback openai-compatible", "OPENAI_COMPATIBLE_API_KEY"} {
@@ -565,7 +568,7 @@ func TestDiagnosticsDoesNotClaimAnUnreachedFallbackWhenEmpty(t *testing.T) {
 			return "", "native", ErrCredentialNotFound
 		},
 	}.Collect(context.Background())
-	if strings.Contains(diagnosticText(report), "Clé du magasin fichier") {
+	if strings.Contains(diagnosticText(report), "File store key") {
 		t.Fatalf("an empty file store must not be advertised:\n%s", diagnosticText(report))
 	}
 }
@@ -709,7 +712,7 @@ func TestDiagnosticsProviderSectionProbesConfiguredDestinationAndFailsClosed(t *
 		if reads != 0 || probes != 0 {
 			t.Fatalf("mismatched ref touched store (%d) or probed (%d)", reads, probes)
 		}
-		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		got := diagnosticItemFrom(t, report, "OpenAI-compatible check", "OpenAI-compatible endpoint")
 		if got.Status != DiagnosticFailed {
 			t.Fatalf("expected failed status for mismatched ref, got %+v", got)
 		}
@@ -742,8 +745,8 @@ func TestDiagnosticsProviderSectionProbesConfiguredDestinationAndFailsClosed(t *
 		if probes != 0 {
 			t.Fatalf("Mistral-only config must not probe OpenAI endpoint (%d calls)", probes)
 		}
-		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
-		if got.Status != DiagnosticInfo || got.Value != "non configuré" {
+		got := diagnosticItemFrom(t, report, "OpenAI-compatible check", "OpenAI-compatible endpoint")
+		if got.Status != DiagnosticInfo || got.Value != "not configured" {
 			t.Fatalf("unexpected item for Mistral-only config: %+v", got)
 		}
 	})
@@ -776,9 +779,52 @@ func TestDiagnosticsProviderSectionProbesConfiguredDestinationAndFailsClosed(t *
 		if probes != 0 {
 			t.Fatalf("unapproved project provider must not be probed (%d calls)", probes)
 		}
-		got := diagnosticItemFrom(t, report, "Vérification OpenAI-compatible", "Endpoint OpenAI-compatible")
+		got := diagnosticItemFrom(t, report, "OpenAI-compatible check", "OpenAI-compatible endpoint")
 		if got.Status != DiagnosticFailed {
 			t.Fatalf("expected failed status for unapproved project provider, got %+v", got)
+		}
+	})
+}
+
+func TestDiagnosticsLocalizedENAndFR(t *testing.T) {
+	setupDiagnosticsEnv(t)
+	preflight := SetupPreflight{
+		Platform:         "linux/amd64",
+		VirtualizationOK: true,
+		DiskFreeBytes:    2 << 30,
+		DiskOK:           true,
+	}
+	collect := func() DiagnosticsReport {
+		return Diagnostics{
+			Preflight:            &preflight,
+			StateDir:             t.TempDir(),
+			ProjectDir:           t.TempDir(),
+			LookPath:             func(string) (string, error) { return "", exec.ErrNotFound },
+			VerifyStore:          func(context.Context) (string, error) { return "native", nil },
+			ReadOpenAICompatible: func(context.Context) (string, error) { return "", ErrCredentialNotFound },
+			ReadCredential:       noStoredCredentials(),
+		}.Collect(context.Background())
+	}
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		report := collect()
+		if got := diagnosticItemFrom(t, report, "Host capability", "Free disk space"); got.Value != "2.0 GiB" {
+			t.Fatalf("EN Free disk space = %+v, want 2.0 GiB", got)
+		}
+		if got := diagnosticItemFrom(t, report, "Credential storage", "Stored keys"); got.Value != "none" {
+			t.Fatalf("EN Stored keys = %+v, want none", got)
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		report := collect()
+		if got := diagnosticItemFrom(t, report, "Capacité du poste", "Espace disque libre"); got.Value != "2.0 Go" {
+			t.Fatalf("FR Espace disque libre = %+v, want 2.0 Go", got)
+		}
+		if got := diagnosticItemFrom(t, report, "Stockage des identifiants", "Clés enregistrées"); got.Value != "aucune" {
+			t.Fatalf("FR Clés enregistrées = %+v, want aucune", got)
 		}
 	})
 }

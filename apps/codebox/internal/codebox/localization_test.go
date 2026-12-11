@@ -18,26 +18,31 @@ var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|ca
 
 var frenchInternalProse = regexp.MustCompile(`[àâäéèêëîïôöùûüçÀÂÄÉÈÊËÎÏÔÖÙÛÜÇ]|(?i)\b(impossible|invalide|introuvable|requis|requise|manquant|manquante|échec|erreur|refusé|refusée|inconnu|inconnue|non supporté|doit être|ne peut pas|aucun|aucune|veuillez|vérifiez)\b`)
 
-// internalCodeboxUIHelperFiles lists the interactive UI helper files in
-// apps/codebox/internal/codebox that remain French until the CLI catalog layer
-// migrates them to apps/codebox/internal/ui18n.
+// internalCodeboxUIHelperFiles lists the remaining wizard helper files in
+// apps/codebox/internal/codebox that stay French until Layer 6 migrates them
+// to apps/codebox/internal/ui18n.
 var internalCodeboxUIHelperFiles = map[string]bool{
-	"diagnostics.go":     true,
-	"dns_diagnostics.go": true,
-	"health.go":          true,
-	"initwizard.go":      true,
-	"launchtiming.go":    true,
-	"launchux.go":        true,
-	"mcp.go":             true,
-	"mcp_health.go":      true,
-	"setupkvm_unix.go":   true,
-	"setuppreflight.go":  true,
-	"setupwizard.go":     true,
-	"transfer.go":        true,
+	"initwizard.go":     true,
+	"mcp.go":            true,
+	"setupkvm_unix.go":  true,
+	"setuppreflight.go": true,
+	"setupwizard.go":    true,
 }
 
-// TestUserFacingStringsAvoidEnglish guards the remaining unmigrated French UI
-// packages until Layer 5 migrates them to apps/codebox/internal/ui18n.
+// cmdCodeboxWizardFiles lists the remaining interactive wizard/Huh files in
+// apps/codebox/cmd/codebox that stay French until Layer 6 migrates them to
+// apps/codebox/internal/ui18n.
+var cmdCodeboxWizardFiles = map[string]bool{
+	"first_run.go":      true,
+	"huh_ui.go":         true,
+	"init.go":           true,
+	"setup.go":          true,
+	"wizard_fields.go":  true,
+	"wizard_plugins.go": true,
+}
+
+// TestUserFacingStringsAvoidEnglish guards the remaining unmigrated French
+// wizard files until Layer 6 migrates them to apps/codebox/internal/ui18n.
 func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 	t.Parallel()
 
@@ -46,12 +51,11 @@ func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 		root := root
 		t.Run(root, func(t *testing.T) {
 			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
-				if root == "." && !internalCodeboxUIHelperFiles[filepath.Base(path)] {
+				base := filepath.Base(path)
+				if root == "." && (!internalCodeboxUIHelperFiles[base] || base == "mcp.go") {
 					return
 				}
-				// mcp.go keeps its user-facing catalogue/step UI constants for
-				// Layer 5 while its validation errors are already English.
-				if root == "." && filepath.Base(path) == "mcp.go" {
+				if root == "../../cmd/codebox" && !cmdCodeboxWizardFiles[base] {
 					return
 				}
 				ast.Inspect(file, func(node ast.Node) bool {
@@ -83,15 +87,15 @@ func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 	}
 }
 
-// TestNonUIStringsAvoidFrench guards the English-only lower-level packages,
-// plugin Go source files (whose UI copy lives in embedded TOML catalogs),
-// server internals, internal/core error paths, and non-UI internal/codebox
-// files so French prose cannot creep back into non-UI Go code.
+// TestNonUIStringsAvoidFrench guards all migrated Go source files (both
+// English-only internal/package/server code and TOML-backed CLI/plugin code)
+// so hardcoded French prose cannot creep back into Go source files.
 func TestNonUIStringsAvoidFrench(t *testing.T) {
 	t.Parallel()
 
 	roots := []string{
 		".",
+		"../../cmd/codebox",
 		"../../../../packages/plugins",
 		"../../../../packages/secrets",
 		"../../../../plugins",
@@ -103,18 +107,16 @@ func TestNonUIStringsAvoidFrench(t *testing.T) {
 		root := root
 		t.Run(root, func(t *testing.T) {
 			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
-				if root == "." && internalCodeboxUIHelperFiles[filepath.Base(path)] {
+				base := filepath.Base(path)
+				if root == "." && internalCodeboxUIHelperFiles[base] {
+					return
+				}
+				if root == "../../cmd/codebox" && cmdCodeboxWizardFiles[base] {
 					return
 				}
 				ast.Inspect(file, func(node ast.Node) bool {
 					switch node := node.(type) {
 					case *ast.CallExpr:
-						// User-facing status output written to d.stdout in
-						// core/dispatcher.go is localized in the CLI catalog
-						// layer rather than switched to English-only here.
-						if filepath.Base(path) == "dispatcher.go" && isDispatcherStdoutPrint(node) {
-							return false
-						}
 						for _, index := range userFacingCallArgs(node) {
 							if index < len(node.Args) {
 								checkFrenchLiterals(t, fset, node.Args[index])
@@ -167,18 +169,6 @@ func walkLocalizationRoot(t *testing.T, root string, inspect func(*testing.T, *t
 	if err != nil {
 		t.Fatalf("walk %s: %v", root, err)
 	}
-}
-
-func isDispatcherStdoutPrint(call *ast.CallExpr) bool {
-	if len(call.Args) == 0 {
-		return false
-	}
-	sel, ok := call.Args[0].(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	ident, ok := sel.X.(*ast.Ident)
-	return ok && ident.Name == "d" && sel.Sel.Name == "stdout"
 }
 
 func checkFrenchLiterals(t *testing.T, fset *token.FileSet, expression ast.Expr) {

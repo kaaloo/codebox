@@ -53,7 +53,7 @@ func newFakeProxyRuntime(id string) *fakeProxyRuntime {
 }
 
 func (r *fakeProxyRuntime) Meta() plugins.PluginMeta {
-	return plugins.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Runtime proxy de test."}
+	return plugins.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Test proxy runtime."}
 }
 
 func (r *fakeProxyRuntime) Capabilities() plugins.RuntimeCapabilities {
@@ -1124,7 +1124,7 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		if _, err := d.Stop(ctx); err == nil || !strings.Contains(err.Error(), "proxy-vm") {
 			t.Fatalf("Stop() expected propagated open error naming proxy-vm, got %v", err)
 		}
-		if strings.Contains(out.String(), "Aucune sandbox codebox n'est en cours d'exécution") {
+		if strings.Contains(out.String(), "No codebox sandbox is currently running") {
 			t.Fatalf("Stop() must not falsely claim no sandbox is running on inspection error; stdout=%q", out.String())
 		}
 	})
@@ -1182,7 +1182,7 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 	if err := d.Check(ctx); err != nil {
 		t.Fatalf("Check() with broken start+model config failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "isolation complète") {
+	if !strings.Contains(out.String(), "full isolation") {
 		t.Fatalf("Check() output missing full-isolation summary: %q", out.String())
 	}
 	if err := d.Doctor(ctx, "proxy-vm"); err != nil {
