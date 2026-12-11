@@ -39,9 +39,22 @@ func run(args []string) (int, error) {
 }
 
 func resolveStartupLocale(flagLang string, lookup func(string) (string, bool)) (i18n.ResolvedLocale, error) {
+	if strings.TrimSpace(flagLang) != "" {
+		return resolveCLILocale(flagLang, "", lookup)
+	}
+	if lookup != nil {
+		if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+			return resolveCLILocale("", "", lookup)
+		}
+	}
 	var userLang string
 	if settingsPath, err := core.UserSettingsPath(); err == nil {
-		if us, rerr := core.ReadUserSettings(settingsPath); rerr == nil {
+		us, rerr := core.ReadUserSettings(settingsPath)
+		if rerr != nil {
+			if errors.Is(rerr, core.ErrInvalidLanguage) {
+				return i18n.ResolvedLocale{}, rerr
+			}
+		} else {
 			userLang = us.Language
 		}
 	}

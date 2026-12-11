@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -191,5 +192,28 @@ func TestBuildCoreRuntimeConfigsPreservesRuntimeConfigWhenCodeboxLangOverridden(
 	}
 	if !strings.Contains(string(raw), "https://runtime.example.test") {
 		t.Fatalf("custom-rt config = %s, want endpoint preserved", string(raw))
+	}
+}
+
+func TestStartupFailsClosedOnInvalidSavedLanguage(t *testing.T) {
+	_, settingsPath := setupTestEnv(t)
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"schemaVersion":3,"language":"de"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without a higher-priority --lang or CODEBOX_LANG override, startup must
+	// fail closed on an invalid explicit saved language rather than falling back.
+	code, err, _ := captureRunOutput(t, "version")
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "langue non prise en charge") {
+		t.Fatalf("run(version) with invalid saved language = (%d, %v), want exit 2 with French language error", code, err)
+	}
+
+	// An explicit higher-priority --lang override still wins over settings.json.
+	code, err, _ = captureRunOutput(t, "--lang", "en", "version")
+	if code != 0 || err != nil {
+		t.Fatalf("run(--lang en version) with invalid saved language = (%d, %v), want (0, nil)", code, err)
 	}
 }

@@ -39,6 +39,31 @@ func TestAssertCatalogParityPassesOnValidCatalog(t *testing.T) {
 	AssertCatalogParity(t, validParityFS())
 }
 
+func TestAssertCatalogParityAcceptsStandardTemplateBuiltins(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"locales/active.en.toml": {
+			Data: []byte(`
+"builtin.printf" = "Hello {{printf \"%s\" .Name}}"
+
+["builtin.eq"]
+one = "{{if eq .Count 1}}single item{{else}}{{.Count}} item{{end}}"
+other = "{{.Count}} items"
+`),
+		},
+		"locales/active.fr.toml": {
+			Data: []byte(`
+"builtin.printf" = "Bonjour {{printf \"%s\" .Name}}"
+
+["builtin.eq"]
+one = "{{if eq .Count 1}}un seul élément{{else}}{{.Count}} élément{{end}}"
+other = "{{.Count}} éléments"
+`),
+		},
+	}
+	AssertCatalogParity(t, fsys)
+}
+
 func TestCheckCatalogParityDetectsDefects(t *testing.T) {
 	t.Parallel()
 

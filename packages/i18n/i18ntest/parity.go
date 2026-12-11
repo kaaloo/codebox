@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"text/template"
 	"text/template/parse"
 
 	"github.com/BurntSushi/toml"
@@ -382,7 +383,7 @@ func nonEmptyPluralForms(m *goi18n.Message) map[string]string {
 }
 
 func extractTemplateVars(src, leftDelim, rightDelim string) ([]string, error) {
-	trees, err := parse.Parse("msg", src, leftDelim, rightDelim)
+	tpl, err := template.New("msg").Delims(leftDelim, rightDelim).Parse(src)
 	if err != nil {
 		return nil, err
 	}
@@ -433,8 +434,10 @@ func extractTemplateVars(src, leftDelim, rightDelim string) ([]string, error) {
 			walk(node.ElseList)
 		}
 	}
-	for _, tree := range trees {
-		walk(tree.Root)
+	for _, t := range tpl.Templates() {
+		if t.Tree != nil {
+			walk(t.Tree.Root)
+		}
 	}
 	return sortedKeys(seen), nil
 }

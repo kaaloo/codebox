@@ -315,6 +315,11 @@ func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
 // v3/v9 document.
 var ErrLegacySchema = errors.New("version de schéma obsolète")
 
+// ErrInvalidLanguage marks an unsupported or malformed explicit "language"
+// value in ~/.config/codebox/settings.json so startup locale resolution fails
+// closed instead of silently falling back to OS/default locales.
+var ErrInvalidLanguage = errors.New("langue non prise en charge")
+
 type legacySchemaError struct {
 	msg string
 }
@@ -488,7 +493,7 @@ func ValidateUserSettings(us UserSettings) error {
 	}
 	if strings.TrimSpace(us.Language) != "" {
 		if _, _, err := i18n.ParseSupported(us.Language); err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", strings.TrimSpace(us.Language))
+			return fmt.Errorf("paramètres utilisateur.language : %w %q (attendu : en ou fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
 		}
 	}
 	return nil
@@ -712,7 +717,7 @@ func WriteUserSettings(path string, us UserSettings) error {
 	if strings.TrimSpace(us.Language) != "" {
 		_, code, err := i18n.ParseSupported(us.Language)
 		if err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", strings.TrimSpace(us.Language))
+			return fmt.Errorf("paramètres utilisateur.language : %w %q (attendu : en ou fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
 		}
 		us.Language = code
 	} else {
