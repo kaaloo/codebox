@@ -62,7 +62,7 @@ func resolveRuntimeOn(flag, preference, goos string) (Runtime, error) {
 func parseRuntimeFlagOn(flag, goos string) (Runtime, error) {
 	if flag == "--microsandbox" || flag == "--agent-vm" {
 		target := strings.TrimPrefix(flag, "--")
-		return "", fmt.Errorf("l'option %s a été supprimée ; utilisez '--runtime %s'", flag, target)
+		return "", fmt.Errorf("flag %s has been removed; use '--runtime %s'", flag, target)
 	}
 	return parseRuntimeNameOn(flag, goos)
 }
@@ -79,10 +79,10 @@ func parseRuntimeNameOn(name, goos string) (Runtime, error) {
 		return RuntimeMicrosandbox, nil
 	case string(RuntimeAgentVM):
 		if goos == "windows" {
-			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez '--runtime microsandbox'")
+			return "", fmt.Errorf("agent-vm is only supported on macOS/Linux; use '--runtime microsandbox'")
 		}
 		return RuntimeAgentVM, nil
 	default:
-		return "", fmt.Errorf("runtime inconnu : attendu '--runtime microsandbox' ou '--runtime agent-vm' (CODEBOX_RUNTIME doit valoir microsandbox ou agent-vm)")
+		return "", fmt.Errorf("unknown runtime: expected '--runtime microsandbox' or '--runtime agent-vm' (CODEBOX_RUNTIME must be microsandbox or agent-vm)")
 	}
 }

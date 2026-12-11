@@ -35,9 +35,9 @@ func New() Plugin { return Plugin{} }
 func (Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          ID,
-		DisplayName: "Mistral AI",
-		Description: "API hébergée Mistral AI (api.mistral.ai)",
-		TrustNotice: "Mistral AI est une plateforme externe ; vérifiez que votre projet autorise l'envoi de code vers api.mistral.ai.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
+		TrustNotice: catalog.T("meta.trust_notice"),
 	}
 }
 
@@ -53,7 +53,7 @@ func (Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:      "apiKey",
-			Label:    "Clé API Mistral AI",
+			Label:    catalog.T("field.apiKey.label"),
 			Kind:     plugins.FieldSecret,
 			Required: true,
 			EnvVar:   APIKeyEnv,
@@ -63,13 +63,13 @@ func (Plugin) ConfigFields() []plugins.FieldSpec {
 
 func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	if cfg.Kind != "" && cfg.Kind != ID {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("plugin %q cannot resolve kind %q", ID, cfg.Kind)
 	}
 	if id := strings.TrimSpace(cfg.ID); id != "" && id != ID {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI est un fournisseur à instance unique (identifiant attendu %q, obtenu %q)", ID, id)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI is a single-instance provider (expected ID %q, got %q)", ID, id)
 	}
 	if raw := strings.TrimSpace(cfg.BaseURL); raw != "" && openaihttp.NormalizeBaseURL(raw) != BaseURL {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
+		return plugins.InferenceEndpoint{}, fmt.Errorf("Mistral AI uses a fixed endpoint; remove the custom base URL")
 	}
 	if err := rejectExtraConfig(cfg.Config); err != nil {
 		return plugins.InferenceEndpoint{}, err
@@ -77,7 +77,7 @@ func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndp
 	return plugins.InferenceEndpoint{
 		InstanceID:     ID,
 		Kind:           ID,
-		DisplayName:    "Mistral AI",
+		DisplayName:    catalog.T("meta.display_name"),
 		Protocol:       plugins.ProtocolOpenAICompletions,
 		HostBaseURL:    BaseURL,
 		GuestBaseURL:   BaseURL,
@@ -101,5 +101,5 @@ func rejectExtraConfig(raw json.RawMessage) error {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
 		return nil
 	}
-	return fmt.Errorf("Mistral AI n'accepte pas de bloc config personnalisé")
+	return fmt.Errorf("Mistral AI does not accept a custom config block")
 }

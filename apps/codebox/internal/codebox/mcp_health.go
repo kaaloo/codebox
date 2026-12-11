@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 const mcpProtocolVersion = "2025-03-26"
@@ -50,46 +52,46 @@ func ProbeRemoteMCP(ctx context.Context, client *http.Client, connector MCPConne
 		},
 	})
 	if err != nil {
-		result.State, result.Detail = MCPDrift, "impossible d'encoder la requête MCP initialize"
+		result.State, result.Detail = MCPDrift, ui18n.T("mcp_health.encode_failed")
 		return result
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, connector.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		result.State, result.Detail = MCPDrift, "endpoint du catalogue invalide"
+		result.State, result.Detail = MCPDrift, ui18n.T("mcp_health.invalid_endpoint")
 		return result
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := client.Do(req)
 	if err != nil {
-		result.State, result.Detail = MCPOffline, "endpoint distant injoignable"
+		result.State, result.Detail = MCPOffline, ui18n.T("mcp_health.unreachable")
 		return result
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		result.State, result.Detail = MCPAuthNeeded, "le service distant exige une authentification pour cette requête"
+		result.State, result.Detail = MCPAuthNeeded, ui18n.T("mcp_health.auth_required")
 		return result
 	}
 	if resp.StatusCode == http.StatusForbidden {
-		result.State, result.Detail = MCPAccessDenied, "le service distant a refusé la requête anonyme"
+		result.State, result.Detail = MCPAccessDenied, ui18n.T("mcp_health.access_denied")
 		return result
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusUnsupportedMediaType {
-		result.State, result.Detail = MCPDrift, fmt.Sprintf("le contrat de l'endpoint MCP a renvoyé HTTP %d", resp.StatusCode)
+		result.State, result.Detail = MCPDrift, ui18n.Tf("mcp_health.contract_http_status", map[string]any{"Status": resp.StatusCode})
 		return result
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		result.State, result.Detail = MCPOffline, fmt.Sprintf("le service distant a renvoyé HTTP %d", resp.StatusCode)
+		result.State, result.Detail = MCPOffline, ui18n.Tf("mcp_health.remote_http_status", map[string]any{"Status": resp.StatusCode})
 		return result
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		result.State, result.Detail = MCPOffline, "impossible de lire la réponse MCP"
+		result.State, result.Detail = MCPOffline, ui18n.T("mcp_health.read_failed")
 		return result
 	}
 	message, err := mcpResponseJSON(data)
 	if err != nil {
-		result.State, result.Detail = MCPDrift, "la réponse n'est pas un message MCP initialize pris en charge"
+		result.State, result.Detail = MCPDrift, ui18n.T("mcp_health.unsupported_response")
 		return result
 	}
 	var envelope struct {
@@ -105,17 +107,17 @@ func ProbeRemoteMCP(ctx context.Context, client *http.Client, connector MCPConne
 	// The request ID is the JSON number 1, so JSON-RPC requires the response
 	// to echo that exact value and type.
 	if json.Unmarshal(message, &envelope) != nil || envelope.JSONRPC != "2.0" || string(bytes.TrimSpace(envelope.ID)) != "1" {
-		result.State, result.Detail = MCPDrift, "la réponse ne correspond pas à un MCP initialize JSON-RPC"
+		result.State, result.Detail = MCPDrift, ui18n.T("mcp_health.invalid_jsonrpc")
 		return result
 	}
 	// Verify the version we explicitly requested; a different negotiated value
 	// is reported as drift until the new version is qualified end to end.
 	if envelope.Error != nil || envelope.Result.ProtocolVersion != mcpProtocolVersion {
-		result.State, result.Detail = MCPDrift, "le serveur n'a pas négocié la version du protocole MCP prise en charge"
+		result.State, result.Detail = MCPDrift, ui18n.T("mcp_health.protocol_mismatch")
 		return result
 	}
 	result.State = MCPVerified
-	result.Detail = "poignée de main MCP initialize réussie"
+	result.Detail = ui18n.T("mcp_health.verified")
 	return result
 }
 
@@ -150,10 +152,10 @@ func mcpResponseJSON(data []byte) ([]byte, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("lecture du flux d'événements MCP : %w", err)
+		return nil, fmt.Errorf("read MCP event stream: %w", err)
 	}
 	if candidate, ok := flush(); ok {
 		return candidate, nil
 	}
-	return nil, fmt.Errorf("aucune donnée JSON-RPC dans le flux")
+	return nil, fmt.Errorf("no JSON-RPC payload in stream")
 }

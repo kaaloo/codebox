@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // statsCmd implements the consent and inspection surface of issue #181:
@@ -20,7 +22,7 @@ func statsCmd(args []string) (int, error) {
 	if len(args) > 0 {
 		sub = args[0]
 		if len(args) > 1 {
-			return 2, fmt.Errorf("argument stats inconnu : %s (attendu : on, off ou show)", args[1])
+			return 2, errors.New(ui18n.Tf("stats.unknown_arg", map[string]any{"Arg": args[1]}))
 		}
 	}
 	path, err := codebox.UserSettingsPath()
@@ -40,12 +42,12 @@ func statsCmd(args []string) (int, error) {
 			j.StatsEnabled = true
 			j.StatsConsentAsked = true
 			if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
-				return 1, fmt.Errorf("impossible de consigner l'acceptation du consentement dans le journal de configuration : %w", err)
+				return 1, fmt.Errorf("%s %w", ui18n.T("stats.journal_record_accept_failed"), err)
 			}
 		}
-		fmt.Println("Statistiques d'usage : partagées.")
+		fmt.Println(ui18n.T("stats.enabled"))
 		if codebox.StatsEndpoint() == "" {
-			fmt.Println("Aucun endpoint n'est configuré dans cette version : les événements restent locaux et ne sont pas envoyés.")
+			fmt.Println(ui18n.T("stats.no_endpoint_configured"))
 		}
 		codebox.StatsFlushSpawn()
 		return 0, nil
@@ -60,18 +62,18 @@ func statsCmd(args []string) (int, error) {
 			j.StatsEnabled = false
 			j.StatsConsentAsked = true
 			if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
-				return 1, fmt.Errorf("impossible de consigner le retrait du consentement dans le journal de configuration : %w", err)
+				return 1, fmt.Errorf("%s %w", ui18n.T("stats.journal_record_withdraw_failed"), err)
 			}
 		}
 		if err := codebox.ClearStatsQueue(fs, stateDir); err != nil {
 			return 1, err
 		}
-		fmt.Println("Statistiques d'usage : non partagées. Aucun envoi ne sera effectué.")
+		fmt.Println(ui18n.T("stats.disabled"))
 		return 0, nil
 	case "show":
 		return statsShowCmd(fs, stateDir, path)
 	default:
-		return 2, fmt.Errorf("commande stats inconnue : %s (attendu : on, off ou show)", sub)
+		return 2, errors.New(ui18n.Tf("stats.unknown_command", map[string]any{"Command": sub}))
 	}
 }
 
@@ -82,32 +84,32 @@ func statsShowCmd(fs codebox.FS, stateDir, settingsPath string) (int, error) {
 	if j, err := codebox.ReadSetupJournal(fs, stateDir); err == nil && j.StatsConsentAsked {
 		enabled, asked = j.StatsEnabled, true
 	}
-	fmt.Println("Statistiques d'usage codebox")
+	fmt.Println(ui18n.T("stats.show.title"))
 	fmt.Println()
 	switch {
 	case !asked:
-		fmt.Println("  Consentement        non demandé (désactivées)")
+		fmt.Println(ui18n.T("stats.show.consent_unasked"))
 	case enabled:
-		fmt.Println("  Consentement        accepté")
+		fmt.Println(ui18n.T("stats.show.consent_accepted"))
 	default:
-		fmt.Println("  Consentement        refusé")
+		fmt.Println(ui18n.T("stats.show.consent_refused"))
 	}
 	endpoint := codebox.StatsEndpoint()
 	if endpoint == "" {
-		fmt.Println("  Envoi               désactivé (aucun endpoint configuré)")
+		fmt.Println(ui18n.T("stats.show.delivery_no_endpoint"))
 	} else if enabled {
-		fmt.Printf("  Envoi               activé vers %s\n", endpoint)
+		fmt.Println(ui18n.Tf("stats.show.delivery_enabled", map[string]any{"Endpoint": endpoint}))
 	} else {
-		fmt.Println("  Envoi               désactivé")
+		fmt.Println(ui18n.T("stats.show.delivery_disabled"))
 	}
 	if id := codebox.ReadStatsMachineID(fs, stateDir); id != "" {
-		fmt.Printf("  Identifiant poste   %s\n", id)
+		fmt.Println(ui18n.Tf("stats.show.machine_id", map[string]any{"ID": id}))
 	} else {
-		fmt.Println("  Identifiant poste   pas encore généré")
+		fmt.Println(ui18n.T("stats.show.machine_id_pending"))
 	}
 	if root := resolveProjectRootForAux(); root != "" {
 		if id := codebox.ReadStatsProjectID(fs, stateDir, root); id != "" {
-			fmt.Printf("  Identifiant projet  %s\n", id)
+			fmt.Println(ui18n.Tf("stats.show.project_id", map[string]any{"ID": id}))
 		}
 	}
 
@@ -117,10 +119,10 @@ func statsShowCmd(fs codebox.FS, stateDir, settingsPath string) (int, error) {
 	}
 	fmt.Println()
 	if len(events) == 0 {
-		fmt.Println("Aucun envoi en attente.")
+		fmt.Println(ui18n.T("stats.show.no_pending"))
 		return 0, nil
 	}
-	fmt.Printf("File d'envoi : %d événement(s)\n", len(events))
+	fmt.Println(ui18n.Tp("stats.show.queue_count", len(events), nil))
 	for _, event := range events {
 		data, err := json.Marshal(event)
 		if err != nil {
@@ -129,7 +131,7 @@ func statsShowCmd(fs codebox.FS, stateDir, settingsPath string) (int, error) {
 		fmt.Println(string(data))
 	}
 	if !enabled {
-		fmt.Fprintln(os.Stderr, "Les événements en file ne seront pas envoyés : le consentement est refusé.")
+		fmt.Fprintln(os.Stderr, ui18n.T("stats.show.queue_blocked_refused"))
 	}
 	return 0, nil
 }

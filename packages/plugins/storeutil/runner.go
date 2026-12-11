@@ -84,10 +84,10 @@ func ServiceName(kind plugins.CredentialKind) (string, error) {
 // include the secret value in the returned error.
 func ValidateSingleLineSecret(value string) error {
 	if value == "" {
-		return errors.New("la valeur de l'identifiant ne peut pas être vide")
+		return errors.New("credential value cannot be empty")
 	}
 	if strings.ContainsAny(value, "\r\n\x00") {
-		return errors.New("la valeur de l'identifiant contient un retour à la ligne ou un octet nul interdit")
+		return errors.New("credential value contains a disallowed newline or NUL byte")
 	}
 	return nil
 }
@@ -102,7 +102,7 @@ func ValidateKeychainSecret(value string) error {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		if c < 0x20 || c == 0x7f || c == ' ' || c == '\'' || c == '"' || c == '\\' {
-			return errors.New("la valeur de l'identifiant contient un caractère incompatible avec le trousseau Keychain")
+			return errors.New("credential value contains a character incompatible with Keychain")
 		}
 	}
 	return nil
@@ -129,5 +129,5 @@ func ClassifyExecError(op, kind string, res ExecResult, launchErr error) *plugin
 			Err:   launchErr,
 		}
 	}
-	return StoreErrorf(op, kind, plugins.StoreStateUnavailable, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	return StoreErrorf(op, kind, plugins.StoreStateUnavailable, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 }

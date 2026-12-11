@@ -599,7 +599,7 @@ func TestModelsListDoesNotWarnDefaultOpenAIForCustomInstanceSelection(t *testing
 			t.Errorf("modelsListCmdWithStore() = (%d, %v), want (0, nil)", code, err)
 		}
 	})
-	if strings.Contains(stderr, "ne figure pas dans le catalogue") {
+	if strings.Contains(stderr, "is not in the") {
 		t.Fatalf("default OpenAI-compatible catalogue falsely warned about custom openrouter selection: %q", stderr)
 	}
 }

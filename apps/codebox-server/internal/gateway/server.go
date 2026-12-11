@@ -65,16 +65,16 @@ type Server struct {
 // instances so unauthenticated key churn can never affect authenticated callers.
 func NewServer(cfg Config, identity IdentityProvider, store SecretStore, tokens *TokenIssuer, attempts *AttemptStore, authLimiter, apiLimiter *RateLimiter, now func() time.Time) (*Server, error) {
 	if identity == nil || store == nil || tokens == nil || attempts == nil || authLimiter == nil || apiLimiter == nil {
-		return nil, errors.New("la passerelle exige un provider d'identité, un magasin de secrets, un émetteur de tokens, un magasin de tentatives et deux limiteurs de débit")
+		return nil, errors.New("gateway requires an identity provider, secret store, token issuer, attempt store, and two rate limiters")
 	}
 	if authLimiter == apiLimiter {
-		return nil, errors.New("les limiteurs de débit d'authentification et d'API doivent être distincts")
+		return nil, errors.New("auth and API rate limiters must be distinct")
 	}
 	if cfg.TrustedProxyHops < 0 {
-		return nil, errors.New("TRUSTED_PROXY_HOPS doit être un entier positif ou nul")
+		return nil, errors.New("TRUSTED_PROXY_HOPS must be a non-negative integer")
 	}
 	if _, err := url.ParseRequestURI(cfg.PublicURL); err != nil {
-		return nil, fmt.Errorf("l'URL publique n'est pas une URL absolue valide : %w", err)
+		return nil, fmt.Errorf("public URL is not a valid absolute URL: %w", err)
 	}
 	if now == nil {
 		now = time.Now
@@ -143,26 +143,26 @@ func parseLoginParams(q url.Values) (loginParams, error) {
 	case "terminal":
 		p.terminal = true
 	default:
-		return p, fmt.Errorf("mode de connexion non pris en charge %q", mode)
+		return p, fmt.Errorf("unsupported login mode %q", mode)
 	}
 	raw := q.Get("port")
 	if raw == "" {
 		if p.terminal {
 			return p, nil
 		}
-		return p, errors.New("un port loopback est requis")
+		return p, errors.New("a loopback port is required")
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 1024 || port > 65535 {
-		return p, errors.New("le port doit être un entier entre 1024 et 65535")
+		return p, errors.New("port must be an integer between 1024 and 65535")
 	}
 	if p.terminal {
-		return p, errors.New("le mode terminal n'utilise pas de port loopback")
+		return p, errors.New("terminal mode does not use a loopback port")
 	}
 	loopbackState := q.Get("loopback_state")
 	decodedState, err := base64.RawURLEncoding.DecodeString(loopbackState)
 	if err != nil || len(decodedState) != 32 || base64.RawURLEncoding.EncodeToString(decodedState) != loopbackState {
-		return p, errors.New("loopback_state doit représenter 32 octets en base64url canonique")
+		return p, errors.New("loopback_state must be 32 canonical base64url-encoded bytes")
 	}
 	p.loopbackState = loopbackState
 	p.port = port
@@ -171,7 +171,7 @@ func parseLoginParams(q url.Values) (loginParams, error) {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if ok, retry := s.authLimiter.Allow("login:" + rateLimitIPKey(s.clientIP(r))); !ok {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives de connexion, réessayez dans "+retry.Round(time.Second).String())
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many login attempts, retry in "+retry.Round(time.Second).String())
 		return
 	}
 	params, err := parseLoginParams(r.URL.Query())
@@ -181,22 +181,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := randomURLToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible de démarrer une connexion")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not start login")
 		return
 	}
 	nonce, err := randomURLToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible de démarrer une connexion")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not start login")
 		return
 	}
 	verifier, err := randomURLToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible de démarrer une connexion")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not start login")
 		return
 	}
 	attempt := &LoginAttempt{State: state, Nonce: nonce, CodeVerifier: verifier, LoopbackPort: params.port, LoopbackState: params.loopbackState}
 	if err := s.attempts.Put(attempt); err != nil {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de connexions en cours ; réessayez bientôt")
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many logins in progress; try again soon")
 		return
 	}
 	challenge := sha256.Sum256([]byte(verifier))
@@ -205,7 +205,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, "login.start_failed",
 			slog.String("reason", "identity_provider_unavailable"),
 			slog.String("error_class", upstreamErrorClass(err)))
-		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "ProConnect est injoignable ; réessayez bientôt")
+		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "ProConnect is unreachable; try again soon")
 		return
 	}
 	s.audit(r, "login.started", slog.Int("port", params.port), slog.Bool("terminal", params.terminal))
@@ -219,12 +219,12 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, Tok
 		header := r.Header.Get("Authorization")
 		token, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || strings.TrimSpace(token) == "" {
-			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "un token de session Bearer est requis")
+			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "a Bearer session token is required")
 			return
 		}
 		claims, err := s.tokens.Verify(strings.TrimSpace(token), tokenPurposeSession)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "cette session est invalide ou expirée ; relancez codebox secrets login")
+			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "this session is invalid or expired; run codebox secrets login again")
 			return
 		}
 		s.audit(r, "request.authorized", slog.String("subject", hashPrefix(claims.Email)), slog.String("token", TokenFingerprint(token)), slog.String("path", r.URL.Path))
@@ -236,35 +236,35 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := q.Get("state")
 	if state == "" {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "paramètre state manquant")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "missing state parameter")
 		return
 	}
 	attempt, ok := s.attempts.Take(state)
 	if !ok || attempt.Logout {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "connexion inconnue ou expirée ; relancez depuis codebox")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "unknown or expired login; restart from codebox")
 		return
 	}
 	if errCode := q.Get("error"); errCode != "" {
 		// Report the provider's error code only: descriptions can embed request
 		// fragments, and the user restarts from codebox anyway.
 		s.audit(r, "login.provider_error", slog.String("error", errCode))
-		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "ProConnect a refusé la connexion : "+errCode)
+		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "ProConnect refused login: "+errCode)
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "code d'autorisation manquant")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "missing authorization code")
 		return
 	}
 	identity, err := s.identity.Exchange(r.Context(), code, attempt.CodeVerifier, attempt.Nonce)
 	if err != nil {
 		if errors.Is(err, ErrMFARequired) {
 			s.audit(r, "login.mfa_required")
-			writeError(w, http.StatusForbidden, secrets.ErrCodeMFARequired, "l'authentification à deux facteurs est requise ; activez-la avec votre compte d'organisation puis réessayez")
+			writeError(w, http.StatusForbidden, secrets.ErrCodeMFARequired, "two-factor authentication is required; enable it on your organization account and try again")
 			return
 		}
 		s.audit(r, "login.exchange_failed", slog.String("reason", auditReason(err)))
-		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "la connexion ProConnect n'a pas pu être vérifiée ; réessayez bientôt")
+		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "ProConnect login could not be verified; try again soon")
 		return
 	}
 	claims := TokenClaims{Subject: identity.Subject, Email: identity.Email, SIRET: identity.SIRET, ACR: identity.ACR, IDToken: identity.IDToken}
@@ -272,7 +272,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if attempt.LoopbackPort != 0 {
 		token, expires, err := s.tokens.IssueSession(claims)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un token de session")
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not issue a session token")
 			return
 		}
 		target := url.URL{
@@ -302,7 +302,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	// identity that ProConnect already authenticated.
 	ticket, ticketExpiry, err := s.tokens.IssueTicket(claims, s.cfg.TicketLifetime)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un code de connexion")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not issue a login code")
 		return
 	}
 	s.audit(r, "login.terminal_code_issued", slog.String("subject", hashPrefix(claims.Email)))
@@ -315,7 +315,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 // handleDeviceToken exchanges a terminal-flow code for a session token.
 func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	if ok, retry := s.authLimiter.Allow("device:" + rateLimitIPKey(s.clientIP(r))); !ok {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives, réessayez dans "+retry.Round(time.Second).String())
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many attempts, retry in "+retry.Round(time.Second).String())
 		return
 	}
 	var req secrets.DeviceTokenExchangeRequest
@@ -327,21 +327,21 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	// session token unusable here and vice versa.
 	claims, err := s.tokens.Verify(req.SessionID, tokenPurposeTicket)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "ce code de connexion est invalide ou expiré ; relancez codebox secrets login")
+		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "this login code is invalid or expired; run codebox secrets login again")
 		return
 	}
 	// A ticket is single-use: the first exchange consumes it, so a code
 	// recovered from clipboard or shell history stops working immediately.
 	if !s.attempts.ConsumeOnce(TokenFingerprint(req.SessionID), s.cfg.TicketLifetime) {
 		s.audit(r, "login.ticket_replayed", slog.String("subject", hashPrefix(claims.Email)))
-		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "ce code de connexion a déjà été utilisé ; relancez codebox secrets login")
+		writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "this login code has already been used; run codebox secrets login again")
 		return
 	}
 	token, expires, err := s.tokens.IssueSession(TokenClaims{
 		Subject: claims.Subject, Email: claims.Email, SIRET: claims.SIRET, ACR: claims.ACR,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un token de session")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not issue a session token")
 		return
 	}
 	s.audit(r, "login.session_issued", slog.String("subject", hashPrefix(claims.Email)))
@@ -361,7 +361,7 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 // an opaque gateway URL, never the provider URL containing the token.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if ok, retry := s.authLimiter.Allow("logout:" + rateLimitIPKey(s.clientIP(r))); !ok {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives de déconnexion, réessayez dans "+retry.Round(time.Second).String())
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many logout attempts, retry in "+retry.Round(time.Second).String())
 		return
 	}
 	var req secrets.LogoutRequest
@@ -370,22 +370,22 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.IDToken) == "" {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "le token d'identité ProConnect est requis")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "ProConnect ID token is required")
 		return
 	}
 	state, err := randomURLToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible de démarrer une déconnexion")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not start logout")
 		return
 	}
 	logoutURL, err := s.identity.LogoutURL(r.Context(), state, req.IDToken)
 	if err != nil {
 		s.audit(r, "logout.start_failed", slog.String("error_class", upstreamErrorClass(err)))
-		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "ProConnect est injoignable ; la session locale peut néanmoins être supprimée")
+		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "ProConnect is unreachable; the local session can still be removed")
 		return
 	}
 	if err := s.attempts.Put(&LoginAttempt{State: state, Logout: true, LogoutURL: logoutURL}); err != nil {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de déconnexions en cours ; réessayez bientôt")
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many logouts in progress; try again soon")
 		return
 	}
 	q := url.Values{}
@@ -401,7 +401,7 @@ func (s *Server) handleLogoutRedirect(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	attempt, ok := s.attempts.Peek(state)
 	if !ok || !attempt.Logout || attempt.LogoutURL == "" {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "déconnexion inconnue ou expirée ; relancez depuis codebox")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "unknown or expired logout; restart from codebox")
 		return
 	}
 	s.audit(r, "logout.redirected")
@@ -415,13 +415,13 @@ func (s *Server) handleLogoutCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	attempt, ok := s.attempts.Take(state)
 	if !ok || !attempt.Logout {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "déconnexion inconnue ou expirée ; relancez depuis codebox")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "unknown or expired logout; restart from codebox")
 		return
 	}
 	s.audit(r, "logout.completed")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>codebox</title><p>Déconnexion terminée. Fermez cet onglet et revenez au terminal.</p>`))
+	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>codebox</title><p>Logout complete. Close this tab and return to your terminal.</p>`))
 }
 
 // handleLoopback serves the desktop callback page: it hands the token to the
@@ -430,7 +430,7 @@ func (s *Server) handleLoopback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>codebox</title>
-<p>Connexion terminée. Vous pouvez fermer cet onglet et revenir à votre terminal.</p>`))
+<p>Login complete. You can close this tab and return to your terminal.</p>`))
 }
 
 func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request, claims TokenClaims) {
@@ -441,7 +441,7 @@ func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request, claims Tok
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, claims TokenClaims) {
 	if ok, retry := s.apiLimiter.Allow("create:" + SubjectKey(claims)); !ok {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de créations de projet, réessayez dans "+retry.Round(time.Second).String())
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many project creations, retry in "+retry.Round(time.Second).String())
 		return
 	}
 	if err := s.identity.ValidateProjectCreation(Identity{SIRET: claims.SIRET, Email: claims.Email}); err != nil {
@@ -456,7 +456,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, cla
 	}
 	projectID, err := secrets.NewProjectID()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'attribuer un identifiant de projet")
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not allocate a project ID")
 		return
 	}
 	if err := s.store.CreateProject(r.Context(), projectID, claims.Email, claims.ACR); err != nil {
@@ -482,7 +482,7 @@ func (s *Server) authorizeProject(ctx context.Context, projectID string, claims 
 	}
 	acl, err := secrets.ParseACL(string(data))
 	if err != nil {
-		return secrets.ACL{}, "", 0, fmt.Errorf("%w : l'ACL stockée est illisible", ErrStoreInvalid)
+		return secrets.ACL{}, "", 0, fmt.Errorf("%w: stored ACL is unreadable", ErrStoreInvalid)
 	}
 	role, ok := acl.Authorize(claims.Email, claims.SIRET)
 	if !ok {
@@ -492,7 +492,7 @@ func (s *Server) authorizeProject(ctx context.Context, projectID string, claims 
 }
 
 // ErrForbidden marks an authorization denial for the caller's identity.
-var ErrForbidden = errors.New("cette identité n'est pas autorisée sur le projet")
+var ErrForbidden = errors.New("this identity is not allowed on the project")
 
 func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request, claims TokenClaims) {
 	projectID := r.PathValue("id")
@@ -512,7 +512,7 @@ func (s *Server) handleUpdateMembers(w http.ResponseWriter, r *http.Request, cla
 		return
 	}
 	if role != secrets.RoleOwner {
-		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "seul un propriétaire de projet peut modifier la liste des membres")
+		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "only a project owner can modify the member list")
 		return
 	}
 	var req secrets.UpdateMembersRequest
@@ -525,13 +525,13 @@ func (s *Server) handleUpdateMembers(w http.ResponseWriter, r *http.Request, cla
 	// the request must not be allowed to restore access after a revocation.
 	if req.BaseRevision != authorizationRevision {
 		s.audit(r, "members.stale_base_revision")
-		writeError(w, http.StatusConflict, secrets.ErrCodeConflict, "l'ACL du projet a changé depuis l'autorisation de cette modification ; consultez la liste des membres à jour puis réessayez")
+		writeError(w, http.StatusConflict, secrets.ErrCodeConflict, "project ACL changed since this edit was authorized; fetch the latest member list and retry")
 		return
 	}
 	acl, err := secrets.NewACL(req.Entries)
 	if err != nil {
 		if errors.Is(err, secrets.ErrNoOwner) {
-			writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "un projet doit conserver au moins un propriétaire")
+			writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "a project must keep at least one owner")
 			return
 		}
 		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, err.Error())
@@ -554,7 +554,7 @@ func (s *Server) handlePushSecrets(w http.ResponseWriter, r *http.Request, claim
 		return
 	}
 	if role != secrets.RoleOwner {
-		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "seul un propriétaire de projet peut publier des secrets")
+		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "only a project owner can push secrets")
 		return
 	}
 	var req secrets.PushSecretsRequest
@@ -593,7 +593,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request, claims To
 		return
 	}
 	if ok, retry := s.apiLimiter.Allow("resolve:" + SubjectKey(claims)); !ok {
-		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de résolutions, réessayez dans "+retry.Round(time.Second).String())
+		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "too many resolve requests, retry in "+retry.Round(time.Second).String())
 		return
 	}
 	var req secrets.ResolveRequest
@@ -612,7 +612,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request, claims To
 	}
 	bundle, err := secrets.UnmarshalBundle(data)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, secrets.ErrCodeACLCorrupt, "le lot de secrets stocké est illisible ; demandez à un propriétaire de projet de le publier à nouveau")
+		writeError(w, http.StatusInternalServerError, secrets.ErrCodeACLCorrupt, "stored secret bundle is unreadable; ask a project owner to push it again")
 		return
 	}
 	components := bundle.Components
@@ -637,9 +637,9 @@ func (s *Server) writeAuthorizeError(w http.ResponseWriter, r *http.Request, err
 	switch {
 	case errors.Is(err, ErrForbidden):
 		s.audit(r, "access.denied")
-		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "cette identité n'est pas autorisée sur le projet")
+		writeError(w, http.StatusForbidden, secrets.ErrCodeForbidden, "this identity is not allowed on the project")
 	case errors.Is(err, secrets.ErrInvalidProjectID):
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "l'identifiant de projet n'est pas un UUIDv4 valide")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "project ID is not a valid UUIDv4")
 	default:
 		s.writeStoreError(w, err)
 	}
@@ -648,13 +648,13 @@ func (s *Server) writeAuthorizeError(w http.ResponseWriter, r *http.Request, err
 func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrStoreNotFound):
-		writeError(w, http.StatusNotFound, secrets.ErrCodeNotFound, "projet introuvable")
+		writeError(w, http.StatusNotFound, secrets.ErrCodeNotFound, "no such project")
 	case errors.Is(err, ErrStoreConflict):
-		writeError(w, http.StatusConflict, secrets.ErrCodeConflict, "le projet a changé depuis la préparation de cette modification ; consultez un état à jour puis réessayez")
+		writeError(w, http.StatusConflict, secrets.ErrCodeConflict, "project changed since this edit was prepared; fetch the latest state and retry")
 	case errors.Is(err, ErrStoreInvalid):
-		writeError(w, http.StatusInternalServerError, secrets.ErrCodeACLCorrupt, "les données stockées sont illisibles")
+		writeError(w, http.StatusInternalServerError, secrets.ErrCodeACLCorrupt, "stored data is unreadable")
 	default:
-		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "le magasin de secrets est indisponible ; réessayez bientôt")
+		writeError(w, http.StatusServiceUnavailable, secrets.ErrCodeUpstreamUnavailable, "secret store is unavailable; try again soon")
 	}
 }
 
@@ -693,7 +693,7 @@ func upstreamErrorClass(err error) string {
 	switch {
 	case strings.Contains(msg, "UserInfo"), strings.Contains(msg, "userinfo"):
 		stage = "userinfo"
-	case strings.Contains(msg, "token d'identité"):
+	case strings.Contains(msg, "ID token"):
 		stage = "id_token"
 	case strings.Contains(msg, "discovery"):
 		stage = "discovery"
@@ -713,12 +713,12 @@ func upstreamErrorClass(err error) string {
 		return stage + "_timeout"
 	case errors.As(err, &netErr):
 		return stage + "_network"
-	case strings.Contains(msg, "renvoyé HTTP"):
+	case strings.Contains(msg, "returned HTTP"):
 		return stage + "_http_status"
-	case strings.Contains(msg, "JSON valide"), strings.Contains(msg, "illisible"),
-		strings.Contains(msg, "charge OIDC valide"), strings.Contains(msg, "ni du JSON ni un JWT signé"):
+	case strings.Contains(msg, "valid JSON"), strings.Contains(msg, "unreadable"),
+		strings.Contains(msg, "valid OIDC payload"), strings.Contains(msg, "neither JSON nor a signed JWT"):
 		return stage + "_bad_payload"
-	case strings.Contains(msg, "endpoints requis"), strings.Contains(msg, "ne correspond pas"):
+	case strings.Contains(msg, "required endpoints"), strings.Contains(msg, "does not match"):
 		return stage + "_invalid_discovery"
 	default:
 		return stage + "_other"

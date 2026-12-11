@@ -89,21 +89,21 @@ func (c *OIDCClient) fetchJWKS(ctx context.Context, jwksURL string) (*providerKe
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w : jwks : %w", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: jwks: %w", ErrUpstream, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w : jwks a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
+		return nil, fmt.Errorf("%w: jwks returned HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 	var doc struct {
 		Keys []jwk `json:"keys"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, fmt.Errorf("%w : la charge jwks n'est pas du JSON valide", ErrUpstream)
+		return nil, fmt.Errorf("%w: jwks payload is not valid JSON", ErrUpstream)
 	}
 	if len(doc.Keys) == 0 {
-		return nil, fmt.Errorf("%w : la charge jwks ne contient aucune clé", ErrUpstream)
+		return nil, fmt.Errorf("%w: jwks payload contains no keys", ErrUpstream)
 	}
 	keys := &providerKeys{
 		rsaByKid:   make(map[string]*rsa.PublicKey),
@@ -127,7 +127,7 @@ func (c *OIDCClient) fetchJWKS(ctx context.Context, jwksURL string) (*providerKe
 		}
 	}
 	if len(keys.rsaByKid)+len(keys.ecdsaByKid) == 0 {
-		return nil, fmt.Errorf("%w : la charge jwks ne contient aucune clé de signature RS256 ou ES256 utilisable", ErrUpstream)
+		return nil, fmt.Errorf("%w: jwks payload contains no usable RS256 or ES256 signing keys", ErrUpstream)
 	}
 	return keys, nil
 }
@@ -135,36 +135,36 @@ func (c *OIDCClient) fetchJWKS(ctx context.Context, jwksURL string) (*providerKe
 func rsaPublicKeyFromJWK(k jwk) (*rsa.PublicKey, error) {
 	nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
 	if err != nil || len(nBytes) == 0 {
-		return nil, errors.New("module invalide")
+		return nil, errors.New("invalid modulus")
 	}
 	eBytes, err := base64.RawURLEncoding.DecodeString(k.E)
 	if err != nil || len(eBytes) == 0 {
-		return nil, errors.New("exposant invalide")
+		return nil, errors.New("invalid exponent")
 	}
 	n := new(big.Int).SetBytes(nBytes)
 	e := new(big.Int).SetBytes(eBytes)
 	if !e.IsInt64() || e.Int64() < 3 || e.Int64() > 1<<31-1 {
-		return nil, errors.New("exposant hors limites")
+		return nil, errors.New("exponent out of range")
 	}
 	return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
 }
 
 func ecdsaPublicKeyFromJWK(k jwk) (*ecdsa.PublicKey, error) {
 	if k.Crv != "P-256" {
-		return nil, errors.New("courbe non prise en charge")
+		return nil, errors.New("unsupported curve")
 	}
 	xBytes, err := base64.RawURLEncoding.DecodeString(k.X)
 	if err != nil || len(xBytes) != 32 {
-		return nil, errors.New("coordonnée x invalide")
+		return nil, errors.New("invalid x coordinate")
 	}
 	yBytes, err := base64.RawURLEncoding.DecodeString(k.Y)
 	if err != nil || len(yBytes) != 32 {
-		return nil, errors.New("coordonnée y invalide")
+		return nil, errors.New("invalid y coordinate")
 	}
 	x := new(big.Int).SetBytes(xBytes)
 	y := new(big.Int).SetBytes(yBytes)
 	if !elliptic.P256().IsOnCurve(x, y) {
-		return nil, errors.New("point hors de la courbe P-256")
+		return nil, errors.New("point is not on curve P-256")
 	}
 	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil
 }
@@ -172,15 +172,15 @@ func ecdsaPublicKeyFromJWK(k jwk) (*ecdsa.PublicKey, error) {
 func parseCompactJWS(token string) ([]string, jwtHeader, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil, jwtHeader{}, fmt.Errorf("%w : le token d'identité n'est pas un JWS compact", ErrUpstream)
+		return nil, jwtHeader{}, fmt.Errorf("%w: ID token is not a compact JWS", ErrUpstream)
 	}
 	rawHeader, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, jwtHeader{}, fmt.Errorf("%w : l'en-tête du token d'identité n'est pas du base64url", ErrUpstream)
+		return nil, jwtHeader{}, fmt.Errorf("%w: ID token header is not base64url", ErrUpstream)
 	}
 	var header jwtHeader
 	if err := json.Unmarshal(rawHeader, &header); err != nil {
-		return nil, jwtHeader{}, fmt.Errorf("%w : l'en-tête du token d'identité n'est pas du JSON", ErrUpstream)
+		return nil, jwtHeader{}, fmt.Errorf("%w: ID token header is not JSON", ErrUpstream)
 	}
 	return parts, header, nil
 }
@@ -225,7 +225,7 @@ func verifyJWTChecked(token string, keys *providerKeys, clientSecret, issuer, ex
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return verifiedToken{}, fmt.Errorf("%w : la signature du token d'identité n'est pas du base64url", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token signature is not base64url", ErrUpstream)
 	}
 	signingInput := []byte(parts[0] + "." + parts[1])
 	hash := sha256.Sum256(signingInput)
@@ -254,40 +254,40 @@ func verifyJWTChecked(token string, keys *providerKeys, clientSecret, issuer, ex
 			validSignature = hmac.Equal(signature, mac.Sum(nil))
 		}
 	default:
-		return verifiedToken{}, fmt.Errorf("%w : algorithme de token d'identité non pris en charge %q", ErrUpstream, header.Alg)
+		return verifiedToken{}, fmt.Errorf("%w: unsupported ID token algorithm %q", ErrUpstream, header.Alg)
 	}
 	if !validSignature {
-		return verifiedToken{}, fmt.Errorf("%w : la signature du token d'identité est invalide", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token signature is invalid", ErrUpstream)
 	}
 
 	rawPayload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return verifiedToken{}, fmt.Errorf("%w : la charge du token d'identité n'est pas du base64url", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token payload is not base64url", ErrUpstream)
 	}
 	var payload jwtPayload
 	if err := json.Unmarshal(rawPayload, &payload); err != nil {
-		return verifiedToken{}, fmt.Errorf("%w : la charge du token d'identité n'est pas du JSON", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token payload is not JSON", ErrUpstream)
 	}
 	if issuer != "" && payload.Issuer != issuer {
-		return verifiedToken{}, fmt.Errorf("%w : l'émetteur du token d'identité %q ne correspond pas à %q", ErrUpstream, payload.Issuer, issuer)
+		return verifiedToken{}, fmt.Errorf("%w: ID token issuer %q does not match %q", ErrUpstream, payload.Issuer, issuer)
 	}
 	if payload.Subject == "" {
-		return verifiedToken{}, fmt.Errorf("%w : le token d'identité n'a pas de sujet", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token has no subject", ErrUpstream)
 	}
 	if expectedAudience != "" && !audienceMatches(payload.Audience, expectedAudience) {
-		return verifiedToken{}, fmt.Errorf("%w : l'audience du token d'identité ne désigne pas ce client", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token audience does not name this client", ErrUpstream)
 	}
 	issued := time.Unix(payload.IssuedAt, 0).UTC()
 	expires := time.Unix(payload.ExpiresAt, 0).UTC()
 	if payload.ExpiresAt == 0 {
 		if expiryRequired {
-			return verifiedToken{}, fmt.Errorf("%w : le token d'identité n'a pas d'expiration", ErrUpstream)
+			return verifiedToken{}, fmt.Errorf("%w: ID token has no expiry", ErrUpstream)
 		}
 	} else if !expires.After(now) {
-		return verifiedToken{}, fmt.Errorf("%w : le token a expiré", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: token has expired", ErrUpstream)
 	}
 	if issued.After(now.Add(5 * time.Minute)) {
-		return verifiedToken{}, fmt.Errorf("%w : le token d'identité n'est pas encore valide", ErrUpstream)
+		return verifiedToken{}, fmt.Errorf("%w: ID token is not yet valid", ErrUpstream)
 	}
 	return verifiedToken{
 		Subject:   payload.Subject,

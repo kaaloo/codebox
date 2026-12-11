@@ -78,10 +78,10 @@ function Set-InstallerTestChecksum {
 }
 
 $sameVersionMessage = Get-CodeboxUpgradeMessage -PreviousVersion 'v9.8.7' -Tag 'codebox-v9.8.7'
-Assert-InstallerTest ($sameVersionMessage -match 'Installation existante remplac.+ par codebox 9\.8\.7') "same-version reinstall message unexpected: $sameVersionMessage"
-Assert-InstallerTest ($sameVersionMessage -notmatch 'Mise') "same-version reinstall falsely reported an upgrade: $sameVersionMessage"
+Assert-InstallerTest ($sameVersionMessage -match 'Replaced existing installation with codebox 9\.8\.7') "same-version reinstall message unexpected: $sameVersionMessage"
+Assert-InstallerTest ($sameVersionMessage -notmatch 'Upgraded') "same-version reinstall falsely reported an upgrade: $sameVersionMessage"
 $upgradeMessage = Get-CodeboxUpgradeMessage -PreviousVersion 'v0.22.0' -Tag 'codebox-v0.23.0'
-Assert-InstallerTest ($upgradeMessage -match 'Mise .+ niveau de codebox 0\.22\.0 vers 0\.23\.0') "upgrade message unexpected: $upgradeMessage"
+Assert-InstallerTest ($upgradeMessage -match 'Upgraded codebox from 0\.22\.0 to 0\.23\.0') "upgrade message unexpected: $upgradeMessage"
 
 $releaseMetadata = Get-CodeboxReleaseMetadataFromUri -Uri 'https://github.com/etalab-ia/codebox/releases/tag/codebox-v1.2.3'
 Assert-InstallerTest ($releaseMetadata.tag_name -eq 'codebox-v1.2.3') 'latest-release URL parser returned the wrong tag'
@@ -165,7 +165,7 @@ try {
 	$global:InstallerMissingAsset = $false
 	Assert-InstallerTest $missingAssetFailed 'missing release asset unexpectedly succeeded'
 	Assert-InstallerTest ($missingAssetMessage -match [regex]::Escape($global:InstallerTestTag)) 'missing-asset error did not name the release'
-	Assert-InstallerTest ($missingAssetMessage -match 'quelques minutes') 'missing-asset error did not suggest a retry'
+	Assert-InstallerTest ($missingAssetMessage -match 'try again in a few minutes') 'missing-asset error did not suggest a retry'
 	Assert-InstallerTest ($missingAssetMessage -match [regex]::Escape("releases/tag/$global:InstallerTestTag")) 'missing-asset error did not link the release page'
 	Assert-InstallerTest ([System.IO.File]::ReadAllText($target) -eq 'must remain') 'missing-asset failure changed the current binary'
 	Assert-InstallerTest (-not $global:InstallerSetupInvoked) 'setup ran after a missing-asset failure'
@@ -196,7 +196,7 @@ try {
 	$unsupportedMessage = ''
 	try { Get-CodeboxAssetName -Architecture x86 } catch { $unsupportedFailed = $true; $unsupportedMessage = $_.Exception.Message }
 	Assert-InstallerTest $unsupportedFailed 'unsupported Windows architecture was accepted'
-	Assert-InstallerTest ($unsupportedMessage -match 'architecture Windows non prise en charge') 'unsupported architecture error must be in French'
+	Assert-InstallerTest ($unsupportedMessage -match 'unsupported Windows architecture') 'unsupported architecture error must be in English'
 	Assert-InstallerTest ((Get-CodeboxAssetName -Architecture ARM64) -eq 'codebox-windows-arm64.exe') 'Windows arm64 mapped to the wrong release asset'
 	Write-Host 'Windows installer checks passed'
 } finally {

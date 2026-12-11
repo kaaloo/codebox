@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -97,12 +98,12 @@ func (inv InvocationContext) WithCredentialStore(storeFlag string, fallback bool
 	explicit := strings.TrimSpace(inv.ExplicitStore)
 	if store != "" {
 		if explicit != "" && explicit != store {
-			return inv, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+			return inv, errors.New(ui18n.T("inv.err.single_credential_store"))
 		}
 		explicit = store
 	}
 	if combinedFallback && explicit != "" && explicit != "file" {
-		return inv, fmt.Errorf("les options --fallback et --credential-store %s sont incompatibles", explicit)
+		return inv, errors.New(ui18n.Tf("inv.err.fallback_store_conflict", map[string]any{"Store": explicit}))
 	}
 	if combinedFallback && explicit == "" {
 		explicit = "file"
@@ -184,7 +185,7 @@ func (inv InvocationContext) OpenAuthStore() (codebox.CredentialStore, string, e
 		if p.Capabilities().Native {
 			s := codebox.DefaultCredentialStore()
 			if s == nil {
-				return nil, "", fmt.Errorf("aucun trousseau natif sur cette plateforme ; indiquez --credential-store file ou --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement")
+				return nil, "", errors.New(ui18n.T("inv.err.no_native_store"))
 			}
 			return s, "native", nil
 		}
@@ -196,7 +197,7 @@ func (inv InvocationContext) OpenAuthStore() (codebox.CredentialStore, string, e
 	}
 	s := codebox.DefaultCredentialStore()
 	if s == nil {
-		return nil, "", fmt.Errorf("aucun trousseau natif sur cette plateforme ; indiquez --credential-store file ou --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement")
+		return nil, "", errors.New(ui18n.T("inv.err.no_native_store"))
 	}
 	return s, "native", nil
 }

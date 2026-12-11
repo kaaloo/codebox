@@ -1,0 +1,203 @@
+# Setup wizard (codebox setup / setup doctor) messages (English).
+# Flat keys MUST precede pluralized [table] entries in TOML.
+
+"setup.cancelled" = "Setup cancelled."
+"setup.complete.message" = '''
+Setup complete.
+
+Next step, in a project directory:
+  cd my-project
+  codebox
+
+Check your installation at any time: codebox setup doctor'''
+"setup.doctor.platform" = "Platform: {{.Platform}}"
+"setup.doctor.result_failed" = "Result: one or more checks failed. Fix the failures above and run again."
+"setup.doctor.result_ok" = "Result: no blocking issues detected. Run 'codebox' in a project directory to get started."
+"setup.endpoint.name_prompt" = "Platform name [{{.Current}}]: "
+"setup.endpoint.name_title" = "Platform name (e.g. OpenAI Compatible, Scaleway)"
+"setup.endpoint.url_prompt" = "Base URL [{{.Current}}]: "
+"setup.endpoint.url_title" = "Base URL (e.g. https://api.openai.com/v1)"
+"setup.env_key.description" = "A key is available in the {{.EnvVar}} environment variable. Its value will never be displayed."
+"setup.env_key.line_notice" = "A {{.Provider}} key is available in the {{.EnvVar}} environment variable (its value is not displayed)."
+"setup.env_key.line_prompt" = "[U]se this key  [E]nter another key: "
+"setup.env_key.option_other" = "Enter another key"
+"setup.env_key.option_use" = "Use this key"
+"setup.env_key.store_file_question" = "Save this key in a file on this host, readable only by your account?"
+"setup.env_key.store_keychain_question" = "Save this key in this host's keychain?"
+"setup.env_key.title" = "{{.Provider}} key found"
+"setup.err.cancelled_resume" = "setup cancelled; run 'codebox setup' again to resume where it left off (journal: {{.Path}})"
+"setup.err.check_complete_extra_args" = "--check-complete does not take any other arguments"
+"setup.err.complete_failed" = "settings were saved, but the final setup state could not be written:"
+"setup.err.credential_store_missing" = "--credential-store requires a plugin ID"
+"setup.err.json_doctor_only" = "--json is only valid with 'codebox setup doctor'"
+"setup.err.openai_unreachable" = "could not reach the OpenAI-compatible endpoint: {{.Detail}}"
+"setup.err.single_credential_store" = "Select exactly one credential store."
+"setup.err.stdout_not_tty" = "interactive setup requires standard output to be a terminal; it is redirected or points to {{.DevNull}}"
+"setup.err.unknown_arg" = "unknown setup argument: {{.Arg}} (expected: doctor, --credential-store, --fallback, --no-color, --json, or --check-complete)"
+"setup.existing_config_notice" = "Existing configuration detected; saved values are offered as defaults."
+"setup.github.choice_prompt" = "[A] Add a token now  [L] Later (codebox auth add github) [L]: "
+"setup.github.classic_option_continue" = "Continue"
+"setup.github.classic_option_replace" = "Replace"
+"setup.github.classic_prompt" = "This is a classic token with broad permissions. A fine-grained token limited to your repositories is recommended. [C] Continue  [R] Replace"
+"setup.github.classic_warning" = "This is a classic token with broad permissions. A fine-grained token limited to your repositories is recommended."
+"setup.github.kept_existing" = "The already saved token is kept."
+"setup.github.kept_replace_pending" = "The previous token is kept. Replacement remains pending on resume."
+"setup.github.later_notice" = "Later: you can complete this step anytime with: codebox auth add github"
+"setup.github.option_add" = "Add a token now"
+"setup.github.option_later" = "Later (codebox auth add github)"
+"setup.github.refused" = "GitHub rejected this token. Check that it is complete, or create a new one."
+"setup.github.replace_cancelled" = "GitHub replacement cancelled; the existing token will be kept."
+"setup.github.saved_unverified" = "Token saved without verification."
+"setup.github.screen" = '''
+[3/3] GitHub (optional)
+
+Why this is useful: the agent works inside a sandbox. To retrieve its work,
+it can push changes to GitHub and open a draft pull request
+that you review before accepting the changes.
+Without GitHub, you can retrieve changes with: codebox workspace apply
+
+You need a fine-grained GitHub token:
+  1. Create it here: {{.URL}}
+  2. Repository access: only the repositories the agent will work on.
+  3. Permissions: Contents (read and write), Pull requests (read and write).
+  4. If the repository belongs to an organization, it may need to approve the token.
+
+{{.StoreLine}} It is only enabled for a project
+after your approval during project setup.'''
+"setup.github.store_file" = "The token is stored in a file on this host, readable only by your account."
+"setup.github.store_keychain" = "The token is stored in this host's keychain."
+"setup.github.token_hint" = "Input is hidden. Leave blank to skip this step."
+"setup.github.token_prompt" = "Paste your token (hidden input; leave blank to skip): "
+"setup.github.token_title" = "GitHub token"
+"setup.github.unreachable" = "GitHub is not responding. Check your connection or proxy."
+"setup.github.valid" = "✅ Valid token."
+"setup.github.valid_login" = "✅ Valid token: account {{.Login}}."
+"setup.identity.email_label" = "Email address"
+"setup.identity.err_required" = "name and email address are required to sign commits"
+"setup.identity.intro" = "The agent signs commits with your name. Your git config does not have one: enter your details."
+"setup.identity.name_label" = "Full name"
+"setup.identity.prompt_default" = "{{.Title}} [{{.Current}}]: "
+"setup.identity.prompt_empty" = "{{.Title}}: "
+"setup.intro.body" = '''
+codebox: code with AI in an isolated sandbox.
+
+This setup runs once on this machine.
+Time: a few minutes to answer the prompts. Disk space: at least 1 GB free for the sandbox.
+
+3 steps:
+  1. Inference platforms (at least one): OpenAI-compatible, Mistral AI, or local server.
+  2. Select the models to use.
+  3. GitHub (optional): push changes to GitHub as a pull request.
+
+Your credentials are saved as you go,
+so setup can resume if interrupted.
+Press Enter to begin, or Ctrl+C to quit.'''
+"setup.intro.interrupted" = "Setup interrupted."
+"setup.key.already_saved" = "{{.Provider}} key already saved."
+"setup.key.default_title" = "{{.Provider}} key"
+"setup.key.huh_hint" = "Input is hidden. Leave blank to cancel."
+"setup.key.incompatible_detail" = "The response from {{.Provider}} is not an OpenAI-compatible model catalogue. Check the base URL (it must point to the API root, for example https://api.scaleway.ai/v1). ({{.Detail}})"
+"setup.key.incompatible_short" = "The response from {{.Provider}} is not an OpenAI-compatible model catalogue. ({{.Detail}})"
+"setup.key.prompt" = "Paste your key (hidden input): "
+"setup.key.rejected" = "{{.Provider}} rejected this key ({{.Detail}}). Check that it is complete and active."
+"setup.key.rejected_mistral" = "Mistral AI rejected this key ({{.Detail}}). Check that it is complete with no spaces, or create a new one: https://console.mistral.ai"
+"setup.key.saved_unverified" = "Key saved without verification."
+"setup.key.store_file" = "The key is stored in a file on this host, readable only by your account, never in your projects."
+"setup.key.store_keychain" = "The key is stored in this host's keychain, never in your projects."
+"setup.key.unreachable" = "{{.Provider}} is not responding. Check your connection, proxy, or base URL."
+"setup.key.valid" = "✅ Valid key."
+"setup.legacy_settings_notice" = "Legacy user configuration detected; 'codebox setup' will regenerate it in v3 format."
+"setup.local.input_description" = "Local port (e.g. 11434 for Ollama, 1234 for LM Studio, 8080 for llama.cpp) or URL http://localhost:<port>/v1."
+"setup.local.label_many" = "Local server               {{.Names}} detected — no key"
+"setup.local.label_none" = "Local server               Ollama, LM Studio, llama.cpp (localhost, no key)"
+"setup.local.label_one_no_models" = "Local server               {{.Name}} detected (localhost:{{.Port}}) — no key"
+"setup.local.line_prompt" = "Local port or URL http://localhost:<port>/v1 (e.g. 11434 for Ollama): "
+"setup.local.option_custom" = "Enter a local port or URL…"
+"setup.local.select_description" = "Choose the local server detected on this host (Microsandbox only)."
+"setup.local.title" = "Local model server"
+"setup.models.catalogue_unavailable_current" = "{{.Provider}} catalogue unavailable: current selection kept."
+"setup.models.catalogue_unavailable_default" = "{{.Provider}} catalogue unavailable: default selection kept."
+"setup.models.current_model_name" = "Current model"
+"setup.models.default_description" = "The model used when starting a session. Other models remain accessible with /models."
+"setup.models.default_title" = "{{.Prefix}} Default model"
+"setup.models.err_no_valid_configured" = "no valid model for the configured platforms; run 'codebox setup' again to choose one"
+"setup.models.err_none_in_catalogues" = "none of the selected models are available in the catalogues"
+"setup.models.err_none_on_platforms" = "no model is available on the configured platforms"
+"setup.models.err_select_available" = "select at least one available model"
+"setup.models.err_select_one" = "select at least one model"
+"setup.models.external_default_option" = "{{.Model}} (outside catalogue, kept)"
+"setup.models.kept_from_settings" = "kept from existing settings"
+"setup.models.kept_from_settings_with_id" = "{{.ID}} (kept from existing settings)"
+"setup.models.line_help" = "Models (comma-separated references, for example openai-compatible/gpt-4.1 or mistral/mistral-large-latest; press Enter to keep the current selection):"
+"setup.models.line_prompt" = "Models: "
+"setup.models.none_selected_retry" = "No valid model is currently selected. Enter at least one model ID."
+"setup.models.option_with_desc" = "{{.Label}}: {{.Description}}"
+"setup.models.picker_description" = "Choose the models the agent can use. You can switch between them during a session with /models.\nSpace or x to toggle; Enter to confirm the list."
+"setup.models.picker_external_note" = "Current model outside catalogue: {{.Model}} (kept unless you choose another default)."
+"setup.models.picker_title" = "{{.Prefix}} Select models to use"
+"setup.models.warn_not_in_catalogue" = "model {{printf \"%q\" .Model}} is not in the catalogue; it may have been removed. Run 'codebox models' to list valid IDs."
+"setup.platforms.err_invalid_choice" = "invalid choice {{printf \"%q\" .Token}}; enter one or more numbers from 1 to {{.Max}}"
+"setup.platforms.err_none_registered" = "no inference platform is registered in this build of codebox"
+"setup.platforms.err_select_one" = "connect at least one inference platform"
+"setup.platforms.err_unknown" = "unknown platform; choose from: {{.Options}}"
+"setup.platforms.huh_description" = "Inference platforms (https://github.com/etalab-ia/codebox#plateforme-et-cl%C3%A9)\nSpace: toggle selection. Enter: confirm."
+"setup.platforms.line_help" = "Choose where the agent sends its requests. Enter comma-separated numbers to connect more than one."
+"setup.platforms.line_prompt" = "Platforms (press Enter to confirm the shown selection): "
+"setup.platforms.title" = "[1/3] Inference platforms"
+"setup.preflight.aborted" = "setup aborted: fix the issues above, then run 'codebox setup' again"
+"setup.preflight.cannot_run" = "This host cannot run the codebox sandbox:"
+"setup.preflight.disk_failed" = "  Free disk space: check failed ({{.Detail}})"
+"setup.preflight.disk_low" = "  Free disk space: {{.Size}} (at least 1 GB required)"
+"setup.preflight.platform" = "  Platform: {{.Platform}}"
+"setup.preflight.virtualization" = "  Virtualization: {{.Detail}}"
+"setup.prompt.unrecognized" = "Unrecognized response."
+"setup.prompt.unrecognized_with_prompt" = "Unrecognized response. {{.Prompt}}"
+"setup.prompt.yes_no_default_yes" = "{{.Question}} [Y/n] "
+"setup.recap.commit_identity" = "  Commit author       {{.Name}} <{{.Email}}>"
+"setup.recap.disk_space" = "  Disk space          {{.Size}} free"
+"setup.recap.github_later" = "  GitHub              later"
+"setup.recap.github_unknown_legacy" = "  GitHub              token saved, verification status unknown (legacy journal)"
+"setup.recap.github_unverified" = "  GitHub              token saved, unverified"
+"setup.recap.github_verified_login" = "  GitHub              verified token, account @{{.Login}}"
+"setup.recap.github_verified_no_login" = "  GitHub              verified token, account unavailable"
+"setup.recap.key_unknown_legacy" = "unknown status (legacy journal)"
+"setup.recap.key_unverified" = "unverified"
+"setup.recap.key_verified" = "verified"
+"setup.recap.models_default_fallback" = "  Models              DeepSeek V4 Flash (default)"
+"setup.recap.models_kept" = "  Models              current selection kept"
+"setup.recap.models_selected" = "  Models              {{.Models}} (default: {{.Default}})"
+"setup.recap.platforms" = "  Platforms           {{.Platforms}}"
+"setup.recap.provider_key" = "  Key {{printf \"%-16s\" .Name}} saved in {{.Store}} ({{.Status}})"
+"setup.recap.provider_no_key" = "  {{printf \"%-19s\" .Name}} {{.BaseURL}} (no key)"
+"setup.recap.stats_disabled" = "  Usage statistics: disabled (enable with 'codebox stats on')"
+"setup.recap.stats_enabled" = "  Usage statistics: shared (disable with 'codebox stats off')"
+"setup.recap.store_file" = "a protected file"
+"setup.recap.store_keychain" = "the keychain"
+"setup.recap.title" = "Summary"
+"setup.resume_notice" = "Resuming setup where it left off (already saved keys are kept)."
+"setup.resume_platforms.line_prompt" = "[C]ontinue  [M]odify: "
+"setup.resume_platforms.option_continue" = "Continue with these platforms"
+"setup.resume_platforms.option_modify" = "Modify selection"
+"setup.resume_platforms.selected" = "Platforms selected before interruption: {{.Selection}}."
+"setup.resume_platforms.title" = "Resume setup"
+"setup.retry.option_continue" = "Continue without verifying"
+"setup.retry.option_retry" = "Retry"
+"setup.retry.prompt" = "[R] Retry  [C] Continue without verifying"
+"setup.runtime.summary_installed" = "The sandbox is already installed. codebox will verify and reuse it without downloading."
+"setup.runtime.summary_missing" = "codebox will download and verify the sandbox if no valid installation is available.\nFirst-launch preparation happens in three steps: download, installation, then startup. Duration depends on your connection; the check blocks below 1 GB free."
+"setup.size.b" = "{{.Value}} B"
+"setup.size.gb" = "{{.Value}} GB"
+"setup.size.mb" = "{{.Value}} MB"
+"setup.status.fail" = "FAIL"
+"setup.status.ok" = "ok"
+"setup.warning" = "Warning: {{.Warning}}"
+
+# Pluralized entries (CLDR one/other)
+
+["setup.local.label_one_with_models"]
+one = "Local server               {{.Name}} detected (localhost:{{.Port}}, {{.Count}} model) — no key"
+other = "Local server               {{.Name}} detected (localhost:{{.Port}}, {{.Count}} models) — no key"
+
+["setup.local.option_with_models"]
+one = "{{.Name}} — {{.BaseURL}} ({{.Count}} model)"
+other = "{{.Name}} — {{.BaseURL}} ({{.Count}} models)"

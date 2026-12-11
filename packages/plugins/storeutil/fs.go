@@ -47,7 +47,7 @@ func DecodeStrictJSON(raw []byte, dst any) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("données JSON supplémentaires inattendues")
+		return errors.New("unexpected trailing JSON data")
 	}
 	return nil
 }
@@ -112,7 +112,7 @@ var fileLockTokenCounter uint64
 // Acquire takes the advisory cross-process lock, waiting up to WaitTimeout.
 func (l *FileLock) Acquire() (func(), error) {
 	if l.Path == "" {
-		return nil, errors.New("chemin de verrou vide")
+		return nil, errors.New("empty lock path")
 	}
 	dir := filepath.Dir(l.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -152,7 +152,7 @@ func (l *FileLock) Acquire() (func(), error) {
 		}
 		if !os.IsExist(err) {
 			if retryableCreate(err) {
-				lastReadErr = fmt.Errorf("création du verrou %s : %w", l.Path, err)
+				lastReadErr = fmt.Errorf("create lock %s: %w", l.Path, err)
 				time.Sleep(pollInterval)
 				continue
 			}
@@ -161,7 +161,7 @@ func (l *FileLock) Acquire() (func(), error) {
 
 		// Refuse a symlinked lockfile instead of following it.
 		if info, lerr := os.Lstat(l.Path); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("le verrou %s ne doit pas être un lien symbolique", l.Path)
+			return nil, fmt.Errorf("lock %s must not be a symlink", l.Path)
 		}
 
 		data, rerr := os.ReadFile(l.Path)
@@ -169,7 +169,7 @@ func (l *FileLock) Acquire() (func(), error) {
 			if os.IsNotExist(rerr) {
 				continue
 			}
-			lastReadErr = fmt.Errorf("lecture du verrou %s : %w", l.Path, rerr)
+			lastReadErr = fmt.Errorf("read lock %s: %w", l.Path, rerr)
 			if time.Since(started) < waitTimeout {
 				time.Sleep(pollInterval)
 				continue
@@ -196,7 +196,7 @@ func (l *FileLock) Acquire() (func(), error) {
 		if serr := createExclusiveFile(stealPath, stealToken, 0o600); serr != nil {
 			if os.IsExist(serr) {
 				if info, lerr := os.Lstat(stealPath); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-					return nil, fmt.Errorf("le marqueur de reprise %s ne doit pas être un lien symbolique", stealPath)
+					return nil, fmt.Errorf("takeover marker %s must not be a symlink", stealPath)
 				}
 				reapStaleLockMarker(stealPath)
 				if time.Since(started) >= waitTimeout {
@@ -327,13 +327,13 @@ func reapStaleLockMarker(path string) {
 func lockWaitError(lockPath, stealPath string, waited time.Duration) error {
 	if data, err := os.ReadFile(lockPath); err == nil {
 		if pid, ok := parseLockPID(data); ok && processAlive(pid) {
-			return fmt.Errorf("délai dépassé après %s en attente du verrou %s détenu par le PID %d", waited, lockPath, pid)
+			return fmt.Errorf("timed out after %s waiting for lock %s held by PID %d", waited, lockPath, pid)
 		}
 	}
 	if data, err := os.ReadFile(stealPath); err == nil {
 		if pid, ok := parseLockPID(data); ok {
-			return fmt.Errorf("délai dépassé après %s en attente du verrou %s ; le marqueur de reprise %s est détenu par le PID %d", waited, lockPath, stealPath, pid)
+			return fmt.Errorf("timed out after %s waiting for lock %s; takeover marker %s is held by PID %d", waited, lockPath, stealPath, pid)
 		}
 	}
-	return fmt.Errorf("délai dépassé après %s en attente du verrou %s", waited, lockPath)
+	return fmt.Errorf("timed out after %s waiting for lock %s", waited, lockPath)
 }

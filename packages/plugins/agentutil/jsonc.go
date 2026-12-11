@@ -15,10 +15,10 @@ func ParseJSONC(raw []byte) (map[string]any, error) {
 	cleaned := stripTrailingCommas(stripJSONCComments(string(raw)))
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
-		return nil, fmt.Errorf("décodage JSONC : %w", err)
+		return nil, fmt.Errorf("decode JSONC: %w", err)
 	}
 	if parsed == nil {
-		return nil, errors.New("décodage JSONC : objet JSON attendu")
+		return nil, errors.New("decode JSONC: expected JSON object")
 	}
 	return parsed, nil
 }
@@ -37,7 +37,7 @@ func DecodeStrictJSON(raw []byte, dst any) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("données JSON supplémentaires inattendues")
+		return errors.New("unexpected trailing JSON data")
 	}
 	return nil
 }

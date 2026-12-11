@@ -16,6 +16,8 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/etalab-ia/codebox/plugins/agent/opencode"
 	"github.com/etalab-ia/codebox/plugins/agent/pi"
@@ -464,7 +466,7 @@ func TestCLIDoctorMicrosandboxRejectsUntrustedManagedRuntime(t *testing.T) {
 	if err == nil {
 		t.Fatal("run(doctor --runtime microsandbox) succeeded with untrusted managed binary, want error")
 	}
-	if os.PathSeparator != '\\' && !strings.Contains(err.Error(), "non prise en charge") && !strings.Contains(err.Error(), "contrôles d'intégrité") {
+	if os.PathSeparator != '\\' && !strings.Contains(err.Error(), "unsupported") && !strings.Contains(err.Error(), "integrity checks") {
 		t.Fatalf("run(doctor --runtime microsandbox) err = %v, want untrusted managed runtime rejection", err)
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
@@ -870,4 +872,30 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 	if code, err := runWithInvocation(inv, []string{"doctor", "--runtime", "microsandbox"}); err != nil || code != 0 {
 		t.Fatalf("doctor with invalid start-only env = (%d, %v), want (0, nil)", code, err)
 	}
+}
+
+func TestResolveSealedWorkspaceRuntimeIDLocalizedErrors(t *testing.T) {
+	mounted := newSyntheticRuntimePlugin("mounted-vm", plugins.SecretTransportPlaintext)
+	mounted.workspaceMode = plugins.WorkspaceMounted
+	reg := buildSyntheticRegistry(t, mounted)
+
+	t.Run("english", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		if _, err := resolveSealedWorkspaceRuntimeID(reg, "mounted-vm"); err == nil || !strings.Contains(err.Error(), "does not use a sealed workspace") {
+			t.Fatalf("EN mounted error = %v", err)
+		}
+		if _, err := resolveSealedWorkspaceRuntimeID(reg, ""); err == nil || !strings.Contains(err.Error(), "no sealed-workspace runtime is available") {
+			t.Fatalf("EN none-available error = %v", err)
+		}
+	})
+
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		if _, err := resolveSealedWorkspaceRuntimeID(reg, "mounted-vm"); err == nil || !strings.Contains(err.Error(), "n'utilise pas de workspace isolé") {
+			t.Fatalf("FR mounted error = %v", err)
+		}
+		if _, err := resolveSealedWorkspaceRuntimeID(reg, ""); err == nil || !strings.Contains(err.Error(), "aucun runtime à workspace isolé") {
+			t.Fatalf("FR none-available error = %v", err)
+		}
+	})
 }

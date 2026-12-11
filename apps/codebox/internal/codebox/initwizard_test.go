@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // initTestRoot is a Git-less project directory: the wizard's review notes that
@@ -50,19 +53,19 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 	}
 	review := FormatInteractiveInitReview(plan)
 	for _, want := range []string{
-		"Récapitulatif du projet : " + filepath.Base(root),
-		"securite-developpement, rgaa                (avec le projet)",
-		"data-gouv → https://mcp.data.gouv.fr/mcp   ⚠️ injoignable",
-		"pull requests en draft sur owner/repo",
-		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
-		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
-		"L'initialisation ne démarre ni ne redémarre de sandbox.",
-		"Agent        OpenCode, modèle GPT-4o",
+		"Project summary: " + filepath.Base(root),
+		"securite-developpement, rgaa                (with project)",
+		"data-gouv → https://mcp.data.gouv.fr/mcp   ⚠️ unreachable",
+		"draft pull requests on owner/repo",
+		"Sandbox      Microsandbox, full isolation, 2 CPUs, 4 GB",
+		"chrome-devtools — browser inside the sandbox, to test a web application: console, network, performance; installed on first launch",
+		"Initialization does not start or restart any sandbox.",
+		"Agent        OpenCode, model GPT-4o",
 		"+ .codebox/project.json",
 		"+ .codebox/lock.json",
 		"~ AGENTS.md",
-		"section codebox ajoutée",
-		"La durée dépend de votre connexion.",
+		"codebox section added",
+		"Duration depends on your connection.",
 		"simulated offline endpoint",
 	} {
 		if !strings.Contains(review, want) {
@@ -78,7 +81,7 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 		t.Fatalf("remote MCP check = %+v, want one checked unreachable endpoint", plan.MCPChecks)
 	}
 	diff := FormatInitInstructionsDiff(plan)
-	if !strings.Contains(diff, "Diff de la section codebox dans AGENTS.md") || !strings.Contains(diff, "official/rgaa") || strings.Contains(diff, privateRules) {
+	if !strings.Contains(diff, "Diff of the codebox section in AGENTS.md") || !strings.Contains(diff, "official/rgaa") || strings.Contains(diff, privateRules) {
 		t.Fatalf("on-demand diff must contain only the managed section:\n%s", diff)
 	}
 }
@@ -107,7 +110,7 @@ func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *t
 		t.Fatal(err)
 	}
 	review := FormatInteractiveInitReview(plan)
-	if !strings.Contains(review, "openai-compatible/original") || !strings.Contains(review, "processeurs") || !strings.Contains(review, "8") {
+	if !strings.Contains(review, "openai-compatible/original") || !strings.Contains(review, "CPUs") || !strings.Contains(review, "8") {
 		t.Fatalf("replacement recap hides the old configuration:\n%s", review)
 	}
 
@@ -131,7 +134,7 @@ func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *t
 	}
 	// The beginner recap names the skill and where it lives, but hides the
 	// pinned revision: that identifier is expert-only (#312).
-	if !strings.Contains(review, "rgaa") || !strings.Contains(review, "(sur ce poste)") {
+	if !strings.Contains(review, "rgaa") || !strings.Contains(review, "(on this host)") {
 		t.Fatalf("beginner recap must name the local-only skill:\n%s", review)
 	}
 	if strings.Contains(review, revision) || strings.Contains(review, "sha256") {
@@ -143,7 +146,7 @@ func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *t
 		t.Fatal(err)
 	}
 	expertReview := FormatInteractiveInitReview(expertPlan)
-	if !strings.Contains(expertReview, "official/rgaa : révision "+revision) || strings.Contains(expertReview, "sha256") {
+	if !strings.Contains(expertReview, "official/rgaa: revision "+revision) || strings.Contains(expertReview, "sha256") {
 		t.Fatalf("expert recap must keep the pinned revision and never the digest:\n%s", expertReview)
 	}
 }
@@ -167,10 +170,10 @@ func TestInteractiveInitReviewMCPReachabilityAndLocalState(t *testing.T) {
 		t.Fatal(err)
 	}
 	review := FormatInteractiveInitReview(plan)
-	if probes != 1 || !strings.Contains(review, "✅ joignable") {
+	if probes != 1 || !strings.Contains(review, "✅ reachable") {
 		t.Fatalf("successful MCP probe = %d calls; review:\n%s", probes, review)
 	}
-	for _, want := range []string{"rgaa                (sur ce poste)", "non (récupération par codebox workspace apply)", "Fichiers modifiés sur ce poste, hors du projet :", "skills conservés sur ce poste"} {
+	for _, want := range []string{"rgaa                (on this host)", "no (retrieve via codebox workspace apply)", "Files modified on this host, outside the project:", "skills kept on this host"} {
 		if !strings.Contains(review, want) {
 			t.Errorf("local-state recap lacks %q:\n%s", want, review)
 		}
@@ -217,7 +220,7 @@ func TestInitPlanResolvesDefaults(t *testing.T) {
 		t.Fatalf("sizing = %d / %d, want the unset representation", plan.Answers.CPUs, plan.Answers.MemoryMB)
 	}
 	review := FormatInitReview(plan)
-	if !strings.Contains(review, "2 processeurs, 4G") {
+	if !strings.Contains(review, "2 CPUs, 4G") {
 		t.Fatalf("the review must show the effective sizing: %q", review)
 	}
 }
@@ -230,16 +233,16 @@ func TestInitPlanRejectsBadAnswers(t *testing.T) {
 		answers InitAnswers
 		want    string
 	}{
-		{"missing root", InitAnswers{}, "racine du projet est requise"},
+		{"missing root", InitAnswers{}, "project root is required"},
 		// The message is the OS's, so assert on the part this code owns: the
 		// path it could not use. "no such file" is Unix wording; Windows says
 		// "The system cannot find the file specified".
 		{"nonexistent root", InitAnswers{Root: filepath.Join(root, "nope")}, "nope"},
-		{"root is a file", InitAnswers{Root: file}, "n'est pas un dossier"},
+		{"root is a file", InitAnswers{Root: file}, "is not a directory"},
 		{"unknown runtime", InitAnswers{Root: root, Runtime: "podman"}, "microsandbox"},
 		{"unknown isolation", InitAnswers{Root: root, Isolation: "sometimes"}, "isolation"},
-		{"cpus above the SDK range", InitAnswers{Root: root, CPUs: MaxSandboxCPUs + 1}, "les processeurs doivent être"},
-		{"negative memory", InitAnswers{Root: root, MemoryMB: -1}, "la mémoire doit être"},
+		{"cpus above the SDK range", InitAnswers{Root: root, CPUs: MaxSandboxCPUs + 1}, "CPUs must be"},
+		{"negative memory", InitAnswers{Root: root, MemoryMB: -1}, "memory must be"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -266,7 +269,7 @@ func TestInitPlanEnforcesHostResourceCeiling(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wizard := InitWizard{HostResources: &host}
 			_, err := wizard.Plan(InitAnswers{Root: root, CPUs: tc.cpus, MemoryMB: tc.memory})
-			if err == nil || !strings.Contains(err.Error(), "dépasse la capacité détectée du poste") {
+			if err == nil || !strings.Contains(err.Error(), "exceeds detected host capacity") {
 				t.Fatalf("Plan error = %v, want host capacity rejection", err)
 			}
 		})
@@ -281,7 +284,7 @@ func TestInitPlanAddsResourceWarningsToReview(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 	review := FormatInitReview(plan)
-	for _, warning := range []string{"les 8 processeurs logiques du poste", "80.0 % de la mémoire détectée"} {
+	for _, warning := range []string{"all 8 logical CPUs on this host", "80.0% of detected host memory"} {
 		if !strings.Contains(review, warning) {
 			t.Errorf("review lacks warning %q: %s", warning, review)
 		}
@@ -301,7 +304,7 @@ func TestInitPlanDisplaysHostAdjustedDefaultsWithoutPersistingThem(t *testing.T)
 	if plan.GuestCPUs != 1 || plan.GuestMemoryMB != 3072 {
 		t.Fatalf("effective guest defaults = %d CPUs / %d MiB, want 1 / 3072", plan.GuestCPUs, plan.GuestMemoryMB)
 	}
-	if !strings.Contains(FormatInitReview(plan), "ressources   1 processeurs, 3G") {
+	if !strings.Contains(FormatInitReview(plan), "resources    1 CPU, 3G") {
 		t.Fatalf("review does not show effective host-adjusted defaults: %s", FormatInitReview(plan))
 	}
 }
@@ -321,7 +324,7 @@ func TestInitPlanGitHubWorkflowRequiresCanonicalRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("canonical GitHub remote: %v", err)
 	}
-	if !strings.Contains(FormatInitReview(plan), "l'agent peut push ses modifications sur une branche de owner/repo") {
+	if !strings.Contains(FormatInitReview(plan), "the agent can push its changes to a branch on owner/repo") {
 		t.Fatal("the review must identify the approved repository")
 	}
 }
@@ -425,7 +428,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	}
 	// The review shows what would be replaced, not just that something exists.
 	review := FormatInitReview(plan)
-	if !strings.Contains(review, "REMPLACÉ") || !strings.Contains(review, "openai-compatible/original") {
+	if !strings.Contains(review, "REPLACED") || !strings.Contains(review, "openai-compatible/original") {
 		t.Fatalf("the review must show what would be lost: %q", review)
 	}
 
@@ -492,7 +495,7 @@ func TestInitPlanCanonicalizesToTheWorktreeRoot(t *testing.T) {
 	// The user is told the manifest covers more than the directory they named.
 	var told bool
 	for _, warning := range plan.Warnings {
-		if strings.Contains(warning, "racine du projet") {
+		if strings.Contains(warning, "project root") {
 			told = true
 		}
 	}
@@ -540,12 +543,12 @@ func TestInitReviewWarnsAboutAnUnversionedManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "pas un repo Git") {
+	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "not a Git repository") {
 		t.Fatalf("warnings = %v", plan.Warnings)
 	}
 	// The sealed-runtime review must state what the guest receives, since that
 	// is the difference the user is choosing between.
-	if !strings.Contains(FormatInitReview(plan), "copie filtrée du projet") {
+	if !strings.Contains(FormatInitReview(plan), "filtered copy of the project") {
 		t.Fatal("a Microsandbox project must be told the guest gets a filtered copy")
 	}
 	// The mounting-runtime wording only applies where such a runtime is
@@ -559,7 +562,7 @@ func TestInitReviewWarnsAboutAnUnversionedManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(FormatInitReview(mounted), "MONTE le projet") {
+	if !strings.Contains(FormatInitReview(mounted), "MOUNTS the project") {
 		t.Fatal("a mounting runtime must be told the project is exposed in the guest")
 	}
 }
@@ -589,7 +592,7 @@ func TestInitPlanDoesNotWarnOnADifferentSpellingOfTheSameDirectory(t *testing.T)
 		t.Fatalf("Plan: %v", err)
 	}
 	for _, warning := range plan.Warnings {
-		if strings.Contains(warning, "racine du projet") {
+		if strings.Contains(warning, "project root") {
 			t.Fatalf("a differently-spelled path to the same directory must not warn: %v", plan.Warnings)
 		}
 	}
@@ -641,7 +644,7 @@ func TestInitPinsVersionedSkillsAndManagedInstructionsIdempotently(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(FormatInitReview(plan), "Diff de la section gérée d'AGENTS.md") || !plan.InstructionsChanged {
+	if !strings.Contains(FormatInitReview(plan), "Diff of the managed AGENTS.md section") || !plan.InstructionsChanged {
 		t.Fatalf("review omitted the generated instruction diff: %+v", plan)
 	}
 	if err := wizard.Apply(plan, true); err != nil {
@@ -815,7 +818,7 @@ func TestInitPlanRejectsRetainedSkillWithoutExistingPin(t *testing.T) {
 		SkillsSet:      true,
 		RetainedSkills: []string{"official/fantome"},
 	})
-	if err == nil || !strings.Contains(err.Error(), `le skill conservé "official/fantome" n'a aucune révision existante à préserver`) {
+	if err == nil || !strings.Contains(err.Error(), `retained skill "official/fantome" has no existing revision to preserve`) {
 		t.Fatalf("retaining an unpinned skill on a fresh project must fail, got %v", err)
 	}
 	// A pinned project must reject a retained ID it never pinned.
@@ -832,7 +835,7 @@ func TestInitPlanRejectsRetainedSkillWithoutExistingPin(t *testing.T) {
 		SkillsSet:      true,
 		RetainedSkills: []string{"official/fantome"},
 	})
-	if err == nil || !strings.Contains(err.Error(), `le skill conservé "official/fantome" n'a aucune révision existante à préserver`) {
+	if err == nil || !strings.Contains(err.Error(), `retained skill "official/fantome" has no existing revision to preserve`) {
 		t.Fatalf("retaining a never-pinned skill must fail, got %v", err)
 	}
 }
@@ -897,7 +900,7 @@ func TestInitApplyRejectsReviewedStateChangesBeforeWriting(t *testing.T) {
 				t.Fatal(readErr)
 			}
 			applyErr := wizard.Apply(plan, true)
-			if applyErr == nil || !strings.Contains(applyErr.Error(), "a changé après la revue") {
+			if applyErr == nil || !strings.Contains(applyErr.Error(), "changed after review") {
 				t.Fatalf("changed %s was not refused: %v", kind, applyErr)
 			}
 			after, readErr := readReviewedFileSnapshot(DefaultFS, path)
@@ -1073,7 +1076,7 @@ func TestInitLocalOnlySkillsStayOutsideTheCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.InstructionsChanged || strings.Contains(FormatInitReview(plan), "Diff de la section gérée d'AGENTS.md") {
+	if plan.InstructionsChanged || strings.Contains(FormatInitReview(plan), "Diff of the managed AGENTS.md section") {
 		t.Fatal("local-only selection must not preview a project instruction edit")
 	}
 	if err := wizard.Apply(plan, false); err != nil {
@@ -1182,7 +1185,7 @@ func TestMergeManagedInstructionsRefusesSymlink(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 	wizard := InitWizard{ResolveSkills: fixtureSkillResolver(t)}
-	if _, err := wizard.Plan(InitAnswers{Root: root, Skills: []string{"official/rgaa"}, SkillsSet: true}); err == nil || !strings.Contains(err.Error(), "n'est pas un fichier régulier") {
+	if _, err := wizard.Plan(InitAnswers{Root: root, Skills: []string{"official/rgaa"}, SkillsSet: true}); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Fatalf("symlinked AGENTS.md error = %v", err)
 	}
 	if got := readFileForTest(t, outside); string(got) != "keep me\n" {
@@ -1648,7 +1651,7 @@ func TestInitWarnsForARelativeNestedRoot(t *testing.T) {
 	}
 	var told bool
 	for _, warning := range plan.Warnings {
-		if strings.Contains(warning, "racine du projet") {
+		if strings.Contains(warning, "project root") {
 			told = true
 		}
 	}
@@ -1669,7 +1672,7 @@ func TestInitPlanRecordsTheHarnessAndRefusesPiWithPartialIsolation(t *testing.T)
 		t.Fatalf("plan answers harness = %q", plan.Answers.Harness)
 	}
 	review := FormatInteractiveInitReview(plan)
-	if !strings.Contains(review, "Agent        Pi, modèle") {
+	if !strings.Contains(review, "Agent        Pi, model") {
 		t.Fatalf("the review does not name the harness:\n%s", review)
 	}
 
@@ -1710,7 +1713,7 @@ func TestInitPlanRecordsThePiModelItShows(t *testing.T) {
 	}
 	// The recap is unchanged by the recording: it shows the same model it
 	// always did, and now the manifest agrees with it.
-	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle GPT-4.1") {
+	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "model GPT-4.1") {
 		t.Fatalf("the recap does not name the recorded model:\n%s", review)
 	}
 	if err := wizard.Apply(plan, false); err != nil {
@@ -1761,10 +1764,10 @@ func TestInitReviewWarnsHonestRecreateForCreationFixedChanges(t *testing.T) {
 		"interactive": FormatInteractiveInitReview(plan),
 		"scripted":    FormatInitReview(plan),
 	} {
-		if strings.Contains(out, "sans effacer son contenu") {
+		if strings.Contains(out, "without erasing its contents") {
 			t.Errorf("%s review falsely promised non-destructive apply when local server changed:\n%s", name, out)
 		}
-		if !strings.Contains(out, "proposera de sauvegarder le travail puis de la recréer") {
+		if !strings.Contains(out, "offer to back up your work and recreate it") {
 			t.Errorf("%s review missing recreate notice:\n%s", name, out)
 		}
 	}
@@ -2050,6 +2053,136 @@ func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
 		}
 		if strings.Contains(string(switched.RuntimeConfig), "memoryGB") || strings.Contains(string(switched.RuntimeConfig), "diskGB") {
 			t.Fatalf("switching runtime leaked agent-vm config into microsandbox: %s", string(switched.RuntimeConfig))
+		}
+	})
+}
+
+func TestInitReviewRenderingLocales(t *testing.T) {
+	buildPlan := func(t *testing.T) (InitWizard, InitPlan) {
+		t.Helper()
+		root := initTestRoot(t)
+		cache := t.TempDir()
+		oldCacheDir := userCacheDirFn
+		userCacheDirFn = func() (string, error) { return cache, nil }
+		t.Cleanup(func() { userCacheDirFn = oldCacheDir })
+		if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("User rules.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{
+			Model: "openai-compatible/original",
+			CPUs:  4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w := InitWizard{
+			ResolveSkills: fixtureSkillResolver(t),
+			ProbeRemoteMCP: func(context.Context, MCPConnector) error {
+				return errors.New("offline")
+			},
+		}
+		plan, err := w.Plan(InitAnswers{
+			Root: root, Model: "openai-compatible/gpt-4o", GitHubWorkflow: true,
+			GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
+			Skills:       []string{"official/rgaa"}, SkillsSet: true,
+			MCPConnectors: []string{"data-gouv", "chrome-devtools"}, MCPsSet: true,
+			Providers: []ProviderSettings{
+				DefaultProviderSettings()[0],
+				{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Plan: %v", err)
+		}
+		return w, plan
+	}
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		w, plan := buildPlan(t)
+		interactive := FormatInteractiveInitReview(plan)
+		for _, want := range []string{
+			"Project summary:",
+			"Sandbox      Microsandbox, full isolation, 2 CPUs, 4 GB",
+			"Agent        OpenCode, model GPT-4o",
+			"Local server Ollama (http://localhost:11434/v1; host port 11434 exposed to sandbox)",
+			"Credential   global OpenAI-compatible API key (never its value)",
+			"Warning: existing configuration will be replaced:",
+			"Files modified in your project:",
+			"Initialization does not start or restart any sandbox.",
+		} {
+			if !strings.Contains(interactive, want) {
+				t.Errorf("EN interactive review missing %q:\n%s", want, interactive)
+			}
+		}
+		plain := FormatInitReview(plan)
+		for _, want := range []string{
+			"Project configuration summary:",
+			"resources    2 CPUs, 4G (fixed at sandbox creation)",
+			"Downloads and activation:",
+			"The sandbox receives a filtered copy of the project:",
+			"A project manifest already exists and will be REPLACED:",
+			"Diff of the managed AGENTS.md section",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("EN review missing %q:\n%s", want, plain)
+			}
+		}
+		diff := FormatInitInstructionsDiff(plan)
+		if !strings.Contains(diff, "Diff of the codebox section in AGENTS.md") {
+			t.Errorf("EN diff missing header:\n%s", diff)
+		}
+		var printed strings.Builder
+		w.Print = func(s string) { printed.WriteString(s) }
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply EN: %v", err)
+		}
+		if !strings.Contains(printed.String(), "Wrote ") || !strings.Contains(printed.String(), "Updated ") {
+			t.Errorf("EN Apply output missing localized messages:\n%s", printed.String())
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		w, plan := buildPlan(t)
+		interactive := FormatInteractiveInitReview(plan)
+		for _, want := range []string{
+			"Récapitulatif du projet :",
+			"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
+			"Agent        OpenCode, modèle GPT-4o",
+			"Serveur local Ollama (http://localhost:11434/v1 ; port du poste 11434 ouvert vers la sandbox)",
+			"Identifiant  clé API compatible OpenAI globale (jamais sa valeur)",
+			"Attention : la configuration existante sera remplacée :",
+			"Fichiers modifiés dans votre projet :",
+			"L'initialisation ne démarre ni ne redémarre de sandbox.",
+		} {
+			if !strings.Contains(interactive, want) {
+				t.Errorf("FR interactive review missing %q:\n%s", want, interactive)
+			}
+		}
+		plain := FormatInitReview(plan)
+		for _, want := range []string{
+			"Récapitulatif de la configuration du projet :",
+			"ressources   2 processeurs, 4G (fixés à la création de la sandbox)",
+			"Téléchargements et activation :",
+			"La sandbox reçoit une copie filtrée du projet :",
+			"Un manifeste de projet existe déjà et sera REMPLACÉ :",
+			"Diff de la section gérée d'AGENTS.md",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("FR review missing %q:\n%s", want, plain)
+			}
+		}
+		diff := FormatInitInstructionsDiff(plan)
+		if !strings.Contains(diff, "Diff de la section codebox dans AGENTS.md") {
+			t.Errorf("FR diff missing header:\n%s", diff)
+		}
+		var printed strings.Builder
+		w.Print = func(s string) { printed.WriteString(s) }
+		if err := w.Apply(plan, true); err != nil {
+			t.Fatalf("Apply FR: %v", err)
+		}
+		if !strings.Contains(printed.String(), "Écrit ") || !strings.Contains(printed.String(), "Mis à jour ") {
+			t.Errorf("FR Apply output missing localized messages:\n%s", printed.String())
 		}
 	})
 }

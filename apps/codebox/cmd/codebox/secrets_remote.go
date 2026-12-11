@@ -18,6 +18,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // Seams for the interactive login flow. Tests replace these and never open a
@@ -27,7 +28,7 @@ var (
 	codeboxServerStoreFn   = func() (codebox.CredentialStore, error) {
 		store := codebox.DefaultCredentialStore()
 		if store == nil {
-			return nil, fmt.Errorf("aucun trousseau natif n'est disponible sur ce poste")
+			return nil, errors.New(ui18n.T("secrets.remote.error.no_native_store"))
 		}
 		return store, nil
 	}
@@ -41,7 +42,7 @@ var (
 // ErrCodeboxServerNotConfigured means the CLI has no gateway URL. The local
 // secret workflow remains available; this is not an error for projects that
 // do not declare a remote source.
-var ErrCodeboxServerNotConfigured = errors.New("aucun serveur codebox configuré ; définissez CODEBOX_SERVER_URL ou utilisez une version publiée avec un endpoint passerelle")
+var ErrCodeboxServerNotConfigured = errors.New("no codebox server configured; set CODEBOX_SERVER_URL or use a published build with a gateway endpoint")
 
 func secretsRemoteCmd(args []string) (int, error) {
 	return secretsRemoteCmdWithInvocation(InvocationContext{}, args)
@@ -66,14 +67,12 @@ func secretsRemoteCmdWithInvocation(inv InvocationContext, args []string) (int, 
 	case "members":
 		return secretsMembersCmd(args[1:])
 	default:
-		return 2, fmt.Errorf("commande inconnue de secrets %s", args[0])
+		return 2, errors.New(ui18n.Tf("secrets.error.unknown_subcommand", map[string]any{"Subcommand": args[0]}))
 	}
 }
 
 func printSecretsRemoteUsage() {
-	fmt.Println("Usage : codebox secrets login [--terminal] | logout [--terminal] | check | init | push | members <list|add|remove>")
-	fmt.Println("Les secrets de développement partagés sont protégés par ProConnect et stockés par le codebox-server.")
-	fmt.Println("Ce flux ne prend en charge aucun secret de production.")
+	fmt.Println(ui18n.T("secrets.remote.usage"))
 }
 
 func gatewayBaseURL() (string, error) {
@@ -82,7 +81,10 @@ func gatewayBaseURL() (string, error) {
 		return "", err
 	}
 	if base == "" {
-		return "", ErrCodeboxServerNotConfigured
+		return "", secretsWrappedError{
+			msg: ui18n.T("secrets.remote.error.server_not_configured"),
+			err: ErrCodeboxServerNotConfigured,
+		}
 	}
 	return base, nil
 }
@@ -94,7 +96,10 @@ func gatewaySessionToken() (string, error) {
 	}
 	token, err := store.Get(context.Background(), codebox.CredentialCodeboxServer)
 	if err != nil {
-		return "", fmt.Errorf("aucune session de passerelle ; lancez codebox secrets login : %w", err)
+		return "", secretsWrappedError{
+			msg: ui18n.Tf("secrets.remote.error.no_session", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 	return token, nil
 }
@@ -125,7 +130,7 @@ func secretsLoginCmd(args []string) (int, error) {
 			printSecretsRemoteUsage()
 			return 0, nil
 		default:
-			return 2, fmt.Errorf("option inconnue de secrets login %q", arg)
+			return 2, errors.New(ui18n.Tf("secrets.login.error.unknown_flag", map[string]any{"Flag": arg}))
 		}
 	}
 	base, err := gatewayBaseURL()
@@ -139,41 +144,56 @@ func secretsLoginCmd(args []string) (int, error) {
 	urlBuilder := &gatewayclient.Client{}
 	if terminal {
 		loginURL := urlBuilder.TerminalLoginURLWithBase(base)
-		fmt.Fprintf(codeboxServerLoginOut, "Ouvrez cette URL, terminez la connexion ProConnect, puis collez le code à usage unique :\n%s\n> ", loginURL)
+		fmt.Fprint(codeboxServerLoginOut, ui18n.Tf("secrets.login.terminal_prompt", map[string]any{"URL": loginURL}))
 		var code string
 		if _, err := fmt.Fscan(codeboxServerLoginIn, &code); err != nil {
-			return 1, fmt.Errorf("lecture du code de connexion : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.login.error.read_code", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 		tokenResp, err := gatewayclient.ExchangeTicket(context.Background(), base, strings.TrimSpace(code), codeboxServerHTTPFn())
 		if err != nil {
 			return 1, err
 		}
 		if err := store.Put(context.Background(), codebox.CredentialCodeboxServer, tokenResp.Token); err != nil {
-			return 1, fmt.Errorf("enregistrement de la session de passerelle : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.login.error.save_session", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 		if tokenResp.IDToken != "" {
 			if err := store.Put(context.Background(), codebox.CredentialCodeboxServerIDToken, tokenResp.IDToken); err != nil {
-				return 1, fmt.Errorf("enregistrement du token ProConnect pour la déconnexion : %w", err)
+				return 1, secretsWrappedError{
+					msg: ui18n.Tf("secrets.login.error.save_id_token", map[string]any{"Err": err}),
+					err: err,
+				}
 			}
 		}
-		fmt.Fprintf(codeboxServerLoginOut, "Connecté en tant que %s (expire le %s).\n", tokenResp.Identity.Email, tokenResp.ExpiresAt.Format(time.RFC3339))
+		fmt.Fprintln(codeboxServerLoginOut, ui18n.Tf("secrets.login.terminal_success", map[string]any{
+			"Email":     tokenResp.Identity.Email,
+			"ExpiresAt": tokenResp.ExpiresAt.Format(time.RFC3339),
+		}))
 		return 0, nil
 	}
 
 	callbackState, err := newLoopbackLoginState()
 	if err != nil {
-		return 1, fmt.Errorf("création de l'état de connexion en boucle locale : %w", err)
+		return 1, fmt.Errorf("create loopback login state: %w", err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return 1, fmt.Errorf("ouverture de l'écouteur en boucle locale : %w", err)
+		return 1, fmt.Errorf("open loopback listener: %w", err)
 	}
 	defer func() { _ = listener.Close() }()
 	port := listener.Addr().(*net.TCPAddr).Port
 	loginURL := urlBuilder.LoginURLWithBase(base, port, callbackState)
-	fmt.Fprintf(codeboxServerLoginOut, "Ouverture de ProConnect dans votre navigateur : %s\n", loginURL)
+	fmt.Fprintln(codeboxServerLoginOut, ui18n.Tf("secrets.login.opening_browser", map[string]any{"URL": loginURL}))
 	if err := codeboxServerOpenURLFn(loginURL); err != nil {
-		return 1, fmt.Errorf("ouverture d'un navigateur : %w", err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("secrets.login.error.open_browser", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 
 	type result struct {
@@ -187,17 +207,17 @@ func secretsLoginCmd(args []string) (int, error) {
 		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(callbackState)) != 1 {
 			// An unbound callback must not consume the result channel: the genuine
 			// browser callback still needs to complete this login attempt.
-			http.Error(w, "échec de la connexion : état invalide", http.StatusForbidden)
+			http.Error(w, ui18n.T("secrets.login.callback.invalid_state"), http.StatusForbidden)
 			return
 		}
 		token := r.URL.Query().Get("token")
 		if token == "" {
-			http.Error(w, "échec de la connexion : aucun token", http.StatusBadRequest)
-			ch <- result{err: errors.New("le rappel de la passerelle n'a porté aucun token")}
+			http.Error(w, ui18n.T("secrets.login.callback.missing_token"), http.StatusBadRequest)
+			ch <- result{err: errors.New("gateway callback did not include a token")}
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<!doctype html><meta charset=\"utf-8\"><title>codebox</title><p>Connexion terminée. Fermez cet onglet et revenez au terminal.</p>"))
+		_, _ = w.Write([]byte("<!doctype html><meta charset=\"utf-8\"><title>codebox</title><p>" + ui18n.T("secrets.login.callback.success") + "</p>"))
 		ch <- result{token: token, idToken: r.URL.Query().Get("id_token")}
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -214,17 +234,23 @@ func secretsLoginCmd(args []string) (int, error) {
 			return 1, res.err
 		}
 		if err := store.Put(context.Background(), codebox.CredentialCodeboxServer, res.token); err != nil {
-			return 1, fmt.Errorf("enregistrement de la session de passerelle : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.login.error.save_session", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 		if res.idToken != "" {
 			if err := store.Put(context.Background(), codebox.CredentialCodeboxServerIDToken, res.idToken); err != nil {
-				return 1, fmt.Errorf("enregistrement du token ProConnect pour la déconnexion : %w", err)
+				return 1, secretsWrappedError{
+					msg: ui18n.Tf("secrets.login.error.save_id_token", map[string]any{"Err": err}),
+					err: err,
+				}
 			}
 		}
-		fmt.Fprintln(codeboxServerLoginOut, "Connecté. La session est enregistrée dans le trousseau du système.")
+		fmt.Fprintln(codeboxServerLoginOut, ui18n.T("secrets.login.browser_success"))
 		return 0, nil
 	case <-time.After(5 * time.Minute):
-		return 1, errors.New("délai dépassé pour la connexion ProConnect ; relancez codebox secrets login")
+		return 1, errors.New(ui18n.T("secrets.login.error.timeout"))
 	}
 }
 
@@ -238,7 +264,7 @@ func secretsLogoutCmd(args []string) (int, error) {
 			printSecretsRemoteUsage()
 			return 0, nil
 		default:
-			return 2, fmt.Errorf("option inconnue de secrets logout %q", arg)
+			return 2, errors.New(ui18n.Tf("secrets.logout.error.unknown_flag", map[string]any{"Flag": arg}))
 		}
 	}
 	store, err := codeboxServerStoreFn()
@@ -263,34 +289,43 @@ func secretsLogoutCmd(args []string) (int, error) {
 	// browser behavior. Remove both host credentials before opening the browser.
 	for _, kind := range []codebox.CredentialKind{codebox.CredentialCodeboxServer, codebox.CredentialCodeboxServerIDToken} {
 		if err := store.Remove(ctx, kind); err != nil && !errors.Is(err, codebox.ErrCredentialNotFound) {
-			return 1, fmt.Errorf("suppression de l'identifiant local %s : %w", kind, err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.logout.error.remove_local", map[string]any{
+					"Kind": string(kind),
+					"Err":  err,
+				}),
+				err: err,
+			}
 		}
 	}
-	fmt.Fprintln(codeboxServerLoginOut, "Déconnecté. Les identifiants de la passerelle ont été supprimés du trousseau du système.")
+	fmt.Fprintln(codeboxServerLoginOut, ui18n.T("secrets.logout.done"))
 	if upstreamErr != nil {
-		fmt.Fprintln(codeboxServerLoginOut, "La déconnexion ProConnect n'a pas pu être démarrée ; la session locale a néanmoins été supprimée.")
+		fmt.Fprintln(codeboxServerLoginOut, ui18n.T("secrets.logout.upstream_failed"))
 		return 0, nil
 	}
 	if logoutURL == "" {
 		if sessionErr == nil && idTokenErr != nil {
-			fmt.Fprintln(codeboxServerLoginOut, "Cette session antérieure ne contenait aucun token ProConnect pour la déconnexion distante.")
+			fmt.Fprintln(codeboxServerLoginOut, ui18n.T("secrets.logout.no_id_token"))
 		}
 		return 0, nil
 	}
 	if terminal {
-		fmt.Fprintf(codeboxServerLoginOut, "Ouvrez cette URL pour terminer la déconnexion ProConnect :\n%s\n", logoutURL)
+		fmt.Fprintln(codeboxServerLoginOut, ui18n.Tf("secrets.logout.terminal_url", map[string]any{"URL": logoutURL}))
 		return 0, nil
 	}
-	fmt.Fprintln(codeboxServerLoginOut, "Ouverture de la déconnexion ProConnect dans votre navigateur.")
+	fmt.Fprintln(codeboxServerLoginOut, ui18n.T("secrets.logout.opening_browser"))
 	if err := codeboxServerOpenURLFn(logoutURL); err != nil {
-		return 1, fmt.Errorf("ouverture d'un navigateur (la session locale est déjà supprimée) : %w", err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("secrets.logout.error.open_browser", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 	return 0, nil
 }
 
 func secretsCheckCmd(args []string) (int, error) {
 	if len(args) != 0 {
-		return 2, fmt.Errorf("secrets check n'accepte aucun argument")
+		return 2, errors.New(ui18n.T("secrets.check.error.no_args"))
 	}
 	client, err := gatewayClient()
 	if err != nil {
@@ -300,7 +335,11 @@ func secretsCheckCmd(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	fmt.Fprintf(codeboxServerLoginOut, "Session de passerelle : %s (ACR %s, expire le %s).\n", who.Email, who.ACR, who.ExpiresAt.Format(time.RFC3339))
+	fmt.Fprintln(codeboxServerLoginOut, ui18n.Tf("secrets.check.status", map[string]any{
+		"Email":     who.Email,
+		"ACR":       who.ACR,
+		"ExpiresAt": who.ExpiresAt.Format(time.RFC3339),
+	}))
 	return 0, nil
 }
 
@@ -340,7 +379,7 @@ func requiredProjectID(root string) (string, error) {
 		return "", err
 	}
 	if manifest.Secrets == nil || manifest.Secrets.ProjectID == "" {
-		return "", errors.New("ce projet n'a aucune déclaration de secrets partagés ; lancez codebox secrets init")
+		return "", errors.New(ui18n.T("secrets.remote.error.no_project_declaration"))
 	}
 	return manifest.Secrets.ProjectID, nil
 }

@@ -3,12 +3,14 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 func updateCommandSkipsStartupRecovery(args []string) bool {
@@ -28,11 +30,11 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--help", "-h":
-			fmt.Println("Usage : codebox update [--skill <catalogue/id>]... [--yes]\n        codebox update --recover [--rollback] [--yes]\n\nCompare les skills de projet versionnées sélectionnées au catalogue actuel.\nSans --yes, l'application demande une confirmation interactive. Une exécution\nsans terminal et sans --yes se contente d'une preview. --recover --rollback\nrestaure le manifeste et le verrou précédents consignés dans le journal, après\nsauvegarde des fichiers gérés actuels.")
+			fmt.Println(ui18n.T("update.help"))
 			return 0, nil
 		case "--skill":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return 2, fmt.Errorf("--skill exige un identifiant de catalogue tel que official/rgaa")
+				return 2, errors.New(ui18n.T("update.skill_requires_id"))
 			}
 			i++
 			selected = append(selected, args[i])
@@ -43,32 +45,32 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 		case "--rollback":
 			rollback = true
 		default:
-			return 2, fmt.Errorf("option de mise à jour inconnue %q", args[i])
+			return 2, errors.New(ui18n.Tf("update.unknown_option", map[string]any{"Option": args[i]}))
 		}
 	}
 	if rollback && !recover {
-		return 2, fmt.Errorf("--rollback exige --recover")
+		return 2, errors.New(ui18n.T("update.rollback_requires_recover"))
 	}
 	if recover {
 		if len(selected) > 0 {
-			return 2, fmt.Errorf("--recover ne peut pas être combiné avec --skill")
+			return 2, errors.New(ui18n.T("update.recover_incompatible_skill"))
 		}
 		if !rollback {
 			if err := codebox.RecoverProjectUpdate(codebox.DefaultFS, projectRoot); err != nil {
-				return 1, fmt.Errorf("%w\nSi les fichiers gérés actuels contiennent des modifications voulues, inspectez le journal et lancez 'codebox update --recover --rollback' pour restaurer la paire précédente avec sauvegarde", err)
+				return 1, fmt.Errorf("%w\n%s", err, ui18n.T("update.recover_rollback_hint"))
 			}
-			fmt.Println("Mise à jour de projet en attente récupérée, ou aucune récupération n'était nécessaire.")
+			fmt.Println(ui18n.T("update.recovered"))
 			return 0, nil
 		}
 		if !approve {
 			if !isTTY() {
-				fmt.Println("Preview seulement : le retour arrière restaure le manifeste et le verrou précédents consignés, en ne fusionnant que la section codebox gérée dans AGENTS.md. Les fichiers gérés actuels seront sauvegardés sous .codebox/recovery-backups/. Relancez avec --yes pour approuver.")
+				fmt.Println(ui18n.T("update.rollback_preview_only"))
 				return 0, nil
 			}
-			fmt.Print("Restaurer la configuration de projet précédente consignée ? Les fichiers gérés actuels seront d'abord sauvegardés. [o/N] ")
+			fmt.Printf("%s ", ui18n.T("update.rollback_confirm"))
 			reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 			if !isAffirmativeAnswer(reply) {
-				fmt.Println("Aucun changement appliqué.")
+				fmt.Println(ui18n.T("update.no_changes_applied"))
 				return 0, nil
 			}
 		}
@@ -76,18 +78,18 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		fmt.Printf("Configuration de projet précédente restaurée. Fichiers gérés actuels sauvegardés sous .codebox/recovery-backups/%s.\n", filepath.Base(backupDir))
+		fmt.Println(ui18n.Tf("update.rollback_done", map[string]any{"Backup": filepath.Base(backupDir)}))
 		return 0, nil
 	}
 	if err := codebox.RecoverProjectUpdate(codebox.DefaultFS, projectRoot); err != nil {
-		return 1, fmt.Errorf("récupérer la mise à jour du projet : %w", err)
+		return 1, fmt.Errorf("%s %w", ui18n.T("update.recover_failed"), err)
 	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	if err != nil {
 		return 1, err
 	}
 	if manifest.SkillsLocalOnly {
-		return 1, fmt.Errorf("la mise à jour des skills de projet exige des skills versionnées ; les sélections locales n'ont pas été modifiées")
+		return 1, errors.New(ui18n.T("update.requires_versioned_skills"))
 	}
 	if len(selected) == 0 && len(manifest.Skills) == 0 {
 		plan, err := codebox.PlanProjectUpdate(context.Background(), codebox.DefaultFS, projectRoot, nil, "", nil)
@@ -95,9 +97,9 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 			return 1, err
 		}
 		if !plan.NoOp {
-			return 1, fmt.Errorf("plan de mise à jour inattendu pour un projet sans skills versionnées")
+			return 1, errors.New("unexpected update plan for project without versioned skills")
 		}
-		fmt.Println("Aucune skill de projet versionnée n'est sélectionnée ; rien à mettre à jour.")
+		fmt.Println(ui18n.T("update.no_versioned_skills"))
 		return 0, nil
 	}
 	selectedIDs := make(map[string]bool, len(manifest.Skills))
@@ -107,10 +109,10 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 	seen := map[string]bool{}
 	for _, id := range selected {
 		if !selectedIDs[id] {
-			return 2, fmt.Errorf("la skill %q n'est pas sélectionnée dans ce projet", id)
+			return 2, errors.New(ui18n.Tf("update.skill_not_selected", map[string]any{"ID": id}))
 		}
 		if seen[id] {
-			return 2, fmt.Errorf("la skill %q a été sélectionnée plusieurs fois pour la mise à jour", id)
+			return 2, errors.New(ui18n.Tf("update.skill_duplicate", map[string]any{"ID": id}))
 		}
 		seen[id] = true
 	}
@@ -123,10 +125,10 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 		return 1, err
 	}
 	if plan.NoOp {
-		fmt.Println("Les skills de projet sont déjà à jour ; rien n'a changé.")
+		fmt.Println(ui18n.T("update.already_up_to_date"))
 		return 0, nil
 	}
-	fmt.Printf("Mise à jour de skills disponible au commit de catalogue %s :\n", revision)
+	fmt.Println(ui18n.Tf("update.available_header", map[string]any{"Revision": revision}))
 	for _, change := range plan.Changes {
 		from := change.FromRevision
 		if from == "" {
@@ -144,33 +146,33 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 	}
 	managedDiff, err := plan.ManagedInstructionsDiff()
 	if err != nil {
-		return 1, fmt.Errorf("préparer la preview des instructions gérées : %w", err)
+		return 1, fmt.Errorf("%s %w", ui18n.T("update.managed_diff_failed"), err)
 	}
 	if managedDiff != "" {
 		fmt.Print(managedDiff)
 	}
 	if !approve {
 		if !isTTY() {
-			fmt.Println("Preview seulement ; aucun fichier de projet modifié. Relancez avec --yes pour approuver cette mise à jour.")
+			fmt.Println(ui18n.T("update.preview_only"))
 			return 0, nil
 		}
-		fmt.Print("Appliquer ces mises à jour de projet sélectionnées ? [o/N] ")
+		fmt.Printf("%s ", ui18n.T("update.apply_confirm"))
 		reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if !isAffirmativeAnswer(reply) {
-			fmt.Println("Aucun changement appliqué.")
+			fmt.Println(ui18n.T("update.no_changes_applied"))
 			return 0, nil
 		}
 	}
 	if err := plan.Apply(codebox.DefaultFS); err != nil {
 		return 1, err
 	}
-	fmt.Printf("Mise à jour de %d skills de projet et de leurs instructions gérées.\n", len(plan.Changes))
-	fmt.Println("Cette commande ne modifie ni ne recrée les paquets de la sandbox ni ses images d'exécution.")
+	fmt.Println(ui18n.Tp("update.applied", len(plan.Changes), nil))
+	fmt.Println(ui18n.T("update.sandbox_unchanged_note"))
 	return 0, nil
 }
 
 // isAffirmativeAnswer reports whether a free-text confirmation answer means yes.
-// French prompts accept both the French and English forms, as the init prompts do.
+// Confirmation prompts accept both English and French affirmative forms regardless of locale.
 func isAffirmativeAnswer(answer string) bool {
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "o", "oui", "y", "yes":

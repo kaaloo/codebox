@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
@@ -132,4 +134,45 @@ func TestSecretServiceErrorStatesAndHints(t *testing.T) {
 	if !errors.Is(err, exec.ErrNotFound) || !strings.Contains(err.Error(), "libsecret-tools") {
 		t.Fatalf("Verify missing tool missing hint/wrapped err: %v", err)
 	}
+}
+
+func TestI18nCatalogParityAndReferences(t *testing.T) {
+	t.Parallel()
+
+	i18ntest.AssertCatalogParity(t, localeFS)
+	i18ntest.AssertKeysReferencedExist(t, ".", localeFS, i18ntest.KeyCheckOptions{CheckUnused: true})
+}
+
+func TestI18nMetaAndConfigFieldsLocalization(t *testing.T) {
+	p := New()
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		meta := p.Meta()
+		if meta.DisplayName != "Linux Secret Service (libsecret)" {
+			t.Errorf("DisplayName = %q, want English", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "Native encrypted storage via D-Bus Secret Service") {
+			t.Errorf("Description = %q, want English", meta.Description)
+		}
+		if fields := p.ConfigFields(); len(fields) != 0 {
+			t.Errorf("ConfigFields() = %+v, want empty", fields)
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+
+		meta := p.Meta()
+		if meta.DisplayName != "Secret Service Linux (libsecret)" {
+			t.Errorf("DisplayName = %q, want French", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "Stockage chiffré natif via D-Bus Secret Service") {
+			t.Errorf("Description = %q, want French", meta.Description)
+		}
+		if fields := p.ConfigFields(); len(fields) != 0 {
+			t.Errorf("ConfigFields() = %+v, want empty", fields)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -28,8 +29,13 @@ func TestMCPStatusWithoutManagedConnectorsDoesNotProbe(t *testing.T) {
 		return codebox.MCPHealth{}
 	}
 	t.Cleanup(func() { probeRemoteMCPFn = oldProbe })
-	if code, err := mcpCommand([]string{"status"}); code != 0 || err != nil || probeCalls != 0 {
-		t.Fatalf("mcp status: code=%d err=%v probes=%d", code, err, probeCalls)
+	out := captureStdout(t, func() {
+		if code, err := mcpCommand([]string{"status"}); code != 0 || err != nil || probeCalls != 0 {
+			t.Fatalf("mcp status: code=%d err=%v probes=%d", code, err, probeCalls)
+		}
+	})
+	if !strings.Contains(out, "No managed MCP configured.") {
+		t.Fatalf("mcp status output = %q, want empty notice", out)
 	}
 }
 
@@ -40,8 +46,19 @@ func TestMCPStatusReturnsFailureForUnverifiedEndpoint(t *testing.T) {
 		return codebox.MCPHealth{State: codebox.MCPOffline, Detail: "offline"}
 	}
 	t.Cleanup(func() { probeRemoteMCPFn = oldProbe })
-	if code, err := mcpCommand([]string{"status"}); code != 1 || err == nil {
+	var code int
+	var err error
+	out := captureStdout(t, func() {
+		code, err = mcpCommand([]string{"status"})
+	})
+	if code != 1 || err == nil {
 		t.Fatalf("mcp status: code=%d err=%v, want verification failure", code, err)
+	}
+	if !strings.Contains(err.Error(), "one or more remote MCP servers could not be verified") {
+		t.Fatalf("mcp status err = %v, want English verification error", err)
+	}
+	if !strings.Contains(out, "configured ->") {
+		t.Fatalf("mcp status output = %q, want configured status line", out)
 	}
 }
 
@@ -54,7 +71,16 @@ func TestMCPStatusDoesNotProbeGuestLocalOrWithdrawnServersFromHost(t *testing.T)
 		return codebox.MCPHealth{State: codebox.MCPVerified}
 	}
 	t.Cleanup(func() { probeRemoteMCPFn = oldProbe })
-	if code, err := mcpCommand([]string{"status"}); code != 0 || err != nil || probeCalls != 0 {
-		t.Fatalf("mcp status: code=%d err=%v probes=%d", code, err, probeCalls)
+	out := captureStdout(t, func() {
+		if code, err := mcpCommand([]string{"status"}); code != 0 || err != nil || probeCalls != 0 {
+			t.Fatalf("mcp status: code=%d err=%v probes=%d", code, err, probeCalls)
+		}
+	})
+	if !strings.Contains(out, "local to the sandbox, configured") {
+		t.Fatalf("mcp status output = %q, want browser local notice", out)
+	}
+	playwrightReason, ok := codebox.RemovedMCPReason("playwright")
+	if !ok || !strings.Contains(out, "inactive: "+playwrightReason) {
+		t.Fatalf("mcp status output = %q, want withdrawn server notice %q", out, playwrightReason)
 	}
 }

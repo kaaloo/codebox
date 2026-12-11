@@ -202,7 +202,7 @@ func WarnIgnoredDotenv(w io.Writer) {
 		info, err := os.Stat(path)
 		if err != nil {
 			if !os.IsNotExist(err) {
-				fmt.Fprintf(w, "Attention : %s n'a pas pu être inspecté (%v) ; il n'est de toute façon pas lu, car codebox ne charge plus .env automatiquement.\n", path, err)
+				fmt.Fprintf(w, "Warning: %s could not be inspected (%v); it is not read anyway because codebox no longer loads .env automatically.\n", path, err)
 			}
 			continue
 		}
@@ -217,9 +217,9 @@ func WarnIgnoredDotenv(w io.Writer) {
 		if abs, err := filepath.Abs(path); err == nil {
 			shown = abs
 		}
-		fmt.Fprintf(w, "Attention : %s n'a pas été lu : codebox ne charge plus .env automatiquement.\n"+
-			"      Les variables exportées restent prises en compte. Les clés API se rangent\n"+
-			"      dans le trousseau ('codebox auth add openai-compatible') ou via 'codebox setup'.\n", shown)
+		fmt.Fprintf(w, "Warning: %s was not read: codebox no longer loads .env automatically.\n"+
+			"      Exported variables are still honored. Store API keys\n"+
+			"      in the keychain ('codebox auth add openai-compatible') or via 'codebox setup'.\n", shown)
 		break
 	}
 }
@@ -248,19 +248,19 @@ func LoadConfigEnv() Config {
 // parseStartTimeout parses CODEBOX_START_TIMEOUT, a whole number of seconds.
 func parseStartTimeout(value string) (time.Duration, error) {
 	if value == "" {
-		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT doit être un nombre entier de secondes")
+		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT must be an integer number of seconds")
 	}
 	for _, r := range value {
 		if r < '0' || r > '9' {
-			return 0, fmt.Errorf("CODEBOX_START_TIMEOUT doit être un nombre entier de secondes")
+			return 0, fmt.Errorf("CODEBOX_START_TIMEOUT must be an integer number of seconds")
 		}
 	}
 	seconds, err := strconv.Atoi(value)
 	if err != nil {
-		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT doit être un nombre entier de secondes")
+		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT must be an integer number of seconds")
 	}
 	if seconds < 1 {
-		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT doit être d'au moins 1 seconde")
+		return 0, fmt.Errorf("CODEBOX_START_TIMEOUT must be at least 1 second")
 	}
 	return time.Duration(seconds) * time.Second, nil
 }
@@ -271,10 +271,10 @@ func parseStartTimeout(value string) (time.Duration, error) {
 func parsePositiveInt(value string) (int, error) {
 	n, err := strconv.Atoi(value)
 	if err != nil {
-		return 0, fmt.Errorf("doit être un nombre entier, reçu %q", value)
+		return 0, fmt.Errorf("must be an integer, got %q", value)
 	}
 	if n < 1 {
-		return 0, fmt.Errorf("doit être d'au moins 1, reçu %d", n)
+		return 0, fmt.Errorf("must be at least 1, got %d", n)
 	}
 	return n, nil
 }
@@ -362,7 +362,7 @@ func LoadConfig(lookup EnvLookup) Config {
 			n, err = parsePositiveInt(v)
 		}
 		if err == nil && f.max > 0 && n > f.max {
-			err = fmt.Errorf("doit être au plus %d, reçu %d", f.max, n)
+			err = fmt.Errorf("must be at most %d, got %d", f.max, n)
 		}
 		if err != nil {
 			if cfg.SandboxResourcesErr == nil {
@@ -402,7 +402,7 @@ func LoadConfig(lookup EnvLookup) Config {
 	cfg.NetworkMode = NetworkModeStrict
 	if v, ok := lookup("CODEBOX_NETWORK"); ok && strings.TrimSpace(v) != "" {
 		if mode, err := ParseNetworkMode(v); err != nil {
-			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK : %w", err)
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK: %w", err)
 		} else {
 			cfg.NetworkMode = mode
 		}

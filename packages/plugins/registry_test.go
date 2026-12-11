@@ -184,7 +184,7 @@ func TestRegistryRegistrationValidation(t *testing.T) {
 	if err := reg.RegisterProvider(fakeProviderPlugin{meta: PluginMeta{ID: "openai-compatible", DisplayName: "Duplicate"}}); err == nil {
 		t.Fatal("expected duplicate provider ID error")
 	}
-	if err := reg.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "file", DisplayName: "Fichier"}}); err != nil {
+	if err := reg.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "file", DisplayName: "File"}}); err != nil {
 		t.Fatalf("first RegisterCredentialStore: %v", err)
 	}
 	if err := reg.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "file", DisplayName: "Dup"}}); err == nil {
@@ -239,7 +239,7 @@ func TestRegistryPlatformFilteringAndDefaultFallbacks(t *testing.T) {
 
 	// Unknown lookup lists available plugins.
 	_, err = winReg.Runtime("docker")
-	if err == nil || !strings.Contains(err.Error(), "inconnu") || !strings.Contains(err.Error(), "microsandbox") {
+	if err == nil || !strings.Contains(err.Error(), "unknown") || !strings.Contains(err.Error(), "microsandbox") {
 		t.Fatalf("Runtime(docker) err = %v, want unknown + microsandbox", err)
 	}
 
@@ -280,7 +280,7 @@ func TestRegistryCredentialStorePrioritySelection(t *testing.T) {
 
 	reg := NewRegistry(WithGOOS("darwin"))
 	mustNoErr(t, reg.RegisterCredentialStore(fakeStorePlugin{
-		meta:     PluginMeta{ID: "file", DisplayName: "Fichier"},
+		meta:     PluginMeta{ID: "file", DisplayName: "File"},
 		priority: 10,
 	}))
 	mustNoErr(t, reg.RegisterCredentialStore(fakeStorePlugin{
@@ -303,7 +303,7 @@ func TestRegistryCredentialStorePrioritySelection(t *testing.T) {
 		WithGOOS("darwin"),
 		WithDefaults(BuildDefaults{CredentialStore: "file"}),
 	)
-	mustNoErr(t, regExplicit.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "file", DisplayName: "Fichier"}, priority: 10}))
+	mustNoErr(t, regExplicit.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "file", DisplayName: "File"}, priority: 10}))
 	mustNoErr(t, regExplicit.RegisterCredentialStore(fakeStorePlugin{meta: PluginMeta{ID: "keychain", DisplayName: "Keychain", Platforms: []string{"darwin"}}, priority: 100}))
 
 	got, err = regExplicit.ResolveCredentialStore("")

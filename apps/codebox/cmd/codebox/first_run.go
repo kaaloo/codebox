@@ -11,6 +11,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -38,7 +39,7 @@ func defaultFirstRunChooseModels(providers []codebox.InferenceProvider, current 
 // default steps.
 func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !wizardHuhFn() {
-		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
+		return 1, errors.New(ui18n.T("firstrun.err.requires_tty"))
 	}
 	storeID := strings.TrimSpace(opts.CredentialStore)
 	var inv InvocationContext
@@ -66,7 +67,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
-	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
+	fmt.Println(ui18n.Tf("firstrun.step1_done", map[string]any{"Project": firstRunProjectName(opts.Root)}))
 
 	ctx := inv.Context(context.Background())
 	fs := codebox.DefaultFS
@@ -93,10 +94,10 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		res := setupPreflightFn(ctx)
 		j.Preflight = res
 		if res.Fatal {
-			fmt.Println("Ce poste ne peut pas exécuter la sandbox de codebox :")
+			fmt.Println(ui18n.T("firstrun.preflight.fatal_header"))
 			printPreflight(res)
 			_ = codebox.WriteSetupJournal(fs, stateDir, j)
-			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox'")
+			return 1, errors.New(ui18n.T("firstrun.preflight.aborted"))
 		}
 		j.Stage = codebox.StageCredential
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
@@ -121,11 +122,12 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			return 1, err
 		}
 		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
+		step2Title := ui18n.T("firstrun.step2.title")
 		var chosen []codebox.SetupPlatform
 		if isDefaultFunc(firstRunChoosePlatformsFn, chooseSetupPlatformsWithTitle) {
-			chosen, err = chooseSetupPlatformsWithRegistry(inv.Registry, current, in, "[2/6] Provider et clé")
+			chosen, err = chooseSetupPlatformsWithRegistry(inv.Registry, current, in, step2Title)
 		} else {
-			chosen, err = firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+			chosen, err = firstRunChoosePlatformsFn(current, in, step2Title)
 		}
 		if err != nil {
 			return 1, err
@@ -178,7 +180,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			if !opts.Advanced {
 				return 1, defaultErr
 			}
-			fmt.Fprintf(os.Stderr, "Attention : %v\n", defaultErr)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("firstrun.warning", map[string]any{"Err": defaultErr}))
 		} else if providersCollected {
 			currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
 			reuseSavedModels := !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
@@ -202,7 +204,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 					if !opts.Advanced {
 						return 1, pickErr
 					}
-					fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
+					fmt.Fprintln(os.Stderr, ui18n.Tf("firstrun.warning", map[string]any{"Err": pickErr}))
 				} else {
 					opts.Models = chosenModels
 					opts.Set["models"] = true
@@ -249,7 +251,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if activeModel == "" {
 		activeModel = opts.DefaultModel
 	}
-	fmt.Printf("[2/6] Provider et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
+	fmt.Println(ui18n.Tf("firstrun.step2_done", map[string]any{"Summary": formatFirstRunStep2Summary(defaultProviders, activeModel)}))
 
 	opts.Combined = true
 	code, err := combinedFirstRunInitFn(opts, in, true)
@@ -258,7 +260,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	}
 	if providersCollected {
 		if err := w.CompleteSetup(); err != nil {
-			return 1, fmt.Errorf("le projet est configuré, mais l'état final du poste n'a pas pu être écrit : %w", err)
+			return 1, wrapLocalizedError(ui18n.Tf("firstrun.err.complete_setup", map[string]any{"Err": err}), err)
 		}
 	}
 	return 0, nil
@@ -322,7 +324,7 @@ func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultMo
 		parts = append(parts, initModelDisplayName(defaultModel))
 	}
 	if len(parts) == 0 {
-		return "configuré"
+		return ui18n.T("firstrun.step2.configured")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -351,24 +353,24 @@ func firstRunWelcome(root string) error {
 		proceed := false
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewConfirm().
-				Title("[1/6] Bienvenue dans codebox — dossier personnel (~)").
-				Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nAttention : vous êtes dans votre dossier personnel (~), pas dans un dossier de projet.\nPlacez-vous plutôt dans un dossier de projet ('cd mon-projet && codebox').\n\nContinuer quand même dans %s ?", project, displayRoot, displayRoot)).
-				Affirmative("Oui").
-				Negative("Non").
+				Title(ui18n.T("firstrun.welcome.home_title")).
+				Description(ui18n.Tf("firstrun.welcome.home_description", map[string]any{"Project": project, "Dir": displayRoot})).
+				Affirmative(ui18n.T("huh.confirm.yes")).
+				Negative(ui18n.T("huh.confirm.no")).
 				Value(&proceed),
 		)))
 		if err != nil {
 			return err
 		}
 		if !proceed {
-			return fmt.Errorf("configuration annulée : placez-vous dans un dossier de projet (par exemple 'cd mon-projet') puis relancez 'codebox'")
+			return errors.New(ui18n.T("firstrun.welcome.home_aborted"))
 		}
 		return nil
 	}
 	return huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewNote().
-			Title("[1/6] Bienvenue dans codebox").
-			Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nSix écrans courts configurent le poste si nécessaire, puis ce projet. Les réglages techniques restent disponibles avec 'codebox init --advanced'.\n\nAppuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.", project, displayRoot)),
+			Title(ui18n.T("firstrun.welcome.title")).
+			Description(ui18n.Tf("firstrun.welcome.description", map[string]any{"Project": project, "Dir": displayRoot})),
 	)))
 }
 
@@ -477,7 +479,7 @@ func firstRunProviderDefaults(ctx context.Context, opts initOptions, j *codebox.
 			}
 		}
 		if err := validateWizardProjectProviders(opts.registry(), settings, userProviders); err != nil {
-			return nil, fmt.Errorf("la plateforme du projet ne peut pas être approuvée avant de réutiliser un identifiant : %w", err)
+			return nil, wrapLocalizedError(ui18n.Tf("firstrun.err.provider_unapproved", map[string]any{"Err": err}), err)
 		}
 	}
 	if len(settings) == 0 {
@@ -579,10 +581,10 @@ func firstRunDefaultModelWithContext(ctx context.Context, root string, providers
 		}
 		models, err := fetchWizardProviderCatalogue(ctx, reg, provider)
 		if err != nil {
-			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec 'codebox init --advanced'", provider.Name, err)
+			return "", wrapLocalizedError(ui18n.Tf("firstrun.err.default_model_catalogue_unavailable", map[string]any{"Provider": provider.Name, "Err": err}), err)
 		}
 		if len(models) == 0 {
-			return "", fmt.Errorf("aucun modèle n'est disponible sur %s ; choisissez un modèle avec 'codebox init --advanced'", provider.Name)
+			return "", errors.New(ui18n.Tf("firstrun.err.default_model_none_on_provider", map[string]any{"Provider": provider.Name}))
 		}
 		for _, model := range models {
 			if provider.Kind == codebox.ProviderMistral && model.ID == "mistral-large-latest" {
@@ -595,9 +597,9 @@ func firstRunDefaultModelWithContext(ctx context.Context, root string, providers
 			}
 			return providerInstanceModelRef(provider, model.ID), nil
 		}
-		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model ou 'codebox init --advanced'", provider.Name)
+		return "", errors.New(ui18n.Tf("firstrun.err.default_model_no_chat", map[string]any{"Provider": provider.Name}))
 	}
-	return "", fmt.Errorf("aucun modèle par défaut n'est disponible pour la plateforme choisie ; choisissez un modèle avec 'codebox init --advanced'")
+	return "", errors.New(ui18n.T("firstrun.err.default_model_none"))
 }
 
 // mergeFirstRunMachineProviders updates the selected provider connections while
@@ -670,10 +672,10 @@ func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs cod
 	}
 	var fields []huh.Field
 	if strings.TrimSpace(name) == "" {
-		fields = append(fields, huh.NewInput().Title("Prénom et nom").Value(&name))
+		fields = append(fields, huh.NewInput().Title(ui18n.T("firstrun.identity.name_title")).Value(&name))
 	}
 	if strings.TrimSpace(email) == "" {
-		fields = append(fields, huh.NewInput().Title("Adresse e-mail").Value(&email))
+		fields = append(fields, huh.NewInput().Title(ui18n.T("firstrun.identity.email_title")).Value(&email))
 	}
 	if err := runSetupIdentityForm(fields); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
@@ -682,7 +684,7 @@ func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs cod
 		return err
 	}
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {
-		return fmt.Errorf("le nom et l'adresse e-mail sont nécessaires pour signer les commits")
+		return errors.New(ui18n.T("firstrun.identity.err_required"))
 	}
 	if err := w.SaveIdentity(strings.TrimSpace(name), strings.TrimSpace(email)); err != nil {
 		return err

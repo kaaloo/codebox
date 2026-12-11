@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -50,11 +52,11 @@ func pluginsCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 		case "--json":
 			jsonOut = true
 		case "-h", "--help":
-			fmt.Println("Usage : codebox plugins [--json]")
-			fmt.Println("Affiche les plugins compilés dans ce binaire, leurs capacités et les valeurs par défaut.")
+			fmt.Println(ui18n.T("plugins_cmd.usage"))
+			fmt.Println(ui18n.T("plugins_cmd.help_summary"))
 			return 0, nil
 		default:
-			return 2, fmt.Errorf("option inconnue pour plugins : %s (attendu : --json)", a)
+			return 2, errors.New(ui18n.Tf("plugins_cmd.unknown_option", map[string]any{"Option": a}))
 		}
 	}
 	inv, err := inv.EnsureRegistry()
@@ -139,12 +141,12 @@ func buildPluginsReport(reg *plugins.Registry) PluginsReport {
 	}
 	for _, st := range reg.AllCredentialStores() {
 		meta := st.Meta()
-		caps := []string{fmt.Sprintf("priorité=%d", st.Priority())}
+		caps := []string{ui18n.Tf("plugins_cmd.cap.priority", map[string]any{"Priority": st.Priority()})}
 		if st.Capabilities().Native {
-			caps = append(caps, "trousseau natif")
+			caps = append(caps, ui18n.T("plugins_cmd.cap.native_store"))
 		}
 		if st.Capabilities().RequiresConsent {
-			caps = append(caps, "consentement requis")
+			caps = append(caps, ui18n.T("plugins_cmd.cap.requires_consent"))
 		}
 		report.CredentialStores = append(report.CredentialStores, PluginAxisReport{
 			ID:           meta.ID,
@@ -166,9 +168,9 @@ func buildPluginsReport(reg *plugins.Registry) PluginsReport {
 		meta := src.Meta()
 		var caps []string
 		if src.Capabilities().Remote {
-			caps = append(caps, "distant")
+			caps = append(caps, ui18n.T("plugins_cmd.cap.remote"))
 		} else {
-			caps = append(caps, "local")
+			caps = append(caps, ui18n.T("plugins_cmd.cap.local"))
 		}
 		report.SecretSources = append(report.SecretSources, PluginAxisReport{
 			ID:           meta.ID,
@@ -203,27 +205,27 @@ func writePluginsReport(w io.Writer, reg *plugins.Registry, jsonOut bool) (int, 
 		title string
 		items []PluginAxisReport
 	}{
-		{"Runtimes", report.Runtimes},
-		{"Agents", report.Agents},
-		{"Fournisseurs d'inférence", report.Providers},
-		{"Trousseaux d'identifiants", report.CredentialStores},
-		{"Sources de secrets de projet", report.SecretSources},
+		{ui18n.T("plugins_cmd.section.runtimes"), report.Runtimes},
+		{ui18n.T("plugins_cmd.section.agents"), report.Agents},
+		{ui18n.T("plugins_cmd.section.providers"), report.Providers},
+		{ui18n.T("plugins_cmd.section.credential_stores"), report.CredentialStores},
+		{ui18n.T("plugins_cmd.section.secret_sources"), report.SecretSources},
 	}
 
-	_, _ = fmt.Fprintf(w, "Plugins compilés (plateforme : %s)\n", report.GOOS)
+	_, _ = fmt.Fprintln(w, ui18n.Tf("plugins_cmd.header", map[string]any{"GOOS": report.GOOS}))
 	for _, sec := range sections {
-		_, _ = fmt.Fprintf(w, "\n%s :\n", sec.title)
+		_, _ = fmt.Fprintf(w, "\n%s\n", ui18n.Tf("plugins_cmd.section_heading", map[string]any{"Title": sec.title}))
 		if len(sec.items) == 0 {
-			_, _ = fmt.Fprintln(w, "  (aucun)")
+			_, _ = fmt.Fprintf(w, "  %s\n", ui18n.T("plugins_cmd.none"))
 			continue
 		}
 		for _, item := range sec.items {
 			var tags []string
 			if item.Default {
-				tags = append(tags, "défaut")
+				tags = append(tags, ui18n.T("plugins_cmd.tag.default"))
 			}
 			if !item.Supported {
-				tags = append(tags, "non pris en charge sur "+report.GOOS)
+				tags = append(tags, ui18n.Tf("plugins_cmd.tag.unsupported_os", map[string]any{"GOOS": report.GOOS}))
 			}
 			suffix := ""
 			if len(tags) > 0 {
@@ -234,7 +236,7 @@ func writePluginsReport(w io.Writer, reg *plugins.Registry, jsonOut bool) (int, 
 				_, _ = fmt.Fprintf(w, "      %s\n", item.Description)
 			}
 			if len(item.Capabilities) > 0 {
-				_, _ = fmt.Fprintf(w, "      capacités : %s\n", strings.Join(item.Capabilities, ", "))
+				_, _ = fmt.Fprintf(w, "      %s\n", ui18n.Tf("plugins_cmd.capabilities_line", map[string]any{"Capabilities": strings.Join(item.Capabilities, ", ")}))
 			}
 		}
 	}
@@ -259,13 +261,13 @@ func runtimeCapabilityTags(c plugins.RuntimeCapabilities) []string {
 		tags = append(tags, "ports")
 	}
 	if c.SupportsEgressPolicy {
-		tags = append(tags, "réseau")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.network"))
 	}
 	if c.SupportsBrowserImage {
-		tags = append(tags, "navigateur")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.browser"))
 	}
 	if c.SupportsReconcile {
-		tags = append(tags, "réconciliation")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.reconcile"))
 	}
 	return tags
 }
@@ -277,7 +279,7 @@ func agentCapabilityTags(c plugins.AgentCapabilities) []string {
 	}
 	var tags []string
 	if len(protos) > 0 {
-		tags = append(tags, "protocoles="+strings.Join(protos, "+"))
+		tags = append(tags, ui18n.Tf("plugins_cmd.cap.protocols", map[string]any{"Protocols": strings.Join(protos, "+")}))
 	}
 	if c.RequiresFullIsolation {
 		tags = append(tags, "isolation=full")
@@ -288,13 +290,13 @@ func agentCapabilityTags(c plugins.AgentCapabilities) []string {
 		tags = append(tags, "ACP")
 	}
 	if c.SupportsRemoteMCP {
-		tags = append(tags, "MCP distant")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.remote_mcp"))
 	}
 	if c.SupportsBrowserMCP {
-		tags = append(tags, "MCP navigateur")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.browser_mcp"))
 	}
 	if c.SupportsStatusBar {
-		tags = append(tags, "barre d'état")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.status_bar"))
 	}
 	return tags
 }
@@ -305,15 +307,15 @@ func providerCapabilityTags(c plugins.ProviderCapabilities) []string {
 		tags = append(tags, "multi-instance")
 	}
 	if c.FixedEndpoint {
-		tags = append(tags, "endpoint fixe")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.fixed_endpoint"))
 	}
 	if c.RequiresAPIKey {
-		tags = append(tags, "clé API")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.api_key"))
 	} else {
-		tags = append(tags, "sans clé")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.no_key"))
 	}
 	if c.RequiresHostLoop {
-		tags = append(tags, "loopback hôte")
+		tags = append(tags, ui18n.T("plugins_cmd.cap.host_loopback"))
 	}
 	return tags
 }

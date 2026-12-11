@@ -42,9 +42,9 @@ type StoreError struct {
 }
 
 func (e *StoreError) Error() string {
-	msg := fmt.Sprintf("trousseau (%s) %s : %s", e.Kind, e.Op, e.State)
+	msg := fmt.Sprintf("credential store (%s) %s: %s", e.Kind, e.Op, e.State)
 	if e.Err != nil {
-		msg += " : " + e.Err.Error()
+		msg += ": " + e.Err.Error()
 	}
 	return msg
 }
@@ -54,27 +54,27 @@ func (e *StoreError) Unwrap() error { return e.Err }
 var (
 	// ErrCredentialNotFound is returned by CredentialStore.Get and Remove when
 	// no credential is stored under the requested kind.
-	ErrCredentialNotFound = errors.New("identifiant introuvable")
+	ErrCredentialNotFound = errors.New("credential not found")
 
 	// ErrFileStoreNotConsented is returned when an opt-in file store does not
 	// exist and explicit consent to create it was not granted.
-	ErrFileStoreNotConsented = errors.New("fichier d'identifiants non créé : lancez une fois 'codebox auth add --fallback' pour accepter un stockage en clair réservé à votre utilisateur")
+	ErrFileStoreNotConsented = errors.New("credential file not created: run 'codebox auth add --fallback' once to opt into owner-only plaintext storage")
 
 	// ErrFileStoreAbsent is the read-side twin of ErrFileStoreNotConsented:
 	// the fallback file has never been created, which Verify treats as absent
 	// rather than corrupt.
-	ErrFileStoreAbsent = errors.New("fichier d'identifiants absent : aucun fichier de secours n'a jamais été créé")
+	ErrFileStoreAbsent = errors.New("credential file absent: no fallback file has ever been created")
 
 	// ErrProjectSecretImportMissing signals that an approved project secret's
 	// backing store entry is gone. It is deliberately distinct from
 	// ErrCredentialNotFound so launch fails closed instead of tolerating an
 	// inconsistent approval state.
-	ErrProjectSecretImportMissing = errors.New("le secret de projet approuvé n'a pas de valeur importée")
+	ErrProjectSecretImportMissing = errors.New("approved project secret has no imported value")
 
 	// ErrSecretSourceUnconfigured signals that a project declares a remote
 	// project-secret source that is missing or unconfigured in this build. Core
 	// fails closed instead of falling back to local store entries.
-	ErrSecretSourceUnconfigured = errors.New("le projet déclare une source de secrets non configurée ou absente de ce binaire")
+	ErrSecretSourceUnconfigured = errors.New("project declares a secret source that is unconfigured or absent from this binary")
 )
 
 // ValidateCredentialKind rejects empty, overly long, or unsafe credential kind
@@ -83,7 +83,7 @@ var (
 func ValidateCredentialKind(kind CredentialKind) error {
 	s := string(kind)
 	if s == "" || len(s) > 256 {
-		return fmt.Errorf("type d'identifiant invalide %q", s)
+		return fmt.Errorf("invalid credential kind %q", s)
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -92,7 +92,7 @@ func ValidateCredentialKind(kind CredentialKind) error {
 		isDigit := c >= '0' && c <= '9'
 		isPunct := c == '.' || c == '_' || c == ':' || c == '/' || c == '-'
 		if !isLower && !isUpper && !isDigit && !isPunct {
-			return fmt.Errorf("type d'identifiant invalide %q : caractère non autorisé", s)
+			return fmt.Errorf("invalid credential kind %q: disallowed character", s)
 		}
 	}
 	return nil

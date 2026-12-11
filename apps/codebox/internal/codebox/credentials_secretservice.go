@@ -48,7 +48,7 @@ func secretServiceExecError(op, kind string, res ExecResult, err error) *StoreEr
 			Op:    op,
 			Kind:  kind,
 			State: "unavailable",
-			Err:   fmt.Errorf("%w (installez le paquet libsecret-tools sous Debian/Ubuntu ou libsecret sous Fedora/Arch, ou utilisez --fallback)", err),
+			Err:   fmt.Errorf("%w (install libsecret-tools on Debian/Ubuntu or libsecret on Fedora/Arch, or use --fallback)", err),
 		}
 	}
 	return classifyExecError(op, kind, res, err)
@@ -97,7 +97,7 @@ func (s *SecretServiceStore) Get(ctx context.Context, kind CredentialKind) (stri
 	}
 	value := strings.TrimSuffix(res.Stdout, "\n")
 	if value == "" {
-		return "", storeErrorf("get", s.Kind(), "corrupt", "valeur vide enregistrée pour %s", kind)
+		return "", storeErrorf("get", s.Kind(), "corrupt", "empty value stored for %s", kind)
 	}
 	return value, nil
 }

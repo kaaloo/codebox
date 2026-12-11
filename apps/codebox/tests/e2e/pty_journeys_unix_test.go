@@ -71,20 +71,20 @@ func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, env.home, fakeBin)
-	_ = session.waitForAll(20*time.Second, "dossier personnel (~)", "Non")
-	session.write("\r") // default answer is Non
+	_ = session.waitForAll(20*time.Second, "home directory (~)", "No")
+	session.write("\r") // default answer is No
 
 	exitCode, fullOut := session.waitExit(15 * time.Second)
 	if exitCode == 0 {
 		t.Fatalf("expected non-zero exit when aborting in $HOME, got 0:\n%s", fullOut)
 	}
 	for _, want := range []string{
-		"Installation de codebox",
-		"Lancement de la configuration",
-		"[1/6] Bienvenue dans codebox",
-		"configuration annulée",
-		"codebox est installé, mais la configuration n'est pas terminée.",
-		"Reprenez-la quand vous voulez : ~/.local/bin/codebox",
+		"Installing codebox",
+		"Starting setup...",
+		"[1/6] Welcome to codebox",
+		"configuration cancelled",
+		"codebox is installed, but setup is not complete.",
+		"Resume anytime: ~/.local/bin/codebox",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("piped install in $HOME missing %q:\n%s", want, fullOut)
@@ -111,15 +111,15 @@ func TestE2EPipedInstallAlreadyConfiguredPreservesSetup(t *testing.T) {
 		t.Fatalf("piped install on already-configured machine exited %d:\n%s", exitCode, fullOut)
 	}
 	for _, want := range []string{
-		"Installation de codebox",
-		"Installé dans ~/.local/bin/codebox",
-		"Configuration existante conservée.",
+		"Installing codebox",
+		"Installed to ~/.local/bin/codebox",
+		"Existing configuration kept.",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("already-configured install output missing %q:\n%s", want, fullOut)
 		}
 	}
-	if strings.Contains(fullOut, "Lancement de la configuration") {
+	if strings.Contains(fullOut, "Starting setup...") {
 		t.Errorf("already-configured install unexpectedly launched first-run setup:\n%s", fullOut)
 	}
 }
@@ -172,14 +172,14 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 		t.Fatalf("installed binary setup --check-complete failed after completed wizard: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"codebox est installé et configuré, mais le démarrage a échoué.",
-		"Relancez-le quand vous voulez : ~/.local/bin/codebox",
+		"codebox is installed and configured, but startup failed.",
+		"Relaunch it anytime: ~/.local/bin/codebox",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("post-setup launch failure missing %q:\n%s", want, fullOut)
 		}
 	}
-	if strings.Contains(fullOut, "la configuration n'est pas terminée") {
+	if strings.Contains(fullOut, "setup is not complete") {
 		t.Errorf("post-setup launch failure falsely claimed setup is unfinished:\n%s", fullOut)
 	}
 }
@@ -206,13 +206,13 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	// 6 screens (#563). Declining (n) exits cleanly without showing step [1/6]
 	// or mutating `.codebox/project.json`.
 	declineReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
-	_ = declineReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
+	_ = declineReplace.waitForAll(20*time.Second, "Replace the configuration?", "This project is already configured", "n No")
 	declineReplace.write("n\r")
 	code, out := declineReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("declining upfront replacement failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "[1/6] Bienvenue dans codebox") {
+	if strings.Contains(out, "[1/6] Welcome to codebox") {
 		t.Fatalf("declining upfront replacement still entered the 6-step wizard:\n%s", out)
 	}
 	afterDecline, err := os.ReadFile(codebox.ProjectManifestPath(project))
@@ -223,10 +223,19 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 		t.Fatalf("declining upfront replacement mutated project.json")
 	}
 
+	// Passing --lang fr renders the same interactive Huh prompt in French.
+	declineFrench := startCommandPTY(t, env, project, builtCodeboxBin, "--lang", "fr", "init")
+	_ = declineFrench.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
+	declineFrench.write("n\r")
+	code, out = declineFrench.waitExit(20 * time.Second)
+	if code != 0 {
+		t.Fatalf("declining French upfront replacement failed (exit %d):\n%s", code, out)
+	}
+
 	// Accepting the upfront confirmation proceeds through the 6 screens and
 	// saves the updated manifest without losing choices at the end (#563).
 	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
-	_ = acceptReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "entrée continuer")
+	_ = acceptReplace.waitForAll(20*time.Second, "Replace the configuration?", "This project is already configured", "enter continue")
 	acceptReplace.write("\r")
 	driveCombinedSixScreens(acceptReplace, false, true)
 	code, out = acceptReplace.waitExit(20 * time.Second)
@@ -249,7 +258,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "Remplacer la configuration ?") {
+	if strings.Contains(out, "Replace the configuration?") {
 		t.Fatalf("codebox init --replace unexpectedly asked upfront confirmation:\n%s", out)
 	}
 }
@@ -331,7 +340,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if strings.Contains(portsOut, secretCanary) {
 		t.Fatalf("dotenv canary leaked into ports output:\n%s", portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
+	if !strings.Contains(portsOut, "No preview ports published by default") {
 		t.Errorf("unexpected default ports output:\n%s", portsOut)
 	}
 
@@ -352,7 +361,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("codebox ports list after remove failed: %v\n%s", err, portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
+	if !strings.Contains(portsOut, "No preview ports published by default") {
 		t.Errorf("ports list after removing last mapping = %q, want empty notice", portsOut)
 	}
 }
@@ -380,32 +389,32 @@ func TestE2ENonTTYRefusesInteractiveWizardWithoutWrites(t *testing.T) {
 
 func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, selectPi bool) {
 	session.t.Helper()
-	_ = session.waitForAll(20*time.Second, "[1/6] Bienvenue dans codebox", "entrée continuer")
+	_ = session.waitForAll(20*time.Second, "[1/6] Welcome to codebox", "enter continue")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/6] Provider and key", "enter continue")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Sélection des modèles à utiliser", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/6] Select models to use", "enter continue")
 	session.write("\r")
 
 	if expectDefaultModelScreen {
-		_ = session.waitForAll(15*time.Second, "[2/6] Modèle par défaut", "entrée continuer")
+		_ = session.waitForAll(15*time.Second, "[2/6] Default model", "enter continue")
 		session.write("\r")
 	}
 
-	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "enter continue")
 	if selectPi {
 		session.write("\x1b[B") // move cursor from OpenCode to Pi
 	}
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[4/6] Sandbox", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[4/6] Sandbox", "enter continue")
 	session.write("\r")
 
 	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is
 	// skipped gracefully and step [6/6] MCP follows directly.
-	_ = session.waitForAll(15*time.Second, "[6/6] MCP (facultatif)", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[6/6] MCP (optional)", "enter continue")
 	session.write("\r")
 }
 

@@ -42,29 +42,23 @@ type metaPlugin interface {
 	Meta() PluginMeta
 }
 
-type axisLabels struct {
-	noun     string // e.g. "runtime", "agent"
-	definite string // e.g. "le runtime", "l'agent", "la source de secrets"
-	ofNoun   string // e.g. "de runtime", "d'agent", "de source de secrets"
-}
-
 type axisStore[T metaPlugin] struct {
-	labels axisLabels
-	items  []T
-	byID   map[string]T
+	noun  string
+	items []T
+	byID  map[string]T
 }
 
-func newAxisStore[T metaPlugin](labels axisLabels) axisStore[T] {
+func newAxisStore[T metaPlugin](noun string) axisStore[T] {
 	return axisStore[T]{
-		labels: labels,
-		byID:   make(map[string]T),
+		noun: noun,
+		byID: make(map[string]T),
 	}
 }
 
 func (s *axisStore[T]) add(p T) error {
 	id := p.Meta().ID
 	if _, exists := s.byID[id]; exists {
-		return fmt.Errorf("plugin %s %q déjà enregistré", s.labels.ofNoun, id)
+		return fmt.Errorf("%s plugin %q already registered", s.noun, id)
 	}
 	s.items = append(s.items, p)
 	s.byID[id] = p
@@ -101,16 +95,16 @@ func (s *axisStore[T]) get(id, goos string) (T, error) {
 	if !ok {
 		avail := s.ids(s.available(goos))
 		if len(avail) == 0 {
-			return zero, fmt.Errorf("%s inconnu %q (aucun plugin disponible dans ce binaire)", s.labels.noun, id)
+			return zero, fmt.Errorf("unknown %s %q (no plugin available in this binary)", s.noun, id)
 		}
-		return zero, fmt.Errorf("%s inconnu %q (disponibles : %s)", s.labels.noun, id, strings.Join(avail, ", "))
+		return zero, fmt.Errorf("unknown %s %q (available: %s)", s.noun, id, strings.Join(avail, ", "))
 	}
 	if !p.Meta().SupportsPlatform(goos) {
 		avail := s.ids(s.available(goos))
 		if len(avail) == 0 {
-			return zero, fmt.Errorf("%s %q n'est pas pris en charge sur %s", s.labels.definite, id, goos)
+			return zero, fmt.Errorf("%s %q is not supported on %s", s.noun, id, goos)
 		}
-		return zero, fmt.Errorf("%s %q n'est pas pris en charge sur %s (disponibles : %s)", s.labels.definite, id, goos, strings.Join(avail, ", "))
+		return zero, fmt.Errorf("%s %q is not supported on %s (available: %s)", s.noun, id, goos, strings.Join(avail, ", "))
 	}
 	return p, nil
 }
@@ -124,7 +118,7 @@ func (s *axisStore[T]) defaultItem(preferred, goos string) (T, error) {
 	}
 	avail := s.available(goos)
 	if len(avail) == 0 {
-		return zero, fmt.Errorf("aucun plugin %s n'est disponible pour la plateforme %s", s.labels.ofNoun, goos)
+		return zero, fmt.Errorf("no %s plugin is available for platform %s", s.noun, goos)
 	}
 	return avail[0], nil
 }
@@ -154,11 +148,11 @@ type Registry struct {
 func NewRegistry(opts ...RegistryOption) *Registry {
 	r := &Registry{
 		goos:      runtime.GOOS,
-		runtimes:  newAxisStore[RuntimePlugin](axisLabels{noun: "runtime", definite: "le runtime", ofNoun: "de runtime"}),
-		agents:    newAxisStore[AgentPlugin](axisLabels{noun: "agent", definite: "l'agent", ofNoun: "d'agent"}),
-		providers: newAxisStore[ProviderPlugin](axisLabels{noun: "fournisseur d'inférence", definite: "le fournisseur d'inférence", ofNoun: "de fournisseur d'inférence"}),
-		stores:    newAxisStore[CredentialStorePlugin](axisLabels{noun: "trousseau d'identifiants", definite: "le trousseau d'identifiants", ofNoun: "de trousseau d'identifiants"}),
-		sources:   newAxisStore[ProjectSecretSourcePlugin](axisLabels{noun: "source de secrets", definite: "la source de secrets", ofNoun: "de source de secrets"}),
+		runtimes:  newAxisStore[RuntimePlugin]("runtime"),
+		agents:    newAxisStore[AgentPlugin]("agent"),
+		providers: newAxisStore[ProviderPlugin]("inference provider"),
+		stores:    newAxisStore[CredentialStorePlugin]("credential store"),
+		sources:   newAxisStore[ProjectSecretSourcePlugin]("secret source"),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -182,18 +176,18 @@ func (r *Registry) Validate() error {
 		label string
 		id    string
 	}{
-		{"runtime par défaut", r.defaults.Runtime},
-		{"agent par défaut", r.defaults.Agent},
-		{"fournisseur par défaut", r.defaults.Provider},
-		{"trousseau par défaut", r.defaults.CredentialStore},
-		{"source de secrets par défaut", r.defaults.SecretSource},
+		{"default runtime", r.defaults.Runtime},
+		{"default agent", r.defaults.Agent},
+		{"default provider", r.defaults.Provider},
+		{"default credential store", r.defaults.CredentialStore},
+		{"default secret source", r.defaults.SecretSource},
 	}
 	for _, entry := range defaults {
 		if entry.id == "" {
 			continue
 		}
 		if err := ValidatePluginID(entry.id); err != nil {
-			return fmt.Errorf("%s : %w", entry.label, err)
+			return fmt.Errorf("%s: %w", entry.label, err)
 		}
 	}
 	return nil
@@ -203,21 +197,21 @@ func (r *Registry) Validate() error {
 // metadata, field specs, capabilities, and ID uniqueness.
 func (r *Registry) RegisterRuntime(p RuntimePlugin) error {
 	if p == nil {
-		return fmt.Errorf("plugin de runtime nil")
+		return fmt.Errorf("nil runtime plugin")
 	}
 	meta := p.Meta()
 	if err := meta.Validate(); err != nil {
-		return fmt.Errorf("plugin de runtime : %w", err)
+		return fmt.Errorf("runtime plugin: %w", err)
 	}
 	if err := ValidateFieldSpecs(p.ConfigFields()); err != nil {
-		return fmt.Errorf("plugin de runtime %q : %w", meta.ID, err)
+		return fmt.Errorf("runtime plugin %q: %w", meta.ID, err)
 	}
 	caps := p.Capabilities()
 	if caps.WorkspaceMode != WorkspaceSealed && caps.WorkspaceMode != WorkspaceMounted {
-		return fmt.Errorf("plugin de runtime %q : mode d'espace de travail invalide %q", meta.ID, caps.WorkspaceMode)
+		return fmt.Errorf("runtime plugin %q: invalid workspace mode %q", meta.ID, caps.WorkspaceMode)
 	}
 	if caps.SecretTransport != SecretTransportProxy && caps.SecretTransport != SecretTransportPlaintext {
-		return fmt.Errorf("plugin de runtime %q : transport de secrets invalide %q", meta.ID, caps.SecretTransport)
+		return fmt.Errorf("runtime plugin %q: invalid secret transport %q", meta.ID, caps.SecretTransport)
 	}
 	return r.runtimes.add(p)
 }
@@ -226,22 +220,22 @@ func (r *Registry) RegisterRuntime(p RuntimePlugin) error {
 // field specs, supported wire protocols, and ID uniqueness.
 func (r *Registry) RegisterAgent(p AgentPlugin) error {
 	if p == nil {
-		return fmt.Errorf("plugin d'agent nil")
+		return fmt.Errorf("nil agent plugin")
 	}
 	meta := p.Meta()
 	if err := meta.Validate(); err != nil {
-		return fmt.Errorf("plugin d'agent : %w", err)
+		return fmt.Errorf("agent plugin: %w", err)
 	}
 	if err := ValidateFieldSpecs(p.ConfigFields()); err != nil {
-		return fmt.Errorf("plugin d'agent %q : %w", meta.ID, err)
+		return fmt.Errorf("agent plugin %q: %w", meta.ID, err)
 	}
 	caps := p.Capabilities()
 	if len(caps.SupportedProtocols) == 0 {
-		return fmt.Errorf("plugin d'agent %q : au moins un protocole d'inférence pris en charge est requis", meta.ID)
+		return fmt.Errorf("agent plugin %q: at least one supported inference protocol is required", meta.ID)
 	}
 	for _, proto := range caps.SupportedProtocols {
 		if !proto.Valid() {
-			return fmt.Errorf("plugin d'agent %q : protocole d'inférence inconnu %q", meta.ID, proto)
+			return fmt.Errorf("agent plugin %q: unknown inference protocol %q", meta.ID, proto)
 		}
 	}
 	return r.agents.add(p)
@@ -251,14 +245,14 @@ func (r *Registry) RegisterAgent(p AgentPlugin) error {
 // metadata, field specs, and ID uniqueness.
 func (r *Registry) RegisterProvider(p ProviderPlugin) error {
 	if p == nil {
-		return fmt.Errorf("plugin de fournisseur d'inférence nil")
+		return fmt.Errorf("nil inference provider plugin")
 	}
 	meta := p.Meta()
 	if err := meta.Validate(); err != nil {
-		return fmt.Errorf("plugin de fournisseur d'inférence : %w", err)
+		return fmt.Errorf("inference provider plugin: %w", err)
 	}
 	if err := ValidateFieldSpecs(p.ConfigFields()); err != nil {
-		return fmt.Errorf("plugin de fournisseur d'inférence %q : %w", meta.ID, err)
+		return fmt.Errorf("inference provider plugin %q: %w", meta.ID, err)
 	}
 	return r.providers.add(p)
 }
@@ -266,14 +260,14 @@ func (r *Registry) RegisterProvider(p ProviderPlugin) error {
 // RegisterCredentialStore registers a host CredentialStore plugin.
 func (r *Registry) RegisterCredentialStore(p CredentialStorePlugin) error {
 	if p == nil {
-		return fmt.Errorf("plugin de trousseau d'identifiants nil")
+		return fmt.Errorf("nil credential store plugin")
 	}
 	meta := p.Meta()
 	if err := meta.Validate(); err != nil {
-		return fmt.Errorf("plugin de trousseau d'identifiants : %w", err)
+		return fmt.Errorf("credential store plugin: %w", err)
 	}
 	if err := ValidateFieldSpecs(p.ConfigFields()); err != nil {
-		return fmt.Errorf("plugin de trousseau d'identifiants %q : %w", meta.ID, err)
+		return fmt.Errorf("credential store plugin %q: %w", meta.ID, err)
 	}
 	return r.stores.add(p)
 }
@@ -281,14 +275,14 @@ func (r *Registry) RegisterCredentialStore(p CredentialStorePlugin) error {
 // RegisterSecretSource registers a ProjectSecretSource plugin.
 func (r *Registry) RegisterSecretSource(p ProjectSecretSourcePlugin) error {
 	if p == nil {
-		return fmt.Errorf("plugin de source de secrets nil")
+		return fmt.Errorf("nil secret source plugin")
 	}
 	meta := p.Meta()
 	if err := meta.Validate(); err != nil {
-		return fmt.Errorf("plugin de source de secrets : %w", err)
+		return fmt.Errorf("secret source plugin: %w", err)
 	}
 	if err := ValidateFieldSpecs(p.ConfigFields()); err != nil {
-		return fmt.Errorf("plugin de source de secrets %q : %w", meta.ID, err)
+		return fmt.Errorf("secret source plugin %q: %w", meta.ID, err)
 	}
 	return r.sources.add(p)
 }
@@ -370,7 +364,7 @@ func (r *Registry) DefaultCredentialStore() (CredentialStorePlugin, error) {
 	}
 	avail := r.stores.available(r.goos)
 	if len(avail) == 0 {
-		return nil, fmt.Errorf("aucun plugin de trousseau d'identifiants n'est disponible pour la plateforme %s", r.goos)
+		return nil, fmt.Errorf("no credential store plugin is available for platform %s", r.goos)
 	}
 	best := avail[0]
 	for _, candidate := range avail[1:] {

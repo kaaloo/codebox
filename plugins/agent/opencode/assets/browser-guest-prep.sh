@@ -11,7 +11,7 @@ if [ ! -f "$toolchain_marker" ]; then
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${CODEBOX_APT_SNAPSHOT} bookworm main" \
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${CODEBOX_APT_SNAPSHOT} bookworm-security main" \
     > /etc/apt/sources.list
-  printf '%s\n' 'codebox : mise à jour des index apt…'
+  printf '%s\n' 'codebox: updating apt indexes...'
   apt-get -o Acquire::Check-Valid-Until=false update
   case "$(uname -m)" in
     x86_64|amd64)
@@ -23,11 +23,11 @@ if [ ! -f "$toolchain_marker" ]; then
       chromium_version=$CODEBOX_CHROMIUM_VERSION_ARM64
       ;;
     *)
-      echo "Chromium n'est pas qualifié pour $(uname -m)" >&2
+      echo "Chromium is not qualified for $(uname -m)" >&2
       exit 1
       ;;
   esac
-  printf '%s\n' 'codebox : installation des paquets système et de Chromium avec apt…'
+  printf '%s\n' 'codebox: installing system packages and Chromium with apt...'
   apt-get install -y --no-install-recommends \
     ca-certificates curl git libnss3-tools xz-utils \
     "chromium=${chromium_package_version}" \
@@ -43,12 +43,12 @@ if [ ! -f "$toolchain_marker" ]; then
       node_sha256=$CODEBOX_NODE_SHA256_ARM64
       ;;
     *)
-      echo "Node.js ${CODEBOX_NODE_VERSION} n'est pas qualifié pour $(uname -m)" >&2
+      echo "Node.js ${CODEBOX_NODE_VERSION} is not qualified for $(uname -m)" >&2
       exit 1
       ;;
   esac
   node_archive="/tmp/node-v${CODEBOX_NODE_VERSION}-linux-${node_arch}.tar.xz"
-  printf '%s\n' "codebox : téléchargement de Node.js ${CODEBOX_NODE_VERSION}…"
+  printf '%s\n' "codebox: downloading Node.js ${CODEBOX_NODE_VERSION}..."
   curl -fsSL "https://nodejs.org/dist/v${CODEBOX_NODE_VERSION}/node-v${CODEBOX_NODE_VERSION}-linux-${node_arch}.tar.xz" -o "$node_archive"
   printf '%s  %s\n' "$node_sha256" "$node_archive" | sha256sum -c -
   tar -xJf "$node_archive" --strip-components=1 -C /usr/local
@@ -65,7 +65,7 @@ if [ ! -f "$toolchain_marker" ]; then
 fi
 
 if [ "$(opencode --version 2>/dev/null || true)" != "opencode v${CODEBOX_OPENCODE_VERSION}" ]; then
-  printf '%s\n' "codebox : installation d'OpenCode ${CODEBOX_OPENCODE_VERSION} avec npm…"
+  printf '%s\n' "codebox: installing OpenCode ${CODEBOX_OPENCODE_VERSION} with npm..."
   npm install --global --prefix /opt/codebox/opencode "@opencode/cli@${CODEBOX_OPENCODE_VERSION}"
   ln -sf /opt/codebox/opencode/bin/opencode /usr/local/bin/opencode
 fi
@@ -96,7 +96,7 @@ if [ -n "${CODEBOX_BROWSER_MCP_FINGERPRINT:-}" ] && [ "$current_fingerprint" != 
     fi
   fi
   if [ "$all_prebaked" -ne 1 ]; then
-    printf '%s\n' 'codebox : installation des MCP navigateur avec npm…'
+    printf '%s\n' 'codebox: installing browser MCPs with npm...'
     for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
       npm install --global --prefix /opt/codebox/browser-mcps-npm --ignore-scripts "$package"
     done

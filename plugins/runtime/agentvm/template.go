@@ -47,7 +47,7 @@ func templateValidateSupported(ctx context.Context, r rtutil.CommandRunner) (boo
 // the `template validate` subcommand (Lima 1.0.x).
 func ValidateBaseTemplateImage(ctx context.Context, r rtutil.CommandRunner, image string) error {
 	if strings.TrimSpace(image) == "" {
-		return fmt.Errorf("AGENT_VM_IMAGE est vide ; indiquez une image Lima (par exemple %s)", DefaultImage)
+		return fmt.Errorf("AGENT_VM_IMAGE is empty; specify a Lima image (for example %s)", DefaultImage)
 	}
 	supported, err := templateValidateSupported(ctx, r)
 	if err != nil {
@@ -68,14 +68,14 @@ func ValidateBaseTemplateImage(ctx context.Context, r rtutil.CommandRunner, imag
 		return witnessErr
 	}
 	if witness.ExitCode != 0 {
-		return fmt.Errorf("impossible de valider AGENT_VM_IMAGE=%q : limactl a échoué à son propre diagnostic (code de sortie %d) : %s ; le contrôle de l'image a signalé : %s",
+		return fmt.Errorf("cannot validate AGENT_VM_IMAGE=%q: limactl failed its own diagnostic (exit code %d): %s; image check reported: %s",
 			image, witness.ExitCode, rtutil.CommandDiagnostic(witness), rtutil.CommandDiagnostic(res))
 	}
-	remedy := fmt.Sprintf("indiquez une image résolvable dans AGENT_VM_IMAGE (par exemple %s)", DefaultImage)
+	remedy := fmt.Sprintf("specify a resolvable image in AGENT_VM_IMAGE (for example %s)", DefaultImage)
 	if image == DefaultImage {
-		remedy = "il s'agit de l'image par défaut intégrée, donc le magasin de templates de ce limactl est incomplet ; indiquez une autre image résolvable dans AGENT_VM_IMAGE, ou réparez le magasin de templates de Lima"
+		remedy = "this is the built-in default image, so this limactl installation's template store is incomplete; specify another resolvable image in AGENT_VM_IMAGE, or repair Lima's template store"
 	}
-	return fmt.Errorf("AGENT_VM_IMAGE=%q n'est pas une image Lima que ce limactl peut résoudre : %s ; %s",
+	return fmt.Errorf("AGENT_VM_IMAGE=%q is not a Lima image this limactl can resolve: %s; %s",
 		image, rtutil.CommandDiagnostic(res), remedy)
 }
 
@@ -86,7 +86,7 @@ func DeleteBaseTemplate(ctx context.Context, r rtutil.CommandRunner, name string
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("échec de limactl delete %s (code de sortie %d) : %s", name, res.ExitCode, res.Stderr)
+		return fmt.Errorf("limactl delete %s failed (exit code %d): %s", name, res.ExitCode, res.Stderr)
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func createBaseTemplate(ctx context.Context, r rtutil.CommandRunner, spec BaseTe
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("échec de limactl create pour %s (code de sortie %d) : %s", spec.Name, res.ExitCode, rtutil.CommandDiagnostic(res))
+		return fmt.Errorf("limactl create failed for %s (exit code %d): %s", spec.Name, res.ExitCode, rtutil.CommandDiagnostic(res))
 	}
 	return nil
 }
@@ -108,7 +108,7 @@ func BuildBaseTemplate(ctx context.Context, r rtutil.CommandRunner, spec BaseTem
 	if out == nil {
 		out = io.Discard
 	}
-	_, _ = fmt.Fprintf(out, "Construction du template de base %s (plusieurs minutes)...\n", spec.Name)
+	_, _ = fmt.Fprintln(out, catalog.Tf("progress.building_template", map[string]any{"Name": spec.Name}))
 
 	if err := DeleteBaseTemplate(ctx, r, spec.Name); err != nil {
 		return err
@@ -119,28 +119,28 @@ func BuildBaseTemplate(ctx context.Context, r rtutil.CommandRunner, spec BaseTem
 		return err
 	}
 
-	_, _ = fmt.Fprintf(out, "Démarrage de %s...\n", spec.Name)
+	_, _ = fmt.Fprintln(out, catalog.Tf("progress.starting", map[string]any{"Name": spec.Name}))
 	if err := rtutil.RunOK(r, ctx, "limactl", "start", spec.Name); err != nil {
 		_ = DeleteBaseTemplate(ctx, r, spec.Name)
-		return fmt.Errorf("échec de limactl start pour %s : %w", spec.Name, err)
+		return fmt.Errorf("limactl start failed for %s: %w", spec.Name, err)
 	}
 
-	_, _ = fmt.Fprintf(out, "Provisioning de %s...\n", spec.Name)
+	_, _ = fmt.Fprintln(out, catalog.Tf("progress.provisioning", map[string]any{"Name": spec.Name}))
 	if err := rtutil.RunStdinOK(r, ctx, strings.NewReader(script), "limactl", "shell", spec.Name, "sh", "-s"); err != nil {
 		_ = DeleteBaseTemplate(ctx, r, spec.Name)
-		return fmt.Errorf("échec du provisioning de %s : %w", spec.Name, err)
+		return fmt.Errorf("provisioning %s failed: %w", spec.Name, err)
 	}
 
-	_, _ = fmt.Fprintf(out, "Arrêt de %s...\n", spec.Name)
+	_, _ = fmt.Fprintln(out, catalog.Tf("progress.stopping", map[string]any{"Name": spec.Name}))
 	if err := rtutil.RunOK(r, ctx, "limactl", "stop", spec.Name); err != nil {
 		_ = DeleteBaseTemplate(ctx, r, spec.Name)
-		return fmt.Errorf("échec de limactl stop pour %s : %w", spec.Name, err)
+		return fmt.Errorf("limactl stop failed for %s: %w", spec.Name, err)
 	}
 
 	if err := rtutil.AtomicWriteFile(markerPath, []byte(spec.Name+"\n"), 0o644); err != nil {
-		return fmt.Errorf("le template %s a été construit mais son marqueur de fin n'a pas pu être écrit : %w", spec.Name, err)
+		return fmt.Errorf("template %s was built, but its completion marker could not be written: %w", spec.Name, err)
 	}
 
-	_, _ = fmt.Fprintf(out, "Template de base %s prêt.\n", spec.Name)
+	_, _ = fmt.Fprintln(out, catalog.Tf("status.template_ready", map[string]any{"Name": spec.Name}))
 	return nil
 }

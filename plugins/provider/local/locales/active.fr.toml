@@ -1,0 +1,12 @@
+"meta.display_name" = "Serveur local"
+"meta.description" = "Serveur OpenAI-compatible sur le poste (Ollama, LM Studio, llama.cpp), sans clé API"
+
+"field.name.label" = "Nom du serveur local"
+"field.baseURL.label" = "URL du serveur local"
+"field.baseURL.description" = "Par exemple http://localhost:11434/v1"
+
+"discover.option.label" = "{{.Name}} (port {{.Port}})"
+
+["discover.option.description"]
+one = "{{.BaseURL}} ({{.Count}} modèle)"
+other = "{{.BaseURL}} ({{.Count}} modèles)"

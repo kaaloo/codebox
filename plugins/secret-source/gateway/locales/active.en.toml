@@ -1,0 +1,12 @@
+"meta.display_name" = "codebox-server gateway"
+"meta.description" = "Resolves development secrets in memory from an HTTPS codebox-server gateway."
+"meta.trust_notice" = "Secret values are retrieved in memory over HTTPS from the configured gateway using your host session."
+
+"field.projectId.label" = "Project ID (UUIDv4)"
+"field.projectId.description" = "Canonical ID of the project registered on the gateway."
+
+"field.serverUrl.label" = "Gateway HTTPS URL"
+"field.serverUrl.description" = "Absolute HTTPS URL of codebox-server (overrides CODEBOX_SERVER_URL)."
+
+"field.scope.label" = "Resolution scope"
+"field.scope.description" = "Optional scope passed to the gateway resolution API."

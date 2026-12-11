@@ -23,12 +23,12 @@ type multiSelectRenderCase struct {
 // attaches (#445), so the render regressions exercise the themed view the
 // user sees rather than huh's stock theme.
 func newRenderTestForm(groups ...*huh.Group) *huh.Form {
-	return huh.NewForm(groups...).WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap())
+	return huh.NewForm(groups...).WithTheme(codeboxTheme{}).WithKeyMap(codeboxKeyMap())
 }
 
 func multiSelectRenderCases() []multiSelectRenderCase {
 	return []multiSelectRenderCase{
-		{name: "setup platforms", newForm: captureSetupPlatformsForm, options: []string{"Compatible OpenAI", "Mistral AI", "Serveur local"}},
+		{name: "setup platforms", newForm: captureSetupPlatformsForm, options: []string{"OpenAI Compatible", "Mistral AI", "Local server"}},
 		{name: "init MCPs", newForm: captureInitMCPsForm, options: []string{"data.gouv.fr", "chrome-devtools"}},
 		{name: "workspace apply detail", newForm: captureWorkspaceApplyDetailForm, options: []string{"README.md", "cmd/main.go"}},
 	}
@@ -62,7 +62,7 @@ func TestMultiSelectCursorSelectionScrollingAndResize(t *testing.T) {
 		options[i] = huh.NewOption(label, label)
 	}
 	selected := []string{}
-	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle)))
+	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle())))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 48, Height: 8})
 	for range len(options) - 1 {
@@ -112,7 +112,7 @@ func TestMultiSelectShrinkPreservesNonFinalCursorAndSelection(t *testing.T) {
 		options[i] = huh.NewOption(label, label)
 	}
 	selected := []string{}
-	field := newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle).(*resizeCursorMultiSelect)
+	field := newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle()).(*resizeCursorMultiSelect)
 	form := newRenderTestForm(huh.NewGroup(field))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
@@ -142,7 +142,7 @@ func TestMultiSelectResizeIgnoresGreaterThanInOptionLabel(t *testing.T) {
 		options = append(options, huh.NewOption(label, label))
 	}
 	selected := []string{}
-	field := newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle).(*resizeCursorMultiSelect)
+	field := newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle()).(*resizeCursorMultiSelect)
 	form := newRenderTestForm(huh.NewGroup(field))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
@@ -168,7 +168,7 @@ func TestMultiSelectResizePreservesFirstVisibleRowAfterScrolling(t *testing.T) {
 		options[i] = huh.NewOption(label, label)
 	}
 	selected := []string{}
-	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle)))
+	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle())))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 48, Height: 8})
 	for range 6 {
@@ -187,7 +187,7 @@ func TestMultiSelectResizePreservesFirstVisibleRowAfterScrolling(t *testing.T) {
 func TestMultiSelectResizePreservesActiveFilter(t *testing.T) {
 	options := []huh.Option[string]{huh.NewOption("data.gouv.fr", "data-gouv"), huh.NewOption("chrome-devtools", "chrome-devtools")}
 	selected := []string{}
-	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle)))
+	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle())))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	for _, key := range "/data" {
@@ -206,7 +206,7 @@ func TestMultiSelectResizePreservesActiveFilter(t *testing.T) {
 func TestMultiSelectResizePreservesSecondDuplicateValue(t *testing.T) {
 	options := []huh.Option[string]{huh.NewOption("first", "same"), huh.NewOption("second", "same"), huh.NewOption("third", "other")}
 	selected := []string{}
-	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle)))
+	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle())))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 80, Height: 6})
 	_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
@@ -220,7 +220,7 @@ func TestMultiSelectResizePreservesSecondDuplicateValue(t *testing.T) {
 func TestMultiSelectResizeWithNoFilterMatchesDoesNotMoveCursor(t *testing.T) {
 	options := []huh.Option[string]{huh.NewOption("data.gouv.fr", "data-gouv"), huh.NewOption("chrome-devtools", "chrome-devtools")}
 	selected := []string{}
-	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle)))
+	form := newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, codebox.MCPStepTitle())))
 	form.Init()
 	_, _ = form.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	for _, key := range "/zzz" {
@@ -292,7 +292,7 @@ func captureInitMCPsForm(_ *testing.T) *huh.Form {
 	return newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(
 		[]huh.Option[string]{huh.NewOption("data.gouv.fr", "data-gouv"), huh.NewOption("chrome-devtools", "chrome-devtools")},
 		&selected,
-		codebox.MCPStepTitle,
+		codebox.MCPStepTitle(),
 	)))
 }
 

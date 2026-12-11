@@ -362,7 +362,7 @@ func TestGitHubSnapshotBranchScriptRefusesChangesAndKeepsRemoteBase(t *testing.T
 	if err := os.WriteFile(ignored, []byte("ignored guest work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "fichiers ignorés") {
+	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "ignored files") {
 		t.Fatalf("ignored guest files must block setup: err=%v out=%s", err, out)
 	}
 	if got, err := os.ReadFile(ignored); err != nil || string(got) != "ignored guest work\n" {
@@ -375,7 +375,7 @@ func TestGitHubSnapshotBranchScriptRefusesChangesAndKeepsRemoteBase(t *testing.T
 	if err := os.WriteFile(dirty, []byte("uncommitted guest work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "contient des modifications") {
+	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "uncommitted changes") {
 		t.Fatalf("dirty guest worktree must block setup: err=%v out=%s", err, out)
 	}
 	if got, err := os.ReadFile(dirty); err != nil || string(got) != "uncommitted guest work\n" {
@@ -385,7 +385,7 @@ func TestGitHubSnapshotBranchScriptRefusesChangesAndKeepsRemoteBase(t *testing.T
 		t.Fatal(err)
 	}
 	before := strings.TrimSpace(gitTestOutput(t, snapshot, "rev-parse", "HEAD"))
-	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "publication n’a pas été approuvée") {
+	if out, err := runShellTest(script, snapshot); err == nil || !strings.Contains(string(out), "has not been approved") {
 		t.Fatalf("unapproved snapshot must fail before publishing the branch: err=%v out=%s", err, out)
 	}
 	if got := strings.TrimSpace(gitTestOutput(t, snapshot, "rev-parse", "HEAD")); got != before {
@@ -594,16 +594,16 @@ func TestGitHubSnapshotPublicationGateAfterFilteredTransfer(t *testing.T) {
 			// interpreted as publication consent in unattended launches.
 			out, err := runShellTest(githubSnapshotBranchScript(guest, GitHubRemote{URL: remote}, "main", "codebox/test"), guest)
 			if tc.refuse {
-				want := "publication n’a pas été approuvée"
+				want := "has not been approved"
 				if tc.name == "ignored file explicitly included" {
 					// The repository bootstrap deliberately does not force-add
 					// ignored files; its existing ignored-work guard runs first.
-					want = "fichiers ignorés"
+					want = "ignored files"
 				}
 				if err == nil || !strings.Contains(string(out), want) {
 					t.Fatalf("want publication refusal: err=%v out=%s", err, out)
 				}
-				if want == "publication n’a pas été approuvée" && !strings.Contains(string(out), "commitez et pushez") {
+				if want == "has not been approved" && !strings.Contains(string(out), "commit and push") {
 					t.Errorf("refusal must include clear commit-and-push guidance: %s", out)
 				}
 				if got := gitTestOutput(t, guest, "rev-parse", "HEAD"); got != before {
@@ -794,7 +794,7 @@ func TestAfterStartValidatesExistingGitHubSnapshotPolicy(t *testing.T) {
 			if tc.valid && err != nil {
 				t.Fatalf("current publication policy must succeed: %v", err)
 			}
-			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "ancienne règle")) {
+			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "legacy policy")) {
 				t.Fatalf("AfterStart must reject the legacy publication policy even without credential resolution: %v", err)
 			}
 			foundPolicyProbe := false
@@ -837,7 +837,7 @@ func TestConfigureGitHubWorkspaceRefusesLegacySnapshotPolicy(t *testing.T) {
 		}}
 		m := NewSealedGuestHost(Config{GitHubRemote: remote}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 		err := m.configureGitHubWorkspace(context.Background(), []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub}}})
-		if err == nil || !strings.Contains(err.Error(), "ancienne règle") || !strings.Contains(err.Error(), "workspace apply ne les récupère pas") {
+		if err == nil || !strings.Contains(err.Error(), "legacy policy") || !strings.Contains(err.Error(), "workspace apply does not recover them") {
 			t.Fatalf("legacy guest must refuse with honest recovery guidance: %v", err)
 		}
 		for _, call := range client.calls {
@@ -862,7 +862,7 @@ func TestGitHubOriginMismatchRefusesBeforeRuntimeChanges(t *testing.T) {
 		GitHubOrigin: "https://github.com/owner/old.git",
 	})
 	_, _, _, err := m.ResolveProxyBindings(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "diffère de l'origine GitHub") {
+	if err == nil || !strings.Contains(err.Error(), "differs from the sandbox GitHub origin") {
 		t.Fatalf("ResolveProxyBindings origin mismatch = %v", err)
 	}
 	if len(client.calls) != 0 {
@@ -929,7 +929,7 @@ func TestConfigureGitHubWorkspaceRejectsMissingWritePermission(t *testing.T) {
 	}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	bindings := []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"}}}
 	err := m.configureGitHubWorkspace(context.Background(), bindings)
-	if err == nil || !strings.Contains(err.Error(), "droits de push") {
+	if err == nil || !strings.Contains(err.Error(), "push permission") {
 		t.Fatalf("missing write permission: %v", err)
 	}
 	for _, call := range client.calls {
@@ -947,7 +947,7 @@ func TestConfigureGitHubWorkspaceRejectsAuthenticationBeforeSeeding(t *testing.T
 		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
 	}, "opencode-cb-test-12345", ManagedOverlay{}, client, true)
 	err := m.configureGitHubWorkspace(context.Background(), []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub}}})
-	if err == nil || !strings.Contains(err.Error(), "n'a pas été accepté") {
+	if err == nil || !strings.Contains(err.Error(), "was not accepted") {
 		t.Fatalf("authentication failure = %v", err)
 	}
 	if strings.Contains(err.Error(), "synthetic-sensitive-cli-diagnostic") {

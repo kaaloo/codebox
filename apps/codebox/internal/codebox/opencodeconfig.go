@@ -22,7 +22,7 @@ var (
 func mustAsset(name string) string {
 	data, err := assets.Read(name)
 	if err != nil {
-		panic(fmt.Sprintf("codebox : ressource embarquée %s manquante : %v", name, err))
+		panic(fmt.Sprintf("codebox: missing embedded asset %s: %v", name, err))
 	}
 	return string(data)
 }
@@ -162,7 +162,7 @@ func ComposeConfigContent(o ManagedOverlay) (string, error) {
 	effective := o.EffectiveOverlay()
 	var base map[string]any
 	if err := json.Unmarshal([]byte(opencodeConfigContent), &base); err != nil {
-		return "", fmt.Errorf("analyse de la configuration OpenCode embarquée : %w", err)
+		return "", fmt.Errorf("parse embedded OpenCode config: %w", err)
 	}
 	overlayJSON, err := renderOverlayJSON(effective)
 	if err != nil {
@@ -170,7 +170,7 @@ func ComposeConfigContent(o ManagedOverlay) (string, error) {
 	}
 	var overlay map[string]any
 	if err := json.Unmarshal([]byte(overlayJSON), &overlay); err != nil {
-		return "", fmt.Errorf("analyse de la surcouche générée : %w", err)
+		return "", fmt.Errorf("parse generated overlay: %w", err)
 	}
 	// The embedded base always carries a default openai-compatible provider.
 	// Remove it whenever other providers are configured without default
@@ -498,7 +498,7 @@ func FormatConflicts(conflicts []ConfigConflict) string {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Field < sorted[j].Field })
 	var lines []string
 	for _, c := range sorted {
-		lines = append(lines, fmt.Sprintf("  %s : project=%s, codebox=%s (la valeur codebox l'emporte ; alignez le champ du projet ou modifiez la sélection gérée)", c.Field, c.ProjectValue, c.ManagedValue))
+		lines = append(lines, fmt.Sprintf("  %s: project=%s, codebox=%s (codebox value wins; align the project field or update the managed selection)", c.Field, c.ProjectValue, c.ManagedValue))
 	}
 	return strings.Join(lines, "\n")
 }

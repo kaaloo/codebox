@@ -108,7 +108,7 @@ func TestMultiSelectPTYResizePreservesActiveFilter(t *testing.T) {
 	_ = session.waitFor("data.gouv.fr")
 	mark := session.outputPosition()
 	session.write("/data")
-	_ = session.waitFrom(mark, "valider le filtre")
+	_ = session.waitFrom(mark, "apply filter")
 	mark = session.outputPosition()
 	session.resize(80, 23)
 	output := session.waitFrom(mark, "> [ ] data.gouv.fr")
@@ -144,7 +144,7 @@ func TestMultiSelectPTYChild(t *testing.T) {
 			options[i] = huh.NewOption(label, label)
 		}
 		selected := []string{}
-		form = newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, "MCP (facultatif)")))
+		form = newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, "MCP (optional)")))
 	case "filter":
 		form = captureInitMCPsForm(t)
 	default:

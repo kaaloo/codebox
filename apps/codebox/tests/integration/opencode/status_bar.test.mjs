@@ -33,7 +33,7 @@ test("OpenAI-compatible provider renders universal 2-line layout with thinking l
   const plain = renderPlainLines(lines);
   assert.equal(plain.length, 2);
   assert.equal(plain[0], "OpenAI Compatible · gpt-oss-120b · medium │ mon-projet (main)");
-  assert.equal(plain[1], "Contexte ███░░░░░░░ 31% │ Session 481k tok");
+  assert.equal(plain[1], "Context ███░░░░░░░ 31% │ Session 481k tok");
 });
 
 test("Mistral provider renders 2 lines cleanly", () => {
@@ -55,7 +55,7 @@ test("Mistral provider renders 2 lines cleanly", () => {
   const plain = renderPlainLines(lines);
   assert.equal(plain.length, 2);
   assert.equal(plain[0], "Mistral AI · mistral-large-latest │ mon-projet (main)");
-  assert.equal(plain[1], "Contexte ███░░░░░░░ 31% │ Session 481k tok");
+  assert.equal(plain[1], "Context ███░░░░░░░ 31% │ Session 481k tok");
 });
 
 test("Thinking level is hidden when unset, off, none, or default", () => {
@@ -93,7 +93,7 @@ test("Running indicator and missing context window render cleanly", () => {
     }),
   );
   assert.equal(plain.length, 2);
-  assert.equal(plain[0], "⋯ Serveur local · qwen2.5:3b │ mon-projet (feat/x)");
+  assert.equal(plain[0], "⋯ Local server · qwen2.5:3b │ mon-projet (feat/x)");
   assert.equal(plain[1], "Session 12k tok");
 });
 
@@ -110,17 +110,17 @@ test("Gauge thresholds: normal < 70%, orange (warning) at 70%, red (error) at 90
 test("Helper formatting, folder resolution, and provider display names", () => {
   assert.equal(shortModelName("openai/gpt-oss-120b"), "gpt-oss-120b");
   assert.equal(shortModelName("mistral-large-latest"), "mistral-large-latest");
-  assert.equal(shortModelName(""), "aucun modèle");
+  assert.equal(shortModelName(""), "no model");
   assert.equal(formatTokens(481_000), "481k");
-  assert.equal(formatTokens(1_250_000), "1,3M");
+  assert.equal(formatTokens(1_250_000), "1.3M");
   assert.equal(formatCompactCount(5), "5");
   assert.equal(formatCompactCount(500), "500");
   assert.equal(formatCompactCount(1_000), "1k");
-  assert.equal(formatCompactCount(1_500), "1,5k");
+  assert.equal(formatCompactCount(1_500), "1.5k");
   assert.equal(formatCompactCount(10_000), "10k");
   assert.equal(formatCompactCount(999_500), "1M");
   assert.equal(formatCompactCount(1_000_000), "1M");
-  assert.equal(formatCompactCount(1_500_000), "1,5M");
+  assert.equal(formatCompactCount(1_500_000), "1.5M");
   assert.equal(estimateTokens("12345678"), 2);
   assert.equal(resolveFolderName("/workspace", "mon-projet"), "mon-projet");
   assert.equal(resolveFolderName("/Volumes/My Shared Files/workspace", "mon-projet"), "mon-projet");
@@ -128,7 +128,7 @@ test("Helper formatting, folder resolution, and provider display names", () => {
   assert.equal(resolveProviderDisplayName("openai-compatible"), "OpenAI Compatible");
   assert.equal(resolveProviderDisplayName("openai-compatible", undefined, { "openai-compatible": "Scaleway" }), "Scaleway");
   assert.equal(resolveProviderDisplayName("mistral"), "Mistral AI");
-  assert.equal(resolveProviderDisplayName("local"), "Serveur local");
+  assert.equal(resolveProviderDisplayName("local"), "Local server");
 });
 
 test("summarizePiBranch reconstructs resumed sessions and resets to zero for empty sessions", () => {

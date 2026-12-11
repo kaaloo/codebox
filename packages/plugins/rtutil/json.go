@@ -24,7 +24,7 @@ func DecodeStrictJSON(raw json.RawMessage, dst any) error {
 		return err
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return fmt.Errorf("données JSON supplémentaires inattendues")
+		return fmt.Errorf("unexpected trailing JSON data")
 	}
 	return nil
 }

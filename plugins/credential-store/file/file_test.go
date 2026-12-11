@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -221,4 +223,67 @@ func TestFileStoreRejectsCorruptFutureSchemaAndInvalidKinds(t *testing.T) {
 	if err := valid.Put(ctx, "openai-compatible", ""); err == nil {
 		t.Fatal("Put accepted empty secret value")
 	}
+}
+
+func TestI18nCatalogParityAndReferences(t *testing.T) {
+	t.Parallel()
+
+	i18ntest.AssertCatalogParity(t, localeFS)
+	i18ntest.AssertKeysReferencedExist(t, ".", localeFS, i18ntest.KeyCheckOptions{CheckUnused: true})
+}
+
+func TestI18nMetaAndConfigFieldsLocalization(t *testing.T) {
+	p := New()
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		meta := p.Meta()
+		if meta.DisplayName != "Credentials file (fallback)" {
+			t.Errorf("DisplayName = %q, want English", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "owner-only JSON file") {
+			t.Errorf("Description = %q, want English", meta.Description)
+		}
+		if !strings.Contains(meta.TrustNotice, "explicit consent") {
+			t.Errorf("TrustNotice = %q, want English", meta.TrustNotice)
+		}
+
+		fields := p.ConfigFields()
+		if len(fields) != 2 {
+			t.Fatalf("len(ConfigFields()) = %d, want 2", len(fields))
+		}
+		if fields[0].Key != "path" || fields[0].Label != "Credentials file path" || !strings.Contains(fields[0].Description, "Custom location") {
+			t.Errorf("fields[0] = %+v, want English path field", fields[0])
+		}
+		if fields[1].Key != "createOnConsent" || fields[1].Label != "Allow creation on consent" || !strings.Contains(fields[1].Description, "explicit consent") {
+			t.Errorf("fields[1] = %+v, want English createOnConsent field", fields[1])
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+
+		meta := p.Meta()
+		if meta.DisplayName != "Fichier d'identifiants (secours)" {
+			t.Errorf("DisplayName = %q, want French", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "fichier JSON réservé à votre utilisateur") {
+			t.Errorf("Description = %q, want French", meta.Description)
+		}
+		if !strings.Contains(meta.TrustNotice, "consentement explicite") {
+			t.Errorf("TrustNotice = %q, want French", meta.TrustNotice)
+		}
+
+		fields := p.ConfigFields()
+		if len(fields) != 2 {
+			t.Fatalf("len(ConfigFields()) = %d, want 2", len(fields))
+		}
+		if fields[0].Key != "path" || fields[0].Label != "Chemin du fichier d'identifiants" || !strings.Contains(fields[0].Description, "Emplacement personnalisé") {
+			t.Errorf("fields[0] = %+v, want French path field", fields[0])
+		}
+		if fields[1].Key != "createOnConsent" || fields[1].Label != "Autoriser la création sur consentement" || !strings.Contains(fields[1].Description, "consentement explicite") {
+			t.Errorf("fields[1] = %+v, want French createOnConsent field", fields[1])
+		}
+	})
 }

@@ -47,7 +47,7 @@ func (m *SealedGuestHost) installProjectSkills(ctx context.Context) error {
 		}
 		indexArchive := "/tmp/codebox-project-skills.json"
 		if err := m.guestWriteFile(ctx, indexArchive, append(data, '\n')); err != nil {
-			return fmt.Errorf("préparation de l'inventaire des skills du projet dans la sandbox : %w", err)
+			return fmt.Errorf("staging project skill inventory in sandbox: %w", err)
 		}
 		if err := m.commitGuestSkillInventory(ctx, entries, indexArchive); err != nil {
 			return err
@@ -58,10 +58,10 @@ func (m *SealedGuestHost) installProjectSkills(ctx context.Context) error {
 		skill := packages[id]
 		archivePath := "/tmp/codebox-skill-" + skill.Name + "-" + skill.Lock.SHA256 + ".tar.gz"
 		if err := m.guestWriteFile(ctx, archivePath, skill.Archive); err != nil {
-			return fmt.Errorf("copie du skill %s dans la sandbox : %w", skill.ID, err)
+			return fmt.Errorf("copying skill %s into sandbox: %w", skill.ID, err)
 		}
 		if err := m.installOneProjectSkill(ctx, skill, archivePath); err != nil {
-			return fmt.Errorf("installation du skill pinné %s dans la sandbox : %w", skill.ID, err)
+			return fmt.Errorf("installing pinned skill %s in sandbox: %w", skill.ID, err)
 		}
 	}
 	return m.verifyProjectSkills(ctx)
@@ -74,7 +74,7 @@ func (m *SealedGuestHost) preflightProjectSkills(ctx context.Context) (guestSkil
 		return guestSkillInventory{}, nil, nil
 	}
 	if err := validateSkillIDs(m.cfg.ProjectSkillIDs, nil); err != nil {
-		return guestSkillInventory{}, nil, fmt.Errorf("sélection de skills du projet invalide : %w", err)
+		return guestSkillInventory{}, nil, fmt.Errorf("invalid project skill selection: %w", err)
 	}
 	packages, err := skillPackagesBySelection(m.cfg.ProjectSkillIDs, m.cfg.ProjectSkills)
 	if err != nil {
@@ -101,24 +101,24 @@ func (m *SealedGuestHost) preflightProjectSkills(ctx context.Context) (guestSkil
 func (m *SealedGuestHost) preflightLocalOnlySkillInstructions(ctx context.Context) error {
 	stdout, stderr, code, err := m.execCaptureWithGuestAgentRetry(ctx, readGuestManagedInstructionsScript())
 	if err != nil {
-		return fmt.Errorf("inspection des instructions de skills gérés dans la sandbox : %w", err)
+		return fmt.Errorf("inspecting managed skill instructions in sandbox: %w", err)
 	}
 	if code != 0 {
-		return fmt.Errorf("l'inspection des instructions de skills gérés dans la sandbox s'est terminée avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return fmt.Errorf("inspecting managed skill instructions in sandbox exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	if len(stdout) > 1<<20 {
-		return fmt.Errorf("AGENTS.md de la sandbox dépasse 1 Mio ; refus d'inspecter les instructions de skills gérés")
+		return fmt.Errorf("sandbox AGENTS.md exceeds 1 MiB; refusing to inspect managed skill instructions")
 	}
 	zone, err := managedSkillZone(stdout)
 	if err != nil {
-		return fmt.Errorf("inspection des instructions de skills gérés dans la sandbox : %w", err)
+		return fmt.Errorf("inspecting managed skill instructions in sandbox: %w", err)
 	}
 	// The standing guidance alone is not a pin: only leftover pinned skills
 	// mean versioned instructions survived the switch to host-local skills.
 	if managedZoneHasSkillPins(zone) {
-		return fmt.Errorf("le workspace de la sandbox contient encore des instructions de skills gérés versionnées, mais ce projet conserve désormais les skills localement sur le poste ; " +
-			"exportez d'abord les modifications locales de la sandbox avec 'codebox workspace export', puis lancez 'codebox workspace sync' pendant que la sandbox tourne. " +
-			"Si l'AGENTS.md du poste est absent ou exclu de la synchronisation, recréez avec 'codebox recreate'")
+		return fmt.Errorf("sandbox workspace still contains versioned managed skill instructions, but this project now keeps skills host-local; " +
+			"export local sandbox changes first with 'codebox workspace export', then run 'codebox workspace sync' while the sandbox is running. " +
+			"If the host AGENTS.md is missing or excluded from sync, recreate with 'codebox recreate'")
 	}
 	return nil
 }
@@ -127,8 +127,8 @@ func readGuestManagedInstructionsScript() string {
 	target := shellQuote(msbGuestWorkspace + "/AGENTS.md")
 	return "set -eu\n" +
 		"target=" + target + "\n" +
-		"if [ -L \"$target\" ]; then echo 'AGENTS.md est un lien symbolique ; refus d’inspecter les instructions gérées' >&2; exit 1; fi\n" +
-		"if [ -e \"$target\" ] && [ ! -f \"$target\" ]; then echo 'AGENTS.md n’est pas un fichier ordinaire ; refus d’inspecter les instructions gérées' >&2; exit 1; fi\n" +
+		"if [ -L \"$target\" ]; then echo 'AGENTS.md is a symlink; refusing to inspect managed instructions' >&2; exit 1; fi\n" +
+		"if [ -e \"$target\" ] && [ ! -f \"$target\" ]; then echo 'AGENTS.md is not a regular file; refusing to inspect managed instructions' >&2; exit 1; fi\n" +
 		"if [ -f \"$target\" ]; then cat -- \"$target\"; fi\n"
 }
 
@@ -149,12 +149,12 @@ func ensureGuestSkillSelectionCompatible(old guestSkillInventory, desired map[st
 		return nil
 	}
 	if len(old.Skills) != len(desired) {
-		return fmt.Errorf("la sélection des skills du projet a changé ; lancez 'codebox recreate' après avoir exporté les modifications de la sandbox")
+		return fmt.Errorf("project skill selection changed; run 'codebox recreate' after exporting sandbox changes")
 	}
 	for _, installed := range old.Skills {
 		pkg, ok := desired[installed.ID]
 		if !ok || pkg.Name != installed.Name || pkg.Lock.Revision != installed.Revision || pkg.Lock.SHA256 != installed.SHA256 {
-			return fmt.Errorf("la sélection des skills du projet a changé ; lancez 'codebox recreate' après avoir exporté les modifications de la sandbox")
+			return fmt.Errorf("project skill selection changed; run 'codebox recreate' after exporting sandbox changes")
 		}
 	}
 	return nil
@@ -162,7 +162,7 @@ func ensureGuestSkillSelectionCompatible(old guestSkillInventory, desired map[st
 
 func skillPackagesBySelection(ids []string, packages []SkillPackage) (map[string]SkillPackage, error) {
 	if len(ids) > maxProjectSkills || len(packages) != len(ids) {
-		return nil, fmt.Errorf("la sélection des skills du projet et les archives résolues ne correspondent pas")
+		return nil, fmt.Errorf("project skill selection and resolved archives do not match")
 	}
 	byID := make(map[string]SkillPackage, len(packages))
 	names := make(map[string]string, len(packages))
@@ -170,31 +170,31 @@ func skillPackagesBySelection(ids []string, packages []SkillPackage) (map[string
 	for _, pkg := range packages {
 		if !skillNamePattern.MatchString(pkg.Name) || pkg.ID == "" || !isGitRevision(pkg.Lock.Revision) ||
 			pkg.Lock.Repository != projectSkillsRepository || !isSHA256(pkg.Lock.SHA256) {
-			return nil, fmt.Errorf("skill de projet résolu invalide %q", pkg.ID)
+			return nil, fmt.Errorf("invalid resolved project skill %q", pkg.ID)
 		}
 		if _, duplicate := byID[pkg.ID]; duplicate {
-			return nil, fmt.Errorf("skill de projet résolu en double %q", pkg.ID)
+			return nil, fmt.Errorf("duplicate resolved project skill %q", pkg.ID)
 		}
 		if previous, duplicate := names[pkg.Name]; duplicate {
-			return nil, fmt.Errorf("les skills %s et %s partagent le nom d'installation %q dans la sandbox", previous, pkg.ID, pkg.Name)
+			return nil, fmt.Errorf("skills %s and %s share sandbox install name %q", previous, pkg.ID, pkg.Name)
 		}
 		digest := sha256.Sum256(pkg.Archive)
 		if hex.EncodeToString(digest[:]) != pkg.Lock.SHA256 {
-			return nil, fmt.Errorf("le skill de projet résolu %s a échoué à sa vérification d'intégrité SHA-256", pkg.ID)
+			return nil, fmt.Errorf("resolved project skill %s failed SHA-256 integrity verification", pkg.ID)
 		}
 		totalBytes += int64(len(pkg.Archive))
 		if totalBytes > maxSkillSetBytes {
-			return nil, fmt.Errorf("les skills sélectionnés dépassent la limite de charge utile de %d octets pour la sandbox", maxSkillSetBytes)
+			return nil, fmt.Errorf("selected skills exceed the sandbox payload limit of %d bytes", maxSkillSetBytes)
 		}
 		if err := validateNormalizedSkillArchive(pkg.Archive, pkg.Name); err != nil {
-			return nil, fmt.Errorf("le skill de projet résolu %s a une archive invalide : %w", pkg.ID, err)
+			return nil, fmt.Errorf("resolved project skill %s has an invalid archive: %w", pkg.ID, err)
 		}
 		byID[pkg.ID] = pkg
 		names[pkg.Name] = pkg.ID
 	}
 	for _, id := range ids {
 		if _, ok := byID[id]; !ok {
-			return nil, fmt.Errorf("le skill de projet %s n'a aucune archive résolue", id)
+			return nil, fmt.Errorf("project skill %s has no resolved archive", id)
 		}
 	}
 	return byID, nil
@@ -203,29 +203,29 @@ func skillPackagesBySelection(ids []string, packages []SkillPackage) (map[string
 func (m *SealedGuestHost) readGuestSkillInventory(ctx context.Context) (guestSkillInventory, error) {
 	stdout, stderr, code, err := m.execCaptureWithGuestAgentRetry(ctx, readGuestSkillInventoryScript(m.cfg.EffectiveHarness()))
 	if err != nil {
-		return guestSkillInventory{}, fmt.Errorf("lecture de l'inventaire des skills de la sandbox : %w", err)
+		return guestSkillInventory{}, fmt.Errorf("reading sandbox skill inventory: %w", err)
 	}
 	if code != 0 {
-		return guestSkillInventory{}, fmt.Errorf("la lecture de l'inventaire des skills de la sandbox s'est terminée avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return guestSkillInventory{}, fmt.Errorf("reading sandbox skill inventory exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	if len(stdout) > 64<<10 {
-		return guestSkillInventory{}, fmt.Errorf("l'inventaire des skills de la sandbox dépasse 64 Kio")
+		return guestSkillInventory{}, fmt.Errorf("sandbox skill inventory exceeds 64 KiB")
 	}
 	var inventory guestSkillInventory
 	if err := json.Unmarshal([]byte(stdout), &inventory); err != nil {
-		return inventory, fmt.Errorf("inventaire des skills de la sandbox invalide : %w", err)
+		return inventory, fmt.Errorf("invalid sandbox skill inventory: %w", err)
 	}
 	if inventory.SchemaVersion != guestSkillInventorySchema || len(inventory.Skills) > 64 {
-		return inventory, fmt.Errorf("inventaire des skills de la sandbox non pris en charge ou trop volumineux")
+		return inventory, fmt.Errorf("unsupported or oversized sandbox skill inventory")
 	}
 	seenIDs, seenNames := map[string]bool{}, map[string]bool{}
 	for _, item := range inventory.Skills {
 		if err := validateSkillIDs([]string{item.ID}, nil); err != nil {
-			return inventory, fmt.Errorf("inventaire des skills de la sandbox invalide : %w", err)
+			return inventory, fmt.Errorf("invalid sandbox skill inventory: %w", err)
 		}
 		name := skillNameFromID(item.ID)
 		if item.Name != name || !isGitRevision(item.Revision) || !isSHA256(item.SHA256) || seenIDs[item.ID] || seenNames[item.Name] {
-			return inventory, fmt.Errorf("entrée d'inventaire des skills de la sandbox invalide ou en double %q", item.ID)
+			return inventory, fmt.Errorf("invalid or duplicate sandbox skill inventory entry %q", item.ID)
 		}
 		seenIDs[item.ID], seenNames[item.Name] = true, true
 	}
@@ -261,16 +261,16 @@ func readGuestSkillInventoryScript(harness Harness) string {
 	}
 	return "set -eu\n" +
 		"config_home=${XDG_CONFIG_HOME:-\"$HOME/.config\"}\n" +
-		"case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME doit être un chemin absolu' >&2; exit 1 ;; esac\n" +
+		"case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME must be an absolute path' >&2; exit 1 ;; esac\n" +
 		"state=\"$config_home/codebox\"\n" +
 		"index=\"$state/project-skills.json\"\n" +
 		"skills=" + skills + "\n" +
-		"if [ -L \"$config_home\" ] || [ -L \"$state\" ] || [ -L \"$index\" ]; then echo 'lien symbolique refusé dans le chemin d’état des skills gérés' >&2; exit 1; fi\n" +
-		"if [ -e \"$state\" ] && [ ! -d \"$state\" ]; then echo 'le chemin d’état des skills gérés n’est pas un répertoire' >&2; exit 1; fi\n" +
-		"if [ -e \"$index\" ] && [ ! -f \"$index\" ]; then echo 'l’inventaire des skills gérés n’est pas un fichier ordinaire' >&2; exit 1; fi\n" +
+		"if [ -L \"$config_home\" ] || [ -L \"$state\" ] || [ -L \"$index\" ]; then echo 'refusing symlink in managed skills state path' >&2; exit 1; fi\n" +
+		"if [ -e \"$state\" ] && [ ! -d \"$state\" ]; then echo 'managed skills state path is not a directory' >&2; exit 1; fi\n" +
+		"if [ -e \"$index\" ] && [ ! -f \"$index\" ]; then echo 'managed skills inventory is not a regular file' >&2; exit 1; fi\n" +
 		"if [ -f \"$index\" ]; then cat -- \"$index\"; else\n" +
 		"  for marker in \"$skills\"/*/.codebox-source; do\n" +
-		"    if [ -e \"$marker\" ] || [ -L \"$marker\" ]; then echo 'un répertoire de skills gérés existe sans son inventaire de skills du projet' >&2; exit 1; fi\n" +
+		"    if [ -e \"$marker\" ] || [ -L \"$marker\" ]; then echo 'managed skill directory exists without its project skill inventory' >&2; exit 1; fi\n" +
 		"  done\n" +
 		"  printf '%s\\n' '{\"schemaVersion\":1,\"skills\":[]}'\n" +
 		"fi\n"
@@ -306,9 +306,9 @@ func (m *SealedGuestHost) preflightGuestSkills(ctx context.Context, old guestSki
 	for _, name := range names {
 		markers := allowed[name]
 		fmt.Fprintf(&b, "dest=\"$parent/%s\"\n", name)
-		b.WriteString("if [ -L \"$dest\" ]; then echo 'lien symbolique refusé à un chemin de skill géré' >&2; exit 1; fi\n")
+		b.WriteString("if [ -L \"$dest\" ]; then echo 'refusing symlink at managed skill path' >&2; exit 1; fi\n")
 		b.WriteString("if [ -e \"$dest\" ]; then\n")
-		b.WriteString("  if [ ! -d \"$dest\" ] || [ ! -f \"$dest/.codebox-source\" ]; then echo 'le chemin de skill géré entre en conflit avec des données utilisateur' >&2; exit 1; fi\n")
+		b.WriteString("  if [ ! -d \"$dest\" ] || [ ! -f \"$dest/.codebox-source\" ]; then echo 'managed skill path conflicts with user data' >&2; exit 1; fi\n")
 		b.WriteString("  marker=$(cat -- \"$dest/.codebox-source\")\n  case \"$marker\" in ")
 		first := true
 		markerValues := make([]string, 0, len(markers))
@@ -323,12 +323,12 @@ func (m *SealedGuestHost) preflightGuestSkills(ctx context.Context, old guestSki
 			first = false
 			b.WriteString(shellQuote(marker))
 		}
-		b.WriteString(") ;; *) echo 'la version pinnée du skill géré diffère de la sélection approuvée' >&2; exit 1 ;; esac\n")
+		b.WriteString(") ;; *) echo 'pinned managed skill version differs from approved selection' >&2; exit 1 ;; esac\n")
 		b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 		b.WriteString("fi\n")
 	}
 	if err := m.guestShell(ctx, b.String()); err != nil {
-		return fmt.Errorf("pré-vérification des changements de skills de la sandbox ; aucun skill géré n'a été supprimé : %w", err)
+		return fmt.Errorf("preflighting sandbox skill changes; no managed skills were removed: %w", err)
 	}
 	return nil
 }
@@ -341,7 +341,7 @@ func guestSkillInventoryOrphanCheckScript(allowedNames []string) string {
 	b.WriteString("  if [ -e \"$marker\" ] || [ -L \"$marker\" ]; then\n")
 	b.WriteString("    name=${dest##*/}\n")
 	if len(allowedNames) == 0 {
-		b.WriteString("    echo 'un répertoire de skills gérés est absent de l’inventaire de skills du projet' >&2; exit 1\n")
+		b.WriteString("    echo 'managed skill directory is missing from project skill inventory' >&2; exit 1\n")
 	} else {
 		b.WriteString("    case \"$name\" in ")
 		for i, name := range allowedNames {
@@ -350,7 +350,7 @@ func guestSkillInventoryOrphanCheckScript(allowedNames []string) string {
 			}
 			b.WriteString(name)
 		}
-		b.WriteString(") ;; *) echo 'un répertoire de skills gérés est absent de l’inventaire de skills du projet' >&2; exit 1 ;; esac\n")
+		b.WriteString(") ;; *) echo 'managed skill directory is missing from project skill inventory' >&2; exit 1 ;; esac\n")
 	}
 	b.WriteString("  fi\ndone\n")
 	return b.String()
@@ -370,24 +370,24 @@ func guestSkillInventoryOrphanCheckScript(allowedNames []string) string {
 func guestSkillPathsPrelude(harness Harness) string {
 	common := "set -eu\n" +
 		"config_home=${XDG_CONFIG_HOME:-\"$HOME/.config\"}\n" +
-		"case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME doit être un chemin absolu' >&2; exit 1 ;; esac\n"
+		"case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME must be an absolute path' >&2; exit 1 ;; esac\n"
 	if harness == HarnessPi {
 		return common +
-			"if [ -z \"${HOME:-}\" ]; then echo 'HOME n’est pas défini dans la sandbox' >&2; exit 1; fi\n" +
-			"if [ -L \"$HOME/.pi\" ] || [ -L \"$HOME/.pi/agent\" ] || [ -L \"$HOME/.pi/agent/skills\" ]; then echo 'lien symbolique refusé dans le chemin des skills de la sandbox' >&2; exit 1; fi\n" +
+			"if [ -z \"${HOME:-}\" ]; then echo 'HOME is not set in sandbox' >&2; exit 1; fi\n" +
+			"if [ -L \"$HOME/.pi\" ] || [ -L \"$HOME/.pi/agent\" ] || [ -L \"$HOME/.pi/agent/skills\" ]; then echo 'refusing symlink in sandbox skills path' >&2; exit 1; fi\n" +
 			"parent=\"$HOME/.pi/agent/skills\"\n"
 	}
 	return common +
-		"if [ -L \"$config_home/opencode\" ] || [ -L \"$config_home/opencode/skills\" ]; then echo 'lien symbolique refusé dans le chemin des skills de la sandbox' >&2; exit 1; fi\n" +
+		"if [ -L \"$config_home/opencode\" ] || [ -L \"$config_home/opencode/skills\" ]; then echo 'refusing symlink in sandbox skills path' >&2; exit 1; fi\n" +
 		"parent=\"$config_home/opencode/skills\"\n"
 }
 
 func guestSkillDirectoryIntegrityScript(dest string) string {
-	return "  if [ -L \"" + dest + "/.codebox-checksums\" ] || [ ! -f \"" + dest + "/.codebox-checksums\" ]; then echo 'le fichier d’intégrité des skills gérés est absent ou est un lien symbolique' >&2; exit 1; fi\n" +
-		"  if find \"" + dest + "\" ! -type f ! -type d | grep -q .; then echo 'un skill géré contient des entrées de système de fichiers non prises en charge' >&2; exit 1; fi\n" +
+	return "  if [ -L \"" + dest + "/.codebox-checksums\" ] || [ ! -f \"" + dest + "/.codebox-checksums\" ]; then echo 'managed skill integrity file is missing or is a symlink' >&2; exit 1; fi\n" +
+		"  if find \"" + dest + "\" ! -type f ! -type d | grep -q .; then echo 'managed skill contains unsupported filesystem entries' >&2; exit 1; fi\n" +
 		"  expected=$(($(wc -l < \"" + dest + "/.codebox-checksums\") + 2))\n" +
 		"  actual=$(find \"" + dest + "\" ! -type d | wc -l | tr -d '[:space:]')\n" +
-		"  if [ \"$actual\" != \"$expected\" ] || ! (cd \"" + dest + "\" && sha256sum -c .codebox-checksums >/dev/null 2>&1); then echo 'le contenu d’un skill géré a été modifié ; il est préservé et la mise à jour est refusée' >&2; exit 1; fi\n"
+		"  if [ \"$actual\" != \"$expected\" ] || ! (cd \"" + dest + "\" && sha256sum -c .codebox-checksums >/dev/null 2>&1); then echo 'managed skill contents were modified; preserving it and refusing update' >&2; exit 1; fi\n"
 }
 
 func (m *SealedGuestHost) installOneProjectSkill(ctx context.Context, skill SkillPackage, archivePath string) error {
@@ -397,14 +397,14 @@ func (m *SealedGuestHost) installOneProjectSkill(ctx context.Context, skill Skil
 	fmt.Fprintf(&b, "archive=%s\n", shellQuote(archivePath))
 	fmt.Fprintf(&b, "dest=\"$parent/%s\"\n", skill.Name)
 	fmt.Fprintf(&b, "marker=%s\n", shellQuote(marker))
-	b.WriteString("if [ -L \"$dest\" ]; then echo 'lien symbolique refusé au chemin de skill géré' >&2; exit 1; fi\n")
+	b.WriteString("if [ -L \"$dest\" ]; then echo 'refusing symlink at managed skill path' >&2; exit 1; fi\n")
 	b.WriteString("if [ -e \"$dest\" ]; then\n")
-	b.WriteString("  if [ ! -d \"$dest\" ] || [ ! -f \"$dest/.codebox-source\" ]; then echo 'le chemin de skill géré entre en conflit avec des données utilisateur ; refus de l’écraser' >&2; exit 1; fi\n")
-	b.WriteString("  if [ \"$(cat -- \"$dest/.codebox-source\")\" != \"$marker\" ]; then echo 'la version pinnée du skill géré a changé ; recréez la sandbox après avoir exporté les modifications de la sandbox' >&2; exit 1; fi\n")
+	b.WriteString("  if [ ! -d \"$dest\" ] || [ ! -f \"$dest/.codebox-source\" ]; then echo 'managed skill path conflicts with user data; refusing to overwrite' >&2; exit 1; fi\n")
+	b.WriteString("  if [ \"$(cat -- \"$dest/.codebox-source\")\" != \"$marker\" ]; then echo 'pinned managed skill version changed; recreate the sandbox after exporting sandbox changes' >&2; exit 1; fi\n")
 	b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 	b.WriteString("  rm -f -- \"$archive\"; exit 0\nfi\n")
 	b.WriteString("if ! (cd \"$(dirname \"$archive\")\" && printf '%s  %s\\n' ")
-	fmt.Fprintf(&b, "%s %s | sha256sum -c - >/dev/null); then echo 'l’archive du skill a changé pendant le transfert' >&2; exit 1; fi\n", shellQuote(skill.Lock.SHA256), shellQuote(archivePath))
+	fmt.Fprintf(&b, "%s %s | sha256sum -c - >/dev/null); then echo 'skill archive changed during transfer' >&2; exit 1; fi\n", shellQuote(skill.Lock.SHA256), shellQuote(archivePath))
 	b.WriteString("mkdir -p -- \"$parent\" \"$config_home/codebox/skill-staging\"\n")
 	fmt.Fprintf(&b, "stage=$(mktemp -d \"$config_home/codebox/skill-staging/%s.XXXXXX\")\n", skill.Name)
 	b.WriteString("mkdir -- \"$stage/new\"\n")
@@ -413,7 +413,7 @@ func (m *SealedGuestHost) installOneProjectSkill(ctx context.Context, skill Skil
 	b.WriteString("tar -xzf \"$archive\" -C \"$stage/new\"\n")
 	b.WriteString("printf '%s\\n' \"$marker\" > \"$stage/new/.codebox-source\"\n")
 	b.WriteString(guestSkillDirectoryIntegrityScript("$stage/new"))
-	b.WriteString("if [ -e \"$dest\" ]; then echo 'un chemin de skill géré est apparu pendant l’installation ; refus de l’écraser' >&2; exit 1; fi\n")
+	b.WriteString("if [ -e \"$dest\" ]; then echo 'managed skill path appeared during installation; refusing to overwrite' >&2; exit 1; fi\n")
 	b.WriteString("mv -- \"$stage/new\" \"$dest\"\n")
 	b.WriteString("rm -f -- \"$archive\"\ntrap - EXIT HUP INT TERM\nrmdir -- \"$stage\"\n")
 	return m.guestShell(ctx, b.String())
@@ -424,10 +424,10 @@ func (m *SealedGuestHost) commitGuestSkillInventory(ctx context.Context, desired
 	b.WriteString(guestSkillPathsPrelude(m.cfg.EffectiveHarness()))
 	b.WriteString("index=\"$config_home/codebox/project-skills.json\"\n")
 	b.WriteString("mkdir -p -- \"$config_home/codebox\"\n")
-	b.WriteString("if [ -L \"$index\" ]; then echo 'lien symbolique refusé à l’inventaire des skills de la sandbox' >&2; exit 1; fi\n")
+	b.WriteString("if [ -L \"$index\" ]; then echo 'refusing symlink at sandbox skill inventory' >&2; exit 1; fi\n")
 	fmt.Fprintf(&b, "mv -- %s \"$index\"\nchmod 600 \"$index\"\n", shellQuote(indexArchive))
 	if err := m.guestShell(ctx, b.String()); err != nil {
-		return fmt.Errorf("mise à jour de l'inventaire des skills de la sandbox : %w", err)
+		return fmt.Errorf("updating sandbox skill inventory: %w", err)
 	}
 	return nil
 }
@@ -483,12 +483,12 @@ func (m *SealedGuestHost) verifyProjectSkills(ctx context.Context) (err error) {
 		// A skill reported more than once is a real response anomaly, not a
 		// cold-start race; surface it immediately rather than retrying.
 		if dup := firstDuplicate(expected, returned); dup != "" {
-			return fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode signale le skill pinné %q plus d'une fois", dup)
+			return fmt.Errorf("verifying skill discovery in sandbox: OpenCode reported pinned skill %q more than once", dup)
 		}
 		if len(missing) == 0 {
 			return nil
 		}
-		problem = fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode n'a pas découvert le skill pinné %q", missing[0])
+		problem = fmt.Errorf("verifying skill discovery in sandbox: OpenCode did not discover pinned skill %q", missing[0])
 		if attempt == msbLaunchAttempts {
 			break
 		}
@@ -504,10 +504,10 @@ func (m *SealedGuestHost) verifyProjectSkills(ctx context.Context) (err error) {
 func (m *SealedGuestHost) openCodeServiceStoppedForVerification(ctx context.Context) (bool, error) {
 	stdout, stderr, code, err := m.guestExecCapture(ctx, "opencode service status")
 	if err != nil {
-		return false, fmt.Errorf("vérification de la découverte des skills : inspection de l'état du service OpenCode : %w", err)
+		return false, fmt.Errorf("verifying skill discovery: inspecting OpenCode service status: %w", err)
 	}
 	if code != 0 {
-		return false, fmt.Errorf("vérification de la découverte des skills : 'opencode service status' s'est terminé avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return false, fmt.Errorf("verifying skill discovery: 'opencode service status' exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	status := strings.TrimSpace(stdout)
 	if status == "stopped" {
@@ -516,16 +516,16 @@ func (m *SealedGuestHost) openCodeServiceStoppedForVerification(ctx context.Cont
 	if strings.HasPrefix(status, "http://127.0.0.1:") {
 		return false, nil
 	}
-	return false, fmt.Errorf("vérification de la découverte des skills : état du service OpenCode non reconnu %q", status)
+	return false, fmt.Errorf("verifying skill discovery: unrecognized OpenCode service status %q", status)
 }
 
 func (m *SealedGuestHost) stopOpenCodeServiceForVerification(ctx context.Context) error {
 	_, stderr, code, err := m.guestExecCapture(ctx, "opencode service stop")
 	if err != nil {
-		return fmt.Errorf("vérification de la découverte des skills : arrêt du service OpenCode utilisé pour la vérification : %w", err)
+		return fmt.Errorf("verifying skill discovery: stopping OpenCode service used for verification: %w", err)
 	}
 	if code != 0 {
-		return fmt.Errorf("vérification de la découverte des skills : 'opencode service stop' s'est terminé avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return fmt.Errorf("verifying skill discovery: 'opencode service stop' exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	return nil
 }
@@ -537,10 +537,10 @@ func (m *SealedGuestHost) stopOpenCodeServiceForVerification(ctx context.Context
 func (m *SealedGuestHost) queryOpenCodeSkillDiscovery(ctx context.Context, expected map[string]bool) (missing, returned []string, err error) {
 	stdout, stderr, code, err := m.guestExecCapture(ctx, "opencode api GET /api/skill")
 	if err != nil {
-		return nil, nil, fmt.Errorf("vérification de la découverte des skills dans la sandbox : %w", err)
+		return nil, nil, fmt.Errorf("verifying skill discovery in sandbox: %w", err)
 	}
 	if code != 0 {
-		return nil, nil, fmt.Errorf("vérification de la découverte des skills : 'opencode api GET /api/skill' s'est terminé avec le code %d : %s", code, strings.TrimSpace(stderr))
+		return nil, nil, fmt.Errorf("verifying skill discovery: 'opencode api GET /api/skill' exited with code %d: %s", code, strings.TrimSpace(stderr))
 	}
 	var response struct {
 		Data []struct {
@@ -548,7 +548,7 @@ func (m *SealedGuestHost) queryOpenCodeSkillDiscovery(ctx context.Context, expec
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &response); err != nil {
-		return nil, nil, fmt.Errorf("vérification de la découverte des skills : réponse OpenCode invalide : %w", err)
+		return nil, nil, fmt.Errorf("verifying skill discovery: invalid OpenCode response: %w", err)
 	}
 	seen := make(map[string]int, len(expected))
 	for _, item := range response.Data {
@@ -588,12 +588,12 @@ func (m *SealedGuestHost) verifyPiProjectSkills(ctx context.Context) error {
 	b.WriteString(guestSkillPathsPrelude(HarnessPi))
 	for _, skill := range m.cfg.ProjectSkills {
 		fmt.Fprintf(&b, "dest=\"$parent/%s\"\n", skill.Name)
-		b.WriteString("if [ ! -d \"$dest\" ]; then echo \"le répertoire de skill géré est absent\" >&2; exit 1; fi\n")
-		b.WriteString("if [ ! -f \"$dest/.codebox-source\" ]; then echo \"le marqueur de skill géré est absent\" >&2; exit 1; fi\n")
+		b.WriteString("if [ ! -d \"$dest\" ]; then echo \"managed skill directory is missing\" >&2; exit 1; fi\n")
+		b.WriteString("if [ ! -f \"$dest/.codebox-source\" ]; then echo \"managed skill marker is missing\" >&2; exit 1; fi\n")
 		b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 	}
 	if err := m.guestShell(ctx, b.String()); err != nil {
-		return fmt.Errorf("vérification des skills pinnés dans la sandbox : %w", err)
+		return fmt.Errorf("verifying pinned skills in sandbox: %w", err)
 	}
 	return nil
 }

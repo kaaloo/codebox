@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/etalab-ia/codebox/packages/plugins/storeutil"
 )
@@ -174,4 +176,45 @@ func TestKeychainGetRemoveVerifyAndErrorMapping(t *testing.T) {
 	if err := s.Verify(ctx); !errors.As(err, &se) || se.State != plugins.StoreStateUnavailable {
 		t.Fatalf("Verify launch error = %v, want unavailable StoreError", err)
 	}
+}
+
+func TestI18nCatalogParityAndReferences(t *testing.T) {
+	t.Parallel()
+
+	i18ntest.AssertCatalogParity(t, localeFS)
+	i18ntest.AssertKeysReferencedExist(t, ".", localeFS, i18ntest.KeyCheckOptions{CheckUnused: true})
+}
+
+func TestI18nMetaAndConfigFieldsLocalization(t *testing.T) {
+	p := New()
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		meta := p.Meta()
+		if meta.DisplayName != "macOS Keychain" {
+			t.Errorf("DisplayName = %q, want English", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "Native encrypted storage in macOS Keychain") {
+			t.Errorf("Description = %q, want English", meta.Description)
+		}
+		if fields := p.ConfigFields(); len(fields) != 0 {
+			t.Errorf("ConfigFields() = %+v, want empty", fields)
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+
+		meta := p.Meta()
+		if meta.DisplayName != "Trousseau macOS (Keychain)" {
+			t.Errorf("DisplayName = %q, want French", meta.DisplayName)
+		}
+		if !strings.Contains(meta.Description, "trousseau d'accès macOS") {
+			t.Errorf("Description = %q, want French", meta.Description)
+		}
+		if fields := p.ConfigFields(); len(fields) != 0 {
+			t.Errorf("ConfigFields() = %+v, want empty", fields)
+		}
+	})
 }

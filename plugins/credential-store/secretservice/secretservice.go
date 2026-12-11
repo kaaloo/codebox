@@ -40,8 +40,8 @@ func New() *Plugin { return &Plugin{} }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Secret Service Linux (libsecret)",
-		Description: "Stockage chiffré natif via D-Bus Secret Service (gnome-keyring ou KWallet) avec `secret-tool`.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 		Platforms:   []string{"linux"},
 	}
 }
@@ -62,7 +62,7 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var empty struct{}
 	if err := storeutil.DecodeStrictJSON(rawCfg, &empty); err != nil {
-		return nil, fmt.Errorf("configuration du trousseau Secret Service invalide : %w", err)
+		return nil, fmt.Errorf("invalid Secret Service store configuration: %w", err)
 	}
 	return &Store{Runner: p.Runner}, nil
 }
@@ -93,7 +93,7 @@ func execError(op string, res storeutil.ExecResult, err error) *plugins.StoreErr
 			Op:    op,
 			Kind:  PluginID,
 			State: plugins.StoreStateUnavailable,
-			Err:   fmt.Errorf("%w (installez le paquet libsecret-tools sous Debian/Ubuntu ou libsecret sous Fedora/Arch, ou utilisez --fallback)", err),
+			Err:   fmt.Errorf("%w (install libsecret-tools on Debian/Ubuntu or libsecret on Fedora/Arch, or use --fallback)", err),
 		}
 	}
 	return storeutil.ClassifyExecError(op, PluginID, res, err)
@@ -117,9 +117,9 @@ func (s *Store) Put(ctx context.Context, kind plugins.CredentialKind, value stri
 	}
 	if res.ExitCode != 0 {
 		if isLockedStderr(res.Stderr) {
-			return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateLocked, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateLocked, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
-		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }
@@ -141,13 +141,13 @@ func (s *Store) Get(ctx context.Context, kind plugins.CredentialKind) (string, e
 			return "", plugins.ErrCredentialNotFound
 		}
 		if isLockedStderr(res.Stderr) {
-			return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateLocked, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateLocked, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
-		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	value := strings.TrimSuffix(res.Stdout, "\n")
 	if value == "" {
-		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "valeur vide enregistrée pour %s", kind)
+		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "empty value stored for %s", kind)
 	}
 	return value, nil
 }
@@ -169,9 +169,9 @@ func (s *Store) Remove(ctx context.Context, kind plugins.CredentialKind) error {
 			return plugins.ErrCredentialNotFound
 		}
 		if isLockedStderr(res.Stderr) {
-			return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateLocked, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateLocked, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
-		return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }
@@ -193,9 +193,9 @@ func (s *Store) Verify(ctx context.Context) error {
 			return nil
 		}
 		if isLockedStderr(res.Stderr) {
-			return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateLocked, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateLocked, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
-		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }

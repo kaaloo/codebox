@@ -16,6 +16,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"golang.org/x/term"
 )
@@ -66,7 +67,7 @@ func setupCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 			val := ""
 			if a == "--credential-store" {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-					return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+					return 2, errors.New(ui18n.T("setup.err.credential_store_missing"))
 				}
 				i++
 				val = args[i]
@@ -75,10 +76,10 @@ func setupCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 			}
 			val = strings.TrimSpace(val)
 			if val == "" {
-				return 2, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				return 2, errors.New(ui18n.T("setup.err.credential_store_missing"))
 			}
 			if storeID != "" && storeID != val {
-				return 2, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+				return 2, errors.New(ui18n.T("setup.err.single_credential_store"))
 			}
 			storeID = val
 		case a == "--no-color":
@@ -88,17 +89,17 @@ func setupCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 		case a == "--check-complete":
 			checkComplete = true
 		default:
-			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --credential-store, --fallback, --no-color, --json ou --check-complete)", a)
+			return 2, errors.New(ui18n.Tf("setup.err.unknown_arg", map[string]any{"Arg": a}))
 		}
 	}
 	if checkComplete {
 		if len(args) != 1 || storeID != "" {
-			return 2, fmt.Errorf("--check-complete ne prend pas d'autre argument")
+			return 2, errors.New(ui18n.T("setup.err.check_complete_extra_args"))
 		}
 		return setupCheckComplete()
 	}
 	if jsonOutput && sub != "doctor" {
-		return 2, fmt.Errorf("--json n'est valable qu'avec 'codebox setup doctor'")
+		return 2, errors.New(ui18n.T("setup.err.json_doctor_only"))
 	}
 	var err error
 	inv, err = inv.WithCredentialStore(storeID, fallback)
@@ -137,7 +138,7 @@ func setupCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 		return setupDoctorCmd(jsonOutput)
 	}
 	if isTTY() && !stdoutIsTTY() {
-		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
+		return 1, errors.New(ui18n.Tf("setup.err.stdout_not_tty", map[string]any{"DevNull": os.DevNull}))
 	}
 	return setupRunCmdWithInvocation(inv, fallback)
 }
@@ -173,17 +174,17 @@ func setupDoctorCmd(jsonOutput bool) (int, error) {
 		printDiagnosticsPlain(report)
 	}
 	if report.Fatal || hasFailedDiagnostics(report) {
-		fmt.Println("Résultat : au moins un contrôle a échoué. Corrigez les échecs ci-dessus puis relancez.")
+		fmt.Println(ui18n.T("setup.doctor.result_failed"))
 		return 1, nil
 	}
-	fmt.Println("Résultat : aucun problème bloquant détecté. Lancez 'codebox' dans un dossier de projet pour démarrer.")
+	fmt.Println(ui18n.T("setup.doctor.result_ok"))
 	return 0, nil
 }
 
 // printDiagnosticsPlain is the stable non-TTY representation: no styling, no
 // terminal control, and the same section/item/status facts as the TUI view.
 func printDiagnosticsPlain(report codebox.DiagnosticsReport) {
-	fmt.Printf("Plateforme : %s\n", report.Platform)
+	fmt.Println(ui18n.Tf("setup.doctor.platform", map[string]any{"Platform": report.Platform}))
 	for _, section := range report.Sections {
 		fmt.Println(section.Title + ":")
 		for _, item := range section.Items {
@@ -208,19 +209,19 @@ func hasFailedDiagnostics(report codebox.DiagnosticsReport) bool {
 
 func yn(b bool) string {
 	if b {
-		return "ok"
+		return ui18n.T("setup.status.ok")
 	}
-	return "ÉCHEC"
+	return ui18n.T("setup.status.fail")
 }
 
 func humanBytes(n int64) string {
 	switch {
 	case n >= 1<<30:
-		return fmt.Sprintf("%.1f Go", float64(n)/(1<<30))
+		return ui18n.Tf("setup.size.gb", map[string]any{"Value": fmt.Sprintf("%.1f", float64(n)/(1<<30))})
 	case n >= 1<<20:
-		return fmt.Sprintf("%.1f Mo", float64(n)/(1<<20))
+		return ui18n.Tf("setup.size.mb", map[string]any{"Value": fmt.Sprintf("%.1f", float64(n)/(1<<20))})
 	default:
-		return strconv.FormatInt(n, 10) + " o"
+		return ui18n.Tf("setup.size.b", map[string]any{"Value": strconv.FormatInt(n, 10)})
 	}
 }
 
@@ -268,30 +269,20 @@ func setupRunCmdWithInvocation(inv InvocationContext, fallback bool) (int, error
 	return setupWizardRunWithInvocation(inv, fallback, bufio.NewReader(os.Stdin), nil, nil, nil)
 }
 
-// setupIntroScreen is the first thing a fresh `codebox setup` shows. It is
-// displayed only when the run can both render it and read the answer, so a
-// piped run (no terminal) is never blocked waiting for a keypress nobody can
-// send. The banner is the one the README opens with.
-const setupIntroScreen = "               _      _\n" +
+// setupIntroBanner is the ASCII banner the README opens with.
+const setupIntroBanner = "               _      _\n" +
 	"  ___ ___   __| | ___| |__   _____  __\n" +
 	" / __/ _ \\ / _` |/ _ \\ '_ \\ / _ \\ \\/ /\n" +
 	"| (_| (_) | (_| |  __/ |_) | (_) >  <\n" +
-	" \\___\\___/ \\__,_|\\___|_.__/ \\___/_/\\_\\\n" +
-	`
-codebox : coder avec l'IA dans une sandbox isolée.
+	" \\___\\___/ \\__,_|\\___|_.__/ \\___/_/\\_\\\n"
 
-Cette configuration se fait une seule fois sur ce poste.
-Durée : quelques minutes pour répondre aux questions. Espace disque : au moins 1 Go libre pour la sandbox.
-
-3 étapes :
-  1. Plateformes d'inférence (au moins une) : Compatible OpenAI, Mistral AI ou serveur local.
-  2. Sélection des modèles à utiliser.
-  3. GitHub (facultatif) : pour push les modifications sur GitHub en pull request.
-
-Vos identifiants sont enregistrés au fil des questions,
-pour que la configuration puisse reprendre si elle est interrompue.
-Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.
-`
+// setupIntroScreen returns the first screen a fresh `codebox setup` shows. It
+// is displayed only when the run can both render it and read the answer, so a
+// piped run (no terminal) is never blocked waiting for a keypress nobody can
+// send.
+func setupIntroScreen() string {
+	return setupIntroBanner + "\n" + ui18n.T("setup.intro.body") + "\n"
+}
 
 // setupIntroFn reports whether the intro screen can be shown and answered: it
 // needs both an input terminal (to read the keypress) and an output terminal
@@ -344,10 +335,10 @@ func waitForEnter() bool {
 // the user could not be read (end of input), so the caller stops without
 // having written anything.
 func printSetupIntro() bool {
-	fmt.Print(setupIntroScreen)
+	fmt.Print(setupIntroScreen())
 	fmt.Println()
 	if !waitForEnterFn() {
-		fmt.Println("Configuration interrompue.")
+		fmt.Println(ui18n.T("setup.intro.interrupted"))
 		return false
 	}
 	return true
@@ -405,14 +396,14 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 		res := setupPreflightFn(ctx)
 		j.Preflight = res
 		if res.Fatal {
-			fmt.Println("Ce poste ne peut pas exécuter la sandbox de codebox :")
+			fmt.Println(ui18n.T("setup.preflight.cannot_run"))
 			printPreflight(res)
 			_ = codebox.WriteSetupJournal(fs, stateDir, j)
-			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox setup'")
+			return 1, errors.New(ui18n.T("setup.preflight.aborted"))
 		}
 		if path, perr := codebox.UserSettingsPath(); perr == nil {
 			if _, rerr := codebox.ReadUserSettings(fs, path); errors.Is(rerr, codebox.ErrLegacySchema) {
-				fmt.Println("Ancienne configuration utilisateur détectée ; 'codebox setup' va la régénérer au format v3.")
+				fmt.Println(ui18n.T("setup.legacy_settings_notice"))
 			}
 		}
 		// A completed installation being reconfigured is not a fresh start and
@@ -423,7 +414,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			return 1, err
 		}
 		if completed {
-			fmt.Println("Configuration existante détectée ; les valeurs enregistrées sont proposées par défaut.")
+			fmt.Println(ui18n.T("setup.existing_config_notice"))
 		} else if setupIntroFn() {
 			// Intro before any prompt on a genuinely fresh run. A resumed run
 			// skips it (the else branch below).
@@ -437,7 +428,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			return 1, err
 		}
 	} else {
-		fmt.Println("Reprise de la configuration là où elle s'était arrêtée (les clés déjà enregistrées sont conservées).")
+		fmt.Println(ui18n.T("setup.resume_notice"))
 	}
 
 	w := newSetupWizardWithStore(fs, stateDir, storeID, fallback, validate, ensure)
@@ -478,7 +469,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 	if wizardHuhFn() {
 		selected, defaultModel, ok, err := promptSetupModelsWithContext(ctx, providers, models, model)
 		if errors.Is(err, huh.ErrUserAborted) {
-			fmt.Println("Configuration annulée.")
+			fmt.Println(ui18n.T("setup.cancelled"))
 			recordSetupAbandon(stateDir, "models")
 			return 1, nil
 		}
@@ -489,27 +480,27 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			models, model, modelAnswered = selected, defaultModel, true
 		}
 	} else {
-		fmt.Println("Modèles (références séparées par des virgules, par exemple openai-compatible/gpt-4.1 ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :")
+		fmt.Println(ui18n.T("setup.models.line_help"))
 		for {
-			chosen, answered := promptLine(in, "Modèles : ")
+			chosen, answered := promptLine(in, ui18n.T("setup.models.line_prompt"))
 			if !answered {
 				if len(models) == 0 {
-					return 1, fmt.Errorf("aucun modèle valide pour les plateformes configurées ; relancez 'codebox setup' pour en choisir un")
+					return 1, errors.New(ui18n.T("setup.models.err_no_valid_configured"))
 				}
 				break
 			}
 			if strings.TrimSpace(chosen) == "" && len(models) == 0 {
-				fmt.Println("Aucun modèle valide n'est actuellement sélectionné. Saisissez au moins un identifiant de modèle.")
+				fmt.Println(ui18n.T("setup.models.none_selected_retry"))
 				continue
 			}
 			if strings.TrimSpace(chosen) != "" {
 				models = parseSetupModelIDs(chosen)
 				if len(models) == 0 {
-					return 1, fmt.Errorf("sélectionnez au moins un modèle")
+					return 1, errors.New(ui18n.T("setup.models.err_select_one"))
 				}
 				models, model = reconcileSetupModelsForProviders(providers, models, "")
 				if len(models) == 0 {
-					fmt.Println("Aucun modèle valide n'est actuellement sélectionné. Saisissez au moins un identifiant de modèle.")
+					fmt.Println(ui18n.T("setup.models.none_selected_retry"))
 					continue
 				}
 				model = setupModelRefForSelectedWithProviders(providers, models[0])
@@ -535,7 +526,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 				warn = validateModelAgainstProviderCatalogueWithContext(ctx, target, id)
 			}
 			if warn != "" {
-				fmt.Fprintf(os.Stderr, "Attention : %s\n", warn)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("setup.warning", map[string]any{"Warning": warn}))
 			}
 		}
 	}
@@ -560,9 +551,9 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 		}
 	}
 
-	// Stage: optional GitHub credential. "Plus tard" is the default and
+	// Stage: optional GitHub credential. "Later" is the default and
 	// blocks nothing: an unreadable answer (EOF, aborted form) anywhere in
-	// the stage is treated as "Plus tard", never as a cancellation — the
+	// the stage is treated as "Later", never as a cancellation — the
 	// stage exists to help, not to gate the rest of setup.
 	hasGitHub := codebox.ContainsCredentialKind(j.CredentialKinds, "github")
 	if !hasGitHub || j.GitHubReplacePending {
@@ -578,8 +569,8 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 					huh.NewGroup(
 						huh.NewSelect[string]().
 							Options(
-								huh.NewOption("Ajouter un token maintenant", "add"),
-								huh.NewOption("Plus tard (codebox auth add github)", "later"),
+								huh.NewOption(ui18n.T("setup.github.option_add"), "add"),
+								huh.NewOption(ui18n.T("setup.github.option_later"), "later"),
 							).
 							Value(&choice),
 					),
@@ -610,13 +601,13 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			} else {
 				if hasGitHub {
 					if j.GitHubReplacePending {
-						fmt.Println("Le token précédent est conservé. Le remplacement reste à terminer lors de la reprise.")
+						fmt.Println(ui18n.T("setup.github.kept_replace_pending"))
 						j.SkipGitHub = false
 					} else {
-						fmt.Println("Le token déjà enregistré est conservé.")
+						fmt.Println(ui18n.T("setup.github.kept_existing"))
 					}
 				} else {
-					fmt.Println(githubLaterMessage)
+					fmt.Println(githubLaterMessage())
 					j.SkipGitHub = true
 				}
 			}
@@ -640,21 +631,21 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			}
 		}
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {
-			fmt.Println("L'agent signe ses commits à votre nom. Votre git config n'en contient pas : indiquez-les.")
+			fmt.Println(ui18n.T("setup.identity.intro"))
 		}
 		if wizardHuhFn() {
 			var fields []huh.Field
 			if strings.TrimSpace(name) == "" {
-				fields = append(fields, huh.NewInput().Title("Prénom et nom").Value(&name))
+				fields = append(fields, huh.NewInput().Title(ui18n.T("setup.identity.name_label")).Value(&name))
 			}
 			if strings.TrimSpace(email) == "" {
-				fields = append(fields, huh.NewInput().Title("Adresse e-mail").Value(&email))
+				fields = append(fields, huh.NewInput().Title(ui18n.T("setup.identity.email_label")).Value(&email))
 			}
 			err := runSetupIdentityForm(fields)
 			if errors.Is(err, huh.ErrUserAborted) {
 				// Identity is persisted here, not at final apply: an
 				// abort must cancel setup, not save partial values.
-				fmt.Println("\nConfiguration annulée.")
+				fmt.Println("\n" + ui18n.T("setup.cancelled"))
 				recordSetupAbandon(stateDir, "identity")
 				return 1, nil
 			}
@@ -663,20 +654,20 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 			}
 		} else {
 			if strings.TrimSpace(name) == "" {
-				prompted, _ := promptLine(in, identityPrompt("Prénom et nom", name))
+				prompted, _ := promptLine(in, identityPrompt(ui18n.T("setup.identity.name_label"), name))
 				if strings.TrimSpace(prompted) != "" {
 					name = prompted
 				}
 			}
 			if strings.TrimSpace(email) == "" {
-				prompted, _ := promptLine(in, identityPrompt("Adresse e-mail", email))
+				prompted, _ := promptLine(in, identityPrompt(ui18n.T("setup.identity.email_label"), email))
 				if strings.TrimSpace(prompted) != "" {
 					email = prompted
 				}
 			}
 		}
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {
-			return 1, fmt.Errorf("le nom et l'adresse e-mail sont nécessaires pour signer les commits")
+			return 1, errors.New(ui18n.T("setup.identity.err_required"))
 		}
 		j.GitName, j.GitEmail = strings.TrimSpace(name), strings.TrimSpace(email)
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
@@ -694,7 +685,7 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 	consentDurableEnabled, consentDurableAsked := statsEnabled, statsAsked
 	j.StatsEnabled = statsEnabled
 	if j.GitHubReplacePending {
-		fmt.Println("Remplacement GitHub annulé ; le token existant sera conservé.")
+		fmt.Println(ui18n.T("setup.github.replace_cancelled"))
 		j.GitHubReplacePending = false
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
 			return 1, err
@@ -724,74 +715,87 @@ func setupWizardRunWithInvocation(inv InvocationContext, fallback bool, in *bufi
 	// The configuration is applied (#333): the recap is the summary of what
 	// was written, not a gate before the write.
 	fmt.Println()
-	fmt.Println("Récapitulatif")
-	keyStore := "le trousseau"
+	fmt.Println(ui18n.T("setup.recap.title"))
+	keyStore := ui18n.T("setup.recap.store_keychain")
 	if fallback {
-		keyStore = "un fichier protégé"
+		keyStore = ui18n.T("setup.recap.store_file")
 	}
 	var platformNames []string
 	for _, provider := range providers {
 		platformNames = append(platformNames, provider.Name)
 	}
-	fmt.Printf("  Plateformes         %s\n", strings.Join(platformNames, ", "))
+	fmt.Println(ui18n.Tf("setup.recap.platforms", map[string]any{"Platforms": strings.Join(platformNames, ", ")}))
 	for _, provider := range providers {
 		if provider.NoKey {
-			fmt.Printf("  %-19s %s (sans clé)\n", provider.Name, provider.BaseURL)
+			fmt.Println(ui18n.Tf("setup.recap.provider_no_key", map[string]any{
+				"Name":    provider.Name,
+				"BaseURL": provider.BaseURL,
+			}))
 			continue
 		}
-		status := "vérifiée"
+		status := ui18n.T("setup.recap.key_verified")
 		if entry, ok := j.Platform(provider.Kind); ok && entry.Verified != nil {
 			if !*entry.Verified {
-				status = "non vérifiée"
+				status = ui18n.T("setup.recap.key_unverified")
 			}
 		} else if provider.Kind == codebox.ProviderOpenAICompatible {
 			if j.OpenAICompatibleVerified == nil {
-				status = "état inconnu (journal historique)"
+				status = ui18n.T("setup.recap.key_unknown_legacy")
 			} else if !*j.OpenAICompatibleVerified {
-				status = "non vérifiée"
+				status = ui18n.T("setup.recap.key_unverified")
 			}
 		}
-		fmt.Printf("  Clé %-16s enregistrée dans %s (%s)\n", provider.Name, keyStore, status)
+		fmt.Println(ui18n.Tf("setup.recap.provider_key", map[string]any{
+			"Name":   provider.Name,
+			"Store":  keyStore,
+			"Status": status,
+		}))
 	}
 	if j.Preflight.DiskFreeBytes > 0 {
-		fmt.Printf("  Espace disque       %s disponibles\n", humanBytes(j.Preflight.DiskFreeBytes))
+		fmt.Println(ui18n.Tf("setup.recap.disk_space", map[string]any{"Size": humanBytes(j.Preflight.DiskFreeBytes)}))
 	}
 	if codebox.ContainsCredentialKind(j.CredentialKinds, "github") {
 		if j.GitHubVerified == nil {
-			fmt.Println("  GitHub              token enregistré, état de vérification inconnu (journal historique)")
+			fmt.Println(ui18n.T("setup.recap.github_unknown_legacy"))
 		} else if !*j.GitHubVerified {
-			fmt.Println("  GitHub              token enregistré, non vérifié")
+			fmt.Println(ui18n.T("setup.recap.github_unverified"))
 		} else if j.GitHubLogin != "" {
-			fmt.Printf("  GitHub              token vérifié, compte @%s\n", j.GitHubLogin)
+			fmt.Println(ui18n.Tf("setup.recap.github_verified_login", map[string]any{"Login": j.GitHubLogin}))
 		} else {
-			fmt.Println("  GitHub              token vérifié, compte non disponible")
+			fmt.Println(ui18n.T("setup.recap.github_verified_no_login"))
 		}
 	} else {
-		fmt.Println("  GitHub              plus tard")
+		fmt.Println(ui18n.T("setup.recap.github_later"))
 	}
-	fmt.Printf("  Signature commits   %s <%s>\n", strings.TrimSpace(j.GitName), strings.TrimSpace(j.GitEmail))
+	fmt.Println(ui18n.Tf("setup.recap.commit_identity", map[string]any{
+		"Name":  strings.TrimSpace(j.GitName),
+		"Email": strings.TrimSpace(j.GitEmail),
+	}))
 	if model != "" {
 		selectedModels := make([]string, 0, len(models))
 		for _, id := range models {
 			selectedModels = append(selectedModels, setupModelLabel(id))
 		}
-		fmt.Printf("  Modèles             %s (par défaut : %s)\n", strings.Join(selectedModels, ", "), setupModelLabel(model))
+		fmt.Println(ui18n.Tf("setup.recap.models_selected", map[string]any{
+			"Models":  strings.Join(selectedModels, ", "),
+			"Default": setupModelLabel(model),
+		}))
 	} else if !modelAnswered {
 		// The prompt was never answered: the saved setting is untouched, so the
 		// recap must not announce a change the run will not make.
-		fmt.Println("  Modèles             sélection actuelle conservée")
+		fmt.Println(ui18n.T("setup.recap.models_kept"))
 	} else {
-		fmt.Println("  Modèles             DeepSeek V4 Flash (par défaut)")
+		fmt.Println(ui18n.T("setup.recap.models_default_fallback"))
 	}
 	if statsEnabled {
-		fmt.Println("  Statistiques d'usage : partagées (désactiver avec 'codebox stats off')")
+		fmt.Println(ui18n.T("setup.recap.stats_enabled"))
 	} else {
-		fmt.Println("  Statistiques d'usage : désactivées (activer avec 'codebox stats on')")
+		fmt.Println(ui18n.T("setup.recap.stats_disabled"))
 	}
 	fmt.Println()
 	fmt.Println(setupRuntimeSummary(j.Preflight))
 	if err := w.CompleteSetup(); err != nil {
-		return 1, fmt.Errorf("la configuration a été enregistrée, mais son état final n'a pas pu être écrit : %w", err)
+		return 1, fmt.Errorf("%s %w", ui18n.T("setup.err.complete_failed"), err)
 	}
 	codebox.RecordStatsEvent(fs, stateDir, codebox.StatsEventInput{
 		Kind:    "setup",
@@ -825,7 +829,7 @@ func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback b
 		case probe.Rejected:
 			return codebox.RejectedCredentialError{Detail: probe.Detail}
 		case probe.Unreachable:
-			return fmt.Errorf("impossible de joindre l'endpoint compatible OpenAI : %s", probe.Detail)
+			return errors.New(ui18n.Tf("setup.err.openai_unreachable", map[string]any{"Detail": probe.Detail}))
 		}
 		return nil
 	}
@@ -865,7 +869,7 @@ func newSetupWizardWithStore(fs codebox.FS, stateDir, storeID string, fallback b
 
 // setupPlatformStage asks which inference platforms to connect and stores one
 // key per platform. A resumed run reuses the journal's platform set and skips
-// the platforms whose key is already stored; "Modifier" re-asks everything.
+// the platforms whose key is already stored; "Modify" re-asks everything.
 // setupCredentialPresentFn reports whether a platform's credential actually
 // exists in the store. It is a seam so tests do not read the host keychain.
 var setupCredentialPresentFn = func(ctx context.Context, kind codebox.CredentialKind) bool {
@@ -985,7 +989,7 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 	}
 	choosePlatforms := func(cur []codebox.SetupPlatform) ([]codebox.SetupPlatform, error) {
 		if isDefaultFunc(setupChoosePlatformsFn, chooseSetupPlatforms) {
-			return chooseSetupPlatformsWithRegistry(reg, cur, in, "[1/3] Plateformes d'inférence")
+			return chooseSetupPlatformsWithRegistry(reg, cur, in, ui18n.T("setup.platforms.title"))
 		}
 		return setupChoosePlatformsFn(cur, in)
 	}
@@ -1097,7 +1101,7 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			codebox.ContainsCredentialKind(j.CredentialKinds, codebox.ProviderCredentialRef(provider))
 		if stored {
 			if !quietStatus {
-				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
+				fmt.Println(ui18n.Tf("setup.key.already_saved", map[string]any{"Provider": provider.Name}))
 			}
 			continue
 		}
@@ -1161,22 +1165,26 @@ func detectSetupLocalServers(ctx context.Context) []codebox.LocalServerCandidate
 func formatSetupLocalPlatformLabel(detected []codebox.LocalServerCandidate) string {
 	switch len(detected) {
 	case 0:
-		return "Serveur local              Ollama, LM Studio, llama.cpp (localhost, sans clé)"
+		return ui18n.T("setup.local.label_none")
 	case 1:
 		c := detected[0]
-		if len(c.Models) == 1 {
-			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, 1 modèle) — sans clé", c.Name, c.Port)
+		if len(c.Models) > 0 {
+			return ui18n.Tp("setup.local.label_one_with_models", len(c.Models), map[string]any{
+				"Name":  c.Name,
+				"Port":  c.Port,
+				"Count": len(c.Models),
+			})
 		}
-		if len(c.Models) > 1 {
-			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, %d modèles) — sans clé", c.Name, c.Port, len(c.Models))
-		}
-		return fmt.Sprintf("Serveur local              %s détecté (localhost:%d) — sans clé", c.Name, c.Port)
+		return ui18n.Tf("setup.local.label_one_no_models", map[string]any{
+			"Name": c.Name,
+			"Port": c.Port,
+		})
 	default:
 		names := make([]string, 0, len(detected))
 		for _, c := range detected {
 			names = append(names, c.Name)
 		}
-		return fmt.Sprintf("Serveur local              %s détectés — sans clé", strings.Join(names, ", "))
+		return ui18n.Tf("setup.local.label_many", map[string]any{"Names": strings.Join(names, ", ")})
 	}
 }
 
@@ -1195,18 +1203,20 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 			options := make([]huh.Option[string], 0, len(detected)+1)
 			for _, cand := range detected {
 				label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
-				if len(cand.Models) == 1 {
-					label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
-				} else if len(cand.Models) > 1 {
-					label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
+				if len(cand.Models) > 0 {
+					label = ui18n.Tp("setup.local.option_with_models", len(cand.Models), map[string]any{
+						"Name":    cand.Name,
+						"BaseURL": cand.BaseURL,
+						"Count":   len(cand.Models),
+					})
 				}
 				options = append(options, huh.NewOption(label, cand.BaseURL))
 			}
-			options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
+			options = append(options, huh.NewOption(ui18n.T("setup.local.option_custom"), initLocalServerCustomSentinel))
 			if err := huhRun(huh.NewForm(huh.NewGroup(
 				huh.NewSelect[string]().
-					Title("Serveur de modèles local").
-					Description("Choisissez le serveur local détecté sur ce poste (Microsandbox uniquement).").
+					Title(ui18n.T("setup.local.title")).
+					Description(ui18n.T("setup.local.select_description")).
 					Options(options...).
 					Value(&selected),
 			))); err != nil {
@@ -1233,8 +1243,8 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 		}
 		if err := huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewInput().
-				Title("Serveur de modèles local").
-				Description("Port local (ex. 11434 pour Ollama, 1234 pour LM Studio, 8080 pour llama.cpp) ou URL http://localhost:<port>/v1.").
+				Title(ui18n.T("setup.local.title")).
+				Description(ui18n.T("setup.local.input_description")).
 				Validate(func(s string) error {
 					_, err := resolveInitLocalServer(ctx, s)
 					return err
@@ -1249,7 +1259,7 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 		return resolveInitLocalServer(ctx, input)
 	}
 	for {
-		answer, ok := promptLine(in, "Port local ou URL http://localhost:<port>/v1 (ex. 11434 pour Ollama) : ")
+		answer, ok := promptLine(in, ui18n.T("setup.local.line_prompt"))
 		if !ok {
 			return codebox.ProviderSettings{}, errSetupCancelled
 		}
@@ -1271,7 +1281,7 @@ func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codeb
 // ProviderPlugins. The build default (OpenAI-compatible) is listed first and
 // pre-checked when current is empty; at least one platform is required.
 func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]codebox.SetupPlatform, error) {
-	return chooseSetupPlatformsWithRegistry(nil, current, in, "[1/3] Plateformes d'inférence")
+	return chooseSetupPlatformsWithRegistry(nil, current, in, ui18n.T("setup.platforms.title"))
 }
 
 func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
@@ -1281,7 +1291,7 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
 	providerPlugins := wizardProviderOrder(reg)
 	if len(providerPlugins) == 0 {
-		return nil, fmt.Errorf("aucune plateforme d'inférence n'est enregistrée dans cette version de codebox")
+		return nil, errors.New(ui18n.T("setup.platforms.err_none_registered"))
 	}
 	hasLocalPlugin := false
 	for _, p := range providerPlugins {
@@ -1316,7 +1326,7 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 	if !wizardHuhFn() {
 		fmt.Println(title)
 		fmt.Println()
-		fmt.Println("Choisissez où l'agent envoie ses demandes. Entrez les numéros séparés par des virgules pour en connecter plusieurs.")
+		fmt.Println(ui18n.T("setup.platforms.line_help"))
 		fmt.Println()
 		for i, kind := range order {
 			mark := " "
@@ -1325,7 +1335,7 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 			}
 			fmt.Printf("  %d. [%s] %s\n", i+1, mark, labels[kind])
 		}
-		answer, ok := promptLine(in, "Plateformes (Entrée pour confirmer la sélection affichée) : ")
+		answer, ok := promptLine(in, ui18n.T("setup.platforms.line_prompt"))
 		if !ok {
 			return nil, errSetupCancelled
 		}
@@ -1338,13 +1348,13 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 				var kind string
 				if n, err := strconv.Atoi(token); err == nil {
 					if n < 1 || n > len(order) {
-						return nil, fmt.Errorf("choix invalide %q ; entrez un ou plusieurs numéros de 1 à %d", token, len(order))
+						return nil, errors.New(ui18n.Tf("setup.platforms.err_invalid_choice", map[string]any{"Token": token, "Max": len(order)}))
 					}
 					kind = order[n-1]
 				} else if _, ok := byID[strings.ToLower(token)]; ok {
 					kind = strings.ToLower(token)
 				} else {
-					return nil, fmt.Errorf("choix invalide %q ; entrez un ou plusieurs numéros de 1 à %d", token, len(order))
+					return nil, errors.New(ui18n.Tf("setup.platforms.err_invalid_choice", map[string]any{"Token": token, "Max": len(order)}))
 				}
 				if !seen[kind] {
 					selected = append(selected, kind)
@@ -1360,11 +1370,11 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
 				Title(title).
-				Description("Plateformes d'inférence (https://github.com/etalab-ia/codebox#plateforme-et-cl%C3%A9)\nEspace : cocher ou décocher. Entrée : valider.").
+				Description(ui18n.T("setup.platforms.huh_description")).
 				Height(len(options) + 10).
 				Validate(func(values []string) error {
 					if len(values) == 0 {
-						return fmt.Errorf("connectez au moins une plateforme d'inférence")
+						return errors.New(ui18n.T("setup.platforms.err_select_one"))
 					}
 					return nil
 				}).
@@ -1379,7 +1389,7 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 		}
 	}
 	if len(selected) == 0 {
-		return nil, fmt.Errorf("connectez au moins une plateforme d'inférence")
+		return nil, errors.New(ui18n.T("setup.platforms.err_select_one"))
 	}
 	var out []codebox.SetupPlatform
 	seen := map[string]bool{}
@@ -1416,7 +1426,7 @@ func chooseSetupPlatformsWithRegistry(reg *plugins.Registry, current []codebox.S
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("plateforme inconnue ; choisissez parmi : %s", strings.Join(order, ", "))
+		return nil, errors.New(ui18n.Tf("setup.platforms.err_unknown", map[string]any{"Options": strings.Join(order, ", ")}))
 	}
 	return out, nil
 }
@@ -1452,30 +1462,30 @@ func confirmResumePlatformsWithRegistry(reg *plugins.Registry, platforms []codeb
 	}
 	selection := strings.Join(names, ", ")
 	if !wizardHuhFn() {
-		fmt.Printf("Plateformes sélectionnées avant l'interruption : %s.\n", selection)
+		fmt.Println(ui18n.Tf("setup.resume_platforms.selected", map[string]any{"Selection": selection}))
 		for {
-			answer, ok := promptLine(in, "[C]ontinuer  [M]odifier : ")
+			answer, ok := promptLine(in, ui18n.T("setup.resume_platforms.line_prompt"))
 			if !ok {
 				return true, nil
 			}
 			switch strings.ToLower(strings.TrimSpace(answer)) {
-			case "", "c", "continuer":
+			case "", "c", "continue", "continuer", "k", "keep":
 				return true, nil
-			case "m", "modifier":
+			case "m", "modify", "modifier":
 				return false, nil
 			default:
-				fmt.Println("Réponse non reconnue.")
+				fmt.Println(ui18n.T("setup.prompt.unrecognized"))
 			}
 		}
 	}
 	keep := true
 	err := huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[bool]().
-			Title("Reprise de la configuration").
-			Description("Plateformes sélectionnées avant l'interruption : "+selection+".").
+			Title(ui18n.T("setup.resume_platforms.title")).
+			Description(ui18n.Tf("setup.resume_platforms.selected", map[string]any{"Selection": selection})).
 			Options(
-				huh.NewOption("Continuer avec ces plateformes", true),
-				huh.NewOption("Modifier la sélection", false),
+				huh.NewOption(ui18n.T("setup.resume_platforms.option_continue"), true),
+				huh.NewOption(ui18n.T("setup.resume_platforms.option_modify"), false),
 			).
 			Value(&keep),
 	)))
@@ -1502,8 +1512,8 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 	for {
 		if wizardHuhFn() {
 			if err := huhRun(huh.NewForm(huh.NewGroup(
-				huh.NewInput().Title("Nom de la plateforme (ex. OpenAI Compatible, Scaleway)").Value(&name),
-				huh.NewInput().Title("URL de base (ex. https://api.openai.com/v1)").Value(&baseURL),
+				huh.NewInput().Title(ui18n.T("setup.endpoint.name_title")).Value(&name),
+				huh.NewInput().Title(ui18n.T("setup.endpoint.url_title")).Value(&baseURL),
 			))); err != nil {
 				if errors.Is(err, huh.ErrUserAborted) {
 					return provider, errSetupCancelled
@@ -1511,14 +1521,14 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 				return provider, err
 			}
 		} else {
-			answer, ok := promptLine(in, fmt.Sprintf("Nom de la plateforme [%s] : ", name))
+			answer, ok := promptLine(in, ui18n.Tf("setup.endpoint.name_prompt", map[string]any{"Current": name}))
 			if !ok {
 				return provider, errSetupCancelled
 			}
 			if strings.TrimSpace(answer) != "" {
 				name = strings.TrimSpace(answer)
 			}
-			answer, ok = promptLine(in, fmt.Sprintf("URL de base [%s] : ", baseURL))
+			answer, ok = promptLine(in, ui18n.Tf("setup.endpoint.url_prompt", map[string]any{"Current": baseURL}))
 			if !ok {
 				return provider, errSetupCancelled
 			}
@@ -1546,9 +1556,9 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 // providerStoreLine describes where the API key is saved.
 func providerStoreLine(fallback bool) string {
 	if fallback {
-		return "La clé est enregistrée dans un fichier de ce poste, lisible par votre seul compte, jamais dans vos projets."
+		return ui18n.T("setup.key.store_file")
 	}
-	return "La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets."
+	return ui18n.T("setup.key.store_keychain")
 }
 
 // providerKeyScreenHeader is the [1/3] screen for one platform.
@@ -1558,23 +1568,23 @@ func providerKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) 
 
 // providerKeyPrompt labels the masked input; the typed value is never echoed.
 func providerKeyPrompt(_ codebox.InferenceProvider) string {
-	return "Collez votre clé (elle ne s'affiche pas) : "
+	return ui18n.T("setup.key.prompt")
 }
 
 // providerRejectedMessage explains a refused key for the platform.
 func providerRejectedMessage(provider codebox.InferenceProvider, detail string) string {
 	switch provider.Kind {
 	case codebox.ProviderMistral:
-		return fmt.Sprintf("Mistral AI a refusé cette clé (%s). Vérifiez qu'elle est complète, sans espace, ou créez-en une nouvelle : https://console.mistral.ai", detail)
+		return ui18n.Tf("setup.key.rejected_mistral", map[string]any{"Detail": detail})
 	default:
-		return fmt.Sprintf("%s a refusé cette clé (%s). Vérifiez qu'elle est complète et active.", provider.Name, detail)
+		return ui18n.Tf("setup.key.rejected", map[string]any{"Provider": provider.Name, "Detail": detail})
 	}
 }
 
 // providerUnreachableMessage distinguishes a network or proxy failure from a
 // refusal.
 func providerUnreachableMessage(provider codebox.InferenceProvider) string {
-	return fmt.Sprintf("%s ne répond pas. Vérifiez votre connexion, votre proxy ou l'URL de base.", provider.Name)
+	return ui18n.Tf("setup.key.unreachable", map[string]any{"Provider": provider.Name})
 }
 
 // providerEnvKeyStage proposes a provider key found in its environment variable
@@ -1616,7 +1626,11 @@ func providerEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, 
 			return false, false, nil
 		}
 		if probe.Incompatible {
-			fmt.Printf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. (%s)\n\n", provider.Name, probe.Detail)
+			fmt.Println(ui18n.Tf("setup.key.incompatible_short", map[string]any{
+				"Provider": provider.Name,
+				"Detail":   probe.Detail,
+			}))
+			fmt.Println()
 			return false, false, nil
 		}
 		if !probe.Unreachable {
@@ -1651,9 +1665,9 @@ func providerEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, 
 	}
 	if !quietStatus {
 		if verified {
-			fmt.Println("✅ Clé valide.")
+			fmt.Println(ui18n.T("setup.key.valid"))
 		} else {
-			fmt.Println("Clé enregistrée sans vérification.")
+			fmt.Println(ui18n.T("setup.key.saved_unverified"))
 		}
 	}
 	return true, verified, nil
@@ -1666,11 +1680,11 @@ func providerEnvKeyChoice(in *bufio.Reader, provider codebox.InferenceProvider) 
 		use := true
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewSelect[bool]().
-				Title(fmt.Sprintf("Clé %s trouvée", provider.Name)).
-				Description(fmt.Sprintf("Une clé est disponible dans la variable d'environnement %s. Elle ne sera jamais affichée.", provider.APIKeyEnv)).
+				Title(ui18n.Tf("setup.env_key.title", map[string]any{"Provider": provider.Name})).
+				Description(ui18n.Tf("setup.env_key.description", map[string]any{"EnvVar": provider.APIKeyEnv})).
 				Options(
-					huh.NewOption("Utiliser cette clé", true),
-					huh.NewOption("Saisir une autre clé", false),
+					huh.NewOption(ui18n.T("setup.env_key.option_use"), true),
+					huh.NewOption(ui18n.T("setup.env_key.option_other"), false),
 				).
 				Value(&use),
 		)))
@@ -1679,19 +1693,22 @@ func providerEnvKeyChoice(in *bufio.Reader, provider codebox.InferenceProvider) 
 		}
 		return use, err
 	}
-	fmt.Printf("Une clé %s est disponible dans la variable d'environnement %s (sa valeur n'est pas affichée).\n", provider.Name, provider.APIKeyEnv)
+	fmt.Println(ui18n.Tf("setup.env_key.line_notice", map[string]any{
+		"Provider": provider.Name,
+		"EnvVar":   provider.APIKeyEnv,
+	}))
 	for {
-		answer, ok := promptLine(in, "[U]tiliser cette clé  [S]aisir une autre clé : ")
+		answer, ok := promptLine(in, ui18n.T("setup.env_key.line_prompt"))
 		if !ok {
 			return false, nil
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "u", "utiliser", "o", "y":
+		case "", "u", "use", "utiliser", "o", "oui", "y", "yes":
 			return true, nil
-		case "s", "saisir", "n":
+		case "e", "enter", "s", "saisir", "n", "no", "non":
 			return false, nil
 		default:
-			fmt.Println("Réponse non reconnue.")
+			fmt.Println(ui18n.T("setup.prompt.unrecognized"))
 		}
 	}
 }
@@ -1700,9 +1717,9 @@ func providerEnvKeyChoice(in *bufio.Reader, provider codebox.InferenceProvider) 
 // environment-provided key is persisted (#308). Enter means yes; EOF or a
 // refusal falls back to typing another key, never to a silent storage.
 func confirmProviderEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error) {
-	question := "Enregistrer cette clé dans le trousseau de ce poste ?"
+	question := ui18n.T("setup.env_key.store_keychain_question")
 	if fallback {
-		question = "Enregistrer cette clé dans un fichier de ce poste, lisible par votre seul compte ?"
+		question = ui18n.T("setup.env_key.store_file_question")
 	}
 	if wizardHuhFn() {
 		store, err := huhConfirm(question, "", true)
@@ -1712,17 +1729,17 @@ func confirmProviderEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error)
 		return store, err
 	}
 	for {
-		answer, ok := promptLine(in, question+" [O/n] ")
+		answer, ok := promptLine(in, ui18n.Tf("setup.prompt.yes_no_default_yes", map[string]any{"Question": question}))
 		if !ok {
 			return false, nil
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "", "o", "oui", "y", "yes":
 			return true, nil
-		case "n", "non":
+		case "n", "no", "non":
 			return false, nil
 		default:
-			fmt.Println("Réponse non reconnue.")
+			fmt.Println(ui18n.T("setup.prompt.unrecognized"))
 		}
 	}
 }
@@ -1767,7 +1784,7 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 		if wizardHuhFn() {
 			title, body := splitKeyScreenHeader(header(provider, fallback))
 			if title == "" {
-				title = "Clé " + provider.Name
+				title = ui18n.Tf("setup.key.default_title", map[string]any{"Provider": provider.Name})
 			}
 			descParts := make([]string, 0, 3)
 			if body != "" {
@@ -1776,7 +1793,7 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 			if notice != "" {
 				descParts = append(descParts, notice)
 			}
-			descParts = append(descParts, "L'entrée est masquée. Laissez vide pour annuler.")
+			descParts = append(descParts, ui18n.T("setup.key.huh_hint"))
 			value, err := huhSecret(title, strings.Join(descParts, "\n\n"))
 			if err != nil && !errors.Is(err, huh.ErrUserAborted) {
 				return provider, false, err
@@ -1810,7 +1827,10 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 			continue
 		}
 		if probe.Incompatible {
-			msg := fmt.Sprintf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)", provider.Name, probe.Detail)
+			msg := ui18n.Tf("setup.key.incompatible_detail", map[string]any{
+				"Provider": provider.Name,
+				"Detail":   probe.Detail,
+			})
 			if wizardHuhFn() {
 				notice = msg
 			} else {
@@ -1853,9 +1873,9 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 		verified := !probe.Unreachable
 		if !quietStatus {
 			if probe.Unreachable {
-				fmt.Println("Clé enregistrée sans vérification.")
+				fmt.Println(ui18n.T("setup.key.saved_unverified"))
 			} else {
-				fmt.Println("✅ Clé valide.")
+				fmt.Println(ui18n.T("setup.key.valid"))
 			}
 		}
 		return provider, verified, nil
@@ -1863,7 +1883,7 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 }
 
 func setupCompletionMessage() string {
-	return "Configuration terminée.\n\nÉtape suivante, dans le dossier d'un projet :\n  cd mon-projet\n  codebox\n\nVérifier l'installation à tout moment : codebox setup doctor"
+	return ui18n.T("setup.complete.message")
 }
 
 // userSettingsPathOrEmpty is the settings path, or "" when it cannot be
@@ -1885,16 +1905,16 @@ func runSetupIdentityForm(fields []huh.Field) error {
 
 func setupRuntimeSummary(preflight codebox.SetupPreflight) string {
 	if preflight.RuntimeInstalled {
-		return "La sandbox est déjà installée. codebox la vérifiera et la réutilisera, sans téléchargement."
+		return ui18n.T("setup.runtime.summary_installed")
 	}
-	return "codebox téléchargera et vérifiera la sandbox si aucune installation valide n'est disponible.\nLa préparation au premier lancement se fait en trois temps : téléchargement, installation, puis démarrage. La durée dépend de votre connexion ; le contrôle bloque sous 1 Go libre."
+	return ui18n.T("setup.runtime.summary_missing")
 }
 
 func identityPrompt(title, current string) string {
 	if strings.TrimSpace(current) == "" {
-		return title + " : "
+		return ui18n.Tf("setup.identity.prompt_empty", map[string]any{"Title": title})
 	}
-	return title + " [" + current + "] : "
+	return ui18n.Tf("setup.identity.prompt_default", map[string]any{"Title": title, "Current": current})
 }
 
 func addCredentialKind(kinds []string, kind string) []string {
@@ -2320,7 +2340,10 @@ func setupModelOptions(picker setupModelPicker) []huh.Option[string] {
 			label = choice.Group + " — " + label
 		}
 		if choice.Description != "" {
-			label += " : " + choice.Description
+			label = ui18n.Tf("setup.models.option_with_desc", map[string]any{
+				"Label":       label,
+				"Description": choice.Description,
+			})
 		}
 		options = append(options, huh.NewOption(label, choice.Ref()))
 	}
@@ -2330,11 +2353,14 @@ func setupModelOptions(picker setupModelPicker) []huh.Option[string] {
 // setupDefaultOptions builds the default-model single-select from the
 // currently selected refs, in choice order. An external (unmanaged) default
 // is offered first so it can be kept with Enter, matching the former view's
-// "conservé avec Entrée" line.
+// "kept with Enter" line.
 func setupDefaultOptions(picker setupModelPicker) []huh.Option[string] {
 	var options []huh.Option[string]
 	if picker.externalDefault && picker.defaultModel != "" {
-		options = append(options, huh.NewOption(picker.defaultModel+" (hors catalogue, conservé)", picker.defaultModel))
+		options = append(options, huh.NewOption(
+			ui18n.Tf("setup.models.external_default_option", map[string]any{"Model": picker.defaultModel}),
+			picker.defaultModel,
+		))
 	}
 	for _, choice := range picker.choices {
 		if picker.selected[choice.Ref()] && picker.isAvailable(choice.Ref()) {
@@ -2356,7 +2382,7 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 	picker := initial
 	available := setupModelOptions(picker)
 	if len(available) == 0 {
-		return picker, fmt.Errorf("aucun modèle sélectionné n'est disponible dans les catalogues")
+		return picker, errors.New(ui18n.T("setup.models.err_none_in_catalogues"))
 	}
 	selectedRefs := make([]string, 0, len(picker.selected))
 	for _, option := range available {
@@ -2364,10 +2390,9 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 			selectedRefs = append(selectedRefs, option.Value)
 		}
 	}
-	description := "Choisissez les modèles que l'agent pourra utiliser. Vous pourrez passer de l'un à l'autre pendant une session avec /models.\n" +
-		"Espace ou x pour cocher/décocher ; Entrée pour valider la liste."
+	description := ui18n.T("setup.models.picker_description")
 	if picker.externalDefault && picker.defaultModel != "" {
-		description += "\nModèle actuel hors catalogue : " + picker.defaultModel + " (conservé si vous ne choisissez pas d'autre défaut)."
+		description += "\n" + ui18n.Tf("setup.models.picker_external_note", map[string]any{"Model": picker.defaultModel})
 	}
 	prefix := picker.stepPrefix
 	if prefix == "" {
@@ -2375,13 +2400,13 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 	}
 	err := huhRun(huh.NewForm(huh.NewGroup(
 		keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
-			Title(prefix + " Sélection des modèles à utiliser").
+			Title(ui18n.Tf("setup.models.picker_title", map[string]any{"Prefix": prefix})).
 			Description(description).
 			Height(len(available) + 10).
 			Filterable(true).
 			Validate(func(values []string) error {
 				if len(values) == 0 {
-					return fmt.Errorf("sélectionnez au moins un modèle")
+					return errors.New(ui18n.T("setup.models.err_select_one"))
 				}
 				return nil
 			}).
@@ -2396,7 +2421,7 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 		picker.selected[ref] = true
 	}
 	if picker.selectedCount() == 0 {
-		return picker, fmt.Errorf("sélectionnez au moins un modèle disponible")
+		return picker, errors.New(ui18n.T("setup.models.err_select_available"))
 	}
 	// The default must be one of the chosen models, except a valid external
 	// (unmanaged) default: it is intentionally absent from picker.selected and
@@ -2410,8 +2435,8 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 	if len(defaultOptions) > 1 || picker.externalDefault {
 		err = huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewSelect[string]().
-				Title(prefix + " Modèle par défaut").
-				Description("Le modèle utilisé au démarrage d'une session. Les autres restent accessibles avec /models.").
+				Title(ui18n.Tf("setup.models.default_title", map[string]any{"Prefix": prefix})).
+				Description(ui18n.T("setup.models.default_description")).
 				Options(defaultOptions...).
 				Value(&defaultRef),
 		)))
@@ -2499,12 +2524,12 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 			seenOpenAI[id] = true
 			choices = append(choices, setupModelChoice{
 				Provider: codebox.ProviderOpenAICompatible, InstanceID: defaultOpenAIProvider.InstanceID(),
-				ID: id, RefID: id, Name: "Modèle actuel",
-				Description: id + " (conservé depuis les réglages existants)", Group: codebox.DefaultOpenAICompatibleName,
+				ID: id, RefID: id, Name: ui18n.T("setup.models.current_model_name"),
+				Description: ui18n.Tf("setup.models.kept_from_settings_with_id", map[string]any{"ID": id}), Group: codebox.DefaultOpenAICompatibleName,
 			})
 		}
 		if !catalogueUsable {
-			fmt.Printf("Catalogue %s indisponible : sélection par défaut conservée.\n", codebox.DefaultOpenAICompatibleName)
+			fmt.Println(ui18n.Tf("setup.models.catalogue_unavailable_default", map[string]any{"Provider": codebox.DefaultOpenAICompatibleName}))
 		}
 	}
 	for _, provider := range providers {
@@ -2523,7 +2548,7 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 		}
 		models, err := fetchWizardProviderCatalogue(ctx, reg, provider)
 		if err != nil {
-			fmt.Printf("Catalogue %s indisponible : sélection actuelle conservée.\n", provider.Name)
+			fmt.Println(ui18n.Tf("setup.models.catalogue_unavailable_current", map[string]any{"Provider": provider.Name}))
 			ids := savedIDsForProvider()
 			if defID, ok := providerInstanceModelID(currentDefault, provider, providers); ok && !containsString(ids, defID) {
 				ids = append(ids, defID)
@@ -2531,7 +2556,7 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 			for _, id := range ids {
 				choices = append(choices, setupModelChoice{
 					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: id,
-					Description: "conservé depuis les réglages existants", Group: provider.Name,
+					Description: ui18n.T("setup.models.kept_from_settings"), Group: provider.Name,
 				})
 			}
 			continue
@@ -2550,8 +2575,8 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 		for _, id := range savedIDsForProvider() {
 			if !known[id] {
 				choice := setupModelChoice{
-					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: "Modèle actuel",
-					Description: id + " (conservé depuis les réglages existants)", Group: provider.Name,
+					Provider: provider.Kind, InstanceID: instID, ID: id, RefID: id, Name: ui18n.T("setup.models.current_model_name"),
+					Description: ui18n.Tf("setup.models.kept_from_settings_with_id", map[string]any{"ID": id}), Group: provider.Name,
 				}
 				choices = append(choices, choice)
 				unavailable[choice.Ref()] = true
@@ -2559,7 +2584,7 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 		}
 	}
 	if len(choices) == 0 {
-		return nil, "", false, fmt.Errorf("aucun modèle n'est disponible sur les plateformes configurées")
+		return nil, "", false, errors.New(ui18n.T("setup.models.err_none_on_platforms"))
 	}
 
 	selected := map[string]bool{}
@@ -2633,7 +2658,7 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 		}
 	}
 	if len(selected) == 0 {
-		return nil, "", false, fmt.Errorf("aucun modèle sélectionné n'est disponible dans les catalogues")
+		return nil, "", false, errors.New(ui18n.T("setup.models.err_none_in_catalogues"))
 	}
 	// A default belonging to a managed platform that is no longer connected
 	// must be replaced: keeping it would save an unusable model. Only a
@@ -2656,7 +2681,7 @@ func promptSetupModelsWithPrefixContext(ctx context.Context, providers []codebox
 		return nil, "", false, err
 	}
 	if !picked.done || picked.selectedCount() == 0 {
-		return nil, "", false, fmt.Errorf("sélectionnez au moins un modèle disponible")
+		return nil, "", false, errors.New(ui18n.T("setup.models.err_select_available"))
 	}
 	var modelIDs []string
 	for _, choice := range choices {
@@ -2752,17 +2777,28 @@ func validateModelAgainstProviderCatalogueWithContext(ctx context.Context, provi
 		lookupID = canonicalOpenAICompatibleModelID(lookupID)
 	}
 	if _, ok := catalogue.Find(lookupID); !ok {
-		return fmt.Sprintf("le modèle %q n'est pas dans le catalogue ; il a peut-être été retiré. 'codebox models' liste les identifiants valides.", model)
+		return ui18n.Tf("setup.models.warn_not_in_catalogue", map[string]any{"Model": model})
 	}
 	return ""
 }
 
 // errSetupCancelled marks a user cancellation, so abandonment statistics are
 // only recorded for an explicit quit, never for a fatal error.
-var errSetupCancelled = errors.New("setup annulé")
+var errSetupCancelled = errors.New("setup cancelled")
+
+type setupCancelledError struct {
+	msg string
+}
+
+func (e setupCancelledError) Error() string { return e.msg }
+func (e setupCancelledError) Unwrap() error { return errSetupCancelled }
 
 func cancelledSetupError(stateDir string) error {
-	return fmt.Errorf("%w ; relancez 'codebox setup' pour reprendre là où il s'était arrêté (journal : %s)", errSetupCancelled, codebox.SetupJournalPath(stateDir))
+	return setupCancelledError{
+		msg: ui18n.Tf("setup.err.cancelled_resume", map[string]any{
+			"Path": codebox.SetupJournalPath(stateDir),
+		}),
+	}
 }
 
 // recordSetupAbandon queues the last stage reached when the user leaves the
@@ -2779,7 +2815,7 @@ func recordSetupAbandon(stateDir, stage string) {
 
 // setupStatsProviders lists the platforms actually connected at the end of
 // setup, by kind. The final selection is what counts: a platform removed
-// during "Modifier" must not be reported because its key was stored earlier.
+// during "Modify" must not be reported because its key was stored earlier.
 // A user-supplied platform name is never recorded.
 func setupStatsProviders(providers []codebox.InferenceProvider) []string {
 	platforms := make([]string, 0, len(providers))
@@ -2788,11 +2824,6 @@ func setupStatsProviders(providers []codebox.InferenceProvider) []string {
 	}
 	return platforms
 }
-
-// credentialRetryPrompt offers the two answers to an unreachable endpoint. The
-// key is NOT stored yet at this point: [R] re-enters it, [C] stores it
-// unvalidated, and any other outcome (abort, end of input) stores nothing.
-const credentialRetryPrompt = "[R] Réessayer  [C] Continuer sans vérifier"
 
 // credentialRetryChoice asks whether to retry validation. It returns
 // retry=true to re-enter the credential, abort=true to stop, and neither for
@@ -2811,8 +2842,8 @@ func credentialRetryChoice(in *bufio.Reader, unreachableMessage string) (retry, 
 				huh.NewSelect[string]().
 					Title(unreachableMessage).
 					Options(
-						huh.NewOption("Réessayer", "retry"),
-						huh.NewOption("Continuer sans vérifier", "continue"),
+						huh.NewOption(ui18n.T("setup.retry.option_retry"), "retry"),
+						huh.NewOption(ui18n.T("setup.retry.option_continue"), "continue"),
 					).
 					Value(&choice),
 			),
@@ -2826,7 +2857,8 @@ func credentialRetryChoice(in *bufio.Reader, unreachableMessage string) (retry, 
 			return false, false
 		}
 	}
-	fmt.Println(credentialRetryPrompt)
+	retryPrompt := ui18n.T("setup.retry.prompt")
+	fmt.Println(retryPrompt)
 	for {
 		answer, ok := promptLine(in, "> ")
 		if !ok {
@@ -2834,12 +2866,12 @@ func credentialRetryChoice(in *bufio.Reader, unreachableMessage string) (retry, 
 			return false, true
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "r", "réessayer", "reessayer":
+		case "r", "retry", "réessayer", "reessayer":
 			return true, false
-		case "c", "continuer":
+		case "c", "continue", "continuer":
 			return false, false
 		}
-		fmt.Printf("Réponse non reconnue. %s\n", credentialRetryPrompt)
+		fmt.Println(ui18n.Tf("setup.prompt.unrecognized_with_prompt", map[string]any{"Prompt": retryPrompt}))
 	}
 }
 
@@ -2858,73 +2890,53 @@ const githubTokenURL = "https://github.com/settings/personal-access-tokens/new"
 // the file-store wording, as on the provider key screen: the screen must not
 // promise a keychain when --fallback is in use.
 func githubScreenText(fallback bool) string {
-	storeLine := "Le token est enregistré dans le trousseau de ce poste."
+	storeLine := ui18n.T("setup.github.store_keychain")
 	if fallback {
-		storeLine = "Le token est enregistré dans un fichier de ce poste, lisible par votre seul compte."
+		storeLine = ui18n.T("setup.github.store_file")
 	}
-	return fmt.Sprintf(`[3/3] GitHub (facultatif)
-
-À quoi ça sert : l'agent travaille dans une sandbox. Pour récupérer son travail,
-il peut push ses modifications sur GitHub et ouvrir une pull request en draft,
-que vous relisez avant d'accepter les modifications.
-Sans GitHub, vous récupérez les modifications avec : codebox workspace apply
-
-Il faut un token GitHub « fine-grained » :
-  1. Créez-le ici : %s
-  2. Accès aux repos : uniquement les repos sur lesquels l'agent travaillera.
-  3. Droits : Contents (lecture et écriture), Pull requests (lecture et écriture).
-  4. Si le repo appartient à une organisation, elle peut devoir approuver le token.
-
-%s Il n'est activé pour un projet
-qu'après votre accord, lors de la configuration de ce projet.
-`, githubTokenURL, storeLine)
+	return ui18n.Tf("setup.github.screen", map[string]any{
+		"URL":       githubTokenURL,
+		"StoreLine": storeLine,
+	}) + "\n"
 }
 
-// githubChoicePrompt is the line-renderer form of the screen's two options.
-// Enter (empty answer) is the default: "Plus tard". The legacy y/n answers
-// stay accepted: the previous screen asked a yes/no question and users (and
-// scripts) answering out of habit must not be rejected.
-const githubChoicePrompt = "[A] Ajouter un token maintenant  [P] Plus tard (codebox auth add github) [P] : "
-
 // githubAddChoice reads the choice between adding a token now and deferring.
-// An unreadable answer (EOF) is "Plus tard": the stage is optional, so the
-// safe default never blocks the rest of setup.
+// Enter (empty answer) and EOF default to "Later": the stage is optional, so
+// the safe default never blocks the rest of setup. Legacy y/n and French
+// shortcuts stay accepted across locales.
 func githubAddChoice(in *bufio.Reader) bool {
+	choicePrompt := ui18n.T("setup.github.choice_prompt")
 	for {
-		answer, ok := promptLine(in, githubChoicePrompt)
+		answer, ok := promptLine(in, choicePrompt)
 		if !ok {
 			return false
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "p", "plus tard", "n", "non":
+		case "", "l", "later", "p", "plus tard", "n", "no", "non", "s", "skip":
 			return false
-		case "a", "ajouter", "o", "oui", "y", "yes":
+		case "a", "add", "ajouter", "o", "oui", "y", "yes":
 			return true
 		}
-		fmt.Printf("Réponse non reconnue. %s\n", githubChoicePrompt)
+		fmt.Println(ui18n.Tf("setup.prompt.unrecognized_with_prompt", map[string]any{"Prompt": choicePrompt}))
 	}
 }
 
-const (
-	// githubTokenPrompt is the input label; the typed value is never echoed.
-	githubTokenPrompt = "Collez votre token (il ne s'affiche pas ; vide pour passer) : "
-	// githubRefusedMessage explains a refused token; the wizard re-asks.
-	githubRefusedMessage = "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau."
-	// githubUnreachableMessage distinguishes a network or proxy failure from
-	// a refusal: the token may well be valid, so the user chooses.
-	githubUnreachableMessage = "GitHub ne répond pas. Vérifiez votre connexion ou votre proxy."
-	// githubClassicMessage warns about a broad-scope token and offers to
-	// replace it. The [C]/[R] hint is part of the line-renderer message; the
-	// huh renderer shows its own options with the warning as the title.
-	githubClassicMessage = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé. [C] Continuer  [R] Remplacer"
-	// githubLaterMessage confirms the "Plus tard" outcome and the remedy.
-	githubLaterMessage = "Plus tard : l'étape se rattrape avec : codebox auth add github"
-)
+func githubUnreachableMessage() string {
+	return ui18n.T("setup.github.unreachable")
+}
+
+func githubClassicMessage() string {
+	return ui18n.T("setup.github.classic_prompt")
+}
+
+func githubLaterMessage() string {
+	return ui18n.T("setup.github.later_notice")
+}
 
 // githubTokenStage runs the masked-token loop: validate, explain, re-ask on
 // a refusal, warn on a broad-scope token. It returns stored=true once a
 // token is in the store. Every exit that stores nothing (empty answer,
-// aborted form, EOF) is the penalty-free "Plus tard" outcome.
+// aborted form, EOF) is the penalty-free "Later" outcome.
 func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader) (bool, string, bool, error) {
 	// Resolve and verify the store BEFORE prompting: a locked or
 	// unavailable store must fail before the user types a secret (the same
@@ -2935,7 +2947,7 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 	for {
 		var token string
 		if wizardHuhFn() {
-			value, err := huhSecret("Token GitHub", "L'entrée est masquée. Laissez vide pour passer cette étape.")
+			value, err := huhSecret(ui18n.T("setup.github.token_title"), ui18n.T("setup.github.token_hint"))
 			if errors.Is(err, huh.ErrUserAborted) {
 				return false, "", false, nil
 			}
@@ -2944,7 +2956,7 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 			}
 			token = value
 		} else {
-			value, ok := promptSecret(in, githubTokenPrompt)
+			value, ok := promptSecret(in, ui18n.T("setup.github.token_prompt"))
 			if !ok {
 				return false, "", false, nil
 			}
@@ -2961,13 +2973,14 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 			return false, "", false, err
 		}
 		if probe.Rejected {
-			fmt.Println(githubRefusedMessage)
+			fmt.Println(ui18n.T("setup.github.refused"))
 			fmt.Println()
 			continue
 		}
 		if probe.Unreachable {
-			fmt.Printf("%s (%s)\n", githubUnreachableMessage, probe.Detail)
-			retry, abort := credentialRetryChoice(in, githubUnreachableMessage)
+			unreachableMsg := githubUnreachableMessage()
+			fmt.Printf("%s (%s)\n", unreachableMsg, probe.Detail)
+			retry, abort := credentialRetryChoice(in, unreachableMsg)
 			if abort {
 				return false, "", false, nil
 			}
@@ -2991,12 +3004,12 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 		}
 		switch {
 		case probe.Unreachable:
-			// "Continuer sans vérifier": stored, but unvalidated.
-			fmt.Println("Token enregistré sans vérification.")
+			// "Continue without verifying": stored, but unvalidated.
+			fmt.Println(ui18n.T("setup.github.saved_unverified"))
 		case probe.Login != "":
-			fmt.Printf("✅ Token valide : compte %s.\n", probe.Login)
+			fmt.Println(ui18n.Tf("setup.github.valid_login", map[string]any{"Login": probe.Login}))
 		default:
-			fmt.Println("✅ Token valide.")
+			fmt.Println(ui18n.T("setup.github.valid"))
 		}
 		return true, probe.Login, !probe.Unreachable, nil
 	}
@@ -3012,10 +3025,10 @@ func githubClassicChoice(in *bufio.Reader) (replace, abort bool) {
 		err := huhRun(huh.NewForm(
 			huh.NewGroup(
 				huh.NewSelect[string]().
-					Title(githubClassicWarning).
+					Title(ui18n.T("setup.github.classic_warning")).
 					Options(
-						huh.NewOption("Continuer", "continue"),
-						huh.NewOption("Remplacer", "replace"),
+						huh.NewOption(ui18n.T("setup.github.classic_option_continue"), "continue"),
+						huh.NewOption(ui18n.T("setup.github.classic_option_replace"), "replace"),
 					).
 					Value(&choice),
 			),
@@ -3029,36 +3042,33 @@ func githubClassicChoice(in *bufio.Reader) (replace, abort bool) {
 			return false, false
 		}
 	}
-	fmt.Println(githubClassicMessage)
+	classicMsg := githubClassicMessage()
+	fmt.Println(classicMsg)
 	for {
 		answer, ok := promptLine(in, "> ")
 		if !ok {
 			return false, true
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "r", "remplacer":
+		case "r", "replace", "remplacer":
 			return true, false
-		case "c", "continuer":
+		case "c", "continue", "continuer":
 			return false, false
 		}
-		fmt.Printf("Réponse non reconnue. %s\n", githubClassicMessage)
+		fmt.Println(ui18n.Tf("setup.prompt.unrecognized_with_prompt", map[string]any{"Prompt": classicMsg}))
 	}
 }
 
-// githubClassicWarning is githubClassicMessage without the line-renderer's
-// [C]/[R] hint, for the huh select title.
-const githubClassicWarning = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé."
-
 func printPreflight(res codebox.SetupPreflight) {
-	fmt.Printf("  Plateforme : %s\n", res.Platform)
+	fmt.Println(ui18n.Tf("setup.preflight.platform", map[string]any{"Platform": res.Platform}))
 	if !res.VirtualizationOK {
-		fmt.Printf("  Virtualisation : %s\n", res.VirtualizationDetail)
+		fmt.Println(ui18n.Tf("setup.preflight.virtualization", map[string]any{"Detail": res.VirtualizationDetail}))
 	}
 	if res.DiskDetail != "" {
 		// A probe ran and failed: report the failure, never a fabricated 0.
-		fmt.Printf("  Espace disque libre : échec du contrôle (%s)\n", res.DiskDetail)
+		fmt.Println(ui18n.Tf("setup.preflight.disk_failed", map[string]any{"Detail": res.DiskDetail}))
 	} else if !res.DiskOK && res.DiskFreeBytes >= 0 {
-		fmt.Printf("  Espace disque libre : %s (au moins 1 Go requis)\n", humanBytes(res.DiskFreeBytes))
+		fmt.Println(ui18n.Tf("setup.preflight.disk_low", map[string]any{"Size": humanBytes(res.DiskFreeBytes)}))
 	}
 }
 

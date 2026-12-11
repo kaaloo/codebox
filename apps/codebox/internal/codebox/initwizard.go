@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -244,10 +245,10 @@ func readReviewedFileSnapshot(fs FS, path string) (reviewedFileSnapshot, error) 
 func (s reviewedFileSnapshot) validateCurrent(fs FS, path string) error {
 	current, err := readReviewedFileSnapshot(fs, path)
 	if err != nil {
-		return fmt.Errorf("impossible de relire %s avant Apply : %w", path, err)
+		return fmt.Errorf("failed to re-read %s before Apply: %w", path, err)
 	}
 	if current.existed != s.existed || !bytes.Equal(current.data, s.data) {
-		return fmt.Errorf("%s a changé après la revue ; relancez init pour revoir les fichiers actuels avant d'appliquer", path)
+		return fmt.Errorf("%s changed after review; re-run init to review current files before applying", path)
 	}
 	return nil
 }
@@ -290,7 +291,7 @@ func applyManagedFileMutations(fs FS, mutations []managedFileMutation) error {
 		snapshot := managedFileSnapshot{path: mutation.path, mode: mutation.mode}
 		if info, err := os.Lstat(mutation.path); err == nil {
 			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("%s est un lien symbolique ; refus de remplacer des données gérées", mutation.path)
+				return fmt.Errorf("%s is a symbolic link; refusing to replace managed data", mutation.path)
 			}
 			if info.Mode().IsRegular() {
 				snapshot.mode = info.Mode().Perm()
@@ -302,7 +303,7 @@ func applyManagedFileMutations(fs FS, mutations []managedFileMutation) error {
 		if err == nil {
 			snapshot.data, snapshot.exists = data, true
 		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("instantané de %s avant Apply : %w", mutation.path, err)
+			return fmt.Errorf("snapshot %s before Apply: %w", mutation.path, err)
 		}
 		snapshots[i] = snapshot
 	}
@@ -313,14 +314,14 @@ func applyManagedFileMutations(fs FS, mutations []managedFileMutation) error {
 				snapshot := snapshots[j]
 				if snapshot.exists {
 					if rollbackErr := atomicWrite(fs, snapshot.path, snapshot.data, snapshot.mode); rollbackErr != nil {
-						rollbackErrors = append(rollbackErrors, fmt.Sprintf("restauration de %s : %v", snapshot.path, rollbackErr))
+						rollbackErrors = append(rollbackErrors, fmt.Sprintf("restore %s: %v", snapshot.path, rollbackErr))
 					}
 				} else if rollbackErr := fs.Remove(snapshot.path); rollbackErr != nil && !os.IsNotExist(rollbackErr) {
-					rollbackErrors = append(rollbackErrors, fmt.Sprintf("suppression de %s : %v", snapshot.path, rollbackErr))
+					rollbackErrors = append(rollbackErrors, fmt.Sprintf("remove %s: %v", snapshot.path, rollbackErr))
 				}
 			}
 			if len(rollbackErrors) > 0 {
-				return fmt.Errorf("échec d'Apply (%v) et retour arrière incomplet : %s", err, strings.Join(rollbackErrors, "; "))
+				return fmt.Errorf("Apply failed (%v) and rollback was incomplete: %s", err, strings.Join(rollbackErrors, "; "))
 			}
 			return err
 		}
@@ -357,21 +358,21 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 
 	given := strings.TrimSpace(answers.Root)
 	if given == "" {
-		return plan, fmt.Errorf("la racine du projet est requise")
+		return plan, fmt.Errorf("project root is required")
 	}
 	// The same discovery the launch path uses, so the two cannot disagree: a
 	// directory inside a Git worktree resolves to the worktree root, and
 	// writing a manifest anywhere else would be a manifest nothing reads.
 	pc, err := DiscoverProject(given)
 	if err != nil {
-		return plan, fmt.Errorf("racine du projet %s : %w", given, err)
+		return plan, fmt.Errorf("project root %s: %w", given, err)
 	}
 	info, err := os.Stat(pc.Root)
 	if err != nil {
-		return plan, fmt.Errorf("racine du projet %s : %w", given, err)
+		return plan, fmt.Errorf("project root %s: %w", given, err)
 	}
 	if !info.IsDir() {
-		return plan, fmt.Errorf("la racine du projet %s n'est pas un dossier", pc.Root)
+		return plan, fmt.Errorf("project root %s is not a directory", pc.Root)
 	}
 	plan.Answers.Root = pc.Root
 	// Warn only when the user named a directory that is genuinely INSIDE the
@@ -383,7 +384,10 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	if abs, err := filepath.Abs(strings.TrimSpace(answers.Root)); err == nil {
 		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 			if resolved != pc.Root && strings.HasPrefix(resolved, pc.Root+string(filepath.Separator)) {
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf("la racine du projet est %s (et non %s) : le fichier de configuration couvre toute cette copie de travail", pc.Root, resolved))
+				plan.Warnings = append(plan.Warnings, ui18n.Tf("initwiz.warn.worktree_root", map[string]any{
+					"Root":  pc.Root,
+					"Given": resolved,
+				}))
 			}
 		}
 	}
@@ -427,20 +431,20 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	plan.RuntimeWorkspaceSealed = sealedWorkspace
 	if !supportsHostLoopback && w.hasHostLoopbackProvider(answers.Providers) {
 		if rtPlugin != nil && rt != RuntimeAgentVM {
-			return plan, fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", rtPlugin.Meta().DisplayName)
+			return plan, fmt.Errorf("a local model server requires a runtime that supports host loopback access (%s does not support it)", rtPlugin.Meta().DisplayName)
 		}
-		return plan, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+		return plan, fmt.Errorf("a local model server is only supported with Microsandbox")
 	}
 	if answers.GitHubWorkflow {
 		if !supportsGitHub {
 			if rtPlugin != nil && rt != RuntimeAgentVM {
-				return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige un runtime avec workspace scellé et proxy de secrets (%s ne le prend pas en charge)", rtPlugin.Meta().DisplayName)
+				return plan, fmt.Errorf("the protected sandbox GitHub workflow requires a runtime with a sealed workspace and secrets proxy (%s does not support it)", rtPlugin.Meta().DisplayName)
 			}
-			return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige le runtime microsandbox")
+			return plan, fmt.Errorf("the protected sandbox GitHub workflow requires the microsandbox runtime")
 		}
 		remote, err := ParseGitHubRemote(answers.GitHubRemote.URL)
 		if err != nil || remote != answers.GitHubRemote {
-			return plan, fmt.Errorf("le flux GitHub de la sandbox exige un remote origin GitHub.com")
+			return plan, fmt.Errorf("the sandbox GitHub workflow requires a GitHub.com origin remote")
 		}
 		plan.Answers.GitHubRemote = remote
 	}
@@ -469,7 +473,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 			if harness == HarnessPi {
 				return plan, ValidateHarnessIsolation(harness, iso)
 			}
-			return plan, fmt.Errorf("%s exige l'isolation complète : choisissez l'isolation full ou un autre agent", agPlugin.Meta().DisplayName)
+			return plan, fmt.Errorf("%s requires full isolation: choose full isolation or another agent", agPlugin.Meta().DisplayName)
 		}
 		if rtPlugin != nil {
 			if cerr := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
@@ -504,9 +508,9 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		if requiresReliableTools {
 			if reason := PiUnsupportedModelReason(model); reason != "" {
 				if harness == HarnessPi || agPlugin == nil {
-					return plan, fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+					return plan, fmt.Errorf("%s. This model is excluded for Pi: choose another main model, or OpenCode", reason)
 				}
-				return plan, fmt.Errorf("%s. Ce modèle est écarté pour %s : choisissez un autre modèle principal", reason, agPlugin.Meta().DisplayName)
+				return plan, fmt.Errorf("%s. This model is excluded for %s: choose another main model", reason, agPlugin.Meta().DisplayName)
 			}
 		}
 		if w.ValidateModel != nil {
@@ -524,12 +528,12 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 
 	if answers.CPUs != 0 {
 		if answers.CPUs < 0 || answers.CPUs > MaxSandboxCPUs {
-			return plan, fmt.Errorf("les processeurs doivent être entre 1 et %d, reçu %d", MaxSandboxCPUs, answers.CPUs)
+			return plan, fmt.Errorf("CPUs must be between 1 and %d, got %d", MaxSandboxCPUs, answers.CPUs)
 		}
 	}
 	if answers.MemoryMB != 0 {
 		if answers.MemoryMB < 0 || answers.MemoryMB > MaxSandboxMemoryMB {
-			return plan, fmt.Errorf("la mémoire doit être entre 1 et %d MiB, reçu %d", MaxSandboxMemoryMB, answers.MemoryMB)
+			return plan, fmt.Errorf("memory must be between 1 and %d MiB, got %d", MaxSandboxMemoryMB, answers.MemoryMB)
 		}
 	}
 	if w.HostResources != nil {
@@ -558,7 +562,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		plan.ExistingManifest = &existing
 	} else if errors.Is(err, ErrLegacySchema) && answers.Replace {
 		plan.ReplacingLegacyManifest = true
-		plan.Warnings = append(plan.Warnings, "un manifeste de projet obsolète (schéma antérieur à v9) sera remplacé par un nouveau manifeste v9")
+		plan.Warnings = append(plan.Warnings, ui18n.T("initwiz.warn.legacy_manifest"))
 	} else if !os.IsNotExist(err) {
 		// A present-but-unreadable manifest is a real problem: the setup must
 		// not present a review that quietly ignores it.
@@ -636,8 +640,10 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		if probe != nil {
 			check.Checked = true
 			if err := probe(context.Background(), connector); err != nil {
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf(
-					"le test d'accès à %s a échoué : %v", connector.Endpoint, err))
+				plan.Warnings = append(plan.Warnings, ui18n.Tf("initwiz.warn.mcp_probe_failed", map[string]any{
+					"Endpoint": connector.Endpoint,
+					"Error":    err,
+				}))
 			} else {
 				check.Reachable = true
 			}
@@ -678,7 +684,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		for _, id := range answers.RetainedSkills {
 			pin, ok := existingPins[id]
 			if !ok {
-				return plan, fmt.Errorf("le skill conservé %q n'a aucune révision existante à préserver", id)
+				return plan, fmt.Errorf("retained skill %q has no existing revision to preserve", id)
 			}
 			if plan.SkillLocks == nil {
 				plan.SkillLocks = map[string]SkillLock{}
@@ -696,7 +702,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		}
 	}
 	if len(selected) > 0 && len(plan.SkillLocks) == 0 {
-		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage pinnée")
+		return plan, fmt.Errorf("selected skills have no pinned lock data")
 	}
 	if len(selected) > 0 {
 		verifySkills := w.VerifySkills
@@ -734,7 +740,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		plan.InstructionsPath = instructionsPath
 		if info, statErr := os.Lstat(plan.InstructionsPath); statErr == nil {
 			if !info.Mode().IsRegular() {
-				return plan, fmt.Errorf("%s n'est pas un fichier régulier ; refus de modifier les instructions gérées", plan.InstructionsPath)
+				return plan, fmt.Errorf("%s is not a regular file; refusing to modify managed instructions", plan.InstructionsPath)
 			}
 			plan.InstructionsExisted = true
 			data, readErr := fs.ReadFile(plan.InstructionsPath)
@@ -760,8 +766,8 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		return plan, err
 	}
 	plan.FileChanges = []InitFileChange{
-		{Path: plan.ManifestPath, Description: "configuration du projet", Existed: plan.ExistingManifest != nil},
-		{Path: plan.LockPath, Description: "références des dépendances du projet", Existed: plan.lockfileSnapshot.existed},
+		{Path: plan.ManifestPath, Description: ui18n.T("initwiz.file.project_config"), Existed: plan.ExistingManifest != nil},
+		{Path: plan.LockPath, Description: ui18n.T("initwiz.file.lockfile"), Existed: plan.lockfileSnapshot.existed},
 	}
 	if localOnly {
 		plan.localSkillSnapshot, err = readReviewedFileSnapshot(fs, plan.LocalSkillsPath)
@@ -769,21 +775,21 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 			return plan, err
 		}
 		plan.FileChanges = append(plan.FileChanges, InitFileChange{
-			Path: plan.LocalSkillsPath, Description: "skills conservés sur ce poste", Existed: plan.localSkillSnapshot.existed, Local: true,
+			Path: plan.LocalSkillsPath, Description: ui18n.T("initwiz.file.local_skills"), Existed: plan.localSkillSnapshot.existed, Local: true,
 		})
 	}
 	if plan.InstructionsChanged {
-		description := "section codebox ajoutée"
+		description := ui18n.T("initwiz.file.agents_added")
 		before, _ := managedSkillZone(plan.InstructionsBefore)
 		if before != "" {
-			description = "section codebox modifiée"
+			description = ui18n.T("initwiz.file.agents_updated")
 		}
 		plan.FileChanges = append(plan.FileChanges, InitFileChange{
 			Path: plan.InstructionsPath, Description: description, Existed: plan.InstructionsExisted,
 		})
 	}
 	if !pc.IsGit {
-		plan.Warnings = append(plan.Warnings, "ce dossier n'est pas un repo Git : le fichier de configuration dans .codebox/ ne sera pas versionné avec le projet")
+		plan.Warnings = append(plan.Warnings, ui18n.T("initwiz.warn.not_git_repo"))
 	}
 	return plan, nil
 }
@@ -837,31 +843,34 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	a := plan.Answers
 	row := func(label, value string) { fmt.Fprintf(&b, "  %-12s %s\n", label, value) }
 	continuation := func(value string) { fmt.Fprintf(&b, "                %s\n", value) }
-	fmt.Fprintf(&b, "Récapitulatif du projet : %s\n\n", filepath.Base(a.Root))
+	fmt.Fprintf(&b, "%s\n\n", ui18n.Tf("initwiz.interactive.title", map[string]any{"Name": filepath.Base(a.Root)}))
 
 	if len(a.Skills) == 0 {
-		row("Skills", "aucune sélectionnée")
+		row("Skills", ui18n.T("initwiz.interactive.skills_none"))
 	} else {
 		names := make([]string, 0, len(a.Skills))
 		for _, id := range a.Skills {
 			names = append(names, strings.TrimPrefix(id, "official/"))
 		}
-		storage := "(avec le projet)"
+		storage := ui18n.T("initwiz.interactive.skills_with_project")
 		if a.SkillsLocalOnly {
-			storage = "(sur ce poste)"
+			storage = ui18n.T("initwiz.interactive.skills_local_only")
 		}
 		row("Skills", strings.Join(names, ", ")+"                "+storage)
 		if plan.Expert {
 			for _, id := range a.Skills {
 				if lock := plan.SkillLocks[id]; lock.Revision != "" {
-					continuation(fmt.Sprintf("%s : révision %s", id, lock.Revision))
+					continuation(ui18n.Tf("initwiz.interactive.skill_revision", map[string]any{
+						"ID":       id,
+						"Revision": lock.Revision,
+					}))
 				}
 			}
 		}
 	}
 
 	if len(a.MCPConnectors) == 0 {
-		row("MCP", "aucun sélectionné")
+		row("MCP", ui18n.T("initwiz.mcp_none"))
 	}
 	checked := make(map[string]InitMCPCheck, len(plan.MCPChecks))
 	for _, check := range plan.MCPChecks {
@@ -881,40 +890,42 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 			continue
 		}
 		check := checked[connector.ID]
-		status := "⚠️ accès non vérifié"
+		status := ui18n.T("initwiz.interactive.mcp_unchecked")
 		if check.Checked {
-			status = "⚠️ injoignable"
+			status = ui18n.T("initwiz.interactive.mcp_unreachable")
 			if check.Reachable {
-				status = "✅ joignable"
+				status = ui18n.T("initwiz.interactive.mcp_reachable")
 			}
 		}
 		writeMCP(connector.ID, fmt.Sprintf("%s → %s   %s", connector.ID, connector.Endpoint, status))
 	}
 	for _, choice := range BrowserMCPs() {
 		if containsMCPConnector(a.MCPConnectors, choice.ID) {
-			writeMCP(choice.ID, choice.ID+" — "+choice.Description+" ; installation au premier lancement")
+			writeMCP(choice.ID, ui18n.Tf("initwiz.interactive.mcp_browser", map[string]any{
+				"ID":          choice.ID,
+				"Description": choice.Description,
+			}))
 		}
 	}
 	for _, id := range a.MCPConnectors {
-		if reason, removed := RemovedMCPIDs[id]; removed {
-			writeMCP(id, id+" : non repris — "+reason)
+		if reason, removed := RemovedMCPReason(id); removed {
+			writeMCP(id, ui18n.Tf("initwiz.interactive.mcp_removed", map[string]any{
+				"ID":     id,
+				"Reason": reason,
+			}))
 		}
 	}
 
 	if a.GitHubWorkflow {
-		row("GitHub", "pull requests en draft sur "+a.GitHubRemote.Repo)
+		row("GitHub", ui18n.Tf("initwiz.interactive.github_enabled", map[string]any{"Repo": a.GitHubRemote.Repo}))
 	} else {
-		row("GitHub", "non (récupération par codebox workspace apply)")
-		continuation("une autorisation déjà enregistrée sur ce poste reste inchangée")
+		row("GitHub", ui18n.T("initwiz.interactive.github_disabled"))
+		continuation(ui18n.T("initwiz.interactive.github_disabled_note"))
 	}
 
-	isolation := "complète"
+	isolation := ui18n.T("initwiz.interactive.isolation_full")
 	if a.Isolation == IsolationBackend {
-		isolation = "partielle"
-	}
-	cpuLabel := "processeurs"
-	if plan.GuestCPUs == 1 {
-		cpuLabel = "processeur"
+		isolation = ui18n.T("initwiz.interactive.isolation_partial")
 	}
 	runtimeName := plan.RuntimeDisplayName
 	if runtimeName == "" {
@@ -923,7 +934,12 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 			runtimeName = "Microsandbox"
 		}
 	}
-	row("Sandbox", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
+	row("Sandbox", ui18n.Tf("initwiz.interactive.sandbox_value", map[string]any{
+		"Runtime":   runtimeName,
+		"Isolation": isolation,
+		"CPUs":      ui18n.Tp("initwiz.cpus", plan.GuestCPUs, nil),
+		"Memory":    formatInitReviewMemory(plan.GuestMemoryMB),
+	}))
 	model := initReviewModelName(a.Model)
 	if a.Model == "" && plan.DefaultModelName != "" {
 		model = plan.DefaultModelName
@@ -938,26 +954,29 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 			agentLabel = DefaultHarness.DisplayName()
 		}
 	}
-	row("Agent", agentLabel+", modèle "+model)
+	row("Agent", ui18n.Tf("initwiz.interactive.agent_value", map[string]any{
+		"Agent": agentLabel,
+		"Model": model,
+	}))
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
-		row("Serveur local", localSummary)
+		row(ui18n.T("initwiz.interactive.label.local_server"), localSummary)
 	}
-	credential := "clé API compatible OpenAI globale (jamais sa valeur)"
+	credential := ui18n.T("initwiz.interactive.credential_global")
 	if plan.Expert && a.CredentialRef != "" {
-		credential = fmt.Sprintf("référence %q (jamais sa valeur)", a.CredentialRef)
+		credential = ui18n.Tf("initwiz.interactive.credential_ref", map[string]any{"Ref": strconv.Quote(a.CredentialRef)})
 	} else if plan.Expert {
-		credential = "clé API compatible OpenAI globale (référence, jamais sa valeur)"
+		credential = ui18n.T("initwiz.interactive.credential_global_expert")
 	}
-	row("Identifiant", credential)
+	row(ui18n.T("initwiz.interactive.label.credential"), credential)
 	for _, warning := range plan.Warnings {
-		fmt.Fprintf(&b, "Attention : %s\n", warning)
+		fmt.Fprintf(&b, "%s\n", ui18n.Tf("initwiz.warning_line", map[string]any{"Warning": warning}))
 	}
 	if plan.ExistingManifest != nil {
-		b.WriteString("Attention : la configuration existante sera remplacée :\n")
+		b.WriteString(ui18n.T("initwiz.interactive.replace_existing") + "\n")
 		b.WriteString(formatManifestSummary(*plan.ExistingManifest))
 	}
 
-	b.WriteString("\nFichiers modifiés dans votre projet :\n")
+	b.WriteString("\n" + ui18n.T("initwiz.interactive.files_project_header") + "\n")
 	localChanges := make([]InitFileChange, 0, 1)
 	for _, change := range plan.FileChanges {
 		if change.Local {
@@ -967,24 +986,24 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 		writeInitFileChange(&b, a.Root, change)
 	}
 	if len(localChanges) > 0 {
-		b.WriteString("Fichiers modifiés sur ce poste, hors du projet :\n")
+		b.WriteString(ui18n.T("initwiz.interactive.files_local_header") + "\n")
 		for _, change := range localChanges {
 			writeInitFileChange(&b, a.Root, change)
 		}
 	}
 
-	b.WriteString("\nL'initialisation ne démarre ni ne redémarre de sandbox.\n")
-	b.WriteString("Au premier lancement : téléchargement de la sandbox, puis installation et démarrage. La durée dépend de votre connexion.\n")
+	b.WriteString("\n" + ui18n.T("initwiz.note.no_start") + "\n")
+	b.WriteString(ui18n.T("initwiz.interactive.first_launch_note") + "\n")
 	if len(a.Skills) > 0 {
-		b.WriteString("Les skills sont installés dans la sandbox au premier lancement.\n")
+		b.WriteString(ui18n.T("initwiz.interactive.skills_first_launch_note") + "\n")
 	}
 	if HasBrowserMCPSelection(a.MCPConnectors) {
-		b.WriteString(BrowserDownloadNote + "\n")
+		b.WriteString(BrowserDownloadNote() + "\n")
 	}
 	if initPlanMayRequireRecreate(plan) {
-		b.WriteString("Certains réglages (navigateur, serveur de modèles local, agent, isolation ou ressources) sont fixés à la création : sur une sandbox existante, le prochain lancement proposera de sauvegarder le travail puis de la recréer.\n")
+		b.WriteString(ui18n.T("initwiz.note.recreate_required") + "\n")
 	} else if len(a.MCPConnectors) > 0 {
-		b.WriteString("Les changements de MCP prennent effet au prochain lancement ; cela peut redémarrer la sandbox sans effacer son contenu.\n")
+		b.WriteString(ui18n.T("initwiz.interactive.mcp_restart_note") + "\n")
 	}
 	return b.String()
 }
@@ -1072,7 +1091,7 @@ func formatLocalServerSummary(providers []ProviderSettings) string {
 		if err != nil {
 			name := strings.TrimSpace(p.Name)
 			if name == "" {
-				name = "Serveur local"
+				name = ui18n.T("initwiz.local_server.default_name")
 			}
 			if strings.TrimSpace(p.BaseURL) != "" {
 				return fmt.Sprintf("%s (%s)", name, strings.TrimSpace(p.BaseURL))
@@ -1080,7 +1099,11 @@ func formatLocalServerSummary(providers []ProviderSettings) string {
 			return name
 		}
 		if resolved.LocalPort > 0 {
-			return fmt.Sprintf("%s (%s ; port du poste %d ouvert vers la sandbox)", resolved.Name, resolved.BaseURL, resolved.LocalPort)
+			return ui18n.Tf("initwiz.local_server.with_port", map[string]any{
+				"Name":    resolved.Name,
+				"BaseURL": resolved.BaseURL,
+				"Port":    resolved.LocalPort,
+			})
 		}
 		return fmt.Sprintf("%s (%s)", resolved.Name, resolved.BaseURL)
 	}
@@ -1089,7 +1112,7 @@ func formatLocalServerSummary(providers []ProviderSettings) string {
 
 func initReviewModelName(model string) string {
 	if model == "" {
-		return "par défaut de setup"
+		return ui18n.T("initwiz.model.setup_default")
 	}
 	name := strings.TrimPrefix(model, string(ProviderOpenAICompatible)+"/")
 	for _, choice := range DefaultOpenAICompatibleModels() {
@@ -1102,7 +1125,7 @@ func initReviewModelName(model string) string {
 
 func formatInitReviewMemory(memoryMB int) string {
 	if memoryMB > 0 && memoryMB%1024 == 0 {
-		return strconv.Itoa(memoryMB/1024) + " Go"
+		return ui18n.Tf("initwiz.memory_gb", map[string]any{"Value": memoryMB / 1024})
 	}
 	return FormatMemorySize(memoryMB)
 }
@@ -1138,17 +1161,17 @@ func FormatInitInstructionsDiff(plan InitPlan) string {
 	var b strings.Builder
 	before, _ := managedSkillZone(plan.InstructionsBefore)
 	after, _ := managedSkillZone(plan.InstructionsAfter)
-	b.WriteString("Diff de la section codebox dans AGENTS.md (tout le texte hors de cette section est conservé à l'identique) :\n")
-	b.WriteString("Si le filtre de copie exclut AGENTS.md, une autorisation fichier par fichier sera nécessaire pour le transmettre à la sandbox.\n")
+	b.WriteString(ui18n.T("initwiz.diff.interactive_header") + "\n")
+	b.WriteString(ui18n.T("initwiz.diff.interactive_filter_note") + "\n")
 	if before == "" {
-		b.WriteString("  actuel : aucune section de skills gérée par codebox\n")
+		b.WriteString("  " + ui18n.T("initwiz.diff.interactive_current_none") + "\n")
 	} else {
-		fmt.Fprintf(&b, "--- actuel ---\n%s", ensureReviewNewline(before))
+		fmt.Fprintf(&b, "%s\n%s", ui18n.T("initwiz.diff.current_marker"), ensureReviewNewline(before))
 	}
 	if after == "" {
-		b.WriteString("+++ proposé : suppression de la section gérée\n")
+		b.WriteString(ui18n.T("initwiz.diff.proposed_remove") + "\n")
 	} else {
-		fmt.Fprintf(&b, "+++ proposé +++\n%s", ensureReviewNewline(after))
+		fmt.Fprintf(&b, "%s\n%s", ui18n.T("initwiz.diff.proposed_marker"), ensureReviewNewline(after))
 	}
 	return b.String()
 }
@@ -1158,49 +1181,59 @@ func FormatInitInstructionsDiff(plan InitPlan) string {
 func FormatInitReview(plan InitPlan) string {
 	var b strings.Builder
 	a := plan.Answers
-	b.WriteString("Récapitulatif de la configuration du projet :\n")
-	fmt.Fprintf(&b, "  projet       %s\n", a.Root)
-	fmt.Fprintf(&b, "  partage      %s runtime, isolation %s\n", a.Runtime, a.Isolation)
+	row := func(label, value string) { fmt.Fprintf(&b, "  %-12s %s\n", label, value) }
+	b.WriteString(ui18n.T("initwiz.review.title") + "\n")
+	row(ui18n.T("initwiz.label.project"), a.Root)
+	row(ui18n.T("initwiz.label.sharing"), ui18n.Tf("initwiz.review.runtime_isolation", map[string]any{
+		"Runtime":   a.Runtime,
+		"Isolation": a.Isolation,
+	}))
 	if a.Isolation == IsolationFull {
-		b.WriteString("               l'agent, son TUI et ses identifiants s'exécutent dans la sandbox\n")
+		b.WriteString("               " + ui18n.T("initwiz.review.isolation_full_detail") + "\n")
 	} else {
-		b.WriteString("               l'agent s'exécute dans la sandbox et le TUI s'y attache depuis ce poste\n")
+		b.WriteString("               " + ui18n.T("initwiz.review.isolation_backend_detail") + "\n")
 	}
 	if a.Model != "" {
-		fmt.Fprintf(&b, "  modèle       %s\n", a.Model)
+		row(ui18n.T("initwiz.label.model"), a.Model)
 	} else {
-		b.WriteString("  modèle       celui par défaut\n")
+		row(ui18n.T("initwiz.label.model"), ui18n.T("initwiz.review.model_default"))
 	}
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
-		fmt.Fprintf(&b, "  serveur local %s\n", localSummary)
+		row(ui18n.T("initwiz.label.local_server"), localSummary)
 	}
-	fmt.Fprintf(&b, "  ressources   %d processeurs, %s (fixés à la création de la sandbox)\n", plan.GuestCPUs, FormatMemorySize(plan.GuestMemoryMB))
+	row(ui18n.T("initwiz.label.resources"), ui18n.Tf("initwiz.review.resources_value", map[string]any{
+		"CPUs":   ui18n.Tp("initwiz.cpus", plan.GuestCPUs, nil),
+		"Memory": FormatMemorySize(plan.GuestMemoryMB),
+	}))
 	if a.CredentialRef != "" {
-		fmt.Fprintf(&b, "  identifiant  référence %q\n", a.CredentialRef)
+		row(ui18n.T("initwiz.label.credential"), ui18n.Tf("initwiz.review.credential_ref", map[string]any{"Ref": strconv.Quote(a.CredentialRef)}))
 	} else {
-		b.WriteString("  identifiant  clé API compatible OpenAI globale\n")
+		row(ui18n.T("initwiz.label.credential"), ui18n.T("initwiz.review.credential_global"))
 	}
 	// No claim is made here about where the credential VALUE lives: the
 	// manifest records a reference, and what each runtime then does with the
 	// secret differs (Microsandbox proxies it, agent-vm hands it to the
 	// guest). Promising "it stays on the host" would be false for agent-vm.
-	b.WriteString("               (le manifeste enregistre la référence, jamais la valeur)\n")
+	b.WriteString("               " + ui18n.T("initwiz.review.credential_note") + "\n")
 	if a.GitHubWorkflow {
-		fmt.Fprintf(&b, "  GitHub       l'agent peut push ses modifications sur une branche de %s et ouvrir une pull request en draft\n", a.GitHubRemote.Repo)
-		b.WriteString("               l'autorisation est locale à ce poste et n'est pas écrite dans le projet\n")
+		row("GitHub", ui18n.Tf("initwiz.review.github_enabled", map[string]any{"Repo": a.GitHubRemote.Repo}))
+		b.WriteString("               " + ui18n.T("initwiz.review.github_enabled_note") + "\n")
 	} else {
-		b.WriteString("  GitHub       aucune autorisation pour ce projet ; une autorisation déjà enregistrée sur ce poste reste inchangée\n")
+		row("GitHub", ui18n.T("initwiz.review.github_disabled"))
 	}
 	if len(a.MCPConnectors) == 0 {
-		b.WriteString("  MCP          aucun sélectionné\n")
+		row("MCP", ui18n.T("initwiz.mcp_none"))
 	} else {
-		fmt.Fprintf(&b, "  MCP          %s\n", strings.Join(a.MCPConnectors, ", "))
+		row("MCP", strings.Join(a.MCPConnectors, ", "))
 		for _, id := range a.MCPConnectors {
-			reason, removed := RemovedMCPIDs[id]
+			reason, removed := RemovedMCPReason(id)
 			if !removed {
 				continue
 			}
-			fmt.Fprintf(&b, "               %s : %s\n", id, reason)
+			fmt.Fprintf(&b, "               %s\n", ui18n.Tf("initwiz.review.mcp_removed", map[string]any{
+				"ID":     id,
+				"Reason": reason,
+			}))
 		}
 		for _, choice := range MCPSelections() {
 			if !containsMCPConnector(a.MCPConnectors, choice.ID) {
@@ -1219,83 +1252,85 @@ func FormatInitReview(plan InitPlan) string {
 		}
 	}
 	if len(a.Skills) == 0 {
-		b.WriteString("  skills       aucun skill de projet sélectionné\n")
+		row("skills", ui18n.T("initwiz.review.skills_none"))
 	} else {
-		storage := "versionnés dans .codebox/lock.json"
+		storage := ui18n.T("initwiz.review.skills_versioned")
 		if a.SkillsLocalOnly {
-			storage = "propres à ce poste ; non partagés avec les clones du repo"
+			storage = ui18n.T("initwiz.review.skills_local_only")
 		}
-		fmt.Fprintf(&b, "  skills       %s\n", storage)
+		row("skills", storage)
 		for _, id := range a.Skills {
 			lock := plan.SkillLocks[id]
-			fmt.Fprintf(&b, "               %s à %s (sha256:%s)\n", id, lock.Revision, lock.SHA256[:12])
+			fmt.Fprintf(&b, "               %s\n", ui18n.Tf("initwiz.review.skill_pin", map[string]any{
+				"ID":       id,
+				"Revision": lock.Revision,
+				"Digest":   lock.SHA256[:12],
+			}))
 		}
-		b.WriteString("               les skills sélectionnés sont des artefacts d'instructions, pas une frontière de sécurité\n")
+		b.WriteString("               " + ui18n.T("initwiz.review.skills_security_note") + "\n")
 		if a.SkillsLocalOnly {
-			b.WriteString("               une sélection locale n'ajoute aucune règle gérée à AGENTS.md\n")
+			b.WriteString("               " + ui18n.T("initwiz.review.skills_local_agents_note") + "\n")
 		}
 	}
-	b.WriteString("  état         versionné dans .codebox/ (partagé avec les clones du repo)\n")
-	fmt.Fprintf(&b, "  manifeste    %s\n", plan.ManifestPath)
-	fmt.Fprintf(&b, "  lockfile     %s\n", plan.LockPath)
+	row(ui18n.T("initwiz.label.state"), ui18n.T("initwiz.review.state_versioned"))
+	row(ui18n.T("initwiz.label.manifest"), plan.ManifestPath)
+	row("lockfile", plan.LockPath)
 	if plan.LocalSkillsPath != "" {
-		action := "l'ancienne sélection propre à ce poste sera supprimée après migration vers le stockage versionné"
+		action := ui18n.T("initwiz.review.local_skills_migrated")
 		if a.SkillsLocalOnly {
-			action = "identifiants et révisions sélectionnés stockés ici (mode 0600 ; non commités)"
+			action = ui18n.T("initwiz.review.local_skills_stored")
 			if len(a.Skills) == 0 {
-				action = "sélection vide ; les révisions locales existantes seront effacées (mode 0600 ; non commitées)"
+				action = ui18n.T("initwiz.review.local_skills_cleared")
 			}
 		}
-		fmt.Fprintf(&b, "  skills locaux %s (%s)\n", plan.LocalSkillsPath, action)
+		row(ui18n.T("initwiz.label.local_skills"), fmt.Sprintf("%s (%s)", plan.LocalSkillsPath, action))
 	}
-	b.WriteString("\nTéléchargements et activation :\n")
+	b.WriteString("\n" + ui18n.T("initwiz.review.downloads_header") + "\n")
 	if len(plan.SkillEntries) > 0 {
-		b.WriteString("  Les archives des skills sélectionnés sont résolues et vérifiées dans le cache du poste pour ces révisions ; la sandbox les installe à son prochain lancement.\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.skills_resolved_note") + "\n")
 	} else if len(a.Skills) > 0 {
-		b.WriteString("  Les révisions de skills existantes sont conservées ; la sandbox les synchronise à son prochain lancement.\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.skills_kept_note") + "\n")
 	} else {
-		b.WriteString("  Aucune archive de skill de projet n'est sélectionnée.\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.skills_none_archive_note") + "\n")
 	}
 	if HasBrowserMCPSelection(a.MCPConnectors) {
-		b.WriteString("  Le profil de navigateur Debian pinné par hash et les paquets MCP sélectionnés se téléchargent dans la sandbox au premier lancement ; aucun navigateur du poste n'est utilisé.\n")
-		b.WriteString("  DevTools n'écoute que sur la boucle locale de la sandbox. Passer à cette image, ou la quitter, sur une sandbox existante exige une recréation explicite ; init ne recrée jamais de sandbox.\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.browser_download_note") + "\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.browser_devtools_note") + "\n")
 	}
-	b.WriteString("  L'initialisation ne démarre ni ne redémarre de sandbox.\n")
+	b.WriteString("  " + ui18n.T("initwiz.note.no_start") + "\n")
 	if initPlanMayRequireRecreate(plan) {
-		b.WriteString("  Certains réglages (navigateur, serveur de modèles local, agent, isolation ou ressources) sont fixés à la création : sur une sandbox existante, le prochain lancement proposera de sauvegarder le travail puis de la recréer.\n")
+		b.WriteString("  " + ui18n.T("initwiz.note.recreate_required") + "\n")
 	} else {
-		b.WriteString("  Les changements de MCP gérés prennent effet au prochain lancement, ce qui peut redémarrer la sandbox sans effacer son contenu.\n")
+		b.WriteString("  " + ui18n.T("initwiz.review.mcp_restart_note") + "\n")
 	}
 	if plan.RuntimeWorkspaceSealed || (plan.RuntimeDisplayName == "" && a.Runtime == RuntimeMicrosandbox) {
-		b.WriteString("\nLa sandbox reçoit une copie filtrée du projet : fichiers .env, fichiers ignorés,\n" +
-			"liens symboliques et fichiers signalés par la détection de secrets sont exclus par défaut ('codebox workspace status').\n")
+		b.WriteString("\n" + ui18n.T("initwiz.review.workspace_sealed") + "\n")
 	} else {
-		b.WriteString("\nCe runtime MONTE le projet dans la sandbox : tout son contenu y est lisible,\n" +
-			"y compris les secrets qu'il contient (un fichier .env bloque le démarrage).\n")
+		b.WriteString("\n" + ui18n.T("initwiz.review.workspace_mounted") + "\n")
 	}
 	for _, warning := range plan.Warnings {
-		fmt.Fprintf(&b, "\nAttention : %s\n", warning)
+		fmt.Fprintf(&b, "\n%s\n", ui18n.Tf("initwiz.warning_line", map[string]any{"Warning": warning}))
 	}
 	if plan.ExistingManifest != nil {
-		b.WriteString("\nUn manifeste de projet existe déjà et sera REMPLACÉ :\n")
+		b.WriteString("\n" + ui18n.T("initwiz.review.replace_existing") + "\n")
 		b.WriteString(formatManifestSummary(*plan.ExistingManifest))
 	} else if plan.ReplacingLegacyManifest {
-		b.WriteString("\nUn manifeste de projet obsolète (schéma antérieur à v9) existe déjà et sera REMPLACÉ par un nouveau manifeste v9.\n")
+		b.WriteString("\n" + ui18n.T("initwiz.review.replace_legacy") + "\n")
 	}
 	if plan.InstructionsChanged {
 		before, _ := managedSkillZone(plan.InstructionsBefore)
 		after, _ := managedSkillZone(plan.InstructionsAfter)
-		b.WriteString("\nDiff de la section gérée d'AGENTS.md (tout le texte hors de ce bloc est conservé octet pour octet) :\n")
-		b.WriteString("Si le filtre de copie marque AGENTS.md comme ignoré ou de type secret, il n'atteindra la sandbox qu'après une autorisation fichier par fichier.\n")
+		b.WriteString("\n" + ui18n.T("initwiz.diff.review_header") + "\n")
+		b.WriteString(ui18n.T("initwiz.diff.review_filter_note") + "\n")
 		if before == "" {
-			b.WriteString("  actuel : aucune section de skills gérée\n")
+			b.WriteString("  " + ui18n.T("initwiz.diff.review_current_none") + "\n")
 		} else {
-			fmt.Fprintf(&b, "--- actuel ---\n%s", ensureReviewNewline(before))
+			fmt.Fprintf(&b, "%s\n%s", ui18n.T("initwiz.diff.current_marker"), ensureReviewNewline(before))
 		}
 		if after == "" {
-			b.WriteString("+++ proposé : suppression de la section gérée\n")
+			b.WriteString(ui18n.T("initwiz.diff.proposed_remove") + "\n")
 		} else {
-			fmt.Fprintf(&b, "+++ proposé +++\n%s", ensureReviewNewline(after))
+			fmt.Fprintf(&b, "%s\n%s", ui18n.T("initwiz.diff.proposed_marker"), ensureReviewNewline(after))
 		}
 	}
 	return b.String()
@@ -1331,27 +1366,27 @@ func formatManifestSummary(pm ProjectManifest) string {
 			lines = append(lines, fmt.Sprintf("    %-12s %s", label, value))
 		}
 	}
-	add("projet", pm.Project)
+	add(ui18n.T("initwiz.label.project"), pm.Project)
 	add("runtime", pm.Runtime)
 	add("isolation", pm.Isolation)
-	add("modèle", pm.Model)
-	add("serveur local", formatLocalServerSummary(pm.Providers))
+	add(ui18n.T("initwiz.label.model"), pm.Model)
+	add(ui18n.T("initwiz.label.local_server"), formatLocalServerSummary(pm.Providers))
 	if pm.CPUs > 0 {
-		add("processeurs", fmt.Sprintf("%d", pm.CPUs))
+		add(ui18n.T("initwiz.label.cpus"), fmt.Sprintf("%d", pm.CPUs))
 	}
 	if pm.MemoryMB > 0 {
-		add("mémoire", fmt.Sprintf("%d MiB", pm.MemoryMB))
+		add(ui18n.T("initwiz.label.memory"), fmt.Sprintf("%d MiB", pm.MemoryMB))
 	}
-	add("identifiant", pm.CredentialRef)
-	add("stockage", pm.Storage)
+	add(ui18n.T("initwiz.label.credential"), pm.CredentialRef)
+	add(ui18n.T("initwiz.label.storage"), pm.Storage)
 	if len(pm.Skills) > 0 {
 		add("skills", strings.Join(pm.Skills, ", "))
 	}
 	if pm.SkillsLocalOnly {
-		add("stockage skills", "local-only")
+		add(ui18n.T("initwiz.label.skill_storage"), "local-only")
 	}
 	if len(lines) == 0 {
-		return "    (le manifeste existant ne définit rien)\n"
+		return "    " + ui18n.T("initwiz.manifest_summary.empty") + "\n"
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -1366,7 +1401,7 @@ func (w InitWizard) Apply(plan InitPlan, replace bool) error {
 			return err
 		}
 		if err := recoverProjectUpdateLocked(fs, plan.Answers.Root); err != nil {
-			return fmt.Errorf("récupération de la mise à jour de projet précédente : %w", err)
+			return fmt.Errorf("recover previous project update: %w", err)
 		}
 		return w.applyLocked(plan, replace)
 	})
@@ -1382,7 +1417,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	// guarantee would be only as strong as the snapshot.
 	existingManifest, readErr := ReadProjectManifest(fs, plan.ManifestPath)
 	if readErr == nil && !replace {
-		return fmt.Errorf("%s existe déjà ; relancez avec l'option de remplacement, ou modifiez-le directement", plan.ManifestPath)
+		return fmt.Errorf("%s already exists; re-run with the replace option, or edit it directly", plan.ManifestPath)
 	}
 	if readErr != nil && !os.IsNotExist(readErr) {
 		if !(errors.Is(readErr, ErrLegacySchema) && replace) {
@@ -1409,7 +1444,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	}
 	if readErr == nil {
 		if err := ValidateDependencySet(existingManifest, kept); err != nil {
-			return fmt.Errorf("récupérez ou réparez le projet avant de réinitialiser : %w", err)
+			return fmt.Errorf("recover or repair the project before reinitializing: %w", err)
 		}
 	}
 	dependencySetID := ""
@@ -1421,7 +1456,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	if dependencySetID == "" {
 		dependencySetID, err = newDependencySetID()
 		if err != nil {
-			return fmt.Errorf("création de l'identité de l'ensemble de dépendances : %w", err)
+			return fmt.Errorf("create dependency set ID: %w", err)
 		}
 	}
 	instructionsChanged := false
@@ -1441,7 +1476,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	}
 	if instructionsPath != "" {
 		if info, err := os.Lstat(instructionsPath); err == nil && !info.Mode().IsRegular() {
-			return fmt.Errorf("%s n'est pas un fichier régulier ; refus de modifier les instructions gérées", instructionsPath)
+			return fmt.Errorf("%s is not a regular file; refusing to modify managed instructions", instructionsPath)
 		} else if err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -1462,7 +1497,7 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	var localSelection LocalSkillSelections
 	if plan.Answers.SkillsLocalOnly {
 		if plan.LocalSkillsPath == "" {
-			return fmt.Errorf("le chemin de l'état local des skills n'a pas été résolu")
+			return fmt.Errorf("local skill state path was not resolved")
 		}
 		localSelection = LocalSkillSelections{Skills: append([]string(nil), plan.Answers.Skills...), Pins: cloneSkillLocks(plan.SkillLocks)}
 	}
@@ -1571,12 +1606,13 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 	if err := applyManagedFileMutations(fs, mutations); err != nil {
 		return err
 	}
-	w.print(fmt.Sprintf("Écrit %s\nÉcrit %s\n", plan.ManifestPath, plan.LockPath))
+	w.print(ui18n.Tf("initwiz.apply.wrote", map[string]any{"Path": plan.ManifestPath}) + "\n" +
+		ui18n.Tf("initwiz.apply.wrote", map[string]any{"Path": plan.LockPath}) + "\n")
 	if instructionsChanged {
-		w.print(fmt.Sprintf("Mis à jour %s\n", instructionsPath))
+		w.print(ui18n.Tf("initwiz.apply.updated", map[string]any{"Path": instructionsPath}) + "\n")
 	}
 	if plan.Answers.SkillsLocalOnly && len(plan.Answers.Skills) > 0 {
-		w.print("Skills conservés sur ce poste, hors du projet.\n")
+		w.print(ui18n.T("initwiz.apply.local_skills_kept") + "\n")
 	}
 	return nil
 }

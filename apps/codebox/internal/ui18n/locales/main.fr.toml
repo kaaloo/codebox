@@ -1,0 +1,227 @@
+# Messages CLI principaux, aide, langue, lancement/recréation, dispatcher, invocation et écran de sortie (français).
+
+"usage.body" = '''
+codebox — gérer la sandbox de codage isolée
+
+Usage :
+  codebox [commande] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open] [--lang <en|fr>]
+
+Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
+poste non configuré, la valeur par défaut est Microsandbox/full avec OpenCode :
+l'agent et l'interface tournent dans la sandbox. L'isolation backend est une
+option explicite qui exécute le backend dans la sandbox et attache l'interface
+du poste.
+
+Commandes :
+  start      Démarrer un backend sans attacher l'interface
+  acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
+  stop       Arrêter l'instance du projet courant (stop --all pour toutes les
+             instances codebox)
+  check      Vérifier le backend actif et la plateforme d'inférence
+  restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
+  recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
+             demande confirmation)
+  logs       Afficher les journaux du runtime sélectionné et quitter
+             (logs --follow pour les suivre)
+  shell      Ouvrir un shell dans le runtime sélectionné
+  clean      Supprimer la sandbox sélectionnée et son état local
+  doctor     Vérifier l'installation du runtime sélectionné
+  config     Afficher la configuration gérée ou régler la langue (explain, lang)
+  auth       Gérer les identifiants globaux (add, status, remove)
+  bindings   Approuver ou révoquer les liaisons d'identifiants optionnelles de
+             ce projet (list, approve, revoke)
+  trust      Approuver les entrées de projet liées à l'exécution (status,
+             approve)
+  mcp        Vérifier les endpoints MCP distants configurés (status)
+  ports      Gérer les ports de preview publiés à la demande (list, add, remove)
+  init       Configurer ce projet : mode de partage, modèle, ressources de la
+             sandbox, MCP distants et référence d'identifiant.
+             Interactif par défaut ; voir 'codebox init --help' pour les options.
+  workspace  Gérer le workspace de la sandbox : ce qui
+             franchit la frontière, les ré-inclusions par fichier, le
+             rafraîchissement et l'export relu (status, sync, allow, deny,
+             export). Le dossier du projet sur le poste n'est jamais monté.
+  setup      Configurer le poste : prérequis, identifiants, identité, modèle,
+             puis installer le runtime géré (setup doctor pour le diagnostic
+             en lecture seule)
+  stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
+  plugins    Afficher les plugins compilés, leurs capacités et les défauts
+  update     Relire et appliquer les mises à jour de skills pinnées du projet
+  version    Afficher l'identité de compilation
+  help       Afficher cette aide
+
+Sélection des plugins (runtime, agent, trousseau) :
+  Lancez 'codebox plugins' pour lister les plugins compilés et leurs capacités.
+  Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
+  la microVM et son workspace est isolé (aucun fichier du poste n'est monté).
+  Passez --runtime <id> (ou CODEBOX_RUNTIME), --agent <id> (ou CODEBOX_AGENT)
+  et --credential-store <id> (ou CODEBOX_CREDENTIAL_STORE) pour remplacer les
+  défauts ; un flag explicite l'emporte toujours. agent-vm monte le dossier,
+  transmet l'identifiant à la sandbox en clair et exige
+  --acknowledge-guest-credentials pour démarrer.
+
+  Un .env du dossier de travail n'est pas chargé implicitement ; les variables
+  exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
+  'codebox setup' ou 'codebox auth add openai-compatible'.
+
+Isolation :
+  --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
+  sandbox ; le poste n'est qu'un terminal de passage.
+  --isolation backend : l'agent tourne comme serveur dans la sandbox et
+  l'interface s'y attache depuis le poste. CODEBOX_ISOLATION est utilisée quand
+  aucun flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque
+  runtime gère l'identifiant dans chaque mode est décrite ci-dessus.'''
+
+"lang.auto" = "langue : auto ({{.Code}}, {{.Source}})"
+"lang.err.config_unsupported" = "langue non prise en charge {{.Value}} (attendu : en, fr ou auto)"
+"lang.err.env_unsupported" = "{{.Env}} : langue non prise en charge {{.Value}} (attendu : en ou fr)"
+"lang.err.flag_missing" = "--lang exige une langue : en ou fr"
+"lang.err.flag_unsupported" = "--lang : langue non prise en charge {{.Value}} (attendu : en ou fr)"
+"lang.err.single_lang" = "Sélectionnez exactement une langue."
+"lang.err.unsupported" = "langue non prise en charge (attendu : en ou fr)"
+"lang.err.user_unsupported" = "paramètres utilisateur.language : langue non prise en charge {{.Value}} (attendu : en ou fr)"
+"lang.set" = "langue : {{.Code}}"
+"lang.usage" = "Usage : codebox config lang [en|fr|auto]"
+
+"cli.err.agent_flag_missing" = "--agent exige un identifiant d'agent (ex. opencode ou pi)"
+"cli.err.agentvm_cpus_range" = "{{.Source}} demandent {{.CPUs}} processeurs ; le runtime agent-vm accepte 1 à {{.Max}}"
+"cli.err.agentvm_disk_negative" = "{{.Source}} demandent un disque négatif ({{.DiskGB}} Go)"
+"cli.err.agentvm_memory_negative" = "{{.Source}} demandent une mémoire négative ({{.MemoryGB}} Go)"
+"cli.err.all_duplicate" = "--all ne peut être fourni qu'une fois"
+"cli.err.backend_wait_healthy" = "{{.Err}}\n  Lancez 'codebox logs --runtime {{.Runtime}}' pour voir la cause, ou 'codebox restart --runtime {{.Runtime}}' pour la recréer."
+"cli.err.bindings_requires_project" = "bindings exige un dossier de projet : {{.Err}}"
+"cli.err.code_removed" = "La commande 'code' a été supprimée : lancez 'codebox' sans commande pour démarrer le runtime sélectionné (Microsandbox/full par défaut)."
+"cli.err.config_unknown_subcmd" = "Commande config inconnue : {{.Cmd}} (attendu explain ou lang)"
+"cli.err.credential_store_flag_missing" = "--credential-store exige un identifiant de trousseau"
+"cli.err.follow_duplicate" = "--follow ne peut être fourni qu'une fois"
+"cli.err.follow_logs_only" = "--follow est réservé à la commande logs"
+"cli.err.gateway_no_native_store" = "aucun trousseau natif n'est disponible pour la session de passerelle ; lancez codebox secrets login"
+"cli.err.github_origin_unusable" = "le flux GitHub approuvé ne peut pas utiliser l'origine de ce projet ; aucune modification du runtime n'a été faite : {{.Err}}"
+"cli.err.host_memory_too_low" = "la mémoire du poste est trop faible pour allouer la mémoire de la sandbox"
+"cli.err.host_no_cpus" = "la détection des ressources du poste ne signale aucun processeur logique disponible pour la sandbox"
+"cli.err.host_resources_detect" = "impossible de déterminer la capacité CPU et mémoire du poste ; impossible d'appliquer la limite de ressources de la sandbox : {{.Err}}"
+"cli.err.host_resources_incomplete" = "la détection des ressources du poste a renvoyé une capacité CPU ou mémoire incomplète ; impossible d'appliquer la limite de ressources de la sandbox"
+"cli.err.isolation_flag_missing" = "--isolation exige une valeur : backend ou full"
+"cli.err.manifest_cpus_range" = "le manifeste du projet demande {{.CPUs}} processeurs ; le runtime de la sandbox accepte 1 à {{.Max}}"
+"cli.err.manifest_memory_range" = "le manifeste du projet demande {{.MemoryMB}} MiB ; le runtime de la sandbox accepte 1 à {{.Max}}"
+"cli.err.mcp_selection_resolve" = "impossible de résoudre la sélection MCP gérée du projet : {{.Err}}"
+"cli.err.network_flag_missing" = "--network exige une valeur : strict, registries ou open"
+"cli.err.opencode_cli_missing" = "la CLI 'opencode' est requise pour attacher l'interface mais est introuvable dans le PATH ; installez-la avec 'npm install -g @opencode/cli@{{.Version}}'"
+"cli.err.opencode_v2_required" = "OpenCode v2 est requis sur le poste ; installez-le avec 'npm install -g @opencode/cli@{{.Version}}'"
+"cli.err.ports_invalid_source" = "correspondance de ports ({{.Source}}) invalide : {{.Err}}"
+"cli.err.project_ports_invalid" = "correspondance de ports du projet invalide : {{.Err}}"
+"cli.err.project_resources_inspect" = "impossible d'inspecter les réglages de ressources du projet : {{.Err}}"
+"cli.err.project_runtime_config_invalid" = "configuration runtime.config du projet invalide : {{.Err}}"
+"cli.err.project_skills_resolve" = "impossible de résoudre les skills pinnées du projet avant de modifier le runtime : {{.Err}}"
+"cli.err.project_update_recover" = "impossible de récupérer la mise à jour des dépendances du projet : {{.Err}}\nSi la récupération a refusé de modifier les fichiers gérés, inspectez le journal et lancez 'codebox update --recover --rollback' pour restaurer la paire précédente à partir des sauvegardes"
+"cli.err.removed_runtime_flag" = "l'option {{.Flag}} a été supprimée ; utilisez '--runtime {{.Target}}'"
+"cli.err.resolve_providers" = "impossible de résoudre les plateformes d'inférence : {{.Err}}"
+"cli.err.runtime_flag_missing" = "--runtime exige un identifiant de runtime (ex. microsandbox ou agent-vm)"
+"cli.err.sandbox_cpus_range" = "{{.Source}} demandent {{.CPUs}} processeurs ; le runtime de la sandbox accepte 1 à {{.Max}}"
+"cli.err.sandbox_memory_range" = "{{.Source}} demandent {{.MemoryMB}} MiB ; le runtime de la sandbox accepte 1 à {{.Max}}"
+"cli.err.secret_source_missing_project_id" = "{{.Sentinel}} : la source de secrets {{.Source}} exige secrets.config.projectId dans le manifeste du projet"
+"cli.err.secret_source_unsupported" = "{{.Sentinel}} : la source de secrets de projet {{.Source}} n'est pas prise en charge par ce runtime"
+"cli.err.single_agent" = "Sélectionnez exactement un agent."
+"cli.err.single_isolation" = "Sélectionnez exactement un niveau d'isolation."
+"cli.err.single_network" = "Sélectionnez exactement un mode réseau."
+"cli.err.single_runtime" = "Sélectionnez exactement un runtime."
+"cli.err.skills_require_sealed_runtime" = "les skills du projet exigent un runtime à workspace isolé ({{.Runtime}} ne le prend pas en charge) ; aucune modification du runtime n'a été faite"
+"cli.err.trust_requires_project" = "trust exige un dossier de projet : {{.Err}}"
+"cli.err.unapproved_execution_inputs" = "ce projet déclare des entrées qui exécutent du code ou lancent des processus (greffons OpenCode et commandes MCP, extensions et réglages Pi), et elles ne sont pas approuvées pour leur contenu actuel :\n{{.Lines}}\nRelisez-les, puis lancez 'codebox trust approve' pour enregistrer l'approbation du contenu actuel"
+"cli.err.unknown_arg" = "Argument inconnu : {{.Arg}}"
+"cli.err.update_requires_project" = "update exige un dossier de projet configuré : {{.Err}}"
+"cli.err.user_browser_image_unpinned" = "image navigateur utilisateur {{.Image}} non épinglée : une empreinte @sha256: est requise"
+"cli.err.user_guest_image_unpinned" = "image invitée utilisateur {{.Image}} non épinglée : une empreinte @sha256: est requise"
+"cli.err.user_runtime_config_invalid" = "configuration defaults.runtime.config invalide : {{.Err}}"
+"cli.err.workspace_requires_project" = "workspace exige un dossier de projet : {{.Err}}"
+
+"cli.notice.network_registries" = "Mode réseau temporaire : registries (registres de paquets autorisés en plus du mode strict ; webfetch/websearch désactivés). Un lancement standard revient en mode strict."
+"cli.prompt.yn" = "(o/N) "
+
+"cli.recreate.apply_failed" = "La récupération dans votre dossier a échoué : {{.Err}} (le patch de sauvegarde reste disponible)."
+"cli.recreate.backup_patch_failed" = "Sauvegarde automatique du patch impossible : {{.Err}}"
+"cli.recreate.backup_saved" = "Sauvegarde automatique enregistrée : {{.Path}}"
+"cli.recreate.backup_start_failed" = "Sauvegarde automatique impossible avant recréation : {{.Err}}"
+"cli.recreate.cancelled" = "recréation annulée ; rien n'a été détruit"
+"cli.recreate.check_changes_failed" = "Impossible de vérifier les modifications de la sandbox : {{.Err}}"
+"cli.recreate.confirm_desc" = "Les sessions, outils installés et fichiers propres à la sandbox seront supprimés."
+"cli.recreate.confirm_prompt" = "Recréer {{.Runtime}} et perdre cet état ? (o/N) "
+"cli.recreate.confirm_title" = "Recréer la sandbox ({{.Runtime}}) ?"
+"cli.recreate.destructive_warning" = "Attention : recreate --runtime {{.Runtime}} reconstruit de zéro l'environnement {{.Runtime}} et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox."
+"cli.recreate.launch_desc" = "Cause : {{.Reason}}\nLa recréation supprime les sessions de l'agent, les outils installés dans la sandbox et les fichiers non appliqués dans votre dossier, puis relance l'agent automatiquement."
+"cli.recreate.launch_prompt" = "Recréer la sandbox et démarrer l'agent ? (o/N) "
+"cli.recreate.launch_title" = "Recréer la sandbox maintenant ?"
+"cli.recreate.needed_notice" = "La sandbox ({{.Instance}}) doit être recréée : {{.Reason}}."
+"cli.recreate.no_unrecovered_changes" = "Aucune modification non récupérée dans la sandbox."
+"cli.recreate.non_tty_refusal" = "recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --runtime {{.Runtime}}' puis 'codebox start --runtime {{.Runtime}}' si vous voulez vraiment recréer"
+"cli.recreate.not_confirmed" = "non confirmé ; rien n'a été détruit"
+"cli.recreate.recover_hint" = "Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'."
+
+"cli.source.project_manifest" = "le manifeste du projet"
+"cli.source.user_settings" = "les réglages utilisateur"
+
+"cli.status.preparing_agent" = "Préparation de l'agent…"
+"cli.status.recreate_next_step" = "Lancez 'codebox' pour démarrer l'agent."
+"cli.status.starting_sandbox" = "Démarrage de la sandbox pour {{.Project}}…"
+
+"cli.usage.config" = "Usage : codebox config <explain|lang>"
+
+"cli.warn.default_agent_fallback" = "Attention : {{.Err}} ; utilisation de l'agent par défaut"
+"cli.warn.default_sandbox_sizing" = "Attention : {{.Err}} ; utilisation du dimensionnement de sandbox par défaut"
+"cli.warn.generic" = "Attention : {{.Msg}}"
+"cli.warn.host_resources_limited" = "ressources du poste limitées ; détail : codebox doctor"
+"cli.warn.local_server_unreachable" = "le serveur de modèles local {{.Name}} ({{.BaseURL}}) ne répond pas ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'"
+"cli.warn.mcp_selection_unreadable" = "Attention : la sélection MCP gérée du projet est illisible ({{.Err}}) ; poursuite sans elle"
+"cli.warn.network_open" = "Attention : mode réseau temporaire open (accès Internet public et webfetch/websearch autorisés pour cette session ; LAN privé bloqué). Un lancement standard revient en mode strict."
+"cli.warn.opencode_config_unreadable" = "Attention : la configuration OpenCode du projet est illisible ({{.Err}}) ; poursuite sans l'analyse des conflits"
+"cli.warn.opencode_conflicts_detail" = "Attention : des champs OpenCode gérés diffèrent de la configuration du projet :\n{{.Conflicts}}"
+"cli.warn.opencode_conflicts_short" = "des réglages OpenCode du projet sont remplacés par les réglages gérés ; détail : codebox config explain"
+"cli.warn.opencode_resume_short" = "reprise automatique indisponible ; les sessions restent accessibles dans OpenCode"
+"cli.warn.providers_unresolvable" = "Attention : les plateformes d'inférence ne peuvent pas être résolues ({{.Err}}) ; poursuite sans elles"
+"cli.warn.workspace_dir_override" = "Avertissement : la source du workspace est remplacée par {{.Env}}={{.Dir}} (racine du projet : {{.Root}})"
+
+"dispatch.err.backend_unhealthy_hint" = "{{.Err}}\n  Lancez 'codebox logs' pour inspecter le backend"
+"dispatch.err.no_sealed_runtime" = "aucun runtime à workspace isolé n'est disponible dans cette compilation"
+"dispatch.err.workspace_requires_sealed" = "le runtime {{.Runtime}} n'utilise pas de workspace isolé ; la commande workspace s'applique uniquement aux runtimes à workspace isolé"
+"dispatch.warn.shared_secrets_unconfigured" = "Attention : les secrets de développement partagés ne sont pas configurés ({{.Err}})"
+
+"inv.err.fallback_store_conflict" = "les options --fallback et --credential-store {{.Store}} sont incompatibles"
+"inv.err.no_native_store" = "aucun trousseau natif sur cette plateforme ; indiquez --credential-store file ou --fallback pour utiliser le magasin de fichiers réservé au propriétaire après consentement"
+"inv.err.single_credential_store" = "Sélectionnez exactement un trousseau d'identifiants."
+
+"exit.branch.pushed" = "Branche pushée : {{.Branch}}"
+"exit.branch.pushed_draft_pr" = "Branche pushée : {{.Branch}}, pull request en draft : {{.URL}}"
+"exit.branch.pushed_pr" = "Branche pushée : {{.Branch}}, pull request : {{.URL}}"
+"exit.branch.pushed_pr_unverified" = "Branche pushée : {{.Branch}} (pull request non vérifiée : gh ou réseau indisponible)"
+"exit.branch.unpushed" = "Branche créée dans la sandbox mais non pushée : {{.Branch}}"
+"exit.err.read_branches" = "Impossible de lire les branches de la sandbox ; l'état du push et de la pull request n'a pas pu être vérifié."
+"exit.err.read_changes" = "Impossible de lire les modifications de la sandbox ; lancez 'codebox workspace apply' pour les vérifier."
+"exit.err.recovery_failed" = "La récupération a échoué : {{.Err}}"
+"exit.memory.gb_frac" = "{{.Whole}},{{.Frac}} Go"
+"exit.memory.gb_whole" = "{{.Whole}} Go"
+"exit.recovery_prompt.apply" = "Les récupérer maintenant (codebox workspace apply)"
+"exit.recovery_prompt.later" = "Plus tard"
+"exit.resume.default_duration" = "environ 30 secondes"
+"exit.resume_hint" = "Pour reprendre cette session : codebox"
+"exit.session_ended" = "Session terminée."
+"exit.stop.failed" = "L'arrêt a échoué : {{.Err}}"
+"exit.stop.keep" = "Non (recommandé) : la reprise est immédiate."
+"exit.stop.keep_with_memory" = "Non (recommandé) : la reprise est immédiate ; elle garde {{.Memory}} de mémoire réservés."
+"exit.stop.kept_running" = "La sandbox reste démarrée."
+"exit.stop.non_tty_running" = "La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter."
+"exit.stop.stopped" = "La sandbox est arrêtée."
+"exit.stop.title" = "Arrêter la sandbox ?"
+"exit.stop.yes" = "Oui : la mémoire est libérée."
+"exit.stop.yes_with_duration" = "Oui : la mémoire est libérée ; la prochaine reprise prend {{.Duration}}."
+
+["cli.doctor.local_server_reachable"]
+one = "Serveur de modèles local : {{.Name}} ({{.BaseURL}}) — joignable ({{.Count}} modèle ; port du poste {{.Port}})"
+other = "Serveur de modèles local : {{.Name}} ({{.BaseURL}}) — joignable ({{.Count}} modèles ; port du poste {{.Port}})"
+
+["exit.recovery_prompt.title"]
+one = "L'agent a modifié {{.Count}} fichier dans la sandbox, non récupéré dans votre dossier."
+other = "L'agent a modifié {{.Count}} fichiers dans la sandbox, non récupérés dans votre dossier."
+
+["exit.unrecovered_non_tty"]
+one = "L'agent a modifié {{.Count}} fichier dans la sandbox, non récupéré dans votre dossier. Lancez 'codebox workspace apply' pour les récupérer."
+other = "L'agent a modifié {{.Count}} fichiers dans la sandbox, non récupérés dans votre dossier. Lancez 'codebox workspace apply' pour les récupérer."

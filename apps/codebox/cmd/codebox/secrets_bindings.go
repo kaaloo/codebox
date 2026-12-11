@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // `codebox secrets bindings ...` and `codebox secrets profile ...` (Phase
@@ -40,7 +42,7 @@ func parseProjectSecretBindingsArgs(args []string) (projectSecretBindingsOptions
 		switch a {
 		case "--root", "--profile", "--component", "--name", "--guest-env", "--destination", "--delivery":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return opts, fmt.Errorf("%s exige une valeur", a)
+				return opts, errors.New(ui18n.Tf("secrets.error.flag_requires_value", map[string]any{"Flag": a}))
 			}
 			i++
 			value := args[i]
@@ -59,14 +61,17 @@ func parseProjectSecretBindingsArgs(args []string) (projectSecretBindingsOptions
 				opts.Destin = append(opts.Destin, value)
 			case "--delivery":
 				if value != codebox.ProjectSecretDeliveryProxy && value != codebox.ProjectSecretDeliveryGuest {
-					return opts, fmt.Errorf("--delivery doit valoir %q ou %q", codebox.ProjectSecretDeliveryProxy, codebox.ProjectSecretDeliveryGuest)
+					return opts, errors.New(ui18n.Tf("secrets.bindings.error.invalid_delivery", map[string]any{
+						"Proxy": codebox.ProjectSecretDeliveryProxy,
+						"Guest": codebox.ProjectSecretDeliveryGuest,
+					}))
 				}
 				opts.Delivery = value
 			}
 			seen[a] = true
 		case "--clear", "--fallback", "--yes":
 			if seen[a] {
-				return opts, fmt.Errorf("%s ne peut être indiqué qu'une fois", a)
+				return opts, errors.New(ui18n.Tf("secrets.error.flag_once", map[string]any{"Flag": a}))
 			}
 			seen[a] = true
 			switch a {
@@ -79,7 +84,7 @@ func parseProjectSecretBindingsArgs(args []string) (projectSecretBindingsOptions
 			}
 		default:
 			if strings.HasPrefix(a, "-") {
-				return opts, fmt.Errorf("option inconnue de secrets bindings %q", a)
+				return opts, errors.New(ui18n.Tf("secrets.bindings.error.unknown_flag", map[string]any{"Flag": a}))
 			}
 			positional = append(positional, a)
 		}
@@ -99,7 +104,7 @@ func parseProjectSecretBindingsArgs(args []string) (projectSecretBindingsOptions
 		positional = positional[1:]
 	}
 	if len(positional) > 0 {
-		return opts, fmt.Errorf("argument inattendu %q", positional[0])
+		return opts, errors.New(ui18n.Tf("secrets.bindings.error.unexpected_arg", map[string]any{"Arg": positional[0]}))
 	}
 	return opts, nil
 }
@@ -143,7 +148,7 @@ func secretsProfileCmd(args []string) (int, error) {
 		return 2, err
 	}
 	if opts.Clear && opts.Profile != "" {
-		return 2, fmt.Errorf("indiquez soit un nom de profil, soit --clear, mais pas les deux")
+		return 2, errors.New(ui18n.T("secrets.profile.error.conflict"))
 	}
 	store, err := projectSecretStoreForCLI(opts.Root, opts.Fallback)
 	if err != nil {
@@ -153,19 +158,19 @@ func secretsProfileCmd(args []string) (int, error) {
 		return 1, err
 	}
 	if opts.Clear {
-		fmt.Println("Profil de secrets de projet actif effacé. Aucun secret de projet n'est livré tant qu'un profil n'est pas sélectionné à nouveau.")
+		fmt.Println(ui18n.T("secrets.profile.cleared"))
 		return 0, nil
 	}
-	fmt.Printf("Profil de secrets de projet actif pour %s : %s.\n", store.Root(), opts.Profile)
-	fmt.Println("Les liaisons approuvées pour ce profil sont livrées au prochain démarrage.")
+	fmt.Println(ui18n.Tf("secrets.profile.selected", map[string]any{
+		"Root":    store.Root(),
+		"Profile": opts.Profile,
+	}))
 	return 0, nil
 }
 
 func secretsBindingsCmd(args []string) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox secrets bindings <list|approve|revoke> [--root PATH] [--profile NAME] [--fallback]")
-		fmt.Fprintln(os.Stderr, "  --fallback sélectionne le magasin de fichiers réservé à votre utilisateur, pour les postes sans magasin natif utilisable (Linux sans session, sans Secret Service)")
-		fmt.Fprintln(os.Stderr, "  approve demande confirmation sauf avec --yes ; une approbation non interactive exige --yes")
+		fmt.Fprintln(os.Stderr, ui18n.T("secrets.bindings.usage"))
 		return 2, nil
 	}
 	switch args[0] {
@@ -176,7 +181,7 @@ func secretsBindingsCmd(args []string) (int, error) {
 	case "revoke":
 		return secretsBindingsRevokeCmd(args[1:])
 	default:
-		return 2, fmt.Errorf("commande inconnue de secrets bindings %q (attendu : list, approve ou revoke)", args[0])
+		return 2, errors.New(ui18n.Tf("secrets.bindings.error.unknown_subcommand", map[string]any{"Subcommand": args[0]}))
 	}
 }
 
@@ -195,36 +200,44 @@ func secretsBindingsListCmd(args []string) (int, error) {
 	}
 	profile := record.Profile
 	if profile == "" {
-		profile = "(aucun sélectionné)"
+		profile = ui18n.T("secrets.bindings.list.no_profile")
 	}
-	fmt.Printf("Liaisons de secrets de projet pour %s (profil : %s)\n", store.Root(), profile)
+	fmt.Println(ui18n.Tf("secrets.bindings.list.header", map[string]any{
+		"Root":    store.Root(),
+		"Profile": profile,
+	}))
 	if len(record.Bindings) == 0 {
-		fmt.Println("  Aucune liaison approuvée.")
+		fmt.Println(ui18n.T("secrets.bindings.list.none"))
 	} else {
 		guestReadable := 0
 		for _, b := range record.Bindings {
 			if b.GuestReadable() {
 				guestReadable++
-				fmt.Printf("  %s#%s -> LISIBLE DANS LA SANDBOX (écrit dans %s)\n", b.Component, b.Name, b.Component)
-				fmt.Printf("      la valeur réelle est livrée sous forme de fichier ; l'agent et tout ce qu'il exécute peuvent la lire\n")
+				fmt.Println(ui18n.Tf("secrets.bindings.list.guest_entry", map[string]any{
+					"Component": b.Component,
+					"Name":      b.Name,
+				}))
 				continue
 			}
-			fmt.Printf("  %s#%s -> %s (protégé par le proxy)\n", b.Component, b.Name, b.GuestEnv)
-			fmt.Printf("      destinations : %s (approbation locale au poste, jamais versionnée)\n", strings.Join(b.Destinations, ", "))
+			fmt.Println(ui18n.Tf("secrets.bindings.list.proxy_entry", map[string]any{
+				"Component":    b.Component,
+				"Name":         b.Name,
+				"GuestEnv":     b.GuestEnv,
+				"Destinations": strings.Join(b.Destinations, ", "),
+			}))
 		}
 		if guestReadable > 0 {
-			fmt.Printf("  %d liaison(s) livrent une valeur réelle dans la sandbox ; un instantané pris pendant la livraison les capture.\n", guestReadable)
+			fmt.Println(ui18n.Tp("secrets.bindings.list.guest_summary", guestReadable, nil))
 		}
 	}
 	if record.Pending != "" {
-		fmt.Printf("  NON LIVRABLE : %s\n", record.Pending)
+		fmt.Println(ui18n.Tf("secrets.bindings.list.undeliverable", map[string]any{"Reason": record.Pending}))
 	}
 	if len(record.Undelivered) > 0 {
 		sort.Strings(record.Undelivered)
-		fmt.Printf("  Importés mais non livrés : %s\n", strings.Join(record.Undelivered, ", "))
-		fmt.Println("  Approuvez-en une avec : codebox secrets bindings approve <profile> <component> <NAME> --destination <host>")
+		fmt.Println(ui18n.Tf("secrets.bindings.list.undelivered", map[string]any{"Names": strings.Join(record.Undelivered, ", ")}))
 	}
-	fmt.Println("Aucune valeur n'est jamais affichée ici, et approuver une liaison n'affiche ni ne copie aucune valeur.")
+	fmt.Println(ui18n.T("secrets.bindings.list.footer"))
 	return 0, nil
 }
 
@@ -234,18 +247,17 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 		return 2, err
 	}
 	if opts.Profile == "" || opts.Component == "" || opts.Name == "" {
-		return 2, fmt.Errorf("usage : codebox secrets bindings approve <profile> <component> <NAME> " +
-			"[--destination <host> ...] [--guest-env NAME] [--delivery proxy|guest]")
+		return 2, errors.New(ui18n.T("secrets.bindings.approve.usage"))
 	}
 	guestReadable := opts.Delivery == codebox.ProjectSecretDeliveryGuest
 	if !guestReadable && len(opts.Destin) == 0 {
-		return 2, fmt.Errorf("au moins une --destination est requise : approuver une destination est ce qui autorise la substitution de la valeur vers celle-ci")
+		return 2, errors.New(ui18n.T("secrets.bindings.approve.error.destination_required"))
 	}
 	if guestReadable && len(opts.Destin) > 0 {
-		return 2, fmt.Errorf("--delivery guest n'accepte pas --destination : la valeur est lue dans la sandbox, elle n'est pas substituée vers un poste")
+		return 2, errors.New(ui18n.T("secrets.bindings.approve.error.guest_forbids_destination"))
 	}
 	if guestReadable && opts.GuestEnv != "" {
-		return 2, fmt.Errorf("--delivery guest n'accepte pas --guest-env : la valeur est livrée sous forme de fichier, pas comme marqueur d'environnement")
+		return 2, errors.New(ui18n.T("secrets.bindings.approve.error.guest_forbids_guest_env"))
 	}
 	// Confirmation was declared by --yes but never read, so the flag promised
 	// a prompt that did not exist — including for --delivery guest, the action
@@ -258,7 +270,7 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 	// the credential store, unlock a collection, or fail with an unrelated
 	// lookup error instead of the --yes requirement.
 	if !opts.ConfirmYes && !projectSecretsTTYFn() {
-		return 2, fmt.Errorf("l'approbation non interactive exige --yes explicitement")
+		return 2, errors.New(ui18n.T("secrets.bindings.approve.error.noninteractive_requires_yes"))
 	}
 	store, err := projectSecretStoreForCLI(opts.Root, opts.Fallback)
 	if err != nil {
@@ -287,26 +299,40 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 		// otherwise refuse every start until it is withdrawn.
 		value, err := store.Get(context.Background(), binding.Profile, binding.Component, binding.Name)
 		if err != nil {
-			return 1, fmt.Errorf("impossible de lire %s (%s) pour vérifier qu'elle peut être livrée : %w", binding.Name, binding.Component, err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.bindings.approve.error.read_guest_value", map[string]any{
+					"Name":      binding.Name,
+					"Component": binding.Component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
 		if err := codebox.CheckGuestReadableValue(value); err != nil {
-			return 1, fmt.Errorf("%s (%s) ne peut pas être livrée comme valeur dotenv lisible dans la sandbox : %w\n"+
-				"Utilisez la livraison proxy par défaut si l'application joint le service par le réseau, ou attendez la livraison en fichier autonome pour celle-ci.",
-				binding.Name, binding.Component, err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.bindings.approve.error.undeliverable_guest_value", map[string]any{
+					"Name":      binding.Name,
+					"Component": binding.Component,
+					"Err":       err,
+				}),
+				err: err,
+			}
 		}
 	}
 	if guestReadable {
-		fmt.Printf("Approbation de %s#%s pour %s en LISIBLE DANS LA SANDBOX (écrit dans %s)\n",
-			binding.Component, binding.Name, binding.Profile, binding.Component)
-		fmt.Println("Ce n'est pas le mode protégé. La valeur réelle est écrite dans la sandbox pour qu'une application puisse la lire localement, ce qui signifie :")
-		fmt.Println("  - tout ce qui tourne dans cette sandbox, y compris l'agent, peut lire la valeur ;")
-		fmt.Println("  - elle reste lisible aussi longtemps que la sandbox la détient ;")
-		fmt.Println("  - un instantané pris pendant qu'elle est livrée la capture, et la supprimer ensuite ne nettoie pas cet instantané.")
-		fmt.Println("Réservez ce mode aux valeurs qu'une application doit consommer localement (un mot de passe de base de données, une clé de signature). Protégez plutôt par la livraison par défaut tout ce qui est joint par le réseau.")
+		fmt.Println(ui18n.Tf("secrets.bindings.approve.notice_guest", map[string]any{
+			"Component": binding.Component,
+			"Name":      binding.Name,
+			"Profile":   binding.Profile,
+		}))
 	} else {
-		fmt.Printf("Approbation de %s#%s pour %s -> variable dans la sandbox %s, destinations : %s\n",
-			binding.Component, binding.Name, binding.Profile, binding.GuestEnv, strings.Join(binding.Destinations, ", "))
-		fmt.Println("La valeur reste dans le trousseau ; seul son marqueur entre dans la sandbox, et il n'est substitué que vers ces destinations.")
+		fmt.Println(ui18n.Tf("secrets.bindings.approve.notice_proxy", map[string]any{
+			"Component":    binding.Component,
+			"Name":         binding.Name,
+			"Profile":      binding.Profile,
+			"GuestEnv":     binding.GuestEnv,
+			"Destinations": strings.Join(binding.Destinations, ", "),
+		}))
 	}
 	// Validate before writing. Approving used to record the binding and switch
 	// the active profile first, then check that it resolves — so a binding that
@@ -316,10 +342,16 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 	// created. Nothing is written until the resolution question is answered.
 	if !remoteProject {
 		if err := store.ValidateBindingAgainst(binding, opts.Profile); err != nil {
-			return 1, fmt.Errorf("cette approbation ne se résoudrait pas, donc rien n'a été enregistré : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("secrets.bindings.approve.error.unresolvable", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 	} else if err := validateRemoteBindingAgainstManifest(opts.Root, binding); err != nil {
-		return 1, fmt.Errorf("cette approbation distante ne correspond pas à la déclaration du projet, donc rien n'a été enregistré : %w", err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("secrets.bindings.approve.error.remote_mismatch", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
 	// An approval already in effect is reported as such: approvals are
 	// upserted, so declining a re-run that only changes a destination or the
@@ -337,18 +369,18 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 		}
 	}
 	if !opts.ConfirmYes {
-		description := "La valeur reste dans le trousseau ; cela enregistre quelle variable dans la sandbox ou quel fichier la reçoit."
+		description := ui18n.T("secrets.bindings.approve.confirm.description_proxy")
 		if guestReadable {
-			description = "Cela rend la valeur réelle lisible dans la sandbox, où tout processus, y compris l'agent, peut la lire."
+			description = ui18n.T("secrets.bindings.approve.confirm.description_guest")
 		}
-		confirm, err := projectSecretsConfirmFn("Approuver cette liaison ?", description, false)
+		confirm, err := projectSecretsConfirmFn(ui18n.T("secrets.bindings.approve.confirm.title"), description, false)
 		if err != nil {
 			return 1, err
 		}
 		if !confirm {
-			fmt.Println("Annulé. Aucune approbation enregistrée.")
+			fmt.Println(ui18n.T("secrets.bindings.approve.cancelled"))
 			if replacesExisting {
-				fmt.Println("Remarque : l'approbation précédente de cette liaison est inchangée et reste en vigueur.")
+				fmt.Println(ui18n.T("secrets.bindings.approve.cancelled_existing_remains"))
 			}
 			return 0, nil
 		}
@@ -366,9 +398,12 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 	// means the write itself did not land as intended and must not be reported
 	// as a working approval.
 	if _, _, err := store.ApprovedDeliveries(); err != nil {
-		return 1, fmt.Errorf("l'approbation a été enregistrée mais ne se résout pas : %w", err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("secrets.bindings.approve.error.recorded_unresolvable", map[string]any{"Err": err}),
+			err: err,
+		}
 	}
-	fmt.Println("Approuvé. Cela prend effet au prochain démarrage de la sandbox de ce projet.")
+	fmt.Println(ui18n.T("secrets.bindings.approve.done"))
 	return 0, nil
 }
 
@@ -378,7 +413,7 @@ func secretsBindingsRevokeCmd(args []string) (int, error) {
 		return 2, err
 	}
 	if opts.Profile == "" || opts.Component == "" || opts.Name == "" {
-		return 2, fmt.Errorf("usage : codebox secrets bindings revoke <profile> <component> <NAME>")
+		return 2, errors.New(ui18n.T("secrets.bindings.revoke.usage"))
 	}
 	store, err := projectSecretStoreForCLI(opts.Root, opts.Fallback)
 	if err != nil {
@@ -401,15 +436,21 @@ func secretsBindingsRevokeCmd(args []string) (int, error) {
 		return 1, err
 	}
 	if !removed {
-		fmt.Printf("Aucune approbation ne correspond à %s#%s pour le profil %s ; rien n'a changé.\n", opts.Component, opts.Name, opts.Profile)
+		fmt.Println(ui18n.Tf("secrets.bindings.revoke.not_found", map[string]any{
+			"Component": opts.Component,
+			"Name":      opts.Name,
+			"Profile":   opts.Profile,
+		}))
 		return 0, nil
 	}
-	fmt.Printf("Liaison de secret de projet %s#%s révoquée. La valeur importée reste dans le trousseau.\n", opts.Component, opts.Name)
+	fmt.Println(ui18n.Tf("secrets.bindings.revoke.done", map[string]any{
+		"Component": opts.Component,
+		"Name":      opts.Name,
+	}))
 	if wasGuestReadable {
-		fmt.Println("La valeur réelle reste lisible dans la sandbox en cours jusqu'à ce que le prochain démarrage applique la révocation. Lancez 'codebox start' (il applique la livraison) ou 'codebox restart'.")
-		fmt.Println("Un instantané pris pendant qu'elle était livrée la détient toujours ; révoquer ici ne peut pas atteindre cette copie.")
+		fmt.Println(ui18n.T("secrets.bindings.revoke.guest_note"))
 	} else {
-		fmt.Println("Lancez 'codebox restart' (ou 'codebox start') pour la désinscrire de la sandbox en cours : l'inscription proxy est retirée à la prochaine application, et la sandbox conserve un marqueur inerte jusqu'à son redémarrage.")
+		fmt.Println(ui18n.T("secrets.bindings.revoke.proxy_note"))
 	}
 	return 0, nil
 }

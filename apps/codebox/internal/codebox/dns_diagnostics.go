@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 const (
@@ -27,17 +28,17 @@ func ParseDNSNameservers(raw string) ([]string, error) {
 		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 	})
 	if len(fields) == 0 {
-		return nil, fmt.Errorf("CODEBOX_DNS_NAMESERVERS ne contient aucune adresse IP valide")
+		return nil, errors.New("CODEBOX_DNS_NAMESERVERS contains no valid IP addresses")
 	}
 	seen := make(map[string]bool, len(fields))
 	out := make([]string, 0, len(fields))
 	for _, entry := range fields {
 		addr, normalized, err := parseDNSNameserverEntry(entry)
 		if err != nil {
-			return nil, fmt.Errorf("CODEBOX_DNS_NAMESERVERS contient une adresse invalide %q (attendu : IP ou IP:port, ex. 9.9.9.9) : %w", entry, err)
+			return nil, fmt.Errorf("CODEBOX_DNS_NAMESERVERS contains invalid address %q (expected IP or IP:port, e.g. 9.9.9.9): %w", entry, err)
 		}
 		if addr.Is6() && addr.IsLinkLocalUnicast() {
-			return nil, fmt.Errorf("CODEBOX_DNS_NAMESERVERS ne peut pas utiliser une adresse IPv6 lien-local (%s) ; indiquez un serveur DNS routable (ex. 9.9.9.9)", entry)
+			return nil, fmt.Errorf("CODEBOX_DNS_NAMESERVERS cannot use a link-local IPv6 address (%s); specify a routable DNS server (e.g. 9.9.9.9)", entry)
 		}
 		if seen[normalized] {
 			continue
@@ -51,7 +52,7 @@ func ParseDNSNameservers(raw string) ([]string, error) {
 func parseDNSNameserverEntry(entry string) (netip.Addr, string, error) {
 	if addr, err := netip.ParseAddr(entry); err == nil {
 		if addr.Zone() != "" {
-			return addr, "", fmt.Errorf("zone réseau non prise en charge")
+			return addr, "", errors.New("network zone is not supported")
 		}
 		return addr, addr.String(), nil
 	}
@@ -60,10 +61,10 @@ func parseDNSNameserverEntry(entry string) (netip.Addr, string, error) {
 		return netip.Addr{}, "", err
 	}
 	if ap.Addr().Zone() != "" {
-		return ap.Addr(), "", fmt.Errorf("zone réseau non prise en charge")
+		return ap.Addr(), "", errors.New("network zone is not supported")
 	}
 	if ap.Port() == 0 {
-		return ap.Addr(), "", fmt.Errorf("le port doit être supérieur à 0")
+		return ap.Addr(), "", errors.New("port must be greater than 0")
 	}
 	return ap.Addr(), ap.String(), nil
 }
@@ -233,37 +234,20 @@ type GuestDNSDiagnostic struct {
 	GOOS         string
 }
 
-// Error formats the diagnostic in French with actionable remediation.
+// Error formats the localized diagnostic with actionable remediation.
 func (d *GuestDNSDiagnostic) Error() string {
 	if d == nil {
 		return ""
 	}
 	if d.HostDNS.LinkLocalIPv6Only {
 		resolvers := strings.Join(d.HostDNS.Nameservers, ", ")
+		data := map[string]any{"Host": d.Host, "Resolvers": resolvers}
 		if d.GOOS == "darwin" {
-			return fmt.Sprintf(
-				"la sandbox ne peut pas résoudre %s (alors que le poste y accède) : "+
-					"le poste n'expose qu'un serveur DNS IPv6 lien-local (%s, fréquent en partage de connexion), "+
-					"que Microsandbox ne sait pas encore relayer.\n"+
-					"Contournement : définissez un DNS routable sur le poste "+
-					"(ex. 'networksetup -setdnsservers Wi-Fi 9.9.9.9 2620:fe::fe') puis lancez 'codebox restart', "+
-					"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox'.",
-				d.Host, resolvers)
+			return ui18n.Tf("dns.guest.link_local_darwin", data)
 		}
-		return fmt.Sprintf(
-			"la sandbox ne peut pas résoudre %s (alors que le poste y accède) : "+
-				"le poste n'expose qu'un serveur DNS IPv6 lien-local (%s, fréquent en partage de connexion), "+
-				"que Microsandbox ne sait pas encore relayer.\n"+
-				"Contournement : configurez un serveur DNS routable sur le poste puis lancez 'codebox restart', "+
-				"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox'.",
-			d.Host, resolvers)
+		return ui18n.Tf("dns.guest.link_local", data)
 	}
-	return fmt.Sprintf(
-		"la sandbox ne peut pas résoudre %s alors que le poste y accède "+
-			"(Microsandbox lit les serveurs DNS du poste uniquement au démarrage de la sandbox).\n"+
-			"Lancez 'codebox restart' pour relire la configuration DNS actuelle du poste, "+
-			"ou 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --runtime microsandbox' si le réseau actuel ne fournit pas de DNS exploitable.",
-		d.Host)
+	return ui18n.Tf("dns.guest.stale", map[string]any{"Host": d.Host})
 }
 
 func (m *SealedGuestHost) dnsProbeHost() string {

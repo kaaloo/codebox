@@ -95,7 +95,7 @@ func TestApplyProjectUpdateRefusesSymlinkedProjectStateDirectory(t *testing.T) {
 	}
 	manifestBefore := readFileForTest(t, filepath.Join(outside, "project.json"))
 	lockBefore := readFileForTest(t, filepath.Join(outside, "lock.json"))
-	if err := plan.Apply(DefaultFS); err == nil || !strings.Contains(err.Error(), "dossier d'état de projet") {
+	if err := plan.Apply(DefaultFS); err == nil || !strings.Contains(err.Error(), "project state directory") {
 		t.Fatalf("Apply error = %v; want symlink refusal", err)
 	}
 	if !equalBytes(manifestBefore, readFileForTest(t, filepath.Join(outside, "project.json"))) || !equalBytes(lockBefore, readFileForTest(t, filepath.Join(outside, "lock.json"))) {
@@ -275,7 +275,7 @@ func TestRecoverProjectUpdateRefusesUnknownManifestOrLockEdits(t *testing.T) {
 			}
 			manifestBefore := readFileForTest(t, ProjectManifestPath(root))
 			lockBefore := readFileForTest(t, ProjectLockPath(root))
-			if err := RecoverProjectUpdate(DefaultFS, root); err == nil || !strings.Contains(err.Error(), "non enregistrés dans le journal") {
+			if err := RecoverProjectUpdate(DefaultFS, root); err == nil || !strings.Contains(err.Error(), "not recorded in pending journal") {
 				t.Fatalf("recovery error = %v, want refusal for unknown %s bytes", err, name)
 			}
 			if !equalBytes(manifestBefore, readFileForTest(t, ProjectManifestPath(root))) || !equalBytes(lockBefore, readFileForTest(t, ProjectLockPath(root))) {
@@ -548,7 +548,7 @@ func TestProjectUpdateRejectsStalePlan(t *testing.T) {
 	if err := WriteLockfile(DefaultFS, ProjectLockPath(root), oldLock); err != nil {
 		t.Fatal(err)
 	}
-	if err := plan.Apply(DefaultFS); err == nil || !strings.Contains(err.Error(), "après la création du plan de mise à jour") {
+	if err := plan.Apply(DefaultFS); err == nil || !strings.Contains(err.Error(), "after the update plan was created") {
 		t.Fatalf("Apply error = %v, want stale-plan refusal", err)
 	}
 	lock, err := ReadLockfile(DefaultFS, ProjectLockPath(root))
@@ -626,7 +626,7 @@ func TestLoadProjectSkillStateRejectsMismatchedDependencySet(t *testing.T) {
 	if err := WriteLockfile(DefaultFS, ProjectLockPath(root), lock); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err := LoadProjectSkillState(DefaultFS, root, t.TempDir(), "cb-update-test"); err == nil || !strings.Contains(err.Error(), "ensembles de dépendances différents") {
+	if _, _, _, _, err := LoadProjectSkillState(DefaultFS, root, t.TempDir(), "cb-update-test"); err == nil || !strings.Contains(err.Error(), "different dependency sets") {
 		t.Fatalf("LoadProjectSkillState error = %v, want mismatched-pair rejection", err)
 	}
 }

@@ -64,7 +64,7 @@ func sampleEndpoints() []plugins.InferenceEndpoint {
 					Default:    true,
 					Capabilities: plugins.ModelCapabilities{
 						StreamingToolCallsUnreliable: true,
-						StreamingToolCallsNote:       "streaming instable pour ce modèle",
+						StreamingToolCallsNote:       "streaming tool calls are unreliable for this model",
 					},
 				},
 				{
@@ -128,7 +128,7 @@ func TestPiPluginRegistrationAndConstraints(t *testing.T) {
 		Endpoints:     sampleEndpoints(),
 		SelectedModel: "openai-compatible/unreliable-model",
 	})
-	if err == nil || !strings.Contains(err.Error(), "streaming instable pour ce modèle") {
+	if err == nil || !strings.Contains(err.Error(), "streaming tool calls are unreliable for this model") || !strings.Contains(err.Error(), "excluded for Pi") {
 		t.Fatalf("unreliable model err = %v", err)
 	}
 	// ACP refused.

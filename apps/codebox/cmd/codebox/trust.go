@@ -1,23 +1,25 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 var launchTrustTTYFn = isTTY
 var launchTrustChoiceFn = func(detail string) (string, error) {
 	choice := "quit"
 	err := huhRun(huh.NewForm(huh.NewGroup(
-		huh.NewSelect[string]().Title("Ce projet peut exécuter des plugins et des commandes MCP.").
+		huh.NewSelect[string]().Title(ui18n.T("trust.launch_prompt.title")).
 			Description(detail).Options(
-			huh.NewOption("Approuver et démarrer", "approve"),
-			huh.NewOption("Voir le détail", "detail"),
-			huh.NewOption("Quitter", "quit"),
+			huh.NewOption(ui18n.T("trust.launch_prompt.approve"), "approve"),
+			huh.NewOption(ui18n.T("trust.launch_prompt.detail"), "detail"),
+			huh.NewOption(ui18n.T("trust.launch_prompt.quit"), "quit"),
 		).Value(&choice),
 	)))
 	return choice, err
@@ -33,15 +35,15 @@ func approveLaunchInputs(root string, inputs []codebox.UnapprovedInput) error {
 		return err
 	}
 	for _, plugin := range declared.Plugins {
-		paths = append(paths, "Plugin : "+plugin)
+		paths = append(paths, ui18n.Tf("trust.detail.plugin", map[string]any{"Value": plugin}))
 	}
 	for _, command := range declared.MCPCommands {
-		paths = append(paths, "Commande MCP : "+command)
+		paths = append(paths, ui18n.Tf("trust.detail.mcp_command", map[string]any{"Value": command}))
 	}
 	for _, endpoint := range declared.MCPEndpoints {
-		paths = append(paths, "Service MCP : "+endpoint)
+		paths = append(paths, ui18n.Tf("trust.detail.mcp_endpoint", map[string]any{"Value": endpoint}))
 	}
-	detail := fmt.Sprintf("%d entrée(s) à approuver. L'approbation reste sur ce poste et porte sur leur contenu actuel.", len(inputs))
+	detail := ui18n.Tp("trust.launch_prompt.summary", len(inputs), nil)
 	for {
 		choice, err := launchTrustChoiceFn(detail)
 		if err != nil {
@@ -53,7 +55,7 @@ func approveLaunchInputs(root string, inputs []codebox.UnapprovedInput) error {
 		case "detail":
 			detail = strings.Join(paths, "\n")
 		default:
-			return fmt.Errorf("démarrage annulé ; aucune entrée approuvée")
+			return errors.New(ui18n.T("trust.launch_cancelled"))
 		}
 	}
 }
@@ -68,7 +70,7 @@ func approveLaunchInputs(root string, inputs []codebox.UnapprovedInput) error {
 //	trust approve   # record approval for the current content of every input
 func trustCmd(args []string, projectRoot string) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox trust status | approve")
+		fmt.Fprintln(os.Stderr, ui18n.T("trust.usage"))
 		return 2, nil
 	}
 	switch args[0] {
@@ -78,11 +80,11 @@ func trustCmd(args []string, projectRoot string) (int, error) {
 		if err := codebox.ApproveExecutionInputs(codebox.DefaultFS, codebox.DefaultStateDir(), projectRoot); err != nil {
 			return 1, err
 		}
-		fmt.Println("Contenu actuel de chaque entrée d'exécution déclarée par ce projet approuvé.")
-		fmt.Println("La consignation reste locale au poste et ne voyage jamais avec le repo ; un fichier modifié exige une nouvelle approbation.")
+		fmt.Println(ui18n.T("trust.approved"))
+		fmt.Println(ui18n.T("trust.approved_note"))
 		return 0, nil
 	default:
-		return 2, fmt.Errorf("commande trust inconnue : %s (attendu : status ou approve)", args[0])
+		return 2, errors.New(ui18n.Tf("trust.unknown_command", map[string]any{"Command": args[0]}))
 	}
 }
 
@@ -98,36 +100,36 @@ func trustStatusCmd(projectRoot string) (int, error) {
 		return 1, err
 	}
 	if len(inputs.ExecutionInputPaths(projectRoot)) == 0 {
-		fmt.Println("Aucune entrée pertinente pour l'exécution trouvée dans ce projet.")
+		fmt.Println(ui18n.T("trust.status.none"))
 		return 0, nil
 	}
-	fmt.Println("Entrées pertinentes pour l'exécution dans ce projet :")
+	fmt.Println(ui18n.T("trust.status.header"))
 	if inputs.ConfigPath != "" && (len(inputs.Plugins) > 0 || len(inputs.MCPCommands) > 0) {
 		for _, p := range inputs.Plugins {
-			fmt.Printf("  greffon déclaré dans la configuration du projet : %s\n", p)
+			fmt.Printf("  %s\n", ui18n.Tf("trust.status.declared_plugin", map[string]any{"Value": p}))
 		}
 		for _, c := range inputs.MCPCommands {
-			fmt.Printf("  commande de serveur MCP déclarée dans la configuration du projet : %s\n", c)
+			fmt.Printf("  %s\n", ui18n.Tf("trust.status.declared_mcp_command", map[string]any{"Value": c}))
 		}
-		fmt.Printf("  (approuvé en tant que fichier de configuration %s à son hash de contenu)\n", inputs.ConfigPath)
+		fmt.Printf("  %s\n", ui18n.Tf("trust.status.config_hash_note", map[string]any{"Path": inputs.ConfigPath}))
 	}
 	for _, p := range inputs.AutoDiscoveredPlugins {
-		fmt.Printf("  greffon auto-découvert (s'exécute sans déclaration) : %s\n", p)
+		fmt.Printf("  %s\n", ui18n.Tf("trust.status.autodiscovered_plugin", map[string]any{"Value": p}))
 	}
 	if inputs.PiProjectConfig != "" {
-		fmt.Printf("  réglages Pi locaux au projet (peuvent déclarer des extensions et des paquets) : %s\n", inputs.PiProjectConfig)
+		fmt.Printf("  %s\n", ui18n.Tf("trust.status.pi_project_config", map[string]any{"Path": inputs.PiProjectConfig}))
 	}
 	for _, p := range inputs.PiAutoDiscoveredExtensions {
-		fmt.Printf("  extension Pi (s'exécute au lancement sans déclaration) : %s\n", p)
+		fmt.Printf("  %s\n", ui18n.Tf("trust.status.pi_autodiscovered_extension", map[string]any{"Path": p}))
 	}
 	for _, p := range inputs.PiDeclaredCodeFiles {
-		fmt.Printf("  code Pi déclaré dans les réglages du projet (extension ou paquet local) : %s\n", p)
+		fmt.Printf("  %s\n", ui18n.Tf("trust.status.pi_declared_code", map[string]any{"Path": p}))
 	}
 	if len(unapproved) == 0 {
-		fmt.Println("Toutes les entrées sont approuvées dans leur contenu actuel.")
+		fmt.Println(ui18n.T("trust.status.all_approved"))
 		return 0, nil
 	}
-	fmt.Println("Approbation requise (lancez 'codebox trust approve' après examen) :")
+	fmt.Println(ui18n.T("trust.status.approval_required"))
 	for _, u := range unapproved {
 		fmt.Printf("  %s (%s)\n", u.Path, u.Reason)
 	}

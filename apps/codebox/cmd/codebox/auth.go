@@ -12,6 +12,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -39,7 +40,7 @@ func authCmdWithStore(args []string, globalStore string) (int, error) {
 
 func authCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox auth add|status|remove [kind] [--stdin] [--credential-store <id>] [--fallback] | auth use-fallback [kind]")
+		fmt.Fprintln(os.Stderr, ui18n.T("auth.usage"))
 		return 2, nil
 	}
 	switch args[0] {
@@ -52,7 +53,7 @@ func authCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	case "use-fallback":
 		return authUseFallbackCmd(args[1:])
 	default:
-		return 2, fmt.Errorf("commande auth inconnue : %s (attendu : add, status, remove ou use-fallback)", args[0])
+		return 2, errors.New(ui18n.Tf("auth.error.unknown_subcommand", map[string]any{"Subcommand": args[0]}))
 	}
 }
 
@@ -99,7 +100,7 @@ func parseAuthArgsWithInvocation(inv InvocationContext, args []string) (codebox.
 			val := ""
 			if a == "--credential-store" {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-					return kind, stdin, inv, fmt.Errorf("--credential-store exige un identifiant de plugin")
+					return kind, stdin, inv, errors.New(ui18n.T("auth.error.credential_store_requires_id"))
 				}
 				i++
 				val = args[i]
@@ -108,7 +109,7 @@ func parseAuthArgsWithInvocation(inv InvocationContext, args []string) (codebox.
 			}
 			val = strings.TrimSpace(val)
 			if val == "" {
-				return kind, stdin, inv, fmt.Errorf("--credential-store exige un identifiant de plugin")
+				return kind, stdin, inv, errors.New(ui18n.T("auth.error.credential_store_requires_id"))
 			}
 			inv, err = inv.WithCredentialStore(val, false)
 			if err != nil {
@@ -116,10 +117,16 @@ func parseAuthArgsWithInvocation(inv InvocationContext, args []string) (codebox.
 			}
 		default:
 			if strings.HasPrefix(a, "-") {
-				return kind, stdin, inv, fmt.Errorf("type d'identifiant ou option inconnu : %s (attendu : %s, --stdin, --credential-store ou --fallback)", a, formatKnownAuthKinds(reg))
+				return kind, stdin, inv, errors.New(ui18n.Tf("auth.error.unknown_kind_or_flag", map[string]any{
+					"Arg":   a,
+					"Known": formatKnownAuthKinds(reg),
+				}))
 			}
 			if !isKnownAuthCredentialKind(reg, a) {
-				return kind, stdin, inv, fmt.Errorf("type d'identifiant inconnu : %s (attendu : %s ou une référence <kind>:<host>)", a, formatKnownAuthKinds(reg))
+				return kind, stdin, inv, errors.New(ui18n.Tf("auth.error.unknown_kind", map[string]any{
+					"Arg":   a,
+					"Known": formatKnownAuthKinds(reg),
+				}))
 			}
 			kind = codebox.CredentialKind(a)
 		}
@@ -228,7 +235,7 @@ func readSecret(stdin bool) (string, error) {
 	if stdin || !isTTY() {
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil && err != io.EOF {
-			return "", fmt.Errorf("lire le secret depuis l'entrée standard : %w", err)
+			return "", fmt.Errorf("read secret from standard input: %w", err)
 		}
 		return strings.TrimSpace(line), nil
 	}
@@ -236,13 +243,13 @@ func readSecret(stdin bool) (string, error) {
 	// helper is best-effort; a terminal that cannot be configured still
 	// reads a line, and the user is warned on the line above.
 	if wizardHuhFn() {
-		value, err := huhSecret("Secret", "Saisie masquée. Le secret est enregistré dans le trousseau natif du système.")
+		value, err := huhSecret(ui18n.T("auth.prompt.secret_title"), ui18n.T("auth.prompt.secret_description"))
 		if err != nil {
 			return "", err
 		}
 		return strings.TrimSpace(value), nil
 	}
-	fmt.Print("Saisissez le secret (saisie masquée lorsque le terminal le permet) : ")
+	fmt.Print(ui18n.T("auth.prompt.secret_line"))
 	value, err := readPassword()
 	fmt.Println()
 	if err != nil {
@@ -269,7 +276,7 @@ func authAddCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 		return 2, err
 	}
 	if !useStdin && isTTY() && !stdoutIsTTY() {
-		return 1, fmt.Errorf("auth add interactif exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
+		return 1, errors.New(ui18n.Tf("auth.add.stdout_not_tty", map[string]any{"DevNull": os.DevNull}))
 	}
 	store, storeName, err := inv.OpenAuthStore()
 	if err != nil {
@@ -289,7 +296,7 @@ func authAddCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 		return 1, err
 	}
 	if value == "" {
-		return 1, fmt.Errorf("secret vide ; rien n'a été enregistré")
+		return 1, errors.New(ui18n.T("auth.add.empty_secret"))
 	}
 	if err := store.Put(context.Background(), kind, value); err != nil {
 		return 1, err
@@ -308,9 +315,19 @@ func authAddCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 		// fall back to the native-first chain and — on a host without a D-Bus
 		// session — fail to reach the credential just written. Reporting
 		// success here would be exactly the false reassurance #201 is about.
-		return 1, fmt.Errorf("identifiant %q enregistré dans le magasin %s, mais ce choix n'a pas pu être consigné (%w) ; le prochain démarrage pourrait chercher dans le magasin natif à la place", kind, store.Kind(), err)
+		return 1, secretsWrappedError{
+			msg: ui18n.Tf("auth.add.record_store_failed", map[string]any{
+				"Kind":  string(kind),
+				"Store": store.Kind(),
+				"Err":   err,
+			}),
+			err: err,
+		}
 	}
-	fmt.Printf("Identifiant %q enregistré dans le magasin %s. Il est référencé par son nom (credentialRef), jamais écrit dans un fichier de projet.\n", kind, store.Kind())
+	fmt.Println(ui18n.Tf("auth.add.saved", map[string]any{
+		"Kind":  string(kind),
+		"Store": store.Kind(),
+	}))
 	return 0, nil
 }
 
@@ -332,12 +349,15 @@ func authUseFallbackCmd(args []string) (int, error) {
 		return 1, err
 	}
 	if !store.HasCredential(kind) {
-		return 1, fmt.Errorf("aucun identifiant %q dans le magasin de fichiers : enregistrez-en un d'abord avec 'codebox auth add %s --fallback'", kind, kind)
+		return 1, errors.New(ui18n.Tf("auth.use_fallback.not_found", map[string]any{"Kind": string(kind)}))
 	}
 	if err := codebox.RecordCredentialStore(codebox.DefaultStateDir(), kind, store.Kind()); err != nil {
 		return 1, err
 	}
-	fmt.Printf("Enregistré que %q se trouve dans le magasin %s. Les prochains démarrages le liront là ; la valeur n'est ni lue ni modifiée par cette commande.\n", kind, store.Kind())
+	fmt.Println(ui18n.Tf("auth.use_fallback.recorded", map[string]any{
+		"Kind":  string(kind),
+		"Store": store.Kind(),
+	}))
 	return 0, nil
 }
 
@@ -354,39 +374,51 @@ func authStatusCmd() (int, error) {
 				continue
 			}
 			if store, definite := codebox.CredentialStoreForRead(codebox.DefaultStateDir(), kind); definite {
-				fmt.Printf("%s : lu depuis le magasin %s\n", kind, store)
+				fmt.Println(ui18n.Tf("auth.status.read_from_store", map[string]any{
+					"Kind":  string(kind),
+					"Store": store,
+				}))
 				continue
 			}
 			// A native record is where the value was last written, not a pin:
 			// resolution still falls through to the file when the native entry
 			// is gone, so promising the native store would contradict `start`.
-			fmt.Printf("%s : dernière écriture dans le magasin %s (un démarrage se rabat sur le magasin de fichiers s'il y est absent)\n", kind, recorded)
+			fmt.Println(ui18n.Tf("auth.status.last_written_store", map[string]any{
+				"Kind":  string(kind),
+				"Store": recorded,
+			}))
 		}
 	}()
 	native := codebox.DefaultCredentialStore()
-	fmt.Printf("Trousseau natif : %s\n", codebox.StoreAvailability())
+	fmt.Println(ui18n.Tf("auth.status.native_header", map[string]any{"Availability": codebox.StoreAvailability()}))
 	if native != nil {
 		if err := native.Verify(ctx); err != nil {
 			var se *codebox.StoreError
 			if errors.As(err, &se) {
-				fmt.Printf("  état : %s (%s)\n", se.State, se.Err)
+				fmt.Println(ui18n.Tf("auth.status.native_state_error", map[string]any{
+					"State": se.State,
+					"Err":   se.Err,
+				}))
 			} else {
-				fmt.Printf("  état : erreur (%v)\n", err)
+				fmt.Println(ui18n.Tf("auth.status.native_error", map[string]any{"Err": err}))
 			}
 		} else {
 			// The probe is read-only by contract, so it cannot prove a write
 			// will succeed: a keyring whose collection is locked answers a
 			// lookup and then refuses to store. Saying so here is the
 			// difference between "reachable" and "usable".
-			fmt.Println("  état : joignable (sonde en lecture seule ; une collection verrouillée peut encore refuser les écritures)")
+			fmt.Println(ui18n.T("auth.status.native_reachable"))
 		}
 		for _, kind := range codebox.KnownCredentialKinds() {
 			if _, err := native.Get(ctx, kind); err == nil {
-				fmt.Printf("  %s : enregistré\n", kind)
+				fmt.Println(ui18n.Tf("auth.status.kind_stored", map[string]any{"Kind": string(kind)}))
 			} else if codebox.IsCredentialNotFound(err) {
-				fmt.Printf("  %s : non enregistré\n", kind)
+				fmt.Println(ui18n.Tf("auth.status.kind_not_stored", map[string]any{"Kind": string(kind)}))
 			} else {
-				fmt.Printf("  %s : illisible (%v)\n", kind, err)
+				fmt.Println(ui18n.Tf("auth.status.kind_unreadable", map[string]any{
+					"Kind": string(kind),
+					"Err":  err,
+				}))
 			}
 		}
 	}
@@ -395,14 +427,17 @@ func authStatusCmd() (int, error) {
 	if err == nil {
 		if err := fileStore.Verify(ctx); err != nil {
 			if errors.Is(err, codebox.ErrFileStoreAbsent) {
-				fmt.Println("Magasin de fichiers de secours : absent (jamais créé ; 'auth add --fallback' y consent)")
+				fmt.Println(ui18n.T("auth.status.fallback_absent"))
 				return 0, nil
 			}
 			var se *codebox.StoreError
 			if errors.As(err, &se) {
-				fmt.Printf("Magasin de fichiers de secours : %s (%s)\n", se.State, se.Err)
+				fmt.Println(ui18n.Tf("auth.status.fallback_state_error", map[string]any{
+					"State": se.State,
+					"Err":   se.Err,
+				}))
 			} else {
-				fmt.Printf("Magasin de fichiers de secours : erreur (%v)\n", err)
+				fmt.Println(ui18n.Tf("auth.status.fallback_error", map[string]any{"Err": err}))
 			}
 			return 0, nil
 		}
@@ -413,9 +448,9 @@ func authStatusCmd() (int, error) {
 			}
 		}
 		if len(stored) > 0 {
-			fmt.Printf("Magasin de fichiers de secours : présent, contient : %s\n", strings.Join(stored, ", "))
+			fmt.Println(ui18n.Tf("auth.status.fallback_contains", map[string]any{"Kinds": strings.Join(stored, ", ")}))
 		} else {
-			fmt.Println("Magasin de fichiers de secours : présent, rien d'enregistré")
+			fmt.Println(ui18n.T("auth.status.fallback_empty"))
 		}
 	}
 	return 0, nil
@@ -522,23 +557,35 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 		return 1, err
 	}
 	for _, name := range report.LiveRevoked {
-		fmt.Printf("Identifiant %q révoqué sur la sandbox en cours d'exécution %s.\n", kind, name)
+		fmt.Println(ui18n.Tf("auth.remove.live_revoked", map[string]any{
+			"Kind": string(kind),
+			"Name": name,
+		}))
 	}
 	for _, name := range report.StoppedCleared {
-		fmt.Printf("Référence persistante de %q effacée de %s (effective à son prochain démarrage).\n", kind, name)
+		fmt.Println(ui18n.Tf("auth.remove.stopped_cleared", map[string]any{
+			"Kind": string(kind),
+			"Name": name,
+		}))
 	}
 	if len(report.RevokedEnvs) > 0 {
-		fmt.Printf("Liaisons de la sandbox révoquées : %s.\n", strings.Join(report.RevokedEnvs, ", "))
+		fmt.Println(ui18n.Tf("auth.remove.revoked_envs", map[string]any{"Envs": strings.Join(report.RevokedEnvs, ", ")}))
 	}
 	if report.PlaceholderDangles {
-		fmt.Fprintf(os.Stderr, "Attention : une sandbox en cours d'exécution conserve dans son environnement le marqueur %s désormais inerte jusqu'à son redémarrage ; les requêtes vers l'hôte auparavant autorisé échoueront, mais la chaîne du marqueur elle-même est divulguée. Redémarrez l'instance pour l'effacer.\n", kind)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("auth.remove.placeholder_dangles", map[string]any{"Kind": string(kind)}))
 	}
 	if len(report.Pending) > 0 {
-		fmt.Fprintf(os.Stderr, "Remarque : la source de %q n'a pas pu être confirmée pour %v ; leurs liaisons ont été révoquées plutôt que laissées en place. Redémarrez-les ou recréez-les pour supprimer toute référence orpheline.\n", kind, report.Pending)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("auth.remove.pending", map[string]any{
+			"Kind":      string(kind),
+			"Instances": report.Pending,
+		}))
 	}
 	if err := store.Remove(context.Background(), kind); err != nil {
 		if codebox.IsCredentialNotFound(err) {
-			fmt.Printf("Aucun identifiant %q enregistré dans le magasin %s.\n", kind, store.Kind())
+			fmt.Println(ui18n.Tf("auth.remove.not_found", map[string]any{
+				"Kind":  string(kind),
+				"Store": store.Kind(),
+			}))
 			return 0, nil
 		}
 		return 1, err
@@ -547,6 +594,9 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	// store: the other store may still hold the kind, and its own record must
 	// keep pointing at it.
 	_ = codebox.ForgetCredentialStore(codebox.DefaultStateDir(), kind, store.Kind())
-	fmt.Printf("Identifiant %q supprimé du magasin %s.\n", kind, store.Kind())
+	fmt.Println(ui18n.Tf("auth.remove.removed", map[string]any{
+		"Kind":  string(kind),
+		"Store": store.Kind(),
+	}))
 	return 0, nil
 }

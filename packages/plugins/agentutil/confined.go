@@ -28,7 +28,7 @@ func ConfinedProjectPath(root, rel string) (string, error) {
 		return root, nil
 	}
 	if filepath.IsAbs(cleaned) {
-		return "", fmt.Errorf("le chemin de projet %s doit être relatif à la racine du projet", cleaned)
+		return "", fmt.Errorf("project path %s must be relative to the project root", cleaned)
 	}
 	cur := root
 	for _, part := range strings.Split(cleaned, string(filepath.Separator)) {
@@ -36,7 +36,7 @@ func ConfinedProjectPath(root, rel string) (string, error) {
 			continue
 		}
 		if part == ".." {
-			return "", fmt.Errorf("le chemin de projet %s sort de la racine du projet", cleaned)
+			return "", fmt.Errorf("project path %s escapes the project root", cleaned)
 		}
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
@@ -44,7 +44,7 @@ func ConfinedProjectPath(root, rel string) (string, error) {
 			return "", err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("%s est un lien symbolique ; refus de suivre des chemins de projet hors de la copie de travail", cur)
+			return "", fmt.Errorf("%s is a symlink; refusing to follow project paths outside the working tree", cur)
 		}
 	}
 	return cur, nil
@@ -66,7 +66,7 @@ func ReadConfinedRegularFile(root, rel string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s n'est pas un fichier régulier ; refus de lecture", abs)
+		return nil, fmt.Errorf("%s is not a regular file; refusing to read", abs)
 	}
 	f, err := os.Open(abs)
 	if err != nil {
@@ -79,17 +79,17 @@ func ReadConfinedRegularFile(root, rel string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, fmt.Errorf("%s a changé pendant son ouverture ; refus de lecture", abs)
+		return nil, fmt.Errorf("%s changed while opening; refusing to read", abs)
 	}
 	if opened.Size() > maxBytes {
-		return nil, fmt.Errorf("%s dépasse la limite de taille autorisée (%d octets)", abs, maxBytes)
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", abs, maxBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("%s dépasse la limite de taille autorisée (%d octets)", abs, maxBytes)
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", abs, maxBytes)
 	}
 	return data, nil
 }
@@ -123,7 +123,7 @@ func WalkConfinedRegularFiles(root, relDir string) ([]string, error) {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s n'est pas un fichier régulier", path)
+			return fmt.Errorf("%s is not a regular file", path)
 		}
 		files = append(files, filepath.ToSlash(rel))
 		return nil

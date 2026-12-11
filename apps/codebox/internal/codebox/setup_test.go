@@ -11,6 +11,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // fakeSetupStore is an in-memory SetupStore for wizard tests.
@@ -128,7 +131,7 @@ func TestSetupJournalCorruptFileNamesPathAndRemedy(t *testing.T) {
 	if err == nil {
 		t.Fatal("a corrupt journal must fail")
 	}
-	if !stringsContainsLower(err.Error(), "supprimez") || !stringsContainsLower(err.Error(), SetupJournalPath(dir)) {
+	if !stringsContainsLower(err.Error(), "delete it") || !stringsContainsLower(err.Error(), SetupJournalPath(dir)) {
 		t.Fatalf("the error must name the path and the remedy: %v", err)
 	}
 }
@@ -665,4 +668,114 @@ func TestSetupWizardRegeneratesLegacyV2UserSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSetupPreflightAndProbesRenderLocales(t *testing.T) {
+	srv401 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv401.Close()
+
+	srvRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.invalid/", http.StatusFound)
+	}))
+	defer srvRedirect.Close()
+
+	srvHTML := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<html>login</html>")
+	}))
+	defer srvHTML.Close()
+
+	runPreflight := func() SetupPreflight {
+		return (SetupPreflighter{
+			RuntimeHome: t.TempDir(),
+			StatFS:      func(string) (int64, error) { return 4 << 30, nil },
+		}).RunPreflight(context.Background())
+	}
+
+	t.Run("en", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		if got := (RejectedCredentialError{Detail: "HTTP 401"}).Error(); got != "API key was rejected: HTTP 401" {
+			t.Errorf("EN RejectedCredentialError = %q", got)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srv401.URL); !probe.Rejected || !strings.Contains(probe.Detail, "key was not accepted") {
+			t.Errorf("EN OpenAI 401 probe = %+v", probe)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), srvRedirect.Client(), "k", srvRedirect.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "redirect not followed") {
+			t.Errorf("EN OpenAI redirect probe = %+v", probe)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srvHTML.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "not a model catalog") {
+			t.Errorf("EN OpenAI HTML probe = %+v", probe)
+		}
+		if probe := validateGitHubTokenAt(context.Background(), nil, "github_pat_x", srv401.URL); !probe.Rejected || !strings.Contains(probe.Detail, "token was not accepted") {
+			t.Errorf("EN GitHub 401 probe = %+v", probe)
+		}
+		if probe := validateGitHubTokenAt(context.Background(), nil, "github_pat_x", srvHTML.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "not a user object") {
+			t.Errorf("EN GitHub HTML probe = %+v", probe)
+		}
+
+		res := runPreflight()
+		switch runtime.GOOS {
+		case "linux":
+			if res.VirtualizationOK {
+				if !strings.Contains(res.VirtualizationDetail, "present and accessible") {
+					t.Errorf("EN Linux KVM OK detail = %q", res.VirtualizationDetail)
+				}
+			} else if !strings.Contains(res.VirtualizationDetail, "missing or inaccessible") && !strings.Contains(res.VirtualizationDetail, "kvm group") {
+				t.Errorf("EN Linux KVM failure detail = %q", res.VirtualizationDetail)
+			}
+		case "darwin":
+			if !strings.Contains(res.VirtualizationDetail, "Hypervisor.framework") {
+				t.Errorf("EN Darwin detail = %q", res.VirtualizationDetail)
+			}
+		default:
+			if !strings.Contains(res.VirtualizationDetail, "virtualization will be checked") {
+				t.Errorf("EN default preflight detail = %q", res.VirtualizationDetail)
+			}
+		}
+	})
+
+	t.Run("fr", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+
+		if got := (RejectedCredentialError{Detail: "HTTP 401"}).Error(); got != "la clé API a été refusée : HTTP 401" {
+			t.Errorf("FR RejectedCredentialError = %q", got)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srv401.URL); !probe.Rejected || !strings.Contains(probe.Detail, "la clé n'a pas été acceptée") {
+			t.Errorf("FR OpenAI 401 probe = %+v", probe)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), srvRedirect.Client(), "k", srvRedirect.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "redirection non suivie") {
+			t.Errorf("FR OpenAI redirect probe = %+v", probe)
+		}
+		if probe := validateOpenAICompatibleKeyAt(context.Background(), nil, "k", srvHTML.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "catalogue de modèles") {
+			t.Errorf("FR OpenAI HTML probe = %+v", probe)
+		}
+		if probe := validateGitHubTokenAt(context.Background(), nil, "github_pat_x", srv401.URL); !probe.Rejected || !strings.Contains(probe.Detail, "le token n'a pas été accepté") {
+			t.Errorf("FR GitHub 401 probe = %+v", probe)
+		}
+		if probe := validateGitHubTokenAt(context.Background(), nil, "github_pat_x", srvHTML.URL); !probe.Unreachable || !strings.Contains(probe.Detail, "n'est pas un utilisateur") {
+			t.Errorf("FR GitHub HTML probe = %+v", probe)
+		}
+
+		res := runPreflight()
+		switch runtime.GOOS {
+		case "linux":
+			if res.VirtualizationOK {
+				if !strings.Contains(res.VirtualizationDetail, "présent et accessible") {
+					t.Errorf("FR Linux KVM OK detail = %q", res.VirtualizationDetail)
+				}
+			} else if !strings.Contains(res.VirtualizationDetail, "absent ou inaccessible") && !strings.Contains(res.VirtualizationDetail, "groupe kvm") {
+				t.Errorf("FR Linux KVM failure detail = %q", res.VirtualizationDetail)
+			}
+		case "darwin":
+			if !strings.Contains(res.VirtualizationDetail, "Hypervisor") {
+				t.Errorf("FR Darwin detail = %q", res.VirtualizationDetail)
+			}
+		default:
+			if !strings.Contains(res.VirtualizationDetail, "la virtualisation sera vérifiée") {
+				t.Errorf("FR default preflight detail = %q", res.VirtualizationDetail)
+			}
+		}
+	})
 }

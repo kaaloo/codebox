@@ -156,7 +156,7 @@ type ReconcileFacts struct {
 // applied state, desired state, and runtime facts.
 func PlanReconcile(applied *rtutil.InstanceState, desired DesiredState, facts ReconcileFacts) ReconcilePlan {
 	if !facts.Exists {
-		return ReconcilePlan{Ops: []ReconcileOp{OpCreate}, Reason: "l'instance n'existe pas"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpCreate}, Reason: "instance does not exist"}
 	}
 	if facts.CreationFixedChanged {
 		return ReconcilePlan{
@@ -166,71 +166,71 @@ func PlanReconcile(applied *rtutil.InstanceState, desired DesiredState, facts Re
 	}
 	if applied == nil {
 		if facts.Running {
-			return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpRestartVM}, Reason: "l'instance est antérieure au suivi d'état ; actualisation"}
+			return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpRestartVM}, Reason: "instance predates state tracking; refreshing"}
 		}
-		return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpStartVM}, Reason: "l'instance est antérieure au suivi d'état ; actualisation pour le prochain démarrage"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpStartVM}, Reason: "instance predates state tracking; refreshing for next start"}
 	}
 	revChanged := applied.ConfigRevision != desired.ConfigRevision()
 	if revChanged || facts.CredentialChanged {
 		if facts.Running {
 			return ReconcilePlan{
 				Ops:    []ReconcileOp{OpRefreshCredentials, OpRestartVM},
-				Reason: "la configuration a changé ; redémarrage non destructif de la sandbox pour l'appliquer",
+				Reason: "configuration changed; restarting sandbox non-destructively to apply",
 			}
 		}
 		return ReconcilePlan{
 			Ops:    []ReconcileOp{OpRefreshCredentials, OpStartVM},
-			Reason: "la configuration a changé ; actualisation pour le prochain démarrage",
+			Reason: "configuration changed; refreshing for next start",
 		}
 	}
 	switch {
 	case facts.Running && facts.Healthy:
-		return ReconcilePlan{Ops: []ReconcileOp{OpNoOp}, Reason: "état souhaité déjà appliqué"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpNoOp}, Reason: "desired state already applied"}
 	case facts.Running:
-		return ReconcilePlan{Ops: []ReconcileOp{OpRestartBackend}, Reason: "la sandbox est démarrée mais le backend ne répond pas"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpRestartBackend}, Reason: "sandbox is running but backend is not responding"}
 	default:
-		return ReconcilePlan{Ops: []ReconcileOp{OpStartVM}, Reason: "l'instance est arrêtée"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpStartVM}, Reason: "instance is stopped"}
 	}
 }
 
 func formatCreationFixedReasons(reasons []string) string {
 	if len(reasons) == 0 {
-		return "un attribut fixé à la création a changé (isolation, image, agent, taille, ports ou politique réseau)"
+		return "a creation-fixed attribute changed (isolation, image, agent, sizing, ports, or network policy)"
 	}
 	if len(reasons) == 1 {
-		return reasons[0] + " (élément fixé à la création)"
+		return reasons[0] + " (creation-fixed)"
 	}
-	return strings.Join(reasons, " ; ") + " (éléments fixés à la création)"
+	return strings.Join(reasons, "; ") + " (creation-fixed)"
 }
 
 func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) []string {
 	if applied == nil {
 		if desired.PortsConfigured {
-			return []string{"les ports publiés Microsandbox ont été configurés sur une instance antérieure au suivi d'état"}
+			return []string{"Microsandbox published ports were configured on an instance predating state tracking"}
 		}
 		return nil
 	}
 	var reasons []string
 	if applied.Isolation != "" && applied.Isolation != string(desired.Isolation) {
-		reasons = append(reasons, fmt.Sprintf("niveau d'isolation modifié (%s -> %s)", applied.Isolation, desired.Isolation))
+		reasons = append(reasons, fmt.Sprintf("isolation level changed (%s -> %s)", applied.Isolation, desired.Isolation))
 	}
 	if applied.Image != "" && applied.Image != desired.Image {
-		reasons = append(reasons, "image invitée modifiée")
+		reasons = append(reasons, "guest image changed")
 	}
 	if prevAgent := applied.EffectiveAgentID(); prevAgent != "" && desired.AgentID != "" && prevAgent != desired.AgentID {
-		reasons = append(reasons, fmt.Sprintf("agent modifié (%s -> %s)", prevAgent, desired.AgentID))
+		reasons = append(reasons, fmt.Sprintf("agent changed (%s -> %s)", prevAgent, desired.AgentID))
 	}
 	if applied.GuestProfile != "" && desired.GuestProfile != "" && applied.GuestProfile != desired.GuestProfile {
-		reasons = append(reasons, "script de préparation invité modifié")
+		reasons = append(reasons, "guest preparation script changed")
 	}
 	if applied.CPUs != 0 && applied.CPUs != desired.CPUs {
-		reasons = append(reasons, fmt.Sprintf("CPU modifiés (%d -> %d)", applied.CPUs, desired.CPUs))
+		reasons = append(reasons, fmt.Sprintf("CPUs changed (%d -> %d)", applied.CPUs, desired.CPUs))
 	}
 	if applied.MemoryMB != 0 && applied.MemoryMB != desired.MemoryMB {
-		reasons = append(reasons, fmt.Sprintf("mémoire modifiée (%d Mio -> %d Mio)", applied.MemoryMB, desired.MemoryMB))
+		reasons = append(reasons, fmt.Sprintf("memory changed (%d MiB -> %d MiB)", applied.MemoryMB, desired.MemoryMB))
 	}
 	if rtutil.PortMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
-		reasons = append(reasons, "ports publiés modifiés")
+		reasons = append(reasons, "published ports changed")
 	}
 	appliedLocalPorts := effectiveLocalModelPorts(applied.LocalModelPort, applied.LocalModelPorts)
 	desiredLocalPorts := effectiveLocalModelPorts(desired.LocalModelPort, desired.LocalModelPorts)
@@ -243,19 +243,19 @@ func creationFixedReasons(applied *rtutil.InstanceState, desired DesiredState) [
 			if len(desiredLocalPorts) == 1 {
 				newPort = desiredLocalPorts[0]
 			}
-			reasons = append(reasons, fmt.Sprintf("port du serveur de modèles local modifié (%d -> %d)", oldPort, newPort))
+			reasons = append(reasons, fmt.Sprintf("local model server port changed (%d -> %d)", oldPort, newPort))
 		} else {
-			reasons = append(reasons, fmt.Sprintf("ports des serveurs de modèles locaux modifiés (%s -> %s)", formatPortList(appliedLocalPorts), formatPortList(desiredLocalPorts)))
+			reasons = append(reasons, fmt.Sprintf("local model server ports changed (%s -> %s)", formatPortList(appliedLocalPorts), formatPortList(desiredLocalPorts)))
 		}
 	}
 	if !stringSlicesEqual(normalizeDNSNameservers(applied.DNSNameservers), normalizeDNSNameservers(desired.DNSNameservers)) {
-		reasons = append(reasons, "serveurs DNS modifiés")
+		reasons = append(reasons, "DNS nameservers changed")
 	}
 	if applied.NetworkMode != "" && applied.NetworkMode != string(desired.NetworkMode) {
-		reasons = append(reasons, fmt.Sprintf("mode réseau modifié (%s -> %s)", applied.NetworkMode, desired.NetworkMode))
+		reasons = append(reasons, fmt.Sprintf("network mode changed (%s -> %s)", applied.NetworkMode, desired.NetworkMode))
 	}
 	if applied.NetworkMode != "" && desired.NetworkMode != plugins.NetworkModeOpen && HasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
-		reasons = append(reasons, "nouvelles destinations réseau sortantes ajoutées")
+		reasons = append(reasons, "new outbound network destinations added")
 	}
 	return reasons
 }
@@ -493,7 +493,10 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 	pending := plan.Ops
 	if facts.Exists && applied != nil && applied.ConfigRevision == desired.ConfigRevision() && len(applied.Pending) > 0 {
 		pending = journalToOps(applied.Pending)
-		_, _ = fmt.Fprintf(i.plugin.stdout, "Reprise de l'application interrompue de %s à l'étape : %s\n", i.spec.InstanceName, joinOps(pending))
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.resuming_reconcile", map[string]any{
+			"Name":  i.spec.InstanceName,
+			"Steps": joinOps(pending),
+		}))
 	} else if plan.IsNoOp() {
 		if i.spec.Isolation == plugins.IsolationFull {
 			return i.WaitReady(ctx)
@@ -549,7 +552,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 		}
 	}
 	if err := rtutil.WriteInstanceState(statePath, st); err != nil {
-		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("writing update journal for %s: %w", i.spec.InstanceName, err)
 	}
 
 	return WithHostSecrets(i.spec.ResolvedBindings, func() error {
@@ -557,7 +560,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 			if err := i.applyReconcileOp(ctx, op, prevEnvs); err != nil {
 				st.Pending = opsToJournal(pending[idx:])
 				_ = rtutil.WriteInstanceState(statePath, st)
-				return fmt.Errorf("mise à jour de %s : échec à l'étape %s (reprise à cette étape) : %w", i.spec.InstanceName, op, err)
+				return fmt.Errorf("updating %s: failed at step %s (will resume at this step): %w", i.spec.InstanceName, op, err)
 			}
 			if op == OpRefreshCredentials || op == OpCreate {
 				st.PendingSecretsRemove = nil
@@ -565,7 +568,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 			if idx < len(pending)-1 {
 				st.Pending = opsToJournal(pending[idx+1:])
 				if err := rtutil.WriteInstanceState(statePath, st); err != nil {
-					return fmt.Errorf("avancement du journal de mise à jour de %s : %w", i.spec.InstanceName, err)
+					return fmt.Errorf("advancing update journal for %s: %w", i.spec.InstanceName, err)
 				}
 			}
 		}
@@ -581,7 +584,7 @@ func (i *Instance) reconcileLockedWithOptions(ctx context.Context, skipBeforeCre
 func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, applied *rtutil.InstanceState, statePath string, live bool) error {
 	persistedEnvs, err := i.persistedSecretEnvs(ctx)
 	if err != nil {
-		return fmt.Errorf("inspection des secrets persistés de %s avant recréation : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("inspecting persisted secrets for %s before recreate: %w", i.spec.InstanceName, err)
 	}
 	desiredEnvs := make(map[string]bool, len(i.spec.ResolvedBindings))
 	for _, b := range i.spec.ResolvedBindings {
@@ -607,7 +610,7 @@ func (i *Instance) reconcileRevocationsBeforeRecreate(ctx context.Context, appli
 	}
 	sort.Strings(dropped)
 	if err := i.plugin.client.RemoveSecrets(ctx, i.spec.InstanceName, dropped, live); err != nil {
-		return fmt.Errorf("révocation des secrets retirés sur %s avant recréation : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("revoking removed secrets on %s before recreate: %w", i.spec.InstanceName, err)
 	}
 	if applied == nil {
 		return nil
@@ -713,7 +716,7 @@ func (i *Instance) applyReconcileOp(ctx context.Context, op ReconcileOp, previou
 		}
 		return i.launchStartScript(ctx)
 	default:
-		return fmt.Errorf("opération de réconciliation inconnue : %s", op)
+		return fmt.Errorf("unknown reconcile operation: %s", op)
 	}
 }
 
@@ -819,7 +822,7 @@ func intSlicesEqual(a, b []int) bool {
 
 func formatPortList(ports []int) string {
 	if len(ports) == 0 {
-		return "aucun"
+		return "none"
 	}
 	parts := make([]string, len(ports))
 	for i, p := range ports {

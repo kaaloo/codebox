@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 type credentialStoreScopeCtxKey struct{}
@@ -59,7 +61,7 @@ func modelsCmdWithInvocation(inv InvocationContext, args []string) (int, error) 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--credential-store" || strings.HasPrefix(a, "--credential-store=") {
-			val, err := consumeFlagValue(args, &i, "--credential-store", "--credential-store exige un identifiant de trousseau")
+			val, err := consumeFlagValue(args, &i, "--credential-store", ui18n.T("models.credential_store_requires_id"))
 			if err != nil {
 				return 2, err
 			}
@@ -83,11 +85,11 @@ func modelsCmdWithInvocation(inv InvocationContext, args []string) (int, error) 
 	switch positional[0] {
 	case "list":
 		if len(positional) > 1 {
-			return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[1])
+			return 2, errors.New(ui18n.Tf("models.unknown_command", map[string]any{"Command": positional[1]}))
 		}
 		return modelsListCmdWithInvocation(inv)
 	default:
-		return 2, fmt.Errorf("commande models inconnue : %s (attendu : list)", positional[0])
+		return 2, errors.New(ui18n.Tf("models.unknown_command", map[string]any{"Command": positional[0]}))
 	}
 }
 
@@ -171,7 +173,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 		}
 		catalogue, fresh, loadErr := cache.Load(ctx)
 		if loadErr != nil {
-			return fmt.Errorf("impossible de charger le catalogue de modèles %s et aucun cache de dernier état connu n'existe : %w", provider.Name, loadErr)
+			return fmt.Errorf("%s %w", ui18n.Tf("models.catalogue_load_failed", map[string]any{"Provider": provider.Name}), loadErr)
 		}
 		models = catalogue.TextGenerationModels()
 		if len(models) == 0 && len(catalogue.Models) > 0 {
@@ -179,7 +181,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 		}
 		if !fresh {
 			source = "last-known-good"
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la dernière liste connue.\n", provider.Name)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("models.warning_catalogue_cached", map[string]any{"Provider": provider.Name}))
 		}
 		if selection != "" {
 			allProviders := modelsProvidersFromContext(ctx)
@@ -188,14 +190,17 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 			}
 			if _, belongs := providerInstanceModelID(selection, provider, allProviders); belongs {
 				if _, ok := catalogue.Find(selection); !ok && len(models) > 0 {
-					fmt.Fprintf(os.Stderr, "Attention : le modèle sélectionné %q ne figure pas dans le catalogue %s ; il a peut-être été retiré.\n", selection, provider.Name)
+					fmt.Fprintln(os.Stderr, ui18n.Tf("models.warning_selected_missing", map[string]any{
+						"Model":    selection,
+						"Provider": provider.Name,
+					}))
 				}
 			}
 		}
 	} else if provider.NoKey {
 		ids, probeErr := probeLocalModelServerFn(ctx, provider.BaseURL)
 		if probeErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la sélection actuelle.\n", provider.Name)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("models.warning_catalogue_selection", map[string]any{"Provider": provider.Name}))
 			models = providerFallbackModels(settings.Models, provider)
 			source = "selection"
 		} else {
@@ -206,13 +211,16 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 	} else {
 		apiKey, keyErr := resolveModelsProviderKey(ctx, provider)
 		if keyErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : %s : %v\n", provider.Name, keyErr)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("models.warning_provider_error", map[string]any{
+				"Provider": provider.Name,
+				"Error":    keyErr,
+			}))
 			models = providerFallbackModels(settings.Models, provider)
 			source = "selection"
 		} else {
 			fetched, fetchErr := codebox.FetchProviderModels(ctx, nil, provider, apiKey)
 			if fetchErr != nil {
-				fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la sélection actuelle.\n", provider.Name)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("models.warning_catalogue_selection", map[string]any{"Provider": provider.Name}))
 				models = providerFallbackModels(settings.Models, provider)
 				source = "selection"
 			} else {
@@ -220,9 +228,12 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 			}
 		}
 	}
-	fmt.Printf("modèles %s (%s) :\n", provider.Name, source)
+	fmt.Println(ui18n.Tf("models.list_header", map[string]any{
+		"Provider": provider.Name,
+		"Source":   source,
+	}))
 	if len(models) == 0 {
-		fmt.Println("  (aucun)")
+		fmt.Printf("  %s\n", ui18n.T("models.none"))
 		return nil
 	}
 	for _, model := range models {
@@ -241,7 +252,7 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 		if checked {
 			marker = "->"
 		}
-		fmt.Printf("%s %-36s contexte : %d\n", marker, model.ID, model.MaxContextLength)
+		fmt.Printf("%s %-36s %s\n", marker, model.ID, ui18n.Tf("models.context_length", map[string]any{"Length": model.MaxContextLength}))
 	}
 	fmt.Println()
 	return nil
@@ -295,7 +306,7 @@ func resolveOpenAICompatibleProviderKeyForCatalogueAt(projectRoot string) (strin
 			return resolveProviderKeyForCatalogueAt(projectRoot, provider)
 		}
 	}
-	return "", fmt.Errorf("aucune plateforme compatible OpenAI configurée pour ce projet")
+	return "", errors.New(ui18n.T("models.no_openai_compatible_provider"))
 }
 
 func matchesAlias(selection, alias string) bool {
@@ -368,7 +379,7 @@ func resolveOpenAICompatibleKeyForCredentialRef(credentialRef string) (string, e
 	cfg := codebox.Config{CredentialRef: trimmed, CredentialStore: storeScope, APIKey: os.Getenv(codebox.OpenAICompatibleAPIKeyEnv)}
 	v, err := codebox.ResolveProviderKey(ctxForCatalogue(), cfg, provider)
 	if err != nil {
-		return "", fmt.Errorf("un identifiant compatible OpenAI est nécessaire pour récupérer le catalogue de modèles : %w", err)
+		return "", fmt.Errorf("%s %w", ui18n.T("models.openai_compatible_credential_required"), err)
 	}
 	return v, nil
 }

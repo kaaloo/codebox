@@ -1,0 +1,226 @@
+# Core CLI, usage, locale selection, launch/recreate, dispatcher, invocation, and exit-screen messages (English).
+
+"usage.body" = '''
+codebox — manage the isolated coding sandbox
+
+Usage:
+  codebox [command] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open] [--lang <en|fr>]
+
+Run codebox without a command to start the selected runtime. On an
+unconfigured machine, the default is Microsandbox/full with OpenCode:
+both the agent and its interface run inside the sandbox. Backend isolation
+is an explicit option that runs the backend in the sandbox and attaches
+the host interface.
+
+Commands:
+  start      Start a backend without attaching the interface
+  acp        Expose the sandbox agent over Agent Client Protocol (Microsandbox/full)
+  stop       Stop the current project's instance (stop --all for all
+             codebox instances)
+  check      Check the active backend and inference provider
+  restart    Stop and start the current project's instance (non-destructive)
+  recreate   Rebuild the selected sandbox from scratch (destructive;
+             asks for confirmation)
+  logs       Show logs for the selected runtime and exit
+             (logs --follow to stream them)
+  shell      Open a shell in the selected runtime
+  clean      Remove the selected sandbox and its local state
+  doctor     Check the selected runtime installation
+  config     Show managed configuration or set the language (explain, lang)
+  auth       Manage global credentials (add, status, remove)
+  bindings   Approve or revoke optional credential bindings for this
+             project (list, approve, revoke)
+  trust      Approve execution-relevant project inputs (status, approve)
+  mcp        Check configured remote MCP endpoints (status)
+  ports      Manage on-demand published preview ports (list, add, remove)
+  init       Configure this project: sharing mode, model, sandbox
+             resources, remote MCPs, and credential reference.
+             Interactive by default; see 'codebox init --help' for options.
+  workspace  Manage the sandbox workspace: what crosses the boundary,
+             per-file re-inclusions, sync, and reviewed export (status,
+             sync, allow, deny, export). The host project folder is
+             never mounted.
+  setup      Configure the host: prerequisites, credentials, identity,
+             model, then install the managed runtime (setup doctor for
+             read-only diagnostics)
+  stats      Manage optional usage-statistics sharing (on, off, show)
+  plugins    Show compiled-in plugins, their capabilities, and defaults
+  update     Review and apply updates to pinned project skills
+  version    Show build identity
+  help       Show this help
+
+Plugin selection (runtime, agent, credential store):
+  Run 'codebox plugins' to list compiled-in plugins and their capabilities.
+  Microsandbox with full isolation is the default: the agent runs in the
+  microVM with a sealed workspace (no host files are mounted).
+  Pass --runtime <id> (or CODEBOX_RUNTIME), --agent <id> (or CODEBOX_AGENT),
+  and --credential-store <id> (or CODEBOX_CREDENTIAL_STORE) to override
+  defaults; an explicit flag always wins. agent-vm mounts the folder,
+  passes the credential to the sandbox in plaintext, and requires
+  --acknowledge-guest-credentials to start.
+
+  A .env file in the working directory is not loaded implicitly; exported
+  variables always are. Store your API key in the credential store with
+  'codebox setup' or 'codebox auth add openai-compatible'.
+
+Isolation:
+  --isolation full (default): the entire agent, interface included, runs
+  inside the sandbox; the host is only a terminal passthrough.
+  --isolation backend: the agent runs as a server in the sandbox and the
+  host interface attaches to it. CODEBOX_ISOLATION is used when no flag
+  is provided; the flag always wins. How each runtime handles credentials
+  in each mode is described above.'''
+
+"lang.auto" = "language: auto ({{.Code}}, {{.Source}})"
+"lang.err.config_unsupported" = "unsupported language {{.Value}} (expected: en, fr, or auto)"
+"lang.err.env_unsupported" = "{{.Env}}: unsupported language {{.Value}} (expected: en or fr)"
+"lang.err.flag_missing" = "--lang requires a language: en or fr"
+"lang.err.flag_unsupported" = "--lang: unsupported language {{.Value}} (expected: en or fr)"
+"lang.err.single_lang" = "Select exactly one language."
+"lang.err.unsupported" = "unsupported language (expected: en or fr)"
+"lang.err.user_unsupported" = "user settings language: unsupported language {{.Value}} (expected: en or fr)"
+"lang.set" = "language: {{.Code}}"
+"lang.usage" = "Usage: codebox config lang [en|fr|auto]"
+
+"cli.err.agent_flag_missing" = "--agent requires an agent ID (e.g. opencode or pi)"
+"cli.err.agentvm_cpus_range" = "invalid CPU count ({{.CPUs}}) in {{.Source}}; the agent-vm runtime accepts 1 to {{.Max}}"
+"cli.err.agentvm_disk_negative" = "negative disk size ({{.DiskGB}} GB) in {{.Source}}"
+"cli.err.agentvm_memory_negative" = "negative memory ({{.MemoryGB}} GB) in {{.Source}}"
+"cli.err.all_duplicate" = "--all may only be specified once"
+"cli.err.backend_wait_healthy" = "{{.Err}}\n  Run 'codebox logs --runtime {{.Runtime}}' to see the cause, or 'codebox restart --runtime {{.Runtime}}' to restart it."
+"cli.err.bindings_requires_project" = "bindings requires a project directory: {{.Err}}"
+"cli.err.code_removed" = "The 'code' command has been removed: run 'codebox' without a command to start the selected runtime (Microsandbox/full by default)."
+"cli.err.config_unknown_subcmd" = "Unknown config command: {{.Cmd}} (expected explain or lang)"
+"cli.err.credential_store_flag_missing" = "--credential-store requires a credential store ID"
+"cli.err.follow_duplicate" = "--follow may only be specified once"
+"cli.err.follow_logs_only" = "--follow is only valid with the logs command"
+"cli.err.gateway_no_native_store" = "no native credential store is available for the gateway session; run 'codebox secrets login'"
+"cli.err.github_origin_unusable" = "the approved GitHub workflow cannot use this project's origin; no runtime changes were made: {{.Err}}"
+"cli.err.host_memory_too_low" = "host memory is too low to allocate sandbox memory"
+"cli.err.host_no_cpus" = "host resource detection reports no logical CPUs available for the sandbox"
+"cli.err.host_resources_detect" = "could not determine host CPU and memory capacity; cannot enforce sandbox resource limits: {{.Err}}"
+"cli.err.host_resources_incomplete" = "host resource detection returned incomplete CPU or memory capacity; cannot enforce sandbox resource limits"
+"cli.err.isolation_flag_missing" = "--isolation requires a value: backend or full"
+"cli.err.manifest_cpus_range" = "the project manifest requests {{.CPUs}} CPUs; the sandbox runtime accepts 1 to {{.Max}}"
+"cli.err.manifest_memory_range" = "the project manifest requests {{.MemoryMB}} MiB; the sandbox runtime accepts 1 to {{.Max}}"
+"cli.err.mcp_selection_resolve" = "could not resolve managed project MCP selection: {{.Err}}"
+"cli.err.network_flag_missing" = "--network requires a value: strict, registries, or open"
+"cli.err.opencode_cli_missing" = "the 'opencode' CLI is required to attach the interface but was not found in PATH; install it with 'npm install -g @opencode/cli@{{.Version}}'"
+"cli.err.opencode_v2_required" = "OpenCode v2 is required on the host; install it with 'npm install -g @opencode/cli@{{.Version}}'"
+"cli.err.ports_invalid_source" = "invalid port mapping ({{.Source}}): {{.Err}}"
+"cli.err.project_ports_invalid" = "invalid project port mapping: {{.Err}}"
+"cli.err.project_resources_inspect" = "could not inspect project resource settings: {{.Err}}"
+"cli.err.project_runtime_config_invalid" = "invalid project runtime.config: {{.Err}}"
+"cli.err.project_skills_resolve" = "could not resolve pinned project skills before modifying the runtime: {{.Err}}"
+"cli.err.project_update_recover" = "could not recover project dependency update: {{.Err}}\nIf recovery refused to modify managed files, inspect the log and run 'codebox update --recover --rollback' to restore the previous pair from backups"
+"cli.err.removed_runtime_flag" = "the {{.Flag}} option has been removed; use '--runtime {{.Target}}'"
+"cli.err.resolve_providers" = "could not resolve inference providers: {{.Err}}"
+"cli.err.runtime_flag_missing" = "--runtime requires a runtime ID (e.g. microsandbox or agent-vm)"
+"cli.err.sandbox_cpus_range" = "invalid CPU count ({{.CPUs}}) in {{.Source}}; the sandbox runtime accepts 1 to {{.Max}}"
+"cli.err.sandbox_memory_range" = "invalid memory ({{.MemoryMB}} MiB) in {{.Source}}; the sandbox runtime accepts 1 to {{.Max}}"
+"cli.err.secret_source_missing_project_id" = "{{.Sentinel}}: secret source {{.Source}} requires secrets.config.projectId in the project manifest"
+"cli.err.secret_source_unsupported" = "{{.Sentinel}}: project secret source {{.Source}} is not supported by this runtime"
+"cli.err.single_agent" = "Select exactly one agent."
+"cli.err.single_isolation" = "Select exactly one isolation level."
+"cli.err.single_network" = "Select exactly one network mode."
+"cli.err.single_runtime" = "Select exactly one runtime."
+"cli.err.skills_require_sealed_runtime" = "project skills require a sealed-workspace runtime ({{.Runtime}} does not support it); no runtime changes were made"
+"cli.err.trust_requires_project" = "trust requires a project directory: {{.Err}}"
+"cli.err.unapproved_execution_inputs" = "this project declares inputs that execute code or launch processes (OpenCode plugins and MCP commands, Pi extensions and settings), and they are not approved for their current contents:\n{{.Lines}}\nReview them, then run 'codebox trust approve' to record approval of their current contents"
+"cli.err.unknown_arg" = "Unknown argument: {{.Arg}}"
+"cli.err.update_requires_project" = "update requires a configured project directory: {{.Err}}"
+"cli.err.user_browser_image_unpinned" = "unpinned user browser image {{.Image}}: an @sha256: digest is required"
+"cli.err.user_guest_image_unpinned" = "unpinned user guest image {{.Image}}: an @sha256: digest is required"
+"cli.err.user_runtime_config_invalid" = "invalid defaults.runtime.config: {{.Err}}"
+"cli.err.workspace_requires_project" = "workspace requires a project directory: {{.Err}}"
+
+"cli.notice.network_registries" = "Temporary network mode: registries (package registries allowed in addition to strict mode; webfetch/websearch disabled). A standard launch returns to strict mode."
+"cli.prompt.yn" = "(y/N) "
+
+"cli.recreate.apply_failed" = "Recovery to your folder failed: {{.Err}} (the backup patch remains available)."
+"cli.recreate.backup_patch_failed" = "Automatic patch backup failed: {{.Err}}"
+"cli.recreate.backup_saved" = "Automatic backup saved: {{.Path}}"
+"cli.recreate.backup_start_failed" = "Automatic backup before recreation failed: {{.Err}}"
+"cli.recreate.cancelled" = "recreation cancelled; nothing was destroyed"
+"cli.recreate.check_changes_failed" = "Could not check sandbox changes: {{.Err}}"
+"cli.recreate.confirm_desc" = "Sandbox sessions, installed tools, and sandbox-local files will be deleted."
+"cli.recreate.confirm_prompt" = "Recreate {{.Runtime}} and lose this state? (y/N) "
+"cli.recreate.confirm_title" = "Recreate the sandbox ({{.Runtime}})?"
+"cli.recreate.destructive_warning" = "Warning: recreate --runtime {{.Runtime}} rebuilds the {{.Runtime}} environment from scratch and DESTROYS: sandbox sessions, tools installed in the sandbox, and sandbox-local files."
+"cli.recreate.launch_desc" = "Cause: {{.Reason}}\nRecreating deletes agent sessions, tools installed in the sandbox, and unapplied files in your folder, then restarts the agent automatically."
+"cli.recreate.launch_prompt" = "Recreate the sandbox and start the agent? (y/N) "
+"cli.recreate.launch_title" = "Recreate the sandbox now?"
+"cli.recreate.needed_notice" = "The sandbox ({{.Instance}}) must be recreated: {{.Reason}}."
+"cli.recreate.no_unrecovered_changes" = "No unrecovered changes in the sandbox."
+"cli.recreate.non_tty_refusal" = "recreate is destructive and requires interactive confirmation; run 'codebox clean --runtime {{.Runtime}}' then 'codebox start --runtime {{.Runtime}}' if you really want to recreate"
+"cli.recreate.not_confirmed" = "not confirmed; nothing was destroyed"
+"cli.recreate.recover_hint" = "To recover the agent's work first: 'codebox workspace recover' then 'codebox workspace apply'."
+
+"cli.source.project_manifest" = "the project manifest"
+"cli.source.user_settings" = "user settings"
+
+"cli.status.preparing_agent" = "Preparing agent…"
+"cli.status.recreate_next_step" = "Run 'codebox' to start the agent."
+"cli.status.starting_sandbox" = "Starting sandbox for {{.Project}}…"
+
+"cli.usage.config" = "Usage: codebox config <explain|lang>"
+
+"cli.warn.default_agent_fallback" = "Warning: {{.Err}}; using default agent"
+"cli.warn.default_sandbox_sizing" = "Warning: {{.Err}}; using default sandbox sizing"
+"cli.warn.generic" = "Warning: {{.Msg}}"
+"cli.warn.host_resources_limited" = "limited host resources; details: codebox doctor"
+"cli.warn.local_server_unreachable" = "local model server {{.Name}} ({{.BaseURL}}) is not responding; start it to use local models or remove it with 'codebox init --advanced' or 'codebox init --replace --local-server none --yes'"
+"cli.warn.mcp_selection_unreadable" = "Warning: managed project MCP selection is unreadable ({{.Err}}); continuing without it"
+"cli.warn.network_open" = "Warning: temporary network mode open (public Internet access and webfetch/websearch allowed for this session; private LAN blocked). A standard launch returns to strict mode."
+"cli.warn.opencode_config_unreadable" = "Warning: project OpenCode configuration is unreadable ({{.Err}}); continuing without conflict analysis"
+"cli.warn.opencode_conflicts_detail" = "Warning: managed OpenCode fields differ from the project configuration:\n{{.Conflicts}}"
+"cli.warn.opencode_conflicts_short" = "project OpenCode settings are overridden by managed settings; details: codebox config explain"
+"cli.warn.opencode_resume_short" = "automatic resume unavailable; sessions remain accessible in OpenCode"
+"cli.warn.providers_unresolvable" = "Warning: inference providers could not be resolved ({{.Err}}); continuing without them"
+"cli.warn.workspace_dir_override" = "Warning: workspace source is overridden by {{.Env}}={{.Dir}} (project root: {{.Root}})"
+
+"dispatch.err.backend_unhealthy_hint" = "{{.Err}}\n  Run 'codebox logs' to inspect the backend"
+"dispatch.err.no_sealed_runtime" = "no sealed-workspace runtime is available in this build"
+"dispatch.err.workspace_requires_sealed" = "runtime {{.Runtime}} does not use a sealed workspace; the workspace command only applies to sealed-workspace runtimes"
+"dispatch.warn.shared_secrets_unconfigured" = "Warning: shared development secrets are not configured ({{.Err}})"
+
+"inv.err.fallback_store_conflict" = "--fallback and --credential-store {{.Store}} are incompatible"
+"inv.err.no_native_store" = "no native credential store on this platform; pass --credential-store file or --fallback to use the owner-only file store after consent"
+"inv.err.single_credential_store" = "Select exactly one credential store."
+
+"exit.branch.pushed" = "Branch pushed: {{.Branch}}"
+"exit.branch.pushed_draft_pr" = "Branch pushed: {{.Branch}}, draft pull request: {{.URL}}"
+"exit.branch.pushed_pr" = "Branch pushed: {{.Branch}}, pull request: {{.URL}}"
+"exit.branch.pushed_pr_unverified" = "Branch pushed: {{.Branch}} (pull request not verified: gh or network unavailable)"
+"exit.branch.unpushed" = "Branch created in the sandbox but not pushed: {{.Branch}}"
+"exit.err.read_branches" = "Could not read sandbox branches; push and pull request status could not be verified."
+"exit.err.read_changes" = "Could not read sandbox changes; run 'codebox workspace apply' to check them."
+"exit.err.recovery_failed" = "Recovery failed: {{.Err}}"
+"exit.memory.gb_frac" = "{{.Whole}}.{{.Frac}} GB"
+"exit.memory.gb_whole" = "{{.Whole}} GB"
+"exit.recovery_prompt.apply" = "Recover them now (codebox workspace apply)"
+"exit.recovery_prompt.later" = "Later"
+"exit.resume.default_duration" = "about 30 seconds"
+"exit.resume_hint" = "To resume this session: codebox"
+"exit.session_ended" = "Session ended."
+"exit.stop.failed" = "Stop failed: {{.Err}}"
+"exit.stop.keep" = "No (recommended): resume is immediate."
+"exit.stop.keep_with_memory" = "No (recommended): resume is immediate; it keeps {{.Memory}} of memory reserved."
+"exit.stop.kept_running" = "The sandbox remains running."
+"exit.stop.non_tty_running" = "The sandbox remains running; run 'codebox stop' to stop it."
+"exit.stop.stopped" = "The sandbox is stopped."
+"exit.stop.title" = "Stop the sandbox?"
+"exit.stop.yes" = "Yes: memory is freed."
+"exit.stop.yes_with_duration" = "Yes: memory is freed; the next resume takes {{.Duration}}."
+
+["cli.doctor.local_server_reachable"]
+one = "Local model server: {{.Name}} ({{.BaseURL}}) — reachable ({{.Count}} model; host port {{.Port}})"
+other = "Local model server: {{.Name}} ({{.BaseURL}}) — reachable ({{.Count}} models; host port {{.Port}})"
+
+["exit.recovery_prompt.title"]
+one = "The agent modified {{.Count}} file in the sandbox, not yet recovered to your folder."
+other = "The agent modified {{.Count}} files in the sandbox, not yet recovered to your folder."
+
+["exit.unrecovered_non_tty"]
+one = "The agent modified {{.Count}} file in the sandbox, not yet recovered to your folder. Run 'codebox workspace apply' to recover it."
+other = "The agent modified {{.Count}} files in the sandbox, not yet recovered to your folder. Run 'codebox workspace apply' to recover them."

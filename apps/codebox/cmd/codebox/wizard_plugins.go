@@ -16,6 +16,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -104,9 +105,9 @@ func wizardProviderOptionLabel(p plugins.ProviderPlugin, detectedLocal []codebox
 	meta := p.Meta()
 	switch meta.ID {
 	case string(codebox.ProviderOpenAICompatible):
-		return "Compatible OpenAI          toute plateforme compatible OpenAI (OpenAI, Scaleway, OpenRouter…)"
+		return ui18n.T("wizplugin.provider.option.openai_compatible")
 	case string(codebox.ProviderMistral):
-		return "Mistral AI                 modèles de Mistral AI"
+		return ui18n.T("wizplugin.provider.option.mistral")
 	case string(codebox.ProviderLocal):
 		return formatSetupLocalPlatformLabel(detectedLocal)
 	}
@@ -121,17 +122,17 @@ func wizardProviderOptionLabel(p plugins.ProviderPlugin, detectedLocal []codebox
 	return fmt.Sprintf("%-26s %s", name, desc)
 }
 
-// wizardProviderDisplayName resolves the short French display label for kind
+// wizardProviderDisplayName resolves the short localized display label for kind
 // from reg, falling back truthfully to kind when unregistered.
 func wizardProviderDisplayName(reg *plugins.Registry, kind string) string {
 	trimmed := strings.TrimSpace(kind)
 	switch codebox.ProviderKind(trimmed) {
 	case codebox.ProviderOpenAICompatible:
-		return "Compatible OpenAI"
+		return ui18n.T("wizplugin.provider.name.openai_compatible")
 	case codebox.ProviderMistral:
-		return "Mistral AI"
+		return ui18n.T("wizplugin.provider.name.mistral")
 	case codebox.ProviderLocal:
-		return "Serveur local"
+		return ui18n.T("wizplugin.provider.name.local")
 	}
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
@@ -585,21 +586,13 @@ func validateWizardProviderKey(ctx context.Context, reg *plugins.Registry, provi
 func providerKeyScreenHeaderWithRegistry(reg *plugins.Registry, provider codebox.InferenceProvider, fallback bool) string {
 	switch provider.Kind {
 	case codebox.ProviderMistral:
-		return fmt.Sprintf(`[1/3] Clé Mistral AI
-
-L'agent peut utiliser les modèles de Mistral AI.
-%s
-Vous n'avez pas encore de clé ?
-  Créez-la ici : https://console.mistral.ai
-`, providerStoreLine(fallback))
+		return ui18n.Tf("wizplugin.key_header.mistral", map[string]any{"StoreLine": providerStoreLine(fallback)})
 	case codebox.ProviderOpenAICompatible:
-		return fmt.Sprintf(`[1/3] Clé %s
-
-Plateforme : %s
-URL de base : %s
-%s
-Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécution.
-`, provider.Name, provider.Name, provider.BaseURL, providerStoreLine(fallback))
+		return ui18n.Tf("wizplugin.key_header.openai_compatible", map[string]any{
+			"Name":      provider.Name,
+			"BaseURL":   provider.BaseURL,
+			"StoreLine": providerStoreLine(fallback),
+		})
 	}
 	reg = wizardRegistryOrDefault(reg)
 	var b strings.Builder
@@ -616,13 +609,13 @@ Les plateformes compatibles OpenAI lisent leur catalogue de modèles à l'exécu
 	if displayName == "" {
 		displayName = string(provider.Kind)
 	}
-	fmt.Fprintf(&b, "[1/3] Clé %s\n\n", displayName)
+	fmt.Fprintf(&b, "%s\n\n", ui18n.Tf("wizplugin.key_header.custom_title", map[string]any{"Name": displayName}))
 	if p != nil {
 		if desc := strings.TrimSpace(p.Meta().Description); desc != "" {
 			fmt.Fprintf(&b, "%s\n", desc)
 		}
 		if !p.Capabilities().FixedEndpoint && strings.TrimSpace(provider.BaseURL) != "" {
-			fmt.Fprintf(&b, "URL de base : %s\n", provider.BaseURL)
+			fmt.Fprintf(&b, "%s\n", ui18n.Tf("wizplugin.key_header.base_url", map[string]any{"BaseURL": provider.BaseURL}))
 		}
 		if secretField, ok := wizardProviderSecretField(p); ok && strings.TrimSpace(secretField.Description) != "" {
 			fmt.Fprintf(&b, "%s\n", strings.TrimSpace(secretField.Description))
@@ -694,13 +687,13 @@ func wizardAgentOptions(reg *plugins.Registry) []huh.Option[string] {
 		switch meta.ID {
 		case string(codebox.HarnessOpenCode):
 			if meta.ID == defaultID {
-				label = "OpenCode (recommandé)"
+				label = ui18n.T("wizplugin.agent.opencode_recommended")
 			}
 		case string(codebox.HarnessPi):
 			label = "Pi"
 		default:
 			if meta.ID == defaultID {
-				label += " (recommandé)"
+				label = ui18n.Tf("wizplugin.recommended_suffix", map[string]any{"Label": label})
 			}
 			if desc := strings.TrimSpace(meta.Description); desc != "" {
 				label += " — " + desc
@@ -750,7 +743,7 @@ func wizardValidateAgentID(reg *plugins.Registry, raw string) (string, error) {
 		for _, a := range agents {
 			ids = append(ids, a.Meta().ID)
 		}
-		return "", fmt.Errorf("agent inconnu %q ; choisissez parmi : %s", raw, strings.Join(ids, ", "))
+		return "", errors.New(ui18n.Tf("wizplugin.err.unknown_agent", map[string]any{"Agent": raw, "Choices": strings.Join(ids, ", ")}))
 	}
 	resolved, err := codebox.ResolveHarness(trimmed)
 	if err != nil {
@@ -783,9 +776,9 @@ func wizardValidateIsolationChoice(reg *plugins.Registry, value string, answers 
 		if aerr == nil {
 			if iso == codebox.IsolationBackend && ag.Capabilities().RequiresFullIsolation {
 				if ag.Meta().ID == string(codebox.HarnessPi) {
-					return fmt.Errorf("Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste. Choisissez « complet » ou OpenCode")
+					return errors.New(ui18n.T("wizplugin.err.pi_requires_full_isolation"))
 				}
-				return fmt.Errorf("%s exige l'isolation complète : il ne prend pas en charge le mode serveur partiel. Choisissez « complet » ou un autre agent", ag.Meta().DisplayName)
+				return errors.New(ui18n.Tf("wizplugin.err.agent_requires_full_isolation", map[string]any{"Agent": ag.Meta().DisplayName}))
 			}
 			rtID := string(effectiveInitRuntimeWithRegistry(reg, answers))
 			if rt, rerr := reg.ResolveRuntime(rtID); rerr == nil {
@@ -801,7 +794,7 @@ func wizardValidateIsolationChoice(reg *plugins.Registry, value string, answers 
 		}
 	}
 	if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) && iso == codebox.IsolationBackend {
-		return fmt.Errorf("Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste. Choisissez « complet » ou OpenCode")
+		return errors.New(ui18n.T("wizplugin.err.pi_requires_full_isolation"))
 	}
 	return nil
 }
@@ -874,16 +867,16 @@ func wizardRuntimeOptionsForOS(reg *plugins.Registry, goos string) []huh.Option[
 		switch meta.ID {
 		case string(codebox.RuntimeMicrosandbox):
 			if meta.ID == defaultID {
-				label = "Microsandbox (recommandé)"
+				label = ui18n.T("wizplugin.runtime.microsandbox_recommended")
 			}
 		case string(codebox.RuntimeAgentVM):
-			label = "agent-vm : VM Lima (expérimental)"
+			label = ui18n.T("wizplugin.runtime.agentvm_experimental")
 		default:
 			if meta.ID == defaultID {
-				label += " (recommandé)"
+				label = ui18n.Tf("wizplugin.recommended_suffix", map[string]any{"Label": label})
 			}
 			if desc := strings.TrimSpace(meta.Description); desc != "" {
-				label += " : " + desc
+				label = ui18n.Tf("wizplugin.runtime.option_with_desc", map[string]any{"Label": label, "Description": desc})
 			}
 		}
 		options = append(options, huh.NewOption(label, meta.ID))
@@ -917,7 +910,7 @@ func wizardValidateRuntimeID(reg *plugins.Registry, raw string) (codebox.Runtime
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "--microsandbox" || trimmed == "--agent-vm" {
 		target := strings.TrimPrefix(trimmed, "--")
-		return "", fmt.Errorf("l'option %s a été supprimée ; utilisez '--runtime %s'", trimmed, target)
+		return "", errors.New(ui18n.Tf("wizplugin.err.removed_runtime_flag", map[string]any{"Flag": trimmed, "Target": target}))
 	}
 	if trimmed == "" {
 		return wizardDefaultRuntime(reg), nil
@@ -929,18 +922,26 @@ func wizardValidateRuntimeID(reg *plugins.Registry, raw string) (codebox.Runtime
 		}
 		for _, rt := range reg.AllRuntimes() {
 			if rt.Meta().ID == trimmed {
-				return "", fmt.Errorf("%s n'est pas pris en charge sur %s (plateformes : %s)", rt.Meta().DisplayName, reg.GOOS(), strings.Join(rt.Meta().Platforms, "/"))
+				return "", errors.New(ui18n.Tf("wizplugin.err.runtime_unsupported_os", map[string]any{
+					"Runtime":   rt.Meta().DisplayName,
+					"GOOS":      reg.GOOS(),
+					"Platforms": strings.Join(rt.Meta().Platforms, "/"),
+				}))
 			}
 		}
 		if trimmed == string(codebox.RuntimeAgentVM) && reg.GOOS() == "windows" {
-			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez --runtime %s", wizardDefaultRuntime(reg))
+			return "", errors.New(ui18n.Tf("wizplugin.err.agentvm_macos_linux_only", map[string]any{"Default": wizardDefaultRuntime(reg)}))
 		}
 		available := wizardRuntimeOrderForOS(reg, reg.GOOS())
 		ids := make([]string, 0, len(available))
 		for _, rt := range available {
 			ids = append(ids, rt.Meta().ID)
 		}
-		return "", fmt.Errorf("runtime inconnu %q ; choisissez parmi : %s (par exemple --runtime %s)", trimmed, strings.Join(ids, ", "), wizardDefaultRuntime(reg))
+		return "", errors.New(ui18n.Tf("wizplugin.err.unknown_runtime", map[string]any{
+			"Runtime": trimmed,
+			"Choices": strings.Join(ids, ", "),
+			"Default": wizardDefaultRuntime(reg),
+		}))
 	}
 	return codebox.ResolveRuntime(trimmed, "")
 }
@@ -959,17 +960,17 @@ func wizardRuntimeNotice(ctx context.Context, reg *plugins.Registry, rt codebox.
 	if p != nil {
 		if p.Capabilities().WorkspaceMode == plugins.WorkspaceMounted {
 			if p.Meta().ID == string(codebox.RuntimeAgentVM) {
-				lines = append(lines, "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.")
+				lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
 			} else if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
 				lines = append(lines, notice)
 			} else {
-				lines = append(lines, "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.")
+				lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
 			}
 		} else if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
 			lines = append(lines, notice)
 		}
 	} else if rt == codebox.RuntimeAgentVM {
-		lines = append(lines, "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.")
+		lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
 	}
 
 	var installed bool
@@ -983,7 +984,7 @@ func wizardRuntimeNotice(ctx context.Context, reg *plugins.Registry, rt codebox.
 		installed, hint = runtimeInstallHintFn(rt)
 	}
 	if !installed && strings.TrimSpace(hint) != "" {
-		lines = append(lines, fmt.Sprintf("La sandbox choisie (%s) n'est pas installée. Installez-la : %s", rt, strings.TrimSpace(hint)))
+		lines = append(lines, ui18n.Tf("wizplugin.runtime.not_installed", map[string]any{"Runtime": rt, "Hint": strings.TrimSpace(hint)}))
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

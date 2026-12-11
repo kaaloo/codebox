@@ -1,0 +1,8 @@
+"meta.display_name" = "Credentials file (fallback)"
+"meta.description" = "Local storage in an owner-only JSON file (0600 permissions), created only with explicit consent."
+"meta.trust_notice" = "This fallback store saves credentials in plaintext in an owner-only file (0600); it is never created without explicit consent."
+
+"field.path.label" = "Credentials file path"
+"field.path.description" = "Custom location for the owner-only JSON file."
+"field.createOnConsent.label" = "Allow creation on consent"
+"field.createOnConsent.description" = "Allows creating the file on write after explicit consent."

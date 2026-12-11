@@ -31,7 +31,7 @@ func TestResolveLocalProviderValidation(t *testing.T) {
 
 	// Default display name when omitted.
 	unnamed, err := ResolveProvider(ProviderSettings{Kind: ProviderLocal, BaseURL: "http://localhost:1234/v1"})
-	if err != nil || unnamed.Name != "Serveur local" || unnamed.LocalPort != 1234 {
+	if err != nil || unnamed.Name != "Local server" || unnamed.LocalPort != 1234 {
 		t.Fatalf("unnamed local provider = %+v, err=%v", unnamed, err)
 	}
 
@@ -255,13 +255,13 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 		},
 	}
 	interactive := FormatInteractiveInitReview(plan)
-	for _, want := range []string{"Serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
+	for _, want := range []string{"Local server", "Ollama", "http://localhost:11434/v1", "host port 11434"} {
 		if !strings.Contains(interactive, want) {
 			t.Fatalf("interactive review missing %q:\n%s", want, interactive)
 		}
 	}
 	plain := FormatInitReview(plan)
-	for _, want := range []string{"serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
+	for _, want := range []string{"local server", "Ollama", "http://localhost:11434/v1", "host port 11434"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("plain review missing %q:\n%s", want, plain)
 		}
@@ -290,7 +290,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 	findItem := func(report DiagnosticsReport) *DiagnosticItem {
 		for _, sec := range report.Sections {
 			for i := range sec.Items {
-				if sec.Items[i].Name == "Serveur de modèles local" {
+				if sec.Items[i].Name == "Local model server" {
 					return &sec.Items[i]
 				}
 			}
@@ -310,7 +310,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 		},
 	}).Collect(context.Background())
 	okItem := findItem(okReport)
-	if okItem == nil || okItem.Status != DiagnosticOK || !strings.Contains(okItem.Detail, "joignable") {
+	if okItem == nil || okItem.Status != DiagnosticOK || !strings.Contains(okItem.Detail, "reachable") {
 		t.Fatalf("reachable local server diagnostic = %+v, want DiagnosticOK", okItem)
 	}
 

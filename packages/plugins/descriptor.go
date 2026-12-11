@@ -20,10 +20,10 @@ const maxPluginIDLen = 64
 // remain safe in manifests, CLI flags, env-var derivations, and file paths.
 func ValidatePluginID(id string) error {
 	if id == "" {
-		return fmt.Errorf("identifiant de plugin vide")
+		return fmt.Errorf("empty plugin ID")
 	}
 	if len(id) > maxPluginIDLen {
-		return fmt.Errorf("identifiant de plugin %q trop long (%d caractères, maximum %d)", id, len(id), maxPluginIDLen)
+		return fmt.Errorf("plugin ID %q is too long (%d characters, maximum %d)", id, len(id), maxPluginIDLen)
 	}
 	for i := 0; i < len(id); i++ {
 		c := id[i]
@@ -31,12 +31,12 @@ func ValidatePluginID(id string) error {
 		isDigit := c >= '0' && c <= '9'
 		if i == 0 {
 			if !isLower && !isDigit {
-				return fmt.Errorf("identifiant de plugin invalide %q : doit commencer par une lettre minuscule ou un chiffre", id)
+				return fmt.Errorf("invalid plugin ID %q: must start with a lowercase letter or digit", id)
 			}
 			continue
 		}
 		if !isLower && !isDigit && c != '-' && c != '_' {
-			return fmt.Errorf("identifiant de plugin invalide %q : caractères autorisés a-z, 0-9, '-' et '_'", id)
+			return fmt.Errorf("invalid plugin ID %q: allowed characters are a-z, 0-9, '-', and '_'", id)
 		}
 	}
 	return nil
@@ -46,10 +46,10 @@ func ValidatePluginID(id string) error {
 // identifier without whitespace or path separators).
 func ValidateFieldKey(key string) error {
 	if key == "" {
-		return fmt.Errorf("clé de champ de configuration vide")
+		return fmt.Errorf("empty configuration field key")
 	}
 	if len(key) > maxPluginIDLen {
-		return fmt.Errorf("clé de champ %q trop longue (maximum %d caractères)", key, maxPluginIDLen)
+		return fmt.Errorf("field key %q is too long (maximum %d characters)", key, maxPluginIDLen)
 	}
 	for i := 0; i < len(key); i++ {
 		c := key[i]
@@ -57,12 +57,12 @@ func ValidateFieldKey(key string) error {
 		isDigit := c >= '0' && c <= '9'
 		if i == 0 {
 			if !isAlpha && !isDigit {
-				return fmt.Errorf("clé de champ invalide %q : doit commencer par une lettre ou un chiffre", key)
+				return fmt.Errorf("invalid field key %q: must start with a letter or digit", key)
 			}
 			continue
 		}
 		if !isAlpha && !isDigit && c != '-' && c != '_' && c != '.' {
-			return fmt.Errorf("clé de champ invalide %q : caractères autorisés a-z, A-Z, 0-9, '-', '_' et '.'", key)
+			return fmt.Errorf("invalid field key %q: allowed characters are a-z, A-Z, 0-9, '-', '_', and '.'", key)
 		}
 	}
 	return nil
@@ -92,15 +92,15 @@ func (m PluginMeta) Validate() error {
 		return err
 	}
 	if strings.TrimSpace(m.DisplayName) == "" {
-		return fmt.Errorf("plugin %q : nom d'affichage manquant", m.ID)
+		return fmt.Errorf("plugin %q: missing display name", m.ID)
 	}
 	seen := make(map[string]bool, len(m.Platforms))
 	for _, goos := range m.Platforms {
 		if err := ValidatePluginID(goos); err != nil {
-			return fmt.Errorf("plugin %q : plateforme invalide %q : %w", m.ID, goos, err)
+			return fmt.Errorf("plugin %q: invalid platform %q: %w", m.ID, goos, err)
 		}
 		if seen[goos] {
-			return fmt.Errorf("plugin %q : plateforme %q déclarée plusieurs fois", m.ID, goos)
+			return fmt.Errorf("plugin %q: duplicate platform %q", m.ID, goos)
 		}
 		seen[goos] = true
 	}
@@ -174,32 +174,32 @@ func (f FieldSpec) ValidateSpec() error {
 		return err
 	}
 	if strings.TrimSpace(f.Label) == "" {
-		return fmt.Errorf("champ %q : libellé manquant", f.Key)
+		return fmt.Errorf("field %q: missing label", f.Key)
 	}
 	if !f.Kind.Valid() {
-		return fmt.Errorf("champ %q : type de champ inconnu %q", f.Key, f.Kind)
+		return fmt.Errorf("field %q: unknown field kind %q", f.Key, f.Kind)
 	}
 	if f.EnvVar != "" {
 		if err := validateEnvVarName(f.EnvVar); err != nil {
-			return fmt.Errorf("champ %q : %w", f.Key, err)
+			return fmt.Errorf("field %q: %w", f.Key, err)
 		}
 	}
 	if f.Kind == FieldSecret && f.Default != nil {
 		if s, ok := f.Default.(string); !ok || s != "" {
-			return fmt.Errorf("champ secret %q : une valeur par défaut est interdite", f.Key)
+			return fmt.Errorf("secret field %q: default value is forbidden", f.Key)
 		}
 	}
 	if f.Kind == FieldSelect {
 		if len(f.Options) == 0 && f.Discover == nil {
-			return fmt.Errorf("champ de sélection %q : au moins une option ou une fonction de découverte est requise", f.Key)
+			return fmt.Errorf("select field %q: at least one option or a discover function is required", f.Key)
 		}
 		seenOpt := make(map[string]bool, len(f.Options))
 		for _, opt := range f.Options {
 			if strings.TrimSpace(opt.Value) == "" {
-				return fmt.Errorf("champ de sélection %q : valeur d'option vide", f.Key)
+				return fmt.Errorf("select field %q: empty option value", f.Key)
 			}
 			if seenOpt[opt.Value] {
-				return fmt.Errorf("champ de sélection %q : option %q déclarée plusieurs fois", f.Key, opt.Value)
+				return fmt.Errorf("select field %q: duplicate option %q", f.Key, opt.Value)
 			}
 			seenOpt[opt.Value] = true
 		}
@@ -216,7 +216,7 @@ func ValidateFieldSpecs(specs []FieldSpec) error {
 			return err
 		}
 		if seen[spec.Key] {
-			return fmt.Errorf("champ de configuration %q déclaré plusieurs fois", spec.Key)
+			return fmt.Errorf("duplicate configuration field %q", spec.Key)
 		}
 		seen[spec.Key] = true
 	}
@@ -225,7 +225,7 @@ func ValidateFieldSpecs(specs []FieldSpec) error {
 
 func validateEnvVarName(name string) error {
 	if name == "" {
-		return fmt.Errorf("nom de variable d'environnement vide")
+		return fmt.Errorf("empty environment variable name")
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
@@ -233,12 +233,12 @@ func validateEnvVarName(name string) error {
 		isDigit := c >= '0' && c <= '9'
 		if i == 0 {
 			if !isUpper && c != '_' {
-				return fmt.Errorf("nom de variable d'environnement invalide %q : doit commencer par A-Z ou '_'", name)
+				return fmt.Errorf("invalid environment variable name %q: must start with A-Z or '_'", name)
 			}
 			continue
 		}
 		if !isUpper && !isDigit && c != '_' {
-			return fmt.Errorf("nom de variable d'environnement invalide %q : caractères autorisés A-Z, 0-9 et '_'", name)
+			return fmt.Errorf("invalid environment variable name %q: allowed characters are A-Z, 0-9, and '_'", name)
 		}
 	}
 	return nil

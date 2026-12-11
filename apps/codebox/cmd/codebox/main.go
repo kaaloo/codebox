@@ -13,14 +13,29 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
+	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
+
+type localizedWrapError struct {
+	msg   string
+	cause error
+}
+
+func (e *localizedWrapError) Error() string { return e.msg }
+func (e *localizedWrapError) Unwrap() error { return e.cause }
+
+func wrapLocalizedError(msg string, cause error) error {
+	return &localizedWrapError{msg: msg, cause: cause}
+}
 
 func main() {
 	code, err := run(os.Args[1:])
@@ -35,6 +50,170 @@ func main() {
 
 func run(args []string) (int, error) {
 	return runWithInvocation(InvocationContext{}, args)
+}
+
+func resolveStartupLocale(flagLang string, lookup func(string) (string, bool)) (i18n.ResolvedLocale, error) {
+	if strings.TrimSpace(flagLang) != "" {
+		return resolveCLILocale(flagLang, "", lookup)
+	}
+	if lookup != nil {
+		if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+			return resolveCLILocale("", "", lookup)
+		}
+	}
+	var userLang string
+	if settingsPath, err := core.UserSettingsPath(); err == nil {
+		us, rerr := core.ReadUserSettings(settingsPath)
+		if rerr != nil {
+			if errors.Is(rerr, core.ErrInvalidLanguage) {
+				return i18n.ResolvedLocale{}, rerr
+			}
+		} else {
+			userLang = us.Language
+		}
+	}
+	return resolveCLILocale(flagLang, userLang, lookup)
+}
+
+func resolveCLILocale(flagLang, userLang string, lookup func(string) (string, bool)) (i18n.ResolvedLocale, error) {
+	resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
+		Flag: flagLang,
+		User: userLang,
+		Env:  lookup,
+	})
+	if err != nil {
+		if v := strings.TrimSpace(flagLang); v != "" {
+			return i18n.ResolvedLocale{}, errors.New(ui18n.Tf("lang.err.flag_unsupported", map[string]any{"Value": strconv.Quote(v)}))
+		}
+		if lookup != nil {
+			if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+				return i18n.ResolvedLocale{}, errors.New(ui18n.Tf("lang.err.env_unsupported", map[string]any{"Env": i18n.EnvLang, "Value": strconv.Quote(strings.TrimSpace(v))}))
+			}
+		}
+		if v := strings.TrimSpace(userLang); v != "" {
+			return i18n.ResolvedLocale{}, errors.New(ui18n.Tf("lang.err.user_unsupported", map[string]any{"Value": strconv.Quote(v)}))
+		}
+		return i18n.ResolvedLocale{}, errors.New(ui18n.T("lang.err.unsupported"))
+	}
+	return resolved, nil
+}
+
+// subcommandsCapturingArgs lists subcommands whose trailing argv tokens are
+// captured verbatim by parseArgs rather than parsed as top-level flags.
+var subcommandsCapturingArgs = map[string]bool{
+	"config":    true,
+	"ports":     true,
+	"secrets":   true,
+	"auth":      true,
+	"bindings":  true,
+	"workspace": true,
+	"init":      true,
+	"trust":     true,
+	"models":    true,
+	"setup":     true,
+	"stats":     true,
+	"update":    true,
+	"plugins":   true,
+}
+
+// extractTopLevelLangFlag scans top-level argv for a single unambiguous --lang
+// value before parseArgs runs, mirroring parseArgs's value-taking flags and
+// subcommand capture boundaries so parser errors render in the requested
+// locale.
+func extractTopLevelLangFlag(args []string) (value string, conflicting bool) {
+	actionSet := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--runtime" || a == "--agent" || a == "--credential-store" || a == "--isolation" || a == "--network":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case strings.HasPrefix(a, "--runtime=") ||
+			strings.HasPrefix(a, "--agent=") ||
+			strings.HasPrefix(a, "--credential-store=") ||
+			strings.HasPrefix(a, "--isolation=") ||
+			strings.HasPrefix(a, "--network="):
+			// Value is inline; do not consume the next argument.
+		case a == "--lang" || strings.HasPrefix(a, "--lang="):
+			v := ""
+			if a == "--lang" {
+				if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+					i++
+					v = strings.TrimSpace(args[i])
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--lang="))
+			}
+			if v != "" {
+				if value != "" && value != v {
+					conflicting = true
+				} else {
+					value = v
+				}
+			}
+		case a == "-h" || a == "--help":
+			actionSet = true
+		case !actionSet && subcommandsCapturingArgs[a]:
+			// Everything after a capturing subcommand belongs to it.
+			return value, conflicting
+		case !actionSet && (a == "mcp" || actionNames[a]):
+			actionSet = true
+		}
+	}
+	return value, conflicting
+}
+
+// resolveFallbackLocale resolves the highest-precedence valid non-flag locale
+// source (CODEBOX_LANG, saved settings.json language, or OS locale) for
+// rendering parser and fail-closed locale errors when --lang is absent,
+// conflicting, or invalid. It returns ok=false when only the default fallback
+// would apply so callers preserve any active locale.
+func resolveFallbackLocale(lookup func(string) (string, bool)) (i18n.ResolvedLocale, bool) {
+	if lookup != nil {
+		if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+			if tag, code, err := i18n.ParseSupported(v); err == nil {
+				return i18n.ResolvedLocale{Tag: tag, Code: code, Source: i18n.SourceEnv, Raw: strings.TrimSpace(v)}, true
+			}
+		}
+	}
+	if settingsPath, err := core.UserSettingsPath(); err == nil {
+		if us, rerr := core.ReadUserSettings(settingsPath); rerr == nil && strings.TrimSpace(us.Language) != "" {
+			if tag, code, err := i18n.ParseSupported(us.Language); err == nil {
+				return i18n.ResolvedLocale{Tag: tag, Code: code, Source: i18n.SourceUser, Raw: strings.TrimSpace(us.Language)}, true
+			}
+		}
+	}
+	if lookup != nil {
+		osOnlyLookup := func(k string) (string, bool) {
+			if k == i18n.EnvLang {
+				return "", false
+			}
+			return lookup(k)
+		}
+		if resolved, err := i18n.ResolveLocale(i18n.ResolveInput{Env: osOnlyLookup}); err == nil && resolved.Source == i18n.SourceOS {
+			return resolved, true
+		}
+	}
+	return i18n.ResolvedLocale{}, false
+}
+
+// preResolveLocaleForParse sets the active UI locale before parseArgs runs so
+// argument-parsing errors and fail-closed startup locale rejections render in
+// the user's selected locale (--lang > CODEBOX_LANG > settings.json > OS).
+// Authoritative fail-closed validation still runs via resolveStartupLocale
+// immediately after parseArgs succeeds.
+func preResolveLocaleForParse(args []string, lookup func(string) (string, bool)) {
+	flagLang, conflicting := extractTopLevelLangFlag(args)
+	if !conflicting {
+		if resolved, err := resolveStartupLocale(flagLang, lookup); err == nil {
+			i18n.SetLocale(resolved.Tag)
+			return
+		}
+	}
+	if resolved, ok := resolveFallbackLocale(lookup); ok {
+		i18n.SetLocale(resolved.Tag)
+	}
 }
 
 func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
@@ -57,6 +236,10 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		return 0, nil
 	}
 
+	// Pre-resolve the active UI locale before parseArgs runs so parser errors
+	// and fail-closed locale rejections render in the user's requested locale.
+	preResolveLocaleForParse(args, os.LookupEnv)
+
 	// Parse arguments before any config load: `config explain` reports the
 	// resolver's view (flags > CODEBOX_* env > project > user > default) using
 	// the process environment exactly as the user set it.
@@ -64,6 +247,11 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	resolvedLocale, err := resolveStartupLocale(parsed.lang, os.LookupEnv)
+	if err != nil {
+		return 2, err
+	}
+	i18n.SetLocale(resolvedLocale.Tag)
 	var acpOutput *os.File
 	if parsed.action == "acp" {
 		acpOutput = os.Stdout
@@ -151,12 +339,12 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	manualRecovery := parsed.action == "update" && updateCommandSkipsStartupRecovery(parsed.updateArgs)
 	if projErr == nil && (parsed.action == "init" || parsed.action == "update" || isLaunchAction(parsed.action)) && !manualRecovery {
 		if err := codebox.RecoverProjectUpdate(codebox.DefaultFS, projectRoot); err != nil {
-			return 1, fmt.Errorf("impossible de récupérer la mise à jour des dépendances du projet : %w\nSi la récupération a refusé de modifier les fichiers gérés, inspectez le journal et lancez 'codebox update --recover --rollback' pour restaurer la paire précédente à partir des sauvegardes", err)
+			return 1, wrapLocalizedError(ui18n.Tf("cli.err.project_update_recover", map[string]any{"Err": err}), err)
 		}
 	}
 	if parsed.action == "update" {
 		if projErr != nil {
-			return 2, fmt.Errorf("update exige un dossier de projet configuré : %w", projErr)
+			return 2, wrapLocalizedError(ui18n.Tf("cli.err.update_requires_project", map[string]any{"Err": projErr}), projErr)
 		}
 		return updateCmd(parsed.updateArgs, projectRoot)
 	}
@@ -182,7 +370,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	if projErr == nil && isLaunchAction(parsed.action) {
 		packages, skillIDs, managed, localOnly, err := codebox.LoadProjectSkillState(codebox.DefaultFS, projectRoot, codebox.DefaultStateDir(), instance)
 		if err != nil {
-			return 1, fmt.Errorf("impossible de résoudre les skills pinnées du projet avant de modifier le runtime : %w", err)
+			return 1, wrapLocalizedError(ui18n.Tf("cli.err.project_skills_resolve", map[string]any{"Err": err}), err)
 		}
 		cfg.ProjectSkills = packages
 		cfg.ProjectSkillIDs = skillIDs
@@ -195,7 +383,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	if projErr == nil && isLaunchAction(parsed.action) {
 		remote, err := projectGitHubRemote(projectRoot, codebox.DefaultStateDir(), instance)
 		if err != nil {
-			return 1, fmt.Errorf("le flux GitHub approuvé ne peut pas utiliser l'origine de ce projet ; aucune modification du runtime n'a été faite : %w", err)
+			return 1, wrapLocalizedError(ui18n.Tf("cli.err.github_origin_unusable", map[string]any{"Err": err}), err)
 		} else {
 			cfg.GitHubRemote = remote
 		}
@@ -215,7 +403,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		if isLaunchAction(parsed.action) {
 			return 2, harnessErr
 		}
-		fmt.Fprintf(os.Stderr, "Attention : %v ; utilisation de l'agent par défaut\n", harnessErr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.default_agent_fallback", map[string]any{"Err": harnessErr}))
 	}
 	cfg.Harness = harness
 	var launch *codebox.LaunchUX
@@ -235,7 +423,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 			if isLaunchAction(parsed.action) {
 				return 2, err
 			}
-			fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.generic", map[string]any{"Msg": err}))
 		}
 	}
 	// Guest sizing and plugin runtime config (user defaults.runtime.config ->
@@ -251,7 +439,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		if isLaunchAction(parsed.action) {
 			return 1, resErr
 		}
-		fmt.Fprintf(os.Stderr, "Attention : %v ; utilisation du dimensionnement de sandbox par défaut\n", resErr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.default_sandbox_sizing", map[string]any{"Err": resErr}))
 	}
 	if isLaunchAction(parsed.action) && effectiveRuntime == codebox.RuntimeMicrosandbox {
 		cfg, resErr = enforceHostResourceLimits(cfg, projectRoot, launch)
@@ -277,17 +465,17 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	mcpSelection, mcpErr := resolveMCPSelection(projectRoot)
 	if mcpErr != nil {
 		if isLaunchAction(parsed.action) {
-			return 1, fmt.Errorf("impossible de résoudre la sélection MCP gérée du projet : %w", mcpErr)
+			return 1, wrapLocalizedError(ui18n.Tf("cli.err.mcp_selection_resolve", map[string]any{"Err": mcpErr}), mcpErr)
 		}
-		fmt.Fprintf(os.Stderr, "Attention : la sélection MCP gérée du projet est illisible (%v) ; poursuite sans elle\n", mcpErr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.mcp_selection_unreadable", map[string]any{"Err": mcpErr}))
 	}
 	modelSelection := resolveModelSelection(projectRoot)
 	providerSettings, providerErr := resolveProviderSettingsAt(projectRoot)
 	if providerErr != nil {
 		if isLaunchAction(parsed.action) {
-			return 1, fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", providerErr)
+			return 1, wrapLocalizedError(ui18n.Tf("cli.err.resolve_providers", map[string]any{"Err": providerErr}), providerErr)
 		}
-		fmt.Fprintf(os.Stderr, "Attention : les plateformes d'inférence ne peuvent pas être résolues (%v) ; poursuite sans elles\n", providerErr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.providers_unresolvable", map[string]any{"Err": providerErr}))
 	} else {
 		for _, ps := range providerSettings {
 			if _, perr := reg.Provider(string(ps.Kind)); perr != nil {
@@ -300,9 +488,9 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		}
 		if providerErr != nil {
 			if isLaunchAction(parsed.action) {
-				return 1, fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", providerErr)
+				return 1, wrapLocalizedError(ui18n.Tf("cli.err.resolve_providers", map[string]any{"Err": providerErr}), providerErr)
 			}
-			fmt.Fprintf(os.Stderr, "Attention : les plateformes d'inférence ne peuvent pas être résolues (%v) ; poursuite sans elles\n", providerErr)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.providers_unresolvable", map[string]any{"Err": providerErr}))
 		}
 	}
 	if isLaunchAction(parsed.action) {
@@ -323,9 +511,9 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
 		switch cfg.NetworkMode.Effective() {
 		case codebox.NetworkModeRegistries:
-			fmt.Fprintln(os.Stderr, "Mode réseau temporaire : registries (registres de paquets autorisés en plus du mode strict ; webfetch/websearch désactivés). Un lancement standard revient en mode strict.")
+			fmt.Fprintln(os.Stderr, ui18n.T("cli.notice.network_registries"))
 		case codebox.NetworkModeOpen:
-			fmt.Fprintln(os.Stderr, "Attention : mode réseau temporaire open (accès Internet public et webfetch/websearch autorisés pour cette session ; LAN privé bloqué). Un lancement standard revient en mode strict.")
+			fmt.Fprintln(os.Stderr, ui18n.T("cli.warn.network_open"))
 		}
 	}
 	conflictMsg, err := opencodeConfigReview(projectRoot, overlay)
@@ -336,16 +524,16 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		// working on a project whose config is broken — that is exactly when
 		// the user needs them.
 		if !startPath {
-			fmt.Fprintf(os.Stderr, "Attention : la configuration OpenCode du projet est illisible (%v) ; poursuite sans l'analyse des conflits\n", err)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.opencode_config_unreadable", map[string]any{"Err": err}))
 		} else {
 			return 1, err
 		}
 	}
 	if conflictMsg != "" {
 		if launch != nil && launch.Terminal {
-			launch.AddWarning("des réglages OpenCode du projet sont remplacés par les réglages gérés ; détail : codebox config explain")
+			launch.AddWarning("%s", ui18n.T("cli.warn.opencode_conflicts_short"))
 		} else {
-			fmt.Fprintf(os.Stderr, "Attention : des champs OpenCode gérés diffèrent de la configuration du projet :\n%s\n", conflictMsg)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.opencode_conflicts_detail", map[string]any{"Conflicts": conflictMsg}))
 		}
 	}
 	// Trust gate (P10): project plugins and MCP commands execute code at
@@ -368,7 +556,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// discovery and before any runtime is constructed.
 	if parsed.action == "bindings" {
 		if projErr != nil {
-			return 2, fmt.Errorf("bindings exige un dossier de projet : %v", projErr)
+			return 2, errors.New(ui18n.Tf("cli.err.bindings_requires_project", map[string]any{"Err": projErr}))
 		}
 		return bindingsCmdWithInvocation(inv, parsed.bindingsArgs, instance)
 	}
@@ -383,7 +571,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// inputs (P10). It runs before any runtime is constructed.
 	if parsed.action == "trust" {
 		if projErr != nil {
-			return 2, fmt.Errorf("trust exige un dossier de projet : %v", projErr)
+			return 2, errors.New(ui18n.Tf("cli.err.trust_requires_project", map[string]any{"Err": projErr}))
 		}
 		return trustCmd(parsed.trustArgs, pc.Root)
 	}
@@ -402,7 +590,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// workspace dir, which discovery has already set.
 	if parsed.action == "workspace" {
 		if projErr != nil {
-			return 2, fmt.Errorf("workspace exige un dossier de projet : %v", projErr)
+			return 2, errors.New(ui18n.Tf("cli.err.workspace_requires_project", map[string]any{"Err": projErr}))
 		}
 		wsRuntime := parsed.runtime
 		if wsRuntime == "" {
@@ -492,7 +680,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		}
 	}
 	if len(cfg.ProjectSkills) > 0 && rtPlugin.Capabilities().WorkspaceMode != plugins.WorkspaceSealed {
-		return 2, fmt.Errorf("les skills du projet exigent un runtime à workspace isolé (%s ne le prend pas en charge) ; aucune modification du runtime n'a été faite", rtPlugin.Meta().DisplayName)
+		return 2, errors.New(ui18n.Tf("cli.err.skills_require_sealed_runtime", map[string]any{"Runtime": rtPlugin.Meta().DisplayName}))
 	}
 
 	if launch != nil {
@@ -533,7 +721,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	case "start", "restart", "recreate":
 		return lifecycleCmd(coreDisp, sealedHost, cfg, runtimeID, parsed.action, launch, overlay)
 	default:
-		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)
+		return 2, errors.New(ui18n.Tf("cli.err.unknown_arg", map[string]any{"Arg": parsed.action}))
 	}
 }
 
@@ -617,7 +805,7 @@ func resolveProviderPluginEndpoints(reg *plugins.Registry, rt plugins.RuntimePlu
 func validateLaunchCompatibility(reg *plugins.Registry, rtPlugin plugins.RuntimePlugin, agPlugin plugins.AgentPlugin, cfg codebox.Config, action string, mcpSelection []string) error {
 	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
 	if err != nil {
-		return fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
+		return wrapLocalizedError(ui18n.Tf("cli.err.resolve_providers", map[string]any{"Err": err}), err)
 	}
 	return plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 		Runtime:                      rtPlugin,
@@ -684,7 +872,7 @@ func withProjectRootAsWorkspaceSource(cfg codebox.Config, pc codebox.ProjectCont
 	return cfg
 }
 
-// workspaceDirOverrideWarning returns a prominent French warning when an
+// workspaceDirOverrideWarning returns a prominent localized warning when an
 // explicit WORKSPACE_DIR points at a different directory than the discovered
 // project root, and "" when there is no override or they match.
 func workspaceDirOverrideWarning(cfg codebox.Config, pc codebox.ProjectContext, projErr error) string {
@@ -698,8 +886,11 @@ func workspaceDirOverrideWarning(cfg codebox.Config, pc codebox.ProjectContext, 
 	if envName == "" {
 		envName = "WORKSPACE_DIR"
 	}
-	return fmt.Sprintf("Avertissement : la source du workspace est remplacée par %s=%s (racine du projet : %s)\n",
-		envName, cfg.WorkspaceDir, pc.Root)
+	return ui18n.Tf("cli.warn.workspace_dir_override", map[string]any{
+		"Env":  envName,
+		"Dir":  cfg.WorkspaceDir,
+		"Root": pc.Root,
+	}) + "\n"
 }
 
 func sameWorkspacePath(a, b string) bool {
@@ -769,7 +960,7 @@ func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, host pr
 	}
 	srcPlugin, serr := inv.Registry.SecretSource(effective)
 	if serr != nil {
-		return fmt.Errorf("%w : %w", plugins.ErrSecretSourceUnconfigured, serr)
+		return fmt.Errorf("%w: %w", plugins.ErrSecretSourceUnconfigured, serr)
 	}
 	if srcPlugin.Meta().ID == "local" {
 		if host != nil {
@@ -778,17 +969,23 @@ func configureGatewayProjectSecretsWithInvocation(inv InvocationContext, host pr
 		return nil
 	}
 	if srcPlugin.Meta().ID != "gateway" {
-		return fmt.Errorf("%w : la source de secrets de projet %q n'est pas prise en charge par ce runtime", plugins.ErrSecretSourceUnconfigured, effective)
+		return wrapLocalizedError(
+			ui18n.Tf("cli.err.secret_source_unsupported", map[string]any{"Sentinel": plugins.ErrSecretSourceUnconfigured, "Source": strconv.Quote(effective)}),
+			plugins.ErrSecretSourceUnconfigured,
+		)
 	}
 	if manifest.Secrets == nil || strings.TrimSpace(manifest.Secrets.ProjectID) == "" {
-		return fmt.Errorf("%w : la source de secrets %q exige secrets.config.projectId dans le manifeste du projet", plugins.ErrSecretSourceUnconfigured, effective)
+		return wrapLocalizedError(
+			ui18n.Tf("cli.err.secret_source_missing_project_id", map[string]any{"Sentinel": plugins.ErrSecretSourceUnconfigured, "Source": strconv.Quote(effective)}),
+			plugins.ErrSecretSourceUnconfigured,
+		)
 	}
 	if host != nil && envSource != "" {
 		host.SetProjectSecretSourceOverride("gateway")
 	}
 	store := codebox.DefaultCredentialStore()
 	if store == nil {
-		return fmt.Errorf("aucun trousseau natif n'est disponible pour la session de passerelle ; lancez codebox secrets login")
+		return errors.New(ui18n.T("cli.err.gateway_no_native_store"))
 	}
 	source, _, err := gatewayclient.BuildRuntimeValueSource(context.Background(), manifest.Secrets.ProjectID, store, nil)
 	if err != nil {
@@ -854,6 +1051,8 @@ type parsedArgs struct {
 	isolation string
 	// networkMode is the raw --network value (strict, registries, open), or "".
 	networkMode string
+	// lang is the raw --lang value (en, fr, or BCP-47 variant), or "".
+	lang string
 	// stopAll records the explicit --all flag: `stop --all` stops every
 	// managed instance, not just the current project's (P06).
 	stopAll bool
@@ -913,7 +1112,7 @@ func consumeFlagValue(args []string, i *int, flag, missingMsg string) (string, e
 	value := ""
 	if a == flag {
 		if *i+1 >= len(args) || strings.HasPrefix(args[*i+1], "-") {
-			return "", fmt.Errorf("%s", missingMsg)
+			return "", errors.New(missingMsg)
 		}
 		*i++
 		value = args[*i]
@@ -922,7 +1121,7 @@ func consumeFlagValue(args []string, i *int, flag, missingMsg string) (string, e
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", fmt.Errorf("%s", missingMsg)
+		return "", errors.New(missingMsg)
 	}
 	return value, nil
 }
@@ -938,52 +1137,61 @@ func parseArgs(args []string) (parsedArgs, error) {
 		switch {
 		case a == "--microsandbox" || a == "--agent-vm":
 			target := strings.TrimPrefix(a, "--")
-			return p, fmt.Errorf("l'option %s a été supprimée ; utilisez '--runtime %s'", a, target)
+			return p, errors.New(ui18n.Tf("cli.err.removed_runtime_flag", map[string]any{"Flag": a, "Target": target}))
 		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
-			value, err := consumeFlagValue(args, &i, "--runtime", "--runtime exige un identifiant de runtime (ex. microsandbox ou agent-vm)")
+			value, err := consumeFlagValue(args, &i, "--runtime", ui18n.T("cli.err.runtime_flag_missing"))
 			if err != nil {
 				return p, err
 			}
 			if p.runtime != "" && p.runtime != value {
-				return p, fmt.Errorf("Sélectionnez exactement un runtime.")
+				return p, errors.New(ui18n.T("cli.err.single_runtime"))
 			}
 			p.runtime = value
 		case a == "--agent" || strings.HasPrefix(a, "--agent="):
-			value, err := consumeFlagValue(args, &i, "--agent", "--agent exige un identifiant d'agent (ex. opencode ou pi)")
+			value, err := consumeFlagValue(args, &i, "--agent", ui18n.T("cli.err.agent_flag_missing"))
 			if err != nil {
 				return p, err
 			}
 			if p.agent != "" && p.agent != value {
-				return p, fmt.Errorf("Sélectionnez exactement un agent.")
+				return p, errors.New(ui18n.T("cli.err.single_agent"))
 			}
 			p.agent = value
 		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
-			value, err := consumeFlagValue(args, &i, "--credential-store", "--credential-store exige un identifiant de trousseau")
+			value, err := consumeFlagValue(args, &i, "--credential-store", ui18n.T("cli.err.credential_store_flag_missing"))
 			if err != nil {
 				return p, err
 			}
 			if p.credentialStore != "" && p.credentialStore != value {
-				return p, fmt.Errorf("Sélectionnez exactement un trousseau d'identifiants.")
+				return p, errors.New(ui18n.T("inv.err.single_credential_store"))
 			}
 			p.credentialStore = value
 		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
-			value, err := consumeFlagValue(args, &i, "--isolation", "--isolation exige une valeur : backend ou full")
+			value, err := consumeFlagValue(args, &i, "--isolation", ui18n.T("cli.err.isolation_flag_missing"))
 			if err != nil {
 				return p, err
 			}
 			if p.isolation != "" && p.isolation != value {
-				return p, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
+				return p, errors.New(ui18n.T("cli.err.single_isolation"))
 			}
 			p.isolation = value
 		case a == "--network" || strings.HasPrefix(a, "--network="):
-			value, err := consumeFlagValue(args, &i, "--network", "--network exige une valeur : strict, registries ou open")
+			value, err := consumeFlagValue(args, &i, "--network", ui18n.T("cli.err.network_flag_missing"))
 			if err != nil {
 				return p, err
 			}
 			if p.networkMode != "" && p.networkMode != value {
-				return p, fmt.Errorf("Sélectionnez exactement un mode réseau.")
+				return p, errors.New(ui18n.T("cli.err.single_network"))
 			}
 			p.networkMode = value
+		case a == "--lang" || strings.HasPrefix(a, "--lang="):
+			value, err := consumeFlagValue(args, &i, "--lang", ui18n.T("lang.err.flag_missing"))
+			if err != nil {
+				return p, err
+			}
+			if p.lang != "" && p.lang != value {
+				return p, errors.New(ui18n.T("lang.err.single_lang"))
+			}
+			p.lang = value
 		case a == "-h" || a == "--help":
 			p.action = "help"
 			actionSet = true
@@ -991,12 +1199,12 @@ func parseArgs(args []string) (parsedArgs, error) {
 			p.version = true
 		case a == "--all":
 			if p.stopAll {
-				return p, fmt.Errorf("--all ne peut être fourni qu'une fois")
+				return p, errors.New(ui18n.T("cli.err.all_duplicate"))
 			}
 			p.stopAll = true
 		case a == "--follow":
 			if p.follow {
-				return p, fmt.Errorf("--follow ne peut être fourni qu'une fois")
+				return p, errors.New(ui18n.T("cli.err.follow_duplicate"))
 			}
 			p.follow = true
 		case a == "--acknowledge-guest-credentials":
@@ -1084,16 +1292,16 @@ func parseArgs(args []string) (parsedArgs, error) {
 			p.action = a
 			actionSet = true
 		case a == "code":
-			return p, fmt.Errorf("La commande 'code' a été supprimée : lancez 'codebox' sans commande pour démarrer le runtime sélectionné (Microsandbox/full par défaut).")
+			return p, errors.New(ui18n.T("cli.err.code_removed"))
 		default:
-			return p, fmt.Errorf("Argument inconnu : %s", a)
+			return p, errors.New(ui18n.Tf("cli.err.unknown_arg", map[string]any{"Arg": a}))
 		}
 	}
 	if p.action == "" {
 		p.action = "attach"
 	}
 	if p.follow && p.action != "logs" {
-		return p, fmt.Errorf("--follow est réservé à la commande logs")
+		return p, errors.New(ui18n.T("cli.err.follow_logs_only"))
 	}
 	return p, nil
 }
@@ -1282,7 +1490,7 @@ var probeLocalModelServerFn = func(ctx context.Context, baseURL string) ([]strin
 }
 
 func localModelServerUnreachableMessage(p codebox.InferenceProvider) string {
-	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
+	return ui18n.Tf("cli.warn.local_server_unreachable", map[string]any{"Name": p.Name, "BaseURL": p.BaseURL})
 }
 
 func warnIfLocalModelServerUnreachable(providers []codebox.InferenceProvider, launch *codebox.LaunchUX) {
@@ -1300,7 +1508,7 @@ func warnIfLocalModelServerUnreachable(providers []codebox.InferenceProvider, la
 		if launch != nil && launch.Terminal {
 			launch.AddWarning("%s", msg)
 		} else {
-			fmt.Fprintf(os.Stderr, "Attention : %s\n", msg)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.generic", map[string]any{"Msg": msg}))
 		}
 	}
 }
@@ -1314,10 +1522,14 @@ func reportLocalModelServerDoctor(w io.Writer, providers []codebox.InferenceProv
 		models, err := probeLocalModelServerFn(ctx, p.BaseURL)
 		cancel()
 		if err != nil {
-			fmt.Fprintf(w, "Attention : %s\n", localModelServerUnreachableMessage(p))
+			fmt.Fprintln(w, ui18n.Tf("cli.warn.generic", map[string]any{"Msg": localModelServerUnreachableMessage(p)}))
 			continue
 		}
-		fmt.Fprintf(w, "Serveur de modèles local : %s (%s) — joignable (%d modèle(s) ; port du poste %d)\n", p.Name, p.BaseURL, len(models), p.LocalPort)
+		fmt.Fprintln(w, ui18n.Tp("cli.doctor.local_server_reachable", len(models), map[string]any{
+			"Name":    p.Name,
+			"BaseURL": p.BaseURL,
+			"Port":    p.LocalPort,
+		}))
 	}
 }
 
@@ -1556,9 +1768,7 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 	for _, u := range unapproved {
 		lines = append(lines, fmt.Sprintf("  %s (%s)", u.Path, u.Reason))
 	}
-	return fmt.Errorf("ce projet déclare des entrées qui exécutent du code ou lancent des processus (greffons OpenCode et commandes MCP, extensions et réglages Pi), et elles ne sont pas approuvées pour leur contenu actuel :\n%s\n"+
-		"Relisez-les, puis lancez 'codebox trust approve' pour enregistrer l'approbation du contenu actuel",
-		strings.Join(lines, "\n"))
+	return errors.New(ui18n.Tf("cli.err.unapproved_execution_inputs", map[string]any{"Lines": strings.Join(lines, "\n")}))
 }
 
 // configCmd implements `codebox config <subcommand>`. It is read-only: it
@@ -1577,15 +1787,69 @@ func configCmd(parsed parsedArgs) (int, error) {
 func configCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
+		fmt.Fprintln(os.Stderr, ui18n.T("cli.usage.config"))
 		return 2, nil
 	}
 	switch args[0] {
 	case "explain":
 		return configExplainCmdWithInvocation(inv, parsed)
+	case "lang":
+		return configLangCmd(parsed)
 	default:
-		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
+		return 2, errors.New(ui18n.Tf("cli.err.config_unknown_subcmd", map[string]any{"Cmd": args[0]}))
 	}
+}
+
+// configLangCmd inspects or updates the persisted user UI language in
+// ~/.config/codebox/settings.json without touching any other settings.
+func configLangCmd(parsed parsedArgs) (int, error) {
+	args := parsed.configArgs[1:]
+	if len(args) > 1 {
+		return 2, errors.New(ui18n.T("lang.usage"))
+	}
+	settingsPath, err := core.UserSettingsPath()
+	if err != nil {
+		return 1, err
+	}
+	us, err := core.ReadUserSettings(settingsPath)
+	if err != nil {
+		return 1, err
+	}
+	if len(args) == 0 {
+		resolved, err := resolveCLILocale(parsed.lang, us.Language, os.LookupEnv)
+		if err != nil {
+			return 2, err
+		}
+		fmt.Printf("%s (%s)\n", resolved.Code, resolved.Source)
+		return 0, nil
+	}
+
+	raw := strings.TrimSpace(args[0])
+	if strings.EqualFold(raw, i18n.AutoValue) {
+		us.Language = ""
+		if err := core.WriteUserSettings(settingsPath, us); err != nil {
+			return 1, err
+		}
+		resolved, err := resolveCLILocale(parsed.lang, "", os.LookupEnv)
+		if err != nil {
+			return 2, err
+		}
+		i18n.SetLocale(resolved.Tag)
+		fmt.Println(ui18n.Tf("lang.auto", map[string]any{"Code": resolved.Code, "Source": resolved.Source}))
+		return 0, nil
+	}
+
+	tag, code, err := i18n.ParseSupported(raw)
+	if err != nil {
+		return 2, errors.New(ui18n.Tf("lang.err.config_unsupported", map[string]any{"Value": strconv.Quote(raw)}))
+	}
+	us.Language = code
+	if err := core.WriteUserSettings(settingsPath, us); err != nil {
+		return 1, err
+	}
+	i18n.SetLocale(tag)
+	fmt.Println(ui18n.Tf("lang.set", map[string]any{"Code": code}))
+	return 0, nil
 }
 
 // configExplainCmd resolves all plugin axes, plugin-owned config fields, and
@@ -1635,6 +1899,7 @@ func configExplainCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (i
 			CredentialStore: parsed.credentialStore,
 			Isolation:       parsed.isolation,
 			NetworkMode:     parsed.networkMode,
+			Lang:            parsed.lang,
 		},
 		Env:     os.LookupEnv,
 		User:    &us,
@@ -1664,7 +1929,7 @@ func attachCmd(
 		}
 		help, err := codebox.OpenCodeHelp(ctx, "--help")
 		if err != nil || !strings.Contains(help, "--server") {
-			return 0, fmt.Errorf("OpenCode v2 est requis sur le poste ; installez-le avec 'npm install -g @opencode/cli@%s'", codebox.OpenCodeVersion)
+			return 0, errors.New(ui18n.Tf("cli.err.opencode_v2_required", map[string]any{"Version": codebox.OpenCodeVersion}))
 		}
 	}
 	if err := d.Prepare(ctx, runtimeID); err != nil {
@@ -1723,16 +1988,16 @@ func attachCmd(
 	}
 	// Fail before starting a runtime rather than after, when the TUI cannot open.
 	if _, err := exec.LookPath("opencode"); err != nil {
-		return 0, fmt.Errorf("la CLI 'opencode' est requise pour attacher l'interface mais est introuvable dans le PATH ; installez-la avec 'npm install -g @opencode/cli@%s'", codebox.OpenCodeVersion)
+		return 0, errors.New(ui18n.Tf("cli.err.opencode_cli_missing", map[string]any{"Version": codebox.OpenCodeVersion}))
 	}
 	// Microsandbox's launch report has already waited before saving its timing.
 	if launch == nil {
-		fmt.Fprintln(os.Stderr, "Préparation de l'agent…")
+		fmt.Fprintln(os.Stderr, ui18n.T("cli.status.preparing_agent"))
 		health := codebox.DefaultHealthConfig()
 		health.Deadline = cfg.StartTimeout
 		health.Progress = os.Stderr
 		if err := codebox.WaitHealthy(ctx, endpoint, cfg.Username, cfg.Password, health, nil); err != nil {
-			return 0, fmt.Errorf("%w\n  Lancez 'codebox logs --runtime %s' pour voir la cause, ou 'codebox restart --runtime %s' pour la recréer.", err, runtimeID, runtimeID)
+			return 0, wrapLocalizedError(ui18n.Tf("cli.err.backend_wait_healthy", map[string]any{"Err": err, "Runtime": runtimeID}), err)
 		}
 	}
 
@@ -1745,9 +2010,9 @@ func attachCmd(
 	resumeArgs, warn := codebox.OpenCodeResumeArgs(hasSessions, sessionErr, help, helpErr)
 	if warn {
 		if launch != nil && launch.Terminal {
-			launch.AddWarning("reprise automatique indisponible ; les sessions restent accessibles dans OpenCode")
+			launch.AddWarning("%s", ui18n.T("cli.warn.opencode_resume_short"))
 		} else {
-			codebox.WarnOpenCodeResumeUnavailable("sur le poste")
+			codebox.WarnOpenCodeResumeUnavailable("on the host")
 		}
 	}
 	printLaunchReport(launch)
@@ -1819,7 +2084,7 @@ func lifecycleCmd(
 			err = sealedHost.ClearApplyRecord()
 		}
 	default:
-		err = fmt.Errorf("action non prise en charge %q", action)
+		err = fmt.Errorf("unsupported action %q", action)
 	}
 	if err == nil && (action == "restart" || action == "recreate") {
 		err = waitLaunchReadyCore(ctx, cfg, launch, inst)
@@ -1831,7 +2096,7 @@ func lifecycleCmd(
 		printLaunchReport(launch)
 	}
 	if err == nil && action == "recreate" {
-		fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
+		fmt.Println(ui18n.T("cli.status.recreate_next_step"))
 	}
 	return 0, err
 }
@@ -1848,7 +2113,7 @@ var confirmStopConflictFn = func(title, description string) (bool, error) {
 		return huhConfirm(title, description, false)
 	}
 	fmt.Fprintln(os.Stderr, description)
-	fmt.Fprintf(os.Stderr, "%s (o/N) ", title)
+	fmt.Fprintf(os.Stderr, "%s %s", title, ui18n.T("cli.prompt.yn"))
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
 	case "o", "oui", "y", "yes":
@@ -1861,13 +2126,12 @@ var confirmStopConflictFn = func(title, description string) (bool, error) {
 // confirmLaunchRecreateFn asks one yes/no confirmation before recreating a
 // sandbox during `codebox` launch (#507). Tests replace this seam.
 var confirmLaunchRecreateFn = func(reason string) (bool, error) {
-	desc := "Cause : " + reason + "\n" +
-		"La recréation supprime les sessions de l'agent, les outils installés dans la sandbox et les fichiers non appliqués dans votre dossier, puis relance l'agent automatiquement."
+	desc := ui18n.Tf("cli.recreate.launch_desc", map[string]any{"Reason": reason})
 	if wizardHuhFn() {
-		return huhConfirm("Recréer la sandbox maintenant ?", desc, false)
+		return huhConfirm(ui18n.T("cli.recreate.launch_title"), desc, false)
 	}
 	fmt.Fprintln(os.Stderr, desc)
-	fmt.Fprint(os.Stderr, "Recréer la sandbox et démarrer l'agent ? (o/N) ")
+	fmt.Fprint(os.Stderr, ui18n.T("cli.recreate.launch_prompt"))
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
 	case "o", "oui", "y", "yes":
@@ -1891,7 +2155,7 @@ func launchRecreateBackupPath(stateDir, instance string) string {
 var launchRecreateRecoverFn = func(ctx context.Context, d *core.Dispatcher, host *codebox.SealedGuestHost, cfg codebox.Config, runtimeID, instance string) {
 	inst, err := d.Recover(ctx, runtimeID)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Sauvegarde automatique impossible avant recréation : %v\n", err)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.backup_start_failed", map[string]any{"Err": err}))
 		return
 	}
 	host.BindInstance(inst)
@@ -1905,21 +2169,21 @@ var launchRecreateRecoverFn = func(ctx context.Context, d *core.Dispatcher, host
 	}
 	unrecovered, uerr := host.UnrecoveredGuestChanges(ctx)
 	if uerr != nil {
-		fmt.Fprintf(os.Stderr, "Impossible de vérifier les modifications de la sandbox : %v\n", uerr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.check_changes_failed", map[string]any{"Err": uerr}))
 		return
 	}
 	if len(unrecovered) == 0 {
-		fmt.Fprintln(os.Stderr, "Aucune modification non récupérée dans la sandbox.")
+		fmt.Fprintln(os.Stderr, ui18n.T("cli.recreate.no_unrecovered_changes"))
 		return
 	}
 	backupTarget := launchRecreateBackupPath(codebox.DefaultStateDir(), instance)
 	if patchPath, perr := host.BackupGuestChangesForRecreate(ctx, cfg.WorkspaceDir, unrecovered, backupTarget); perr != nil {
-		fmt.Fprintf(os.Stderr, "Sauvegarde automatique du patch impossible : %v\n", perr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.backup_patch_failed", map[string]any{"Err": perr}))
 	} else if patchPath != "" {
-		fmt.Fprintf(os.Stderr, "Sauvegarde automatique enregistrée : %s\n", patchPath)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.backup_saved", map[string]any{"Path": patchPath}))
 	}
 	if _, aerr := runWorkspaceApply(host, cfg.WorkspaceDir, instance, false); aerr != nil {
-		fmt.Fprintf(os.Stderr, "La récupération dans votre dossier a échoué : %v (le patch de sauvegarde reste disponible).\n", aerr)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.apply_failed", map[string]any{"Err": aerr}))
 	}
 }
 
@@ -1943,7 +2207,7 @@ func handleInteractiveRecreateOnLaunch(
 	overlay codebox.ManagedOverlay,
 	recreateErr *plugins.ErrRecreateNeeded,
 ) (int, error) {
-	fmt.Fprintf(os.Stderr, "\nLa sandbox (%s) doit être recréée : %s.\n", recreateErr.Instance, recreateErr.Reason)
+	fmt.Fprintf(os.Stderr, "\n%s\n", ui18n.Tf("cli.recreate.needed_notice", map[string]any{"Instance": recreateErr.Instance, "Reason": recreateErr.Reason}))
 
 	// Automatically inspect and back up sealed-workspace work before asking
 	// for recreate confirmation. Never write directly into the host checkout
@@ -1977,7 +2241,7 @@ func handleInteractiveRecreateOnLaunch(
 		return 1, err
 	}
 	if !confirmed {
-		return 1, fmt.Errorf("recréation annulée ; rien n'a été détruit")
+		return 1, errors.New(ui18n.T("cli.recreate.cancelled"))
 	}
 	if err := d.PrepareForRecreate(ctx, runtimeID); err != nil {
 		return 1, err
@@ -2026,7 +2290,7 @@ func startWithLaunchReport(
 	overlay codebox.ManagedOverlay,
 ) (plugins.RuntimeInstance, error) {
 	if launch != nil && launch.Terminal {
-		fmt.Fprintf(os.Stderr, "Démarrage de la sandbox pour %s…\n", launch.ProjectName)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("cli.status.starting_sandbox", map[string]any{"Project": launch.ProjectName}))
 	}
 	begun := launchNowFn()
 	inst, err := d.StartOrReconcile(ctx, runtimeID)
@@ -2059,28 +2323,32 @@ var confirmRecreateFn = confirmDestructiveRecreate
 // explicit replacement is `codebox clean --runtime <runtime>` followed by start,
 // which names the instance and the loss in its own output.
 func confirmDestructiveRecreate(rt codebox.Runtime) (int, error) {
-	fmt.Fprintf(os.Stderr, "Attention : recreate --runtime %s reconstruit de zéro l'environnement %s et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", rt, rt)
+	fmt.Fprintln(os.Stderr, ui18n.Tf("cli.recreate.destructive_warning", map[string]any{"Runtime": rt}))
 	if rt == codebox.RuntimeMicrosandbox {
-		fmt.Fprintln(os.Stderr, "Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'.")
+		fmt.Fprintln(os.Stderr, ui18n.T("cli.recreate.recover_hint"))
 	}
 	if !isTTY() {
-		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --runtime %s' puis 'codebox start --runtime %s' si vous voulez vraiment recréer", rt, rt)
+		return 1, errors.New(ui18n.Tf("cli.recreate.non_tty_refusal", map[string]any{"Runtime": rt}))
 	}
 	if wizardHuhFn() {
-		confirmed, err := huhConfirm(fmt.Sprintf("Recréer la sandbox (%s) ?", rt), "Les sessions, outils installés et fichiers propres à la sandbox seront supprimés.", false)
+		confirmed, err := huhConfirm(
+			ui18n.Tf("cli.recreate.confirm_title", map[string]any{"Runtime": rt}),
+			ui18n.T("cli.recreate.confirm_desc"),
+			false,
+		)
 		if err != nil {
 			return 1, err
 		}
 		if !confirmed {
-			return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
+			return 1, errors.New(ui18n.T("cli.recreate.not_confirmed"))
 		}
 		return 0, nil
 	}
-	fmt.Printf("Recréer %s et perdre cet état ? (o/N) ", rt)
+	fmt.Print(ui18n.Tf("cli.recreate.confirm_prompt", map[string]any{"Runtime": rt}))
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	trimmed := strings.ToLower(strings.TrimSpace(reply))
 	if trimmed != "o" && trimmed != "oui" && trimmed != "y" && trimmed != "yes" && trimmed != strings.ToLower(string(rt)) {
-		return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
+		return 1, errors.New(ui18n.T("cli.recreate.not_confirmed"))
 	}
 	return 0, nil
 }
@@ -2122,76 +2390,7 @@ func exitCodeOf(err error) int {
 }
 
 func usage() {
-	fmt.Println(`codebox — gérer la sandbox de codage isolée
-
-Usage :
-  codebox [commande] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open]
-
-Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
-poste non configuré, la valeur par défaut est Microsandbox/full avec OpenCode :
-l'agent et l'interface tournent dans la sandbox. L'isolation backend est une
-option explicite qui exécute le backend dans la sandbox et attache l'interface
-du poste.
-
-Commandes :
-  start      Démarrer un backend sans attacher l'interface
-  acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
-  stop       Arrêter l'instance du projet courant (stop --all pour toutes les
-             instances codebox)
-  check      Vérifier le backend actif et la plateforme d'inférence
-  restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
-  recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
-             demande confirmation)
-  logs       Afficher les journaux du runtime sélectionné et quitter
-             (logs --follow pour les suivre)
-  shell      Ouvrir un shell dans le runtime sélectionné
-  clean      Supprimer la sandbox sélectionnée et son état local
-  doctor     Vérifier l'installation du runtime sélectionné
-  config     Afficher la configuration gérée (explain)
-  auth       Gérer les identifiants globaux (add, status, remove)
-  bindings   Approuver ou révoquer les liaisons d'identifiants optionnelles de
-             ce projet (list, approve, revoke)
-  trust      Approuver les entrées de projet liées à l'exécution (status,
-             approve)
-  mcp        Vérifier les endpoints MCP distants configurés (status)
-  ports      Gérer les ports de preview publiés à la demande (list, add, remove)
-  init       Configurer ce projet : mode de partage, modèle, ressources de la
-             sandbox, MCP distants et référence d'identifiant.
-             Interactif par défaut ; voir 'codebox init --help' pour les options.
-  workspace  Gérer le workspace de la sandbox : ce qui
-             franchit la frontière, les ré-inclusions par fichier, le
-             rafraîchissement et l'export relu (status, sync, allow, deny,
-             export). Le dossier du projet sur le poste n'est jamais monté.
-  setup      Configurer le poste : prérequis, identifiants, identité, modèle,
-             puis installer le runtime géré (setup doctor pour le diagnostic
-             en lecture seule)
-  stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
-  plugins    Afficher les plugins compilés, leurs capacités et les défauts
-  update     Relire et appliquer les mises à jour de skills pinnées du projet
-  version    Afficher l'identité de compilation
-  help       Afficher cette aide
-
-Sélection des plugins (runtime, agent, trousseau) :
-  Lancez 'codebox plugins' pour lister les plugins compilés et leurs capacités.
-  Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
-  la microVM et son workspace est isolé (aucun fichier du poste n'est monté).
-  Passez --runtime <id> (ou CODEBOX_RUNTIME), --agent <id> (ou CODEBOX_AGENT)
-  et --credential-store <id> (ou CODEBOX_CREDENTIAL_STORE) pour remplacer les
-  défauts ; un flag explicite l'emporte toujours. agent-vm monte le dossier,
-  transmet l'identifiant à la sandbox en clair et exige
-  --acknowledge-guest-credentials pour démarrer.
-
-  Un .env du dossier de travail n'est pas chargé implicitement ; les variables
-  exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox setup' ou 'codebox auth add openai-compatible'.
-
-Isolation :
-  --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
-  sandbox ; le poste n'est qu'un terminal de passage.
-  --isolation backend : l'agent tourne comme serveur dans la sandbox et
-  l'interface s'y attache depuis le poste. CODEBOX_ISOLATION est utilisée quand
-  aucun flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque
-  runtime gère l'identifiant dans chaque mode est décrite ci-dessus.`)
+	fmt.Println(ui18n.T("usage.body"))
 }
 
 type runtimePluginResourceConfig struct {
@@ -2227,7 +2426,7 @@ func userDefaultRuntimeConfig(effectiveRuntime codebox.Runtime) (runtimePluginRe
 	}
 	var rc runtimePluginResourceConfig
 	if err := json.Unmarshal([]byte(raw), &rc); err != nil {
-		return runtimePluginResourceConfig{}, false, fmt.Errorf("configuration defaults.runtime.config invalide : %w", err)
+		return runtimePluginResourceConfig{}, false, wrapLocalizedError(ui18n.Tf("cli.err.user_runtime_config_invalid", map[string]any{"Err": err}), err)
 	}
 	return rc, true, nil
 }
@@ -2254,19 +2453,19 @@ func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.
 		}
 		if !envIsSetNonEmpty("AGENT_VM_CPUS") && rc.CPUs != 0 {
 			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
-				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime agent-vm accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_cpus_range", map[string]any{"Source": sourceLabel, "CPUs": rc.CPUs, "Max": codebox.MaxSandboxCPUs}))
 			}
 			cfg.AgentVMCPUs = rc.CPUs
 		}
 		if !envIsSetNonEmpty("AGENT_VM_MEMORY_GB") && rc.MemoryGB != 0 {
 			if rc.MemoryGB < 0 {
-				return cfg, fmt.Errorf("%s demandent une mémoire négative (%d Go)", sourceLabel, rc.MemoryGB)
+				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_memory_negative", map[string]any{"Source": sourceLabel, "MemoryGB": rc.MemoryGB}))
 			}
 			cfg.AgentVMMemoryGB = rc.MemoryGB
 		}
 		if !envIsSetNonEmpty("AGENT_VM_DISK_GB") && rc.DiskGB != 0 {
 			if rc.DiskGB < 0 {
-				return cfg, fmt.Errorf("%s demandent un disque négatif (%d Go)", sourceLabel, rc.DiskGB)
+				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_disk_negative", map[string]any{"Source": sourceLabel, "DiskGB": rc.DiskGB}))
 			}
 			cfg.AgentVMDiskGB = rc.DiskGB
 		}
@@ -2274,7 +2473,7 @@ func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.
 	default:
 		if rc.Ports != nil {
 			if err := codebox.ValidatePortMappings(*rc.Ports); err != nil {
-				return cfg, fmt.Errorf("correspondance de ports (%s) invalide : %w", sourceLabel, err)
+				return cfg, wrapLocalizedError(ui18n.Tf("cli.err.ports_invalid_source", map[string]any{"Source": sourceLabel, "Err": err}), err)
 			}
 			if len(*rc.Ports) == 0 {
 				cfg.Ports = nil
@@ -2285,13 +2484,13 @@ func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.
 		}
 		if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
 			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
-				return cfg, fmt.Errorf("%s demandent %d processeurs ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.CPUs, codebox.MaxSandboxCPUs)
+				return cfg, errors.New(ui18n.Tf("cli.err.sandbox_cpus_range", map[string]any{"Source": sourceLabel, "CPUs": rc.CPUs, "Max": codebox.MaxSandboxCPUs}))
 			}
 			cfg.CPUs = rc.CPUs
 		}
 		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") && rc.MemoryMB != 0 {
 			if rc.MemoryMB < 0 || rc.MemoryMB > codebox.MaxSandboxMemoryMB {
-				return cfg, fmt.Errorf("%s demandent %d MiB ; le runtime de la sandbox accepte 1 à %d", sourceLabel, rc.MemoryMB, codebox.MaxSandboxMemoryMB)
+				return cfg, errors.New(ui18n.Tf("cli.err.sandbox_memory_range", map[string]any{"Source": sourceLabel, "MemoryMB": rc.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
 			}
 			cfg.MemoryMB = rc.MemoryMB
 		}
@@ -2299,14 +2498,14 @@ func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.
 			if !envIsSetNonEmpty("CODEBOX_GUEST_IMAGE") && strings.TrimSpace(rc.GuestImage) != "" {
 				img := strings.TrimSpace(rc.GuestImage)
 				if !strings.Contains(img, "@sha256:") {
-					return cfg, fmt.Errorf("image invitée utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+					return cfg, errors.New(ui18n.Tf("cli.err.user_guest_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
 				}
 				cfg.GuestImage = img
 			}
 			if !envIsSetNonEmpty("CODEBOX_BROWSER_IMAGE") && strings.TrimSpace(rc.BrowserImage) != "" {
 				img := strings.TrimSpace(rc.BrowserImage)
 				if !strings.Contains(img, "@sha256:") {
-					return cfg, fmt.Errorf("image navigateur utilisateur %q non épinglée : une empreinte @sha256: est requise", img)
+					return cfg, errors.New(ui18n.Tf("cli.err.user_browser_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
 				}
 				cfg.BrowserImage = img
 			}
@@ -2328,7 +2527,7 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 	if userRC, hasUserRC, err := userDefaultRuntimeConfig(effectiveRuntime); err != nil {
 		return cfg, err
 	} else if hasUserRC {
-		cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, userRC, "les réglages utilisateur", true)
+		cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, userRC, ui18n.T("cli.source.user_settings"), true)
 		if err != nil {
 			return cfg, err
 		}
@@ -2347,9 +2546,9 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 		if raw != "" && raw != "null" {
 			var projRC runtimePluginResourceConfig
 			if uerr := json.Unmarshal([]byte(raw), &projRC); uerr != nil {
-				return cfg, fmt.Errorf("configuration runtime.config du projet invalide : %w", uerr)
+				return cfg, wrapLocalizedError(ui18n.Tf("cli.err.project_runtime_config_invalid", map[string]any{"Err": uerr}), uerr)
 			}
-			cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, projRC, "le manifeste du projet", false)
+			cfg, err = applyRuntimePluginConfigLayer(cfg, effectiveRuntime, projRC, ui18n.T("cli.source.project_manifest"), false)
 			if err != nil {
 				return cfg, err
 			}
@@ -2365,7 +2564,7 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 	}
 	if cfg.PortsConfigured {
 		if err := codebox.ValidatePortMappings(cfg.Ports); err != nil {
-			return cfg, fmt.Errorf("correspondance de ports du projet invalide : %w", err)
+			return cfg, wrapLocalizedError(ui18n.Tf("cli.err.project_ports_invalid", map[string]any{"Err": err}), err)
 		}
 	}
 	// Zero means "not set in the manifest", which is the common case. Any
@@ -2377,7 +2576,7 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 			switch {
 			case pm.CPUs == 0:
 			case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
-				return cfg, fmt.Errorf("le manifeste du projet demande %d processeurs ; le runtime de la sandbox accepte 1 à %d", pm.CPUs, codebox.MaxSandboxCPUs)
+				return cfg, errors.New(ui18n.Tf("cli.err.manifest_cpus_range", map[string]any{"CPUs": pm.CPUs, "Max": codebox.MaxSandboxCPUs}))
 			default:
 				cfg.CPUs = pm.CPUs
 			}
@@ -2386,7 +2585,7 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 			switch {
 			case pm.MemoryMB == 0:
 			case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
-				return cfg, fmt.Errorf("le manifeste du projet demande %d MiB ; le runtime de la sandbox accepte 1 à %d", pm.MemoryMB, codebox.MaxSandboxMemoryMB)
+				return cfg, errors.New(ui18n.Tf("cli.err.manifest_memory_range", map[string]any{"MemoryMB": pm.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
 			default:
 				cfg.MemoryMB = pm.MemoryMB
 			}
@@ -2403,15 +2602,15 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports ...*codebox.LaunchUX) (codebox.Config, error) {
 	host, err := detectHostResourcesFn()
 	if err != nil {
-		return cfg, fmt.Errorf("impossible de déterminer la capacité CPU et mémoire du poste ; impossible d'appliquer la limite de ressources de la sandbox : %v", err)
+		return cfg, errors.New(ui18n.Tf("cli.err.host_resources_detect", map[string]any{"Err": err}))
 	}
 	if host.CPUs <= 0 || host.MemoryMB <= 0 {
-		return cfg, fmt.Errorf("la détection des ressources du poste a renvoyé une capacité CPU ou mémoire incomplète ; impossible d'appliquer la limite de ressources de la sandbox")
+		return cfg, errors.New(ui18n.T("cli.err.host_resources_incomplete"))
 	}
 	pm, manifestErr := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot))
 	manifestPresent := manifestErr == nil
 	if manifestErr != nil && !os.IsNotExist(manifestErr) {
-		return cfg, fmt.Errorf("impossible d'inspecter les réglages de ressources du projet : %w", manifestErr)
+		return cfg, wrapLocalizedError(ui18n.Tf("cli.err.project_resources_inspect", map[string]any{"Err": manifestErr}), manifestErr)
 	}
 	userRC, hasUserRC, _ := userDefaultRuntimeConfig(codebox.RuntimeMicrosandbox)
 	cpuExplicit := false
@@ -2433,10 +2632,10 @@ func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports .
 	maxCPUs := codebox.MaxGuestCPUs(host.CPUs)
 	maxMemoryMB := codebox.MaxGuestMemoryMB(host.MemoryMB)
 	if maxCPUs < 1 {
-		return cfg, fmt.Errorf("la détection des ressources du poste ne signale aucun processeur logique disponible pour la sandbox")
+		return cfg, errors.New(ui18n.T("cli.err.host_no_cpus"))
 	}
 	if maxMemoryMB < 1 {
-		return cfg, fmt.Errorf("la mémoire du poste est trop faible pour allouer la mémoire de la sandbox")
+		return cfg, errors.New(ui18n.T("cli.err.host_memory_too_low"))
 	}
 	if !cpuExplicit && cfg.CPUs > codebox.RecommendedDefaultGuestCPUs(host.CPUs) {
 		cfg.CPUs = codebox.RecommendedDefaultGuestCPUs(host.CPUs)
@@ -2449,9 +2648,9 @@ func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports .
 	}
 	for _, warning := range codebox.GuestResourceWarnings(host, cfg.CPUs, cfg.MemoryMB) {
 		if len(reports) > 0 && reports[0] != nil && reports[0].Terminal {
-			reports[0].AddWarning("ressources du poste limitées ; détail : codebox doctor")
+			reports[0].AddWarning("%s", ui18n.T("cli.warn.host_resources_limited"))
 		} else {
-			fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("cli.warn.generic", map[string]any{"Msg": warning}))
 		}
 	}
 	return cfg, nil

@@ -95,7 +95,7 @@ func TestComposePiModelsConfigRefusesUnsupportedSelection(t *testing.T) {
 	if err == nil {
 		t.Fatal("a model Pi cannot run was accepted")
 	}
-	if !strings.Contains(err.Error(), "écarté pour Pi") || !strings.Contains(err.Error(), "Qwen3 Coder 30B") {
+	if !strings.Contains(err.Error(), "excluded for Pi") || !strings.Contains(err.Error(), "Qwen3 Coder 30B") {
 		t.Fatalf("refusal = %v, want it to name the model and the harness", err)
 	}
 	// The overlay itself is left alone: the refusal changes nothing on disk.

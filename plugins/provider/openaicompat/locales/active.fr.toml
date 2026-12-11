@@ -1,0 +1,11 @@
+"meta.display_name" = "Plateforme compatible OpenAI"
+"meta.description" = "Endpoint HTTPS compatible OpenAI (OpenRouter, vLLM, LiteLLM, passerelle interne…)"
+"meta.trust_notice" = "Les requêtes d'inférence sont envoyées uniquement vers l'hôte HTTPS configuré pour cette instance."
+
+"field.name.label" = "Nom de la plateforme"
+"field.baseURL.label" = "URL de base HTTPS"
+"field.baseURL.description" = "Racine de l'API (par exemple https://api.example.com/v1)"
+"field.protocol.label" = "Protocole API"
+"field.protocol.option.openai_completions" = "OpenAI Chat Completions"
+"field.protocol.option.openai_responses" = "OpenAI Responses"
+"field.apiKey.label" = "Clé API"

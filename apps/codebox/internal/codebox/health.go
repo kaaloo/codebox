@@ -3,11 +3,14 @@ package codebox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // HealthConfig tunes the backend health wait. Defaults mirror the shell: a
@@ -61,7 +64,7 @@ func readBodyCapped(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	if len(b) > maxHTTPBody {
-		return nil, fmt.Errorf("la réponse dépasse la limite de %d Mio", maxHTTPBody>>20)
+		return nil, fmt.Errorf("response exceeds %d MiB limit", maxHTTPBody>>20)
 	}
 	return b, nil
 }
@@ -99,7 +102,7 @@ func FetchJSON(ctx context.Context, client *http.Client, endpoint, username, pas
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s%s a renvoyé %s", endpoint, path, resp.Status)
+		return fmt.Errorf("%s%s returned %s", endpoint, path, resp.Status)
 	}
 	b, err := readBodyCapped(resp.Body)
 	if err != nil {
@@ -184,14 +187,22 @@ func WaitHealthy(ctx context.Context, endpoint, username, password string, cfg H
 		}
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			if cfg.Quiet {
-				return fmt.Errorf("l'agent n'est pas prêt après %s ; détail : codebox doctor", cfg.Deadline)
+				return errors.New(ui18n.Tf("health.wait.agent_not_ready", map[string]any{
+					"Deadline": cfg.Deadline.String(),
+				}))
 			}
-			return fmt.Errorf("le backend à %s n'est pas devenu sain dans %s (dernière sonde : %s)",
-				endpoint, cfg.Deadline, last.Summary())
+			return errors.New(ui18n.Tf("health.wait.backend_unhealthy", map[string]any{
+				"Endpoint":  endpoint,
+				"Deadline":  cfg.Deadline.String(),
+				"LastProbe": last.Summary(),
+			}))
 		}
 		if !cfg.Quiet && cfg.Progress != nil && time.Now().After(nextProgress) {
-			fmt.Fprintf(cfg.Progress, "en attente du backend à %s (%s écoulées ; dernière sonde : %s)\n",
-				endpoint, time.Since(start).Round(time.Second), last.Summary())
+			fmt.Fprintln(cfg.Progress, ui18n.Tf("health.wait.progress", map[string]any{
+				"Endpoint":  endpoint,
+				"Elapsed":   time.Since(start).Round(time.Second).String(),
+				"LastProbe": last.Summary(),
+			}))
 			nextProgress = time.Now().Add(cfg.ProgressInterval)
 		}
 		select {
@@ -273,11 +284,14 @@ func awaitBackendConfigPlugins(ctx context.Context, client *http.Client, endpoin
 func ReportRunningHealth(ctx context.Context, rt Runtime, endpoint, username, password string) {
 	probe := ProbeHealth(ctx, nil, endpoint, username, password)
 	if probe.Healthy {
-		fmt.Printf("%s est en cours d'exécution avec un backend OpenCode sain.\n", rt)
+		fmt.Println(ui18n.Tf("health.running.healthy", map[string]any{"Runtime": string(rt)}))
 		return
 	}
-	fmt.Printf("%s est en cours d'exécution mais le backend OpenCode n'est pas sain (%s).\n", rt, probe.Summary())
-	fmt.Printf("  Lancez 'codebox logs --%s' pour en voir la cause, ou 'codebox restart --%s' pour la recréer.\n", rt, rt)
+	fmt.Println(ui18n.Tf("health.running.unhealthy", map[string]any{
+		"Runtime": string(rt),
+		"Summary": probe.Summary(),
+	}))
+	fmt.Println(ui18n.Tf("health.running.unhealthy_hint", map[string]any{"Runtime": string(rt)}))
 }
 
 // CheckBackend reports the health response and provider status of a backend
@@ -308,9 +322,9 @@ func CheckBackend(ctx context.Context, client *http.Client, endpoint, username, 
 		}
 	}
 	if registered {
-		fmt.Println("provider openai-compatible : enregistré")
+		fmt.Println(ui18n.T("health.check.provider_registered"))
 	} else {
-		fmt.Println("provider openai-compatible : ABSENT")
+		fmt.Println(ui18n.T("health.check.provider_missing"))
 	}
 	return nil
 }

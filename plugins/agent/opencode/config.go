@@ -26,12 +26,12 @@ type ConfigConflict struct {
 func ComposeConfigContent(input plugins.AgentRenderInput) (string, error) {
 	var base map[string]any
 	if err := json.Unmarshal(baseConfigJSON, &base); err != nil {
-		return "", fmt.Errorf("analyse de la configuration OpenCode embarquée : %w", err)
+		return "", fmt.Errorf("parse embedded OpenCode configuration: %w", err)
 	}
 
 	providers := buildProviderMap(input.Endpoints)
 	if len(providers) == 0 {
-		return "", errors.New("aucune plateforme d'inférence avec au moins un modèle à configurer pour OpenCode")
+		return "", errors.New("no inference platform with at least one model to configure for OpenCode")
 	}
 
 	modelRef := strings.TrimSpace(input.SelectedModel)
@@ -46,7 +46,7 @@ func ComposeConfigContent(input plugins.AgentRenderInput) (string, error) {
 					ids = append(ids, id)
 				}
 				sort.Strings(ids)
-				return "", fmt.Errorf("le modèle %q référence un fournisseur sans modèle configuré %q (fournisseurs configurés : %s)", modelRef, parsed.InstanceID, strings.Join(ids, ", "))
+				return "", fmt.Errorf("model %q references provider %q with no configured models (configured providers: %s)", modelRef, parsed.InstanceID, strings.Join(ids, ", "))
 			}
 		}
 	}
@@ -253,11 +253,11 @@ func DetectProjectConfigConflicts(projectRoot string, input plugins.AgentRenderI
 	}
 	raw, err := agentutil.ReadConfinedRegularFile(projectRoot, rel, agentutil.DefaultMaxConfigBytes)
 	if err != nil {
-		return nil, fmt.Errorf("lecture de la configuration OpenCode du projet %s : %w", filepath.ToSlash(rel), err)
+		return nil, fmt.Errorf("read project OpenCode configuration %s: %w", filepath.ToSlash(rel), err)
 	}
 	project, err := agentutil.ParseJSONC(raw)
 	if err != nil {
-		return nil, fmt.Errorf("analyse de la configuration OpenCode du projet %s : %w", filepath.ToSlash(rel), err)
+		return nil, fmt.Errorf("parse project OpenCode configuration %s: %w", filepath.ToSlash(rel), err)
 	}
 
 	var conflicts []ConfigConflict
@@ -322,11 +322,11 @@ func HasSessions(output string) (bool, error) {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal([]byte(output), &sessions); err != nil {
-		return false, fmt.Errorf("analyse de la liste des sessions OpenCode : %w", err)
+		return false, fmt.Errorf("parse OpenCode session list: %w", err)
 	}
 	for _, s := range sessions {
 		if !strings.HasPrefix(s.ID, "ses") {
-			return false, errors.New("la liste des sessions OpenCode contient un identifiant de session invalide")
+			return false, errors.New("OpenCode session list contains an invalid session ID")
 		}
 	}
 	return len(sessions) > 0, nil

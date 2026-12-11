@@ -162,7 +162,7 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugins.Registry {
 				Validate: func(v any) error {
 					n, ok := v.(int)
 					if !ok || n < 1 || n > 16 {
-						return errors.New("cpus doit être entre 1 et 16")
+						return errors.New("cpus must be between 1 and 16")
 					}
 					return nil
 				},
@@ -321,18 +321,18 @@ func TestUserSettingsV3RoundTripAndCleanBreakRejections(t *testing.T) {
 		payload string
 		wantErr string
 	}{
-		{"legacy-v1", `{"schemaVersion":1,"defaultRuntime":"microsandbox"}`, "n'est plus pris en charge"},
-		{"legacy-v2", `{"schemaVersion":2,"providers":[]}`, "n'est plus pris en charge"},
-		{"future-v4", `{"schemaVersion":4}`, "plus récent"},
-		{"missing-version", `{"git":{"name":"Alice"}}`, "schemaVersion manquant"},
+		{"legacy-v1", `{"schemaVersion":1,"defaultRuntime":"microsandbox"}`, "no longer supported"},
+		{"legacy-v2", `{"schemaVersion":2,"providers":[]}`, "no longer supported"},
+		{"future-v4", `{"schemaVersion":4}`, "newer than supported"},
+		{"missing-version", `{"git":{"name":"Alice"}}`, "missing or invalid schemaVersion"},
 		{"unknown-legacy-field", `{"schemaVersion":3,"defaultRuntime":"microsandbox"}`, "defaultRuntime"},
 		{"top-level-secret", `{"schemaVersion":3,"apiKey":"sk-leak"}`, "apiKey"},
 		{"nested-secret-in-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":{"token":"ghp-leak"}}}}`, "token"},
 		{"nested-secret-in-provider-config", `{"schemaVersion":3,"providers":[{"id":"p1","kind":"prov-oai","config":{"password":"pw"}}]}`, "password"},
 		{"secrets-block-in-user-settings", `{"schemaVersion":3,"secrets":{"source":"local"}}`, "secrets"},
-		{"non-object-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":[1,2]}}}`, "objet JSON"},
-		{"whitespace-plugin-id", `{"schemaVersion":3,"defaults":{"runtime":{"id":" rt-alpha "}}}`, "identifiant de plugin invalide"},
-		{"trailing-json", `{"schemaVersion":3}{"extra":1}`, "supplémentaire"},
+		{"non-object-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":[1,2]}}}`, "JSON object"},
+		{"whitespace-plugin-id", `{"schemaVersion":3,"defaults":{"runtime":{"id":" rt-alpha "}}}`, "invalid plugin ID"},
+		{"trailing-json", `{"schemaVersion":3}{"extra":1}`, "trailing JSON"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,15 +400,15 @@ func TestProjectManifestV9RoundTripAndCleanBreakRejections(t *testing.T) {
 		payload string
 		wantErr string
 	}{
-		{"legacy-v8", `{"schemaVersion":8,"runtime":"microsandbox","harness":"pi"}`, "n'est plus pris en charge"},
-		{"future-v10", `{"schemaVersion":10}`, "plus récent"},
+		{"legacy-v8", `{"schemaVersion":8,"runtime":"microsandbox","harness":"pi"}`, "no longer supported"},
+		{"future-v10", `{"schemaVersion":10}`, "newer than supported"},
 		{"unknown-legacy-harness", `{"schemaVersion":9,"harness":"pi"}`, "harness"},
 		{"unknown-legacy-cpus", `{"schemaVersion":9,"cpus":4}`, "cpus"},
 		{"secret-in-secrets-config", `{"schemaVersion":9,"secrets":{"source":"src-gw","config":{"token":"leak"}}}`, "token"},
-		{"guest-binding-with-destinations", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":".env","name":"FOO","delivery":"guest","destinations":["example.com"]}]}}`, "ni destinations ni guestEnv"},
-		{"parent-traversal-component", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":"../.env","name":"FOO"}]}}`, "composant dotenv invalide"},
-		{"duplicate-mcp", `{"schemaVersion":9,"mcp":["a","a"]}`, "en double"},
-		{"bad-model-ref", `{"schemaVersion":9,"model":"no-slash"}`, "référence de modèle invalide"},
+		{"guest-binding-with-destinations", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":".env","name":"FOO","delivery":"guest","destinations":["example.com"]}]}}`, "destinations or guestEnv"},
+		{"parent-traversal-component", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":"../.env","name":"FOO"}]}}`, "invalid dotenv component path"},
+		{"duplicate-mcp", `{"schemaVersion":9,"mcp":["a","a"]}`, "duplicate"},
+		{"bad-model-ref", `{"schemaVersion":9,"model":"no-slash"}`, "invalid model reference"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -595,7 +595,7 @@ func TestConfigResolverFailsClosedOnUnknownPluginsBadFieldsAndWrongOS(t *testing
 			}
 			return "", false
 		},
-	}); err == nil || !strings.Contains(err.Error(), "1 et 16") {
+	}); err == nil || !strings.Contains(err.Error(), "1 and 16") {
 		t.Fatalf("expected FieldSpec validation error on TEST_ALPHA_CPUS=99, got %v", err)
 	}
 
@@ -694,7 +694,7 @@ func TestReadProjectManifestRefusesSymlinkAndNonStringNetworkMode(t *testing.T) 
 	}
 	linkPath := filepath.Join(dir, "project.json")
 	if err := os.Symlink(realFile, linkPath); err == nil {
-		if _, err := core.ReadProjectManifest(linkPath); err == nil || !strings.Contains(err.Error(), "lien symbolique") {
+		if _, err := core.ReadProjectManifest(linkPath); err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Fatalf("ReadProjectManifest(symlink) = %v, want symlink refusal", err)
 		}
 	}
@@ -721,5 +721,157 @@ func TestReadProjectManifestRefusesSymlinkAndNonStringNetworkMode(t *testing.T) 
 		ProviderModelIDs: map[string]string{"bad-key": "m1"},
 	}); err == nil {
 		t.Fatal("expected ValidateUserSettings to reject malformed ProviderModelIDs key")
+	}
+}
+
+func TestConfigResolverLanguagePrecedence(t *testing.T) {
+	t.Parallel()
+
+	reg := newTestConfigRegistry(t, "linux")
+	resolver, err := core.NewConfigResolver(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envMap := func(m map[string]string) core.EnvLookup {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	cases := []struct {
+		name       string
+		flags      core.FlagOverrides
+		env        map[string]string
+		userLang   string
+		wantLang   string
+		wantSource core.ConfigSource
+		wantErr    bool
+	}{
+		{
+			name:       "default english",
+			wantLang:   "en",
+			wantSource: core.SourceDefault,
+		},
+		{
+			name:       "os locale auto-detects french",
+			env:        map[string]string{"LANG": "fr_FR.UTF-8"},
+			wantLang:   "fr",
+			wantSource: core.SourceOS,
+		},
+		{
+			name:       "user setting overrides os locale",
+			env:        map[string]string{"LC_ALL": "fr_FR.UTF-8"},
+			userLang:   "en",
+			wantLang:   "en",
+			wantSource: core.SourceUser,
+		},
+		{
+			name:       "CODEBOX_LANG overrides user setting",
+			env:        map[string]string{core.EnvLang: "fr-CA", "LANG": "en_US.UTF-8"},
+			userLang:   "en",
+			wantLang:   "fr",
+			wantSource: core.SourceEnv,
+		},
+		{
+			name:       "flag overrides CODEBOX_LANG and user setting",
+			flags:      core.FlagOverrides{Lang: "en-GB"},
+			env:        map[string]string{core.EnvLang: "fr"},
+			userLang:   "fr",
+			wantLang:   "en",
+			wantSource: core.SourceFlag,
+		},
+		{
+			name:    "invalid flag fails closed",
+			flags:   core.FlagOverrides{Lang: "de"},
+			wantErr: true,
+		},
+		{
+			name:    "invalid CODEBOX_LANG fails closed",
+			env:     map[string]string{core.EnvLang: "de"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var user *core.UserSettings
+			if tc.userLang != "" {
+				user = &core.UserSettings{
+					SchemaVersion: core.UserSettingsSchemaVersion,
+					Language:      tc.userLang,
+				}
+			}
+			res, err := resolver.Resolve(core.ResolveInput{
+				Flags: tc.flags,
+				Env:   envMap(tc.env),
+				User:  user,
+			})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Resolve succeeded (%q, %s), want error", res.Language, res.LanguageSource)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve unexpected error: %v", err)
+			}
+			if res.Language != tc.wantLang || res.LanguageSource != tc.wantSource {
+				t.Fatalf("Language = (%q, %s), want (%q, %s)", res.Language, res.LanguageSource, tc.wantLang, tc.wantSource)
+			}
+			explainText := core.FormatExplain(res.Explain)
+			wantRow := "language"
+			found := false
+			for _, entry := range res.Explain {
+				if entry.Field == wantRow {
+					found = true
+					if entry.Value != tc.wantLang || entry.Source != tc.wantSource {
+						t.Errorf("Explain language entry = (%q, %s), want (%q, %s)", entry.Value, entry.Source, tc.wantLang, tc.wantSource)
+					}
+				}
+			}
+			if !found || !strings.Contains(explainText, "language") {
+				t.Errorf("Explain output missing language row:\n%s", explainText)
+			}
+		})
+	}
+}
+
+func TestUserSettingsLanguageValidationAndCanonicalization(t *testing.T) {
+	t.Parallel()
+
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	if err := core.WriteUserSettings(settingsPath, core.UserSettings{
+		SchemaVersion: core.UserSettingsSchemaVersion,
+		Language:      "fr-CA",
+		Git:           core.GitIdentity{Name: "Ada", Email: "ada@example.test"},
+	}); err != nil {
+		t.Fatalf("WriteUserSettings(fr-CA): %v", err)
+	}
+	loaded, err := core.ReadUserSettings(settingsPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if loaded.Language != "fr" {
+		t.Fatalf("loaded.Language = %q, want canonical %q", loaded.Language, "fr")
+	}
+	if loaded.Git.Name != "Ada" || loaded.Git.Email != "ada@example.test" {
+		t.Fatalf("loaded.Git = %+v, want preserved Ada identity", loaded.Git)
+	}
+
+	if err := core.WriteUserSettings(settingsPath, core.UserSettings{
+		SchemaVersion: core.UserSettingsSchemaVersion,
+		Language:      "de",
+	}); err == nil {
+		t.Fatal("WriteUserSettings(de) = nil, want error")
+	}
+
+	badPath := filepath.Join(t.TempDir(), "bad-settings.json")
+	if err := os.WriteFile(badPath, []byte(`{"schemaVersion":3,"language":"de"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.ReadUserSettings(badPath); err == nil {
+		t.Fatal("ReadUserSettings(language=de) = nil, want error")
 	}
 }

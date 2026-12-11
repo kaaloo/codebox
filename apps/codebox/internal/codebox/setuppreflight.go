@@ -7,6 +7,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // This file implements the P11 setup preflight: the read-only diagnosis that
@@ -109,7 +111,7 @@ func (p SetupPreflighter) RunPreflight(ctx context.Context) SetupPreflight {
 		}
 	} else {
 		out.Fatal = true
-		out.DiskDetail = "le dossier d'état du runtime n'a pas pu être résolu (HOME n'est pas défini) ; définissez HOME et relancez"
+		out.DiskDetail = ui18n.T("preflight.disk.home_unset")
 	}
 	return out
 }
@@ -132,13 +134,13 @@ func probeVirtualizationPrimitive() (bool, string) {
 		return false, probeKVMFailure()
 	case "darwin":
 		if _, err := os.Stat("/System/Library/Frameworks/Hypervisor.framework"); err == nil {
-			return true, "framework Hypervisor présent"
+			return true, ui18n.T("preflight.darwin.hypervisor_present")
 		}
-		return false, "Hypervisor.framework introuvable"
+		return false, ui18n.T("preflight.darwin.hypervisor_missing")
 	default:
 		// Unknown platform: not fatal from the primitive alone; the runtime
 		// doctor decides after installation.
-		return true, "la virtualisation sera vérifiée par le diagnostic du runtime après l'installation"
+		return true, ui18n.T("preflight.virtualization.deferred")
 	}
 }
 
@@ -149,7 +151,10 @@ func runRuntimeDoctor(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("le diagnostic du runtime a échoué (code %d) : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return "", errors.New(ui18n.Tf("preflight.doctor.failed", map[string]any{
+			"Code":   res.ExitCode,
+			"Stderr": strings.TrimSpace(res.Stderr),
+		}))
 	}
 	return res.Stdout, nil
 }

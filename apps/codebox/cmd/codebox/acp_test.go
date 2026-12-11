@@ -255,3 +255,14 @@ func TestACPParseAndLaunchClassification(t *testing.T) {
 		t.Fatalf("ACP action/classification = %q / %v", parsed.action, isLaunchAction(parsed.action))
 	}
 }
+
+func TestACPCmdRejectsMissingDispatcher(t *testing.T) {
+	rt := &fakeACPRuntime{id: "acp-vm"}
+	reg := buildSyntheticRegistry(t, rt)
+	inv := InvocationContext{Registry: reg}
+	code, err := acpCmdWithInvocation(inv, nil, codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationFull}, "acp-vm", nil, codebox.ManagedOverlay{},
+		io.NopCloser(strings.NewReader("")), io.Discard, io.Discard)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "missing runtime dispatcher for ACP") {
+		t.Fatalf("acpCmdWithInvocation(nil dispatcher) = (%d, %v), want missing dispatcher error", code, err)
+	}
+}

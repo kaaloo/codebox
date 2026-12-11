@@ -463,9 +463,9 @@ func TestSyntheticProviderSetupWizardEndToEnd(t *testing.T) {
 		BaseURL: "https://prod.acme.example/v1",
 	}, true)
 	for _, want := range []string{
-		"[1/3] Clé Acme Prod",
+		"[1/3] Acme Prod key",
 		"Passerelle IA souveraine Acme",
-		"URL de base : https://prod.acme.example/v1",
+		"Base URL: https://prod.acme.example/v1",
 		"Créez votre clé sur https://console.acme.example",
 		"Clé envoyée uniquement à l'hôte Acme approuvé.",
 	} {
@@ -716,7 +716,7 @@ func TestSyntheticAgentAndRuntimeInitWizardEndToEnd(t *testing.T) {
 		t.Fatalf("FormatInteractiveInitReview omitted synthetic plugin DisplayNames:\n%s", interactiveReview)
 	}
 	fullReview := codebox.FormatInitReview(plan)
-	if !strings.Contains(fullReview, "copie filtrée du projet") {
+	if !strings.Contains(fullReview, "filtered copy of the project") {
 		t.Fatalf("FormatInitReview misclassified sealed synthetic runtime as mounted:\n%s", fullReview)
 	}
 	if err := wizard.Apply(plan, false); err != nil {
@@ -1110,7 +1110,7 @@ func TestWizardValidateRuntimeIDWindowsAgentVMMessage(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RegisterRuntime(microsandbox): %v", err)
 	}
-	if _, err := wizardValidateRuntimeID(winReg, "agent-vm"); err == nil || !strings.Contains(err.Error(), "agent-vm est réservé à macOS/Linux") {
+	if _, err := wizardValidateRuntimeID(winReg, "agent-vm"); err == nil || !strings.Contains(err.Error(), "agent-vm is only available on macOS/Linux") {
 		t.Fatalf("wizardValidateRuntimeID(windows, agent-vm) = %v, want macOS/Linux-only message", err)
 	}
 }

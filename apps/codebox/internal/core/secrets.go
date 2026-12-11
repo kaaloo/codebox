@@ -28,7 +28,7 @@ type CredentialReadOptions struct {
 // empty) in reg and opens its CredentialStore instance.
 func OpenCredentialStore(reg *plugins.Registry, storeID string, rawCfg json.RawMessage) (plugins.CredentialStore, plugins.CredentialStorePlugin, error) {
 	if reg == nil {
-		return nil, nil, errors.New("registre de plugins manquant")
+		return nil, nil, errors.New("missing plugin registry")
 	}
 	p, err := reg.ResolveCredentialStore(storeID)
 	if err != nil {
@@ -81,7 +81,7 @@ func ReadCredentialFromRegistry(ctx context.Context, reg *plugins.Registry, kind
 		return "", "", err
 	}
 	if reg == nil {
-		return "", "", errors.New("registre de plugins manquant")
+		return "", "", errors.New("missing plugin registry")
 	}
 	if err := plugins.ValidateCredentialKind(kind); err != nil {
 		return "", "", err
@@ -108,7 +108,7 @@ func ReadCredentialFromRegistry(ctx context.Context, reg *plugins.Registry, kind
 
 	stores := OrderedCredentialStores(reg)
 	if len(stores) == 0 {
-		return "", "", fmt.Errorf("aucun plugin de trousseau d'identifiants n'est disponible pour la plateforme %s", reg.GOOS())
+		return "", "", fmt.Errorf("no credential store plugin is available for platform %s", reg.GOOS())
 	}
 
 	for _, p := range stores {
@@ -159,13 +159,13 @@ func OpenProjectSecretSource(ctx context.Context, reg *plugins.Registry, opts Pr
 		return nil, nil, err
 	}
 	if reg == nil {
-		return nil, nil, errors.New("registre de plugins manquant")
+		return nil, nil, errors.New("missing plugin registry")
 	}
 
 	if declared := strings.TrimSpace(opts.DeclaredSourceID); declared != "" {
 		p, err := reg.SecretSource(declared)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w : %w", plugins.ErrSecretSourceUnconfigured, err)
+			return nil, nil, fmt.Errorf("%w: %w", plugins.ErrSecretSourceUnconfigured, err)
 		}
 		src, err := p.Open(ctx, opts.RawConfig, opts.HostStore, opts.HTTPClient)
 		if err != nil {
@@ -202,12 +202,12 @@ func ResolveProjectSecretValues(
 	seen := make(map[plugins.ProjectSecretIdentity]bool, len(requests))
 	for _, req := range requests {
 		if strings.TrimSpace(req.Identity.Profile) == "" || strings.TrimSpace(req.Identity.Component) == "" || strings.TrimSpace(req.Identity.Name) == "" {
-			return nil, fmt.Errorf("identité de secret de projet invalide : %s", req.Identity.String())
+			return nil, fmt.Errorf("invalid project secret identity: %s", req.Identity.String())
 		}
 		if seen[req.Identity] {
 			prevRef := seenRef[req.Identity]
 			if prevRef != "" && req.Reference != "" && prevRef != req.Reference {
-				return nil, fmt.Errorf("références contradictoires pour le secret de projet %s", req.Identity.String())
+				return nil, fmt.Errorf("conflicting references for project secret %s", req.Identity.String())
 			}
 			continue
 		}
@@ -223,7 +223,7 @@ func ResolveProjectSecretValues(
 		if declared := strings.TrimSpace(declaredSourceID); declared != "" {
 			return nil, fmt.Errorf("%w (%s)", plugins.ErrSecretSourceUnconfigured, declared)
 		}
-		return nil, errors.New("aucune source de secrets de projet n'est configurée")
+		return nil, errors.New("no project secret source is configured")
 	}
 
 	resolved, err := source.ResolveProjectSecretValues(ctx, deduped)
@@ -235,7 +235,7 @@ func ResolveProjectSecretValues(
 	for _, req := range deduped {
 		val, ok := resolved[req.Identity]
 		if !ok {
-			return nil, fmt.Errorf("la source de secrets n'a pas résolu %s", req.Identity.String())
+			return nil, fmt.Errorf("secret source did not resolve %s", req.Identity.String())
 		}
 		if val.Reference == "" {
 			val.Reference = req.Reference

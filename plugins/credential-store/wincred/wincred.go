@@ -39,8 +39,8 @@ func New() *Plugin { return &Plugin{} }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Windows Credential Manager",
-		Description: "Stockage chiffré natif dans Windows Credential Manager via advapi32.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 		Platforms:   []string{"windows"},
 	}
 }
@@ -61,7 +61,7 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var empty struct{}
 	if err := storeutil.DecodeStrictJSON(rawCfg, &empty); err != nil {
-		return nil, fmt.Errorf("configuration de Windows Credential Manager invalide : %w", err)
+		return nil, fmt.Errorf("invalid Windows Credential Manager configuration: %w", err)
 	}
 	return &Store{Runner: p.Runner}, nil
 }
@@ -141,9 +141,9 @@ exit 0
 	case 0:
 		return nil
 	case 2:
-		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateDenied, "échec de CredWriteW")
+		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateDenied, "CredWriteW failed")
 	default:
-		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateCorrupt, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("add", s.Kind(), plugins.StoreStateCorrupt, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
@@ -178,13 +178,13 @@ exit 0
 		value := strings.TrimSuffix(res.Stdout, "\n")
 		value = strings.TrimSuffix(value, "\r")
 		if value == "" {
-			return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "valeur vide enregistrée pour %s", kind)
+			return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "empty value stored for %s", kind)
 		}
 		return value, nil
 	case 1:
 		return "", plugins.ErrCredentialNotFound
 	default:
-		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
@@ -214,7 +214,7 @@ exit 0
 	case 1:
 		return plugins.ErrCredentialNotFound
 	default:
-		return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("remove", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 
@@ -244,9 +244,9 @@ exit 3
 	case 0:
 		return nil
 	case 3:
-		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateCorrupt, "sentinelle de vérification trouvée de façon inattendue dans Windows Credential Manager")
+		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateCorrupt, "verification sentinel unexpectedly found in Windows Credential Manager")
 	default:
-		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateDenied, "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateDenied, "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 }
 

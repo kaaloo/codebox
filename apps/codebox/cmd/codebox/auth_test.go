@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // CLI auth tests (P08): argument parsing and dispatch. Store behavior is
@@ -244,9 +246,20 @@ func TestAuthStatusReportsTheRecordedStore(t *testing.T) {
 			t.Fatalf("status: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "openai-compatible : lu depuis le magasin file") {
+	if !strings.Contains(out, "openai-compatible: read from the file store") {
 		t.Fatalf("status did not report the recorded store:\n%s", out)
 	}
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		frOut := captureStdout(t, func() {
+			if code, err := authStatusCmd(); code != 0 || err != nil {
+				t.Fatalf("status (fr): code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(frOut, "openai-compatible : lu depuis le magasin file") {
+			t.Fatalf("french status did not report the recorded store:\n%s", frOut)
+		}
+	})
 }
 
 func withAuthTestStdin(t *testing.T, input string) {

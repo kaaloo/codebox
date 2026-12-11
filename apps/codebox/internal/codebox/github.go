@@ -36,11 +36,11 @@ func GitHubOriginForProject(ctx context.Context, root string) (GitHubRemote, err
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
-		return GitHubRemote{}, fmt.Errorf("le projet n'a pas de repo distant d'origine lisible ; configurez une origine GitHub.com pour activer le flux de travail GitHub de la sandbox")
+		return GitHubRemote{}, fmt.Errorf("project has no readable origin remote; configure a GitHub.com origin to enable the sandbox GitHub workflow")
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) != 1 || strings.TrimSpace(lines[0]) == "" {
-		return GitHubRemote{}, fmt.Errorf("le projet doit avoir exactement une URL d'origine pour activer le flux de travail GitHub de la sandbox")
+		return GitHubRemote{}, fmt.Errorf("project must have exactly one origin URL to enable the sandbox GitHub workflow")
 	}
 	return ParseGitHubRemote(strings.TrimSpace(lines[0]))
 }
@@ -55,32 +55,32 @@ func ParseGitHubRemote(raw string) (GitHubRemote, error) {
 	case strings.HasPrefix(raw, "ssh://"):
 		u, err := url.Parse(raw)
 		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Port() != "" && u.Port() != "22") || u.RawQuery != "" || u.Fragment != "" {
-			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un repo distant GitHub.com pris en charge")
+			return GitHubRemote{}, fmt.Errorf("origin is not a supported GitHub.com remote")
 		}
 		path = u.EscapedPath()
 	case strings.HasPrefix(raw, "https://"):
 		u, err := url.Parse(raw)
 		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Port() != "" && u.Port() != "443") || u.RawQuery != "" || u.Fragment != "" {
-			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un repo distant GitHub.com pris en charge")
+			return GitHubRemote{}, fmt.Errorf("origin is not a supported GitHub.com remote")
 		}
 		path = u.EscapedPath()
 	default:
-		return GitHubRemote{}, fmt.Errorf("l'origine doit utiliser HTTPS ou SSH sur github.com")
+		return GitHubRemote{}, fmt.Errorf("origin must use HTTPS or SSH on github.com")
 	}
 	path = strings.Trim(path, "/")
 	path = strings.TrimSuffix(path, ".git")
 	path = strings.Trim(path, "/")
 	parts := strings.Split(path, "/")
 	if len(parts) != 2 {
-		return GitHubRemote{}, fmt.Errorf("l'origine GitHub doit désigner exactement un propriétaire et un repo")
+		return GitHubRemote{}, fmt.Errorf("GitHub origin must specify exactly an owner and a repository")
 	}
 	owner, err := url.PathUnescape(parts[0])
 	if err != nil || !validGitHubOwner(owner) {
-		return GitHubRemote{}, fmt.Errorf("l'origine GitHub contient un propriétaire invalide")
+		return GitHubRemote{}, fmt.Errorf("GitHub origin contains an invalid owner")
 	}
 	repo, err := url.PathUnescape(parts[1])
 	if err != nil || !validGitHubRepo(repo) {
-		return GitHubRemote{}, fmt.Errorf("l'origine GitHub contient un nom de repo invalide")
+		return GitHubRemote{}, fmt.Errorf("GitHub origin contains an invalid repository name")
 	}
 	slug := owner + "/" + repo
 	return GitHubRemote{URL: "https://github.com/" + slug + ".git", Repo: slug}, nil
@@ -359,7 +359,7 @@ version=%s
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64; digest=%s ;;
   aarch64|arm64) arch=arm64; digest=%s ;;
-  *) echo "GitHub CLI %s indisponible pour l'architecture de la sandbox $(uname -m)" >&2; exit 1 ;;
+  *) echo "GitHub CLI %s is unavailable for sandbox architecture $(uname -m)" >&2; exit 1 ;;
 esac
 binary=/usr/local/bin/gh
 if [ -x "$binary" ] && "$binary" --version 2>/dev/null | grep -q "^gh version $version"; then
@@ -387,7 +387,7 @@ codebox_install_gh
 func GitHubBranchName(instance string) (string, error) {
 	var nonce [4]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return "", fmt.Errorf("création d'un nom de branche unique dans la sandbox : %w", err)
+		return "", fmt.Errorf("generate unique sandbox branch name: %w", err)
 	}
 	name := safeFileName(instance)
 	if len(name) > 60 {
@@ -407,8 +407,8 @@ func githubSnapshotBranchScript(workspace string, remote GitHubRemote, baseBranc
 	baseRef := "refs/heads/" + baseBranch
 	backupBranch := branch + "-snapshot-backup"
 	return "set -eu; cd " + shellQuote(workspace) +
-		"; if [ -n \"$(git status --porcelain --untracked-files=all)\" ]; then echo 'la copie de travail de la sandbox contient des modifications ; exportez-les ou relisez-les avant toute activation du flux de travail GitHub' >&2; exit 1; fi" +
-		"; if [ -n \"$(git ls-files --others --ignored --exclude-standard)\" ]; then echo 'la copie de travail de la sandbox contient des fichiers ignorés ; relisez-les avant toute activation du flux de travail GitHub' >&2; exit 1; fi" +
+		"; if [ -n \"$(git status --porcelain --untracked-files=all)\" ]; then echo 'sandbox working tree has uncommitted changes; export or review them before enabling the GitHub workflow' >&2; exit 1; fi" +
+		"; if [ -n \"$(git ls-files --others --ignored --exclude-standard)\" ]; then echo 'sandbox working tree contains ignored files; review them before enabling the GitHub workflow' >&2; exit 1; fi" +
 		"; tmp=$(mktemp -d /tmp/codebox-github-index.XXXXXX)" +
 		"; temp_config=''; trap 'rm -rf \"$tmp\"; if [ -n \"$temp_config\" ]; then rm -f \"$temp_config\"; fi' EXIT HUP INT TERM" +
 		"; git ls-files --stage -z > \"$tmp/snapshot\"" +
@@ -423,10 +423,10 @@ func githubSnapshotBranchScript(workspace string, remote GitHubRemote, baseBranc
 		"GIT_INDEX_FILE=\"$tmp/index\" git rm --cached --quiet --ignore-unmatch -- \"$p\"; has_local_init=1; fi; done" +
 		"; tree=$(GIT_INDEX_FILE=\"$tmp/index\" git write-tree)" +
 		"; if [ \"$tree\" != \"$base_tree\" ]; then " +
-		"printf '%s\\n' 'GitHub : la copie locale contient des fichiers nouveaux ou modifiés par rapport à la branche distante par défaut. Leur publication n’a pas été approuvée :' >&2; " +
+		"printf '%s\\n' 'GitHub: the local copy contains new or modified files compared to the remote default branch. Publishing them has not been approved:' >&2; " +
 		"git -c core.quotePath=true diff-tree --no-commit-id --name-status -r \"$base_tree\" \"$tree\" >&2; " +
-		"printf '%s\\n' 'Aucune branche publiable ni aucun commit automatique n’a été créé. Relisez ces changements sur votre poste : commitez et pushez les fichiers souhaités, puis relancez « codebox ».' " +
-		"'Pour travailler sans publication GitHub : codebox bindings revoke github. La commande codebox workspace apply récupère les modifications non commitées, pas les commits de la sandbox. Sauvegardez aussi ces commits avant toute recréation.' >&2; exit 1; fi" +
+		"printf '%s\\n' 'No publishable branch or automatic commit was created. Review these changes on your host: commit and push the desired files, then re-run codebox.' " +
+		"'To work without GitHub publication: codebox bindings revoke github. The codebox workspace apply command recovers uncommitted changes, not sandbox commits. Back up those commits as well before recreating.' >&2; exit 1; fi" +
 		"; config=$(git rev-parse --git-path config); temp_config=$(mktemp \"$config.codebox.XXXXXX\"); cp \"$config\" \"$temp_config\"" +
 		"; git config --file \"$temp_config\" remote.origin.url " + shellQuote(remote.URL) +
 		"; git config --file \"$temp_config\" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'" +

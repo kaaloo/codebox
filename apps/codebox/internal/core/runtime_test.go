@@ -53,7 +53,7 @@ func newFakeProxyRuntime(id string) *fakeProxyRuntime {
 }
 
 func (r *fakeProxyRuntime) Meta() plugins.PluginMeta {
-	return plugins.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Runtime proxy de test."}
+	return plugins.PluginMeta{ID: r.id, DisplayName: "FakeProxy(" + r.id + ")", Description: "Test proxy runtime."}
 }
 
 func (r *fakeProxyRuntime) Capabilities() plugins.RuntimeCapabilities {
@@ -125,7 +125,7 @@ func (r *fakeProxyRuntime) InstancePortMappings(_ context.Context, name string) 
 	}
 	ports, ok := r.instancePorts[name]
 	if !ok {
-		return nil, errors.New("instance absente")
+		return nil, errors.New("instance not found")
 	}
 	return append([]plugins.PortMapping(nil), ports...), nil
 }
@@ -477,7 +477,7 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 		Endpoints:                    []plugins.InferenceEndpoint{sampleEndpoint()},
 		GuestCredentialsAcknowledged: true,
 	})
-	if _, err := dNoGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !strings.Contains(err.Error(), "barrière") {
+	if _, err := dNoGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !strings.Contains(err.Error(), "secret-scan gate") {
 		t.Fatalf("expected fail-closed refusal when mounted runtime has no workspaceGate, got %v", err)
 	}
 
@@ -494,7 +494,7 @@ func TestDispatcherCapabilityNegotiationAndMountedWorkspaceGate(t *testing.T) {
 		GuestCredentialsAcknowledged: true,
 	}, core.WithWorkspaceGate(func(_ context.Context, _ string) error {
 		gateTriggered = true
-		return errors.New("blocage workspace gate")
+		return errors.New("workspace gate blocked")
 	}))
 	if _, err := dGate.StartOrReconcile(ctx, "agent-vm"); err == nil || !gateTriggered {
 		t.Fatalf("expected WorkspaceGate refusal before Start, gateTriggered=%v err=%v", gateTriggered, err)
@@ -554,7 +554,7 @@ func TestDispatcherPrepareDetectsSameProjectAndPortConflictsFailClosed(t *testin
 
 	// Unreadable ports on another project's running instance must fail closed when wantPorts is non-empty!
 	proxyRT.running["other-proj-unreadable"] = true
-	proxyRT.portInspectErr["other-proj-unreadable"] = errors.New("inspection impossible")
+	proxyRT.portInspectErr["other-proj-unreadable"] = errors.New("inspection failed")
 	dNoPrompt, _ := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID:       "proxy-vm",
 		AgentID:         "opencode",
@@ -1055,7 +1055,7 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 				return err
 			}
 			if cfg.CPUs != nil && *cfg.CPUs < 1 {
-				return errors.New("cpus doit être au moins 1")
+				return errors.New("cpus must be at least 1")
 			}
 			return nil
 		}
@@ -1124,7 +1124,7 @@ func TestDispatcherStopAndRunningHandleInvalidStartConfigAndPropagateOpenErrors(
 		if _, err := d.Stop(ctx); err == nil || !strings.Contains(err.Error(), "proxy-vm") {
 			t.Fatalf("Stop() expected propagated open error naming proxy-vm, got %v", err)
 		}
-		if strings.Contains(out.String(), "Aucune sandbox codebox n'est en cours d'exécution") {
+		if strings.Contains(out.String(), "No codebox sandbox is currently running") {
 			t.Fatalf("Stop() must not falsely claim no sandbox is running on inspection error; stdout=%q", out.String())
 		}
 	})
@@ -1149,7 +1149,7 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 			return err
 		}
 		if cfg.CPUs != nil && *cfg.CPUs < 1 {
-			return errors.New("cpus doit être au moins 1")
+			return errors.New("cpus must be at least 1")
 		}
 		return nil
 	}
@@ -1182,7 +1182,7 @@ func TestDispatcherCleanDoctorShellLogsCheckSurviveBrokenStartAndModelConfig(t *
 	if err := d.Check(ctx); err != nil {
 		t.Fatalf("Check() with broken start+model config failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "isolation complète") {
+	if !strings.Contains(out.String(), "full isolation") {
 		t.Fatalf("Check() output missing full-isolation summary: %q", out.String())
 	}
 	if err := d.Doctor(ctx, "proxy-vm"); err != nil {
@@ -1463,7 +1463,7 @@ func TestDispatcherRestartRecreateRecoverAndHooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := dNonRec.Recover(ctx, "plain-vm"); err == nil || !strings.Contains(err.Error(), "récupération") {
+		if _, err := dNonRec.Recover(ctx, "plain-vm"); err == nil || !strings.Contains(err.Error(), "recovery") {
 			t.Fatalf("Recover(non-recoverable) = %v, want unsupported recovery error", err)
 		}
 	})

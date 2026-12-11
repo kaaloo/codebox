@@ -79,22 +79,22 @@ func TestValidateFieldSpecs(t *testing.T) {
 	t.Parallel()
 
 	valid := []FieldSpec{
-		{Key: "baseURL", Label: "URL de base", Kind: FieldURL, Required: true, EnvVar: "CODEBOX_BASE_URL"},
+		{Key: "baseURL", Label: "Base URL", Kind: FieldURL, Required: true, EnvVar: "CODEBOX_BASE_URL"},
 		{Key: "cpus", Label: "CPU", Kind: FieldInt, Default: 2, EnvVar: "CODEBOX_CPUS"},
-		{Key: "apiKey", Label: "Clé API", Kind: FieldSecret, Required: true},
-		{Key: "apiKeyEmptyDefault", Label: "Clé API optionnelle", Kind: FieldSecret, Default: ""},
+		{Key: "apiKey", Label: "API key", Kind: FieldSecret, Required: true},
+		{Key: "apiKeyEmptyDefault", Label: "Optional API key", Kind: FieldSecret, Default: ""},
 		{
 			Key:   "mode",
 			Label: "Mode",
 			Kind:  FieldSelect,
 			Options: []FieldOption{
 				{Value: "strict", Label: "Strict"},
-				{Value: "open", Label: "Ouvert"},
+				{Value: "open", Label: "Open"},
 			},
 		},
 		{
 			Key:      "localPort",
-			Label:    "Serveur local",
+			Label:    "Local server",
 			Kind:     FieldSelect,
 			Discover: func(context.Context) ([]FieldOption, error) { return nil, nil },
 		},

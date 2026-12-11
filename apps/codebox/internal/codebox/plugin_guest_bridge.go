@@ -50,11 +50,11 @@ func readStoredInstanceMetadata(fs FS, stateDir, instance string) (*storedInstan
 		}
 		var meta storedInstanceMetadata
 		if err := json.Unmarshal(data, &meta); err != nil {
-			return nil, fmt.Errorf("état d'instance %s : %w", path, err)
+			return nil, fmt.Errorf("instance state %s: %w", path, err)
 		}
 		if meta.SchemaVersion > maxSupportedStoredInstanceSchema {
-			return nil, fmt.Errorf("état d'instance %s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; "+
-				"refus de toucher à l'instance plutôt que de deviner un état inconnu", path, meta.SchemaVersion, maxSupportedStoredInstanceSchema)
+			return nil, fmt.Errorf("instance state %s: schemaVersion %d is newer than this version supports (%d); "+
+				"refusing to touch the instance rather than guessing an unknown state", path, meta.SchemaVersion, maxSupportedStoredInstanceSchema)
 		}
 		return &meta, nil
 	}
@@ -166,13 +166,13 @@ func (h *SealedGuestHost) warn(summary, format string, args ...any) {
 
 func (h *SealedGuestHost) guestInstance() (plugins.RuntimeInstance, error) {
 	if h == nil {
-		return nil, errors.New("passerelle d'hôte de sandbox non initialisée")
+		return nil, errors.New("sandbox host bridge is not initialized")
 	}
 	h.mu.RLock()
 	inst := h.inst
 	h.mu.RUnlock()
 	if inst == nil {
-		return nil, errors.New("aucune instance de runtime liée à la passerelle de session invitée")
+		return nil, errors.New("no runtime instance bound to guest session bridge")
 	}
 	return inst, nil
 }
@@ -202,7 +202,7 @@ func (h *SealedGuestHost) requireSealedWorkspace(ctx context.Context) error {
 		return checker.VerifySealedWorkspace(ctx)
 	}
 	if !h.sealedVerified {
-		return errors.New("l'isolation du workspace de la sandbox ne peut pas être vérifiée")
+		return errors.New("sandbox workspace isolation cannot be verified")
 	}
 	return nil
 }
@@ -238,7 +238,7 @@ func (h *SealedGuestHost) guestExecCaptureStdin(ctx context.Context, command str
 	}
 	se, ok := sess.(plugins.StdinExecutor)
 	if !ok {
-		return "", "", 0, errors.New("le runtime ne prend pas en charge l'envoi sécurisé sur stdin ; refus d'exposer les données dans argv")
+		return "", "", 0, errors.New("runtime does not support secure stdin delivery; refusing to expose data in argv")
 	}
 	res, err := se.ExecShellStdin(ctx, command, stdin)
 	if err != nil {
@@ -316,19 +316,19 @@ func (h *SealedGuestHost) NoteWorkspaceHygiene(ctx context.Context) {
 // errors are returned in fatalErr.
 func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []plugins.ResolvedSecretBinding, credGen string, transientErr error, fatalErr error) {
 	if h == nil {
-		return nil, "", nil, errors.New("passerelle d'hôte de sandbox non initialisée")
+		return nil, "", nil, errors.New("sandbox host bridge is not initialized")
 	}
 	raw, err := h.resolveBindings(ctx)
 	if err != nil {
 		if isTransientCredentialFailure(err) {
 			h.warn(
-				"identifiants indisponibles : références existantes conservées ; détail : codebox doctor",
-				"Avertissement : impossible de résoudre les identifiants de %s (%v) ; les références de secrets enregistrées sont conservées. Enregistrez l'identifiant puis redémarrez pour l'associer.",
+				"credentials unavailable: keeping existing references; details: codebox doctor",
+				"Warning: could not resolve credentials for %s (%v); recorded secret references are preserved. Store the credential and restart to bind it.",
 				h.InstanceName(), err,
 			)
 			return nil, "", err, nil
 		}
-		return nil, "", nil, fmt.Errorf("impossible de démarrer %s : %w", h.InstanceName(), err)
+		return nil, "", nil, fmt.Errorf("could not start %s: %w", h.InstanceName(), err)
 	}
 	if err := h.validateStoredGitHubOrigin(raw); err != nil {
 		return nil, "", nil, err
@@ -346,7 +346,7 @@ func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []
 // bindings or project secrets.
 func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) ([]plugins.ResolvedSecretBinding, string, error) {
 	if h == nil {
-		return nil, "", errors.New("passerelle d'hôte de sandbox non initialisée")
+		return nil, "", errors.New("sandbox host bridge is not initialized")
 	}
 	read := h.credentialRead
 	if read == nil {
@@ -363,7 +363,7 @@ func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) 
 		}
 		provider, ok := providerForBinding(b, h.cfg.Providers)
 		if !ok {
-			return nil, "", fmt.Errorf("association de plateforme introuvable pour %s", b.GuestEnv)
+			return nil, "", fmt.Errorf("provider binding not found for %s", b.GuestEnv)
 		}
 		if provider.NoKey {
 			continue
@@ -383,7 +383,7 @@ func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) 
 // configuration.
 func (h *SealedGuestHost) ResolveRecoveryBindings(ctx context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error) {
 	if h == nil {
-		return nil, errors.New("passerelle d'hôte de sandbox non initialisée")
+		return nil, errors.New("sandbox host bridge is not initialized")
 	}
 	if len(refs) == 0 {
 		raw, err := h.resolveBindings(ctx)
@@ -483,7 +483,7 @@ func (h *SealedGuestHost) ClearApplyRecord() error {
 	}
 	err := os.Remove(ApplyRecordPath(h.stateDirOrDefault(), h.InstanceName()))
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("nettoyage de l'historique de récupération de %s : %w", h.InstanceName(), err)
+		return fmt.Errorf("clear recovery history for %s: %w", h.InstanceName(), err)
 	}
 	return nil
 }
@@ -532,7 +532,7 @@ func (h *SealedGuestHost) resolveBindings(ctx context.Context) ([]resolvedBindin
 		if b.Provider {
 			provider, ok := providerForBinding(b, h.cfg.Providers)
 			if !ok {
-				return nil, fmt.Errorf("association de plateforme introuvable pour %s", b.GuestEnv)
+				return nil, fmt.Errorf("provider binding not found for %s", b.GuestEnv)
 			}
 			v, src, store, entry, err := resolveProviderWith(read, ctx, h.cfg, provider, h.CredentialStore)
 			if err != nil {
@@ -543,7 +543,7 @@ func (h *SealedGuestHost) resolveBindings(ctx context.Context) ([]resolvedBindin
 		}
 		approvals, err := ReadBindingApprovals(DefaultFS, bindingApprovalsPath(h.stateDirOrDefault(), h.InstanceName()))
 		if err != nil {
-			h.warn("approbations illisibles : accès facultatifs ignorés ; détail : codebox bindings list", "Avertissement : impossible de lire les approbations d'association pour %s (%v) ; les associations facultatives sont ignorées", h.InstanceName(), err)
+			h.warn("unreadable approvals: optional bindings skipped; details: codebox bindings list", "Warning: could not read binding approvals for %s (%v); skipping optional bindings", h.InstanceName(), err)
 			continue
 		}
 		if !approvals.Approves(b.Kind) {
@@ -552,11 +552,11 @@ func (h *SealedGuestHost) resolveBindings(ctx context.Context) ([]resolvedBindin
 		v, store, err := read(ctx, b.Kind, h.CredentialStore)
 		if err != nil {
 			if isNotFound(err) {
-				h.warn("identifiant facultatif absent ; détail : codebox bindings list", "Avertissement : l'association %s est approuvée pour %s mais aucun identifiant %q n'est enregistré ; elle est ignorée (codebox auth add %s)",
+				h.warn("optional credential missing; details: codebox bindings list", "Warning: binding %s is approved for %s but no %q credential is stored; skipping it (codebox auth add %s)",
 					b.Kind, h.InstanceName(), b.Kind, b.Kind)
 				continue
 			}
-			return nil, fmt.Errorf("impossible de lire l'identifiant %s approuvé pour %s : %w", b.Kind, h.InstanceName(), err)
+			return nil, fmt.Errorf("could not read approved credential %s for %s: %w", b.Kind, h.InstanceName(), err)
 		}
 		out = append(out, resolvedBinding{msbSecretBinding: b, source: bindingSourceStore, value: v, store: store, entry: string(b.Kind)})
 	}
@@ -575,7 +575,7 @@ func (h *SealedGuestHost) resolveProjectSecretBindings(ctx context.Context) ([]r
 	}
 	if len(record.deliveries) == 0 {
 		for _, undelivered := range record.undelivered {
-			h.warn("secrets importés non transmis faute d'approbation ; détail : codebox secrets bindings list", "Remarque : le secret de projet importé %s n'est pas approuvé pour la transmission à la sandbox ; lancez 'codebox secrets bindings approve' pour l'exposer.", undelivered)
+			h.warn("imported secrets not delivered without approval; details: codebox secrets bindings list", "Note: imported project secret %s is not approved for sandbox delivery; run 'codebox secrets bindings approve' to expose it.", undelivered)
 		}
 		return nil, nil
 	}
@@ -595,12 +595,12 @@ func (h *SealedGuestHost) resolveProjectSecretBindings(ctx context.Context) ([]r
 			continue
 		}
 		if seen[d.GuestEnv] {
-			return nil, fmt.Errorf("deux associations de secrets de projet partagent la variable de la sandbox %s", d.GuestEnv)
+			return nil, fmt.Errorf("two project secret bindings share sandbox variable %s", d.GuestEnv)
 		}
 		seen[d.GuestEnv] = true
 		resolved, err := values.get(ProjectSecretIdentity{Profile: d.Profile, Component: d.Component, Name: d.Name})
 		if err != nil {
-			return nil, fmt.Errorf("impossible de lire le secret de projet approuvé %s (%s) : %w", d.Name, d.Component, err)
+			return nil, fmt.Errorf("could not read approved project secret %s (%s): %w", d.Name, d.Component, err)
 		}
 		ref := d.Reference
 		if resolved.Reference != "" {
@@ -666,10 +666,10 @@ func (h *SealedGuestHost) syncProjectSecretDelivery(ctx context.Context, binding
 	}
 	if err := WriteProjectSecretApplied(DefaultFS, h.stateDirOrDefault(), store.Namespace(), ProjectSecretApplied{Envs: desiredEnvs, Files: managed}); err != nil {
 		_, _ = h.syncGuestSecretFiles(ctx, nil, managed)
-		return fmt.Errorf("enregistrement de l'inventaire des secrets de projet appliqués : %w", err)
+		return fmt.Errorf("record applied project secrets inventory: %w", err)
 	}
 	if len(managed) > 0 {
-		h.say("Publication de %s de secrets de projet gérés dans le workspace de la sandbox.", pluralFrench(len(managed), "fichier", "fichiers"))
+		h.say("Published %s into the sandbox workspace.", pluralEnglish(len(managed), "managed project secret file", "managed project secret files"))
 	}
 	return nil
 }
@@ -703,7 +703,7 @@ func (h *SealedGuestHost) projectSecretFileDeliveriesWithValues(ctx context.Cont
 		if d.GuestReadable() {
 			resolved, err := values.get(ProjectSecretIdentity{Profile: d.Profile, Component: d.Component, Name: d.Name})
 			if err != nil {
-				return nil, fmt.Errorf("impossible de lire le secret de projet lisible par la sandbox %s (%s) : %w", d.Name, d.Component, err)
+				return nil, fmt.Errorf("could not read sandbox-readable project secret %s (%s): %w", d.Name, d.Component, err)
 			}
 			value := resolved.Value
 			d.Value = &value
@@ -712,9 +712,9 @@ func (h *SealedGuestHost) projectSecretFileDeliveriesWithValues(ctx context.Cont
 		out = append(out, d)
 	}
 	if guestReadable > 0 {
-		h.warn(fmt.Sprintf("%d secret(s) lisible(s) par l'agent et conservé(s) dans les snapshots ; détail : codebox secrets bindings list", guestReadable), "Avertissement : %d secret(s) de projet sont transmis en clair à l'intérieur de %s. "+
-			"Tout ce qui s'exécute dans cette sandbox, y compris l'agent, peut les lire ; ils restent lisibles tant que la sandbox les conserve, "+
-			"et un instantané pris maintenant les capture. Lancez 'codebox secrets bindings list' pour les examiner.",
+		h.warn(fmt.Sprintf("%d agent-readable secret(s) preserved in snapshots; details: codebox secrets bindings list", guestReadable), "Warning: %d project secret(s) are delivered in plaintext inside %s. "+
+			"Anything running in this sandbox, including the agent, can read them; they remain readable as long as the sandbox keeps them, "+
+			"and a snapshot taken now captures them. Run 'codebox secrets bindings list' to review them.",
 			guestReadable, h.InstanceName())
 	}
 	return out, nil
@@ -804,7 +804,7 @@ func (h *SealedGuestHost) resolvePersistedBindings(ctx context.Context, refs []p
 		}
 		b, ok := bindingForHostEnv(hostEnv)
 		if !ok {
-			h.warn("référence de secret persisté inconnue ; valeur inerte publiée pour le démarrage", "Avertissement : %s a enregistré une référence de secret du poste non reconnue %q ; démarrage avec une valeur inerte pour permettre la récupération", h.InstanceName(), hostEnv)
+			h.warn("unknown persisted secret reference; inert value used for startup", "Warning: %s recorded an unrecognized host secret reference %q; starting with an inert value to allow recovery", h.InstanceName(), hostEnv)
 			out = append(out, resolvedBinding{
 				msbSecretBinding: msbSecretBinding{HostEnv: hostEnv, Optional: true},
 				source:           bindingSourceInert,
@@ -814,7 +814,7 @@ func (h *SealedGuestHost) resolvePersistedBindings(ctx context.Context, refs []p
 		}
 		if b.Provider {
 			if err := validatePersistedProviderCompatibility(ref, b, h.cfg.Providers); err != nil {
-				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer l'endpoint de la nouvelle plateforme", h.InstanceName(), err, b.Kind, hostEnv)
+				return nil, fmt.Errorf("could not recover %s: %w: persisted %s registration %q no longer matches the configured provider; recreate the sandbox to apply the new provider endpoint", h.InstanceName(), err, b.Kind, hostEnv)
 			}
 			provider, ok := providerForBinding(b, h.cfg.Providers)
 			if !ok {
@@ -834,7 +834,7 @@ func (h *SealedGuestHost) resolvePersistedBindings(ctx context.Context, refs []p
 			}
 			v, src, store, entry, err := resolveProviderWith(read, ctx, h.cfg, provider, h.CredentialStore)
 			if err != nil {
-				return nil, fmt.Errorf("impossible de résoudre l'identifiant %s persisté de %s : %w (enregistrez-en un avec 'codebox auth add %s', ou recréez la sandbox)", b.Kind, h.InstanceName(), err, b.Kind)
+				return nil, fmt.Errorf("could not resolve persisted %s credential for %s: %w (store one with 'codebox auth add %s', or recreate the sandbox)", b.Kind, h.InstanceName(), err, b.Kind)
 			}
 			out = append(out, resolvedBinding{msbSecretBinding: b, source: src, value: v, store: store, entry: entry})
 			continue
@@ -842,9 +842,9 @@ func (h *SealedGuestHost) resolvePersistedBindings(ctx context.Context, refs []p
 		v, store, err := read(ctx, b.Kind, h.CredentialStore)
 		if err != nil {
 			if isNotFound(err) {
-				h.warn("identifiant facultatif absent ; valeur inerte publiée pour le démarrage ; détail : codebox bindings list", "Avertissement : l'association %s persistée sur %s n'a aucun identifiant %q enregistré ; démarrage avec une valeur inerte pour permettre la récupération (codebox auth add %s pour la restaurer)", b.Kind, h.InstanceName(), b.Kind, b.Kind)
+				h.warn("optional credential missing; inert value used for startup; details: codebox bindings list", "Warning: persisted %s binding on %s has no %q credential stored; starting with an inert value to allow recovery (run 'codebox auth add %s' to restore it)", b.Kind, h.InstanceName(), b.Kind, b.Kind)
 			} else {
-				h.warn("identifiant facultatif illisible ; valeur inerte publiée pour le démarrage", "Avertissement : impossible de lire l'association %s persistée sur %s (%v) ; démarrage avec une valeur inerte pour permettre la récupération", b.Kind, h.InstanceName(), err)
+				h.warn("optional credential unreadable; inert value used for startup", "Warning: could not read persisted %s binding on %s (%v); starting with an inert value to allow recovery", b.Kind, h.InstanceName(), err)
 			}
 			out = append(out, resolvedBinding{
 				msbSecretBinding: b,
@@ -877,7 +877,7 @@ func (h *SealedGuestHost) resolvePersistedProjectBinding(ctx context.Context, re
 		}
 	}
 	if delivery == nil {
-		h.warn("référence de secret de projet persisté sans approbation ; valeur inerte publiée pour le démarrage", "Avertissement : %s a enregistré une référence de secret de projet %q dont l'approbation n'existe plus ; démarrage avec une valeur inerte pour permettre la récupération", h.InstanceName(), hostEnv)
+		h.warn("persisted project secret reference without approval; inert value used for startup", "Warning: %s recorded a project secret reference %q whose approval no longer exists; starting with an inert value to allow recovery", h.InstanceName(), hostEnv)
 		return resolvedBinding{
 			msbSecretBinding: msbSecretBinding{HostEnv: hostEnv, Optional: true},
 			source:           bindingSourceInert,
@@ -885,7 +885,7 @@ func (h *SealedGuestHost) resolvePersistedProjectBinding(ctx context.Context, re
 		}, true, nil
 	}
 	if err := validatePersistedProjectSecretCompatibility(ref, delivery); err != nil {
-		return resolvedBinding{}, false, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement de secret de projet persisté %q est incompatible avec l'approbation actuelle pour %s/%s/%s ; recréez la sandbox pour appliquer les métadonnées de secret modifiées", h.InstanceName(), err, hostEnv, delivery.Profile, delivery.Component, delivery.Name)
+		return resolvedBinding{}, false, fmt.Errorf("could not recover %s: %w: persisted project secret registration %q is incompatible with the current approval for %s/%s/%s; recreate the sandbox to apply the updated secret metadata", h.InstanceName(), err, hostEnv, delivery.Profile, delivery.Component, delivery.Name)
 	}
 	values, err := resolveValues()
 	if err != nil {
@@ -893,7 +893,7 @@ func (h *SealedGuestHost) resolvePersistedProjectBinding(ctx context.Context, re
 	}
 	resolved, err := values.get(ProjectSecretIdentity{Profile: delivery.Profile, Component: delivery.Component, Name: delivery.Name})
 	if err != nil {
-		return resolvedBinding{}, false, fmt.Errorf("impossible de lire le secret de projet approuvé %s (%s) : %w", delivery.Name, delivery.Component, err)
+		return resolvedBinding{}, false, fmt.Errorf("could not read approved project secret %s (%s): %w", delivery.Name, delivery.Component, err)
 	}
 	refValue := delivery.Reference
 	if resolved.Reference != "" {
@@ -924,16 +924,16 @@ func (h *SealedGuestHost) resolvePersistedProjectBinding(ctx context.Context, re
 
 func validatePersistedProjectSecretCompatibility(ref persistedSecretRef, delivery *ProjectSecretDelivery) error {
 	if len(ref.AllowedHosts) == 0 {
-		return errors.New("l'enregistrement persisté ne porte aucune liste d'hôtes de destination autorisés ; la compatibilité ne peut donc pas être prouvée")
+		return errors.New("persisted registration has no allowed destination hosts; compatibility cannot be proven")
 	}
 	if ref.Placeholder == nil {
-		return errors.New("l'enregistrement persisté ne porte aucun espace réservé ; la compatibilité ne peut donc pas être prouvée")
+		return errors.New("persisted registration has no placeholder; compatibility cannot be proven")
 	}
 	if !stringSetIsSubset(ref.AllowedHosts, delivery.Destinations) {
-		return errors.New("les destinations persistées ne sont pas toutes encore approuvées : la récupération ne réautorise pas les destinations retirées de l'approbation")
+		return errors.New("not all persisted destinations are still approved: recovery will not re-authorize destinations removed from approval")
 	}
 	if *ref.Placeholder != delivery.Marker {
-		return errors.New("l'espace réservé persisté ne correspond plus au marqueur d'approbation actuel")
+		return errors.New("persisted placeholder no longer matches the current approval marker")
 	}
 	return nil
 }
@@ -960,7 +960,7 @@ func validatePersistedProviderCompatibility(ref persistedSecretRef, b msbSecretB
 		return nil
 	}
 	if !stringSetIsSubset([]string{provider.Host}, ref.AllowedHosts) {
-		return fmt.Errorf("les destinations persistées %v n'incluent plus l'hôte %s de la plateforme configurée", ref.AllowedHosts, provider.Host)
+		return fmt.Errorf("persisted destinations %v no longer include configured provider host %s", ref.AllowedHosts, provider.Host)
 	}
 	return nil
 }

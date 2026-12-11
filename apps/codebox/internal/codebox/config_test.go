@@ -233,7 +233,7 @@ func TestLoadConfigEnvDoesNotApplyDotenvImplicitly(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		_ = LoadConfigEnv()
 	})
-	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "codebox auth add openai-compatible") {
+	if !strings.Contains(stderr, "was not read") || !strings.Contains(stderr, "codebox auth add openai-compatible") {
 		t.Fatalf("the skipped .env must be reported with the adoption command: %q", stderr)
 	}
 	// The note names the file by absolute path. Accept either view of it: the

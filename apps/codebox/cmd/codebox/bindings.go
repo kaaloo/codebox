@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -25,7 +27,7 @@ func bindingsCmd(args []string, instance string) (int, error) {
 
 func bindingsCmdWithInvocation(inv InvocationContext, args []string, instance string) (int, error) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox bindings list | approve <kind> | revoke <kind>")
+		fmt.Fprintln(os.Stderr, ui18n.T("bindings.usage"))
 		return 2, nil
 	}
 	stateDir := codebox.DefaultStateDir()
@@ -38,7 +40,7 @@ func bindingsCmdWithInvocation(inv InvocationContext, args []string, instance st
 	case "revoke":
 		return bindingsRevokeCmdWithInvocation(inv, path, instance, args[1:])
 	default:
-		return 2, fmt.Errorf("commande bindings inconnue : %s (attendu : list, approve ou revoke)", args[0])
+		return 2, errors.New(ui18n.Tf("bindings.error.unknown_subcommand", map[string]any{"Subcommand": args[0]}))
 	}
 }
 
@@ -49,20 +51,29 @@ func bindingsListCmd(path, instance string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	fmt.Printf("Liaisons d'identifiants pour %s :\n", instance)
+	fmt.Println(ui18n.Tf("bindings.list.header", map[string]any{"Instance": instance}))
 	for _, b := range codebox.RegisteredBindings() {
 		if !b.Optional {
-			fmt.Printf("  %-10s toujours lié comme %s (hôtes autorisés : %s)\n", b.Kind, b.GuestEnv, strings.Join(b.AllowHosts, ", "))
+			fmt.Println(ui18n.Tf("bindings.list.always_bound", map[string]any{
+				"Kind":       fmt.Sprintf("%-10s", b.Kind),
+				"GuestEnv":   b.GuestEnv,
+				"AllowHosts": strings.Join(b.AllowHosts, ", "),
+			}))
 			continue
 		}
-		state := "non approuvé"
+		state := ui18n.T("bindings.list.state.not_approved")
 		if approvals.Approves(b.Kind) {
-			state = "approuvé"
+			state = ui18n.T("bindings.list.state.approved")
 			if _, err := codebox.ReadStoredCredential(context.Background(), b.Kind); err != nil {
-				state = "approuvé, mais aucun identifiant enregistré (codebox auth add " + string(b.Kind) + ")"
+				state = ui18n.Tf("bindings.list.state.approved_no_credential", map[string]any{"Kind": string(b.Kind)})
 			}
 		}
-		fmt.Printf("  %-10s %-12s comme %s (hôtes autorisés : %s)\n", b.Kind, state, b.GuestEnv, strings.Join(b.AllowHosts, ", "))
+		fmt.Println(ui18n.Tf("bindings.list.optional_entry", map[string]any{
+			"Kind":       fmt.Sprintf("%-10s", b.Kind),
+			"State":      fmt.Sprintf("%-12s", state),
+			"GuestEnv":   b.GuestEnv,
+			"AllowHosts": strings.Join(b.AllowHosts, ", "),
+		}))
 	}
 	return 0, nil
 }
@@ -71,7 +82,7 @@ func bindingsListCmd(path, instance string) (int, error) {
 // The binding takes effect at the next start of the project's instance.
 func bindingsApproveCmd(path string, args []string) (int, error) {
 	if len(args) != 1 {
-		return 2, fmt.Errorf("Usage : codebox bindings approve <github|context7>")
+		return 2, errors.New(ui18n.T("bindings.approve.usage"))
 	}
 	kind, err := codebox.ParseOptionalBindingKind(args[0])
 	if err != nil {
@@ -80,10 +91,13 @@ func bindingsApproveCmd(path string, args []string) (int, error) {
 	if kind == codebox.CredentialGithub {
 		project, err := codebox.DiscoverProject(".")
 		if err != nil {
-			return 1, fmt.Errorf("l'approbation GitHub exige un dossier de projet : %w", err)
+			return 1, secretsWrappedError{
+				msg: ui18n.Tf("bindings.approve.github_requires_project", map[string]any{"Err": err}),
+				err: err,
+			}
 		}
 		if runtime, _ := projectRuntimeIsolation(project.Root); runtime != "" && runtime != codebox.RuntimeMicrosandbox {
-			return 1, fmt.Errorf("le workflow GitHub protégé de la sandbox n'est disponible que pour les projets Microsandbox")
+			return 1, errors.New(ui18n.T("bindings.approve.github_microsandbox_only"))
 		}
 		if _, err := githubInitPreflightFn(project.Root); err != nil {
 			return 1, err
@@ -92,7 +106,7 @@ func bindingsApproveCmd(path string, args []string) (int, error) {
 	if err := codebox.ApproveBinding(codebox.DefaultFS, path, kind); err != nil {
 		return 1, err
 	}
-	fmt.Printf("Liaison %s approuvée pour ce projet. Elle prend effet au prochain démarrage ; l'identifiant doit être enregistré (codebox auth add %s).\n", kind, kind)
+	fmt.Println(ui18n.Tf("bindings.approve.success", map[string]any{"Kind": string(kind)}))
 	return 0, nil
 }
 
@@ -101,7 +115,7 @@ func bindingsApproveCmd(path string, args []string) (int, error) {
 func revokeInstanceBindingWithInvocation(ctx context.Context, inv InvocationContext, instance string, kind codebox.CredentialKind) (revoked bool, live bool, err error) {
 	guestEnv, ok := codebox.BindingGuestEnv(kind)
 	if !ok {
-		return false, false, fmt.Errorf("type d'identifiant inconnu %q", kind)
+		return false, false, fmt.Errorf("unknown credential kind %q", kind)
 	}
 	inv, err = inv.EnsureRegistry()
 	if err != nil {
@@ -115,7 +129,7 @@ func revokeInstanceBindingWithInvocation(ctx context.Context, inv InvocationCont
 // persisted when stopped).
 func bindingsRevokeCmdWithInvocation(inv InvocationContext, path, instance string, args []string) (int, error) {
 	if len(args) != 1 {
-		return 2, fmt.Errorf("Usage : codebox bindings revoke <github|context7>")
+		return 2, errors.New(ui18n.T("bindings.revoke.usage"))
 	}
 	// Parse the kind through the same validation as approve: an
 	// unvalidated string would let `bindings revoke openai-compatible` strip
@@ -133,11 +147,17 @@ func bindingsRevokeCmdWithInvocation(inv InvocationContext, path, instance strin
 	}
 	switch {
 	case revoked && live:
-		fmt.Printf("Liaison %s révoquée sur l'instance en cours %s. Son environnement de sandbox conserve le marqueur inerte jusqu'au prochain redémarrage.\n", kind, instance)
+		fmt.Println(ui18n.Tf("bindings.revoke.live", map[string]any{
+			"Kind":     string(kind),
+			"Instance": instance,
+		}))
 	case revoked:
-		fmt.Printf("Liaison persistante %s effacée de %s (effective à son prochain démarrage).\n", kind, instance)
+		fmt.Println(ui18n.Tf("bindings.revoke.stopped", map[string]any{
+			"Kind":     string(kind),
+			"Instance": instance,
+		}))
 	default:
-		fmt.Printf("Approbation %s levée pour ce projet (aucune instance en cours ou arrêtée à mettre à jour).\n", kind)
+		fmt.Println(ui18n.Tf("bindings.revoke.no_instance", map[string]any{"Kind": string(kind)}))
 	}
 	return 0, nil
 }

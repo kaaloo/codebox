@@ -18,11 +18,11 @@ function Get-CodeboxReleaseMetadataFromUri {
 
 	$tagPrefix = "/$script:CodeboxRepository/releases/tag/"
 	if ($Uri.Scheme -ne 'https' -or $Uri.Host -ine 'github.com' -or -not $Uri.AbsolutePath.StartsWith($tagPrefix, [System.StringComparison]::Ordinal)) {
-		throw "URL de release GitHub inattendue : '$Uri'."
+		throw "Unexpected GitHub release URL: '$Uri'."
 	}
 	$tag = $Uri.AbsolutePath.Substring($tagPrefix.Length)
 	if (-not $tag -or $tag.Contains('/')) {
-		throw "URL de release GitHub inattendue : '$Uri'."
+		throw "Unexpected GitHub release URL: '$Uri'."
 	}
 	[pscustomobject]@{ tag_name = $tag }
 }
@@ -37,7 +37,7 @@ function Get-CodeboxLatestRelease {
 		$resolvedUri = $baseResponse.RequestMessage.RequestUri
 	}
 	if (-not $resolvedUri) {
-		throw "GitHub n'a pas renvoyé d'URL de release résolue."
+		throw "GitHub did not return a resolved release URL."
 	}
 	Get-CodeboxReleaseMetadataFromUri -Uri $resolvedUri
 }
@@ -48,7 +48,7 @@ function Get-CodeboxAssetName {
 	switch ($Architecture.ToUpperInvariant()) {
 		{ $_ -in @('AMD64', 'X64') } { return 'codebox-windows-x64.exe' }
 		'ARM64' { return 'codebox-windows-arm64.exe' }
-		default { throw "architecture Windows non prise en charge : '$Architecture' ; architectures prises en charge : x64 et arm64." }
+		default { throw "unsupported Windows architecture: '$Architecture'; supported architectures: x64 and arm64." }
 	}
 }
 
@@ -64,7 +64,7 @@ function Save-CodeboxReleaseAsset {
 
 	Invoke-WebRequest -Uri $Uri -OutFile $Path -UserAgent 'codebox-installer' -MaximumRedirection 10 -TimeoutSec 300 -UseBasicParsing -ErrorAction Stop
 	if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or (Get-Item -LiteralPath $Path).Length -eq 0) {
-		throw "Téléchargement vide : $Uri"
+		throw "Empty download: $Uri"
 	}
 }
 
@@ -113,9 +113,9 @@ function Get-CodeboxUpgradeMessage {
 	$previous = ($PreviousVersion -replace '^v', '')
 	$version = ($Tag -replace '^codebox-', '' -replace '^v', '')
 	if ($previous -and ($previous -cne $version)) {
-		return "Mise à niveau de codebox $previous vers $version"
+		return "Upgraded codebox from $previous to $version"
 	}
-	return "Installation existante remplacée par codebox $version"
+	return "Replaced existing installation with codebox $version"
 }
 
 function Replace-CodeboxBinary {
@@ -132,7 +132,7 @@ function Replace-CodeboxBinary {
 		try {
 			[System.IO.File]::Replace($StagedPath, $TargetPath, $BackupPath)
 		} catch {
-			throw "remplacement atomique de $TargetPath impossible. Fermez les processus codebox en cours, vérifiez les droits d'écriture, puis réessayez. L'exécutable actuel n'a pas été remplacé. Détails : $($_.Exception.Message)"
+			throw "failed to atomically replace $TargetPath. Close any running codebox processes, verify write permissions, and try again. The existing executable was left unchanged. Details: $($_.Exception.Message)"
 		}
 	} else {
 		[System.IO.File]::Move($StagedPath, $TargetPath)
@@ -147,7 +147,7 @@ function Install-Codebox {
 	)
 
 	if (-not (Test-CodeboxWindows)) {
-		throw "Cet installateur ne prend en charge que Windows ; utilisez install.sh sur macOS ou Linux."
+		throw "This installer only supports Windows; use install.sh on macOS or Linux."
 	}
 
 	if (-not $Architecture) {
@@ -158,7 +158,7 @@ function Install-Codebox {
 
 	if (-not $InstallDirectory) {
 		if (-not $env:LOCALAPPDATA) {
-			throw "LOCALAPPDATA n'est pas définie ; impossible de choisir un répertoire d'installation propre à l'utilisateur."
+			throw "LOCALAPPDATA is not set; cannot choose a per-user installation directory."
 		}
 		$InstallDirectory = Join-Path $env:LOCALAPPDATA 'Programs/codebox'
 	}
@@ -167,7 +167,7 @@ function Install-Codebox {
 	if (Test-Path -LiteralPath $InstallDirectory) {
 		$installItem = Get-Item -LiteralPath $InstallDirectory -Force
 		if (-not $installItem.PSIsContainer) {
-			throw "$InstallDirectory n'est pas un répertoire."
+			throw "$InstallDirectory is not a directory."
 		}
 	} else {
 		$null = New-Item -ItemType Directory -Path $InstallDirectory -Force
@@ -177,7 +177,7 @@ function Install-Codebox {
 	if (Test-Path -LiteralPath $target) {
 		$current = Get-Item -LiteralPath $target -Force
 		if ($current.PSIsContainer -or ($current.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-			throw "$target n'est pas un fichier ordinaire ; remplacement refusé."
+			throw "$target is not a regular file; refusing to replace it."
 		}
 	}
 
@@ -187,7 +187,7 @@ function Install-Codebox {
 		$release = Get-CodeboxLatestRelease
 		$tag = [string]$release.tag_name
 		if ($tag -notmatch '^codebox-v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
-			throw "Étiquette de release GitHub inattendue : '$tag'."
+			throw "Unexpected GitHub release tag: '$tag'."
 		}
 
 		$binaryPath = Join-Path $tempDirectory $asset
@@ -201,7 +201,7 @@ function Install-Codebox {
 			Save-CodeboxReleaseAsset -Uri $binaryUri -Path $binaryPath
 			Save-CodeboxReleaseAsset -Uri $checksumUri -Path $checksumPath
 		} catch {
-			throw "Téléchargement depuis la release $tag impossible : $($_.Exception.Message). Si la release vient d'être annoncée, ses binaires sont peut-être en cours de publication : réessayez dans quelques minutes. Fichiers de la release : https://github.com/$script:CodeboxRepository/releases/tag/$tag"
+			throw "Download from release $tag failed: $($_.Exception.Message). If the release was just announced, its binaries may still be publishing: try again in a few minutes. Release files: https://github.com/$script:CodeboxRepository/releases/tag/$tag"
 		}
 
 		$checksumText = [System.IO.File]::ReadAllText($checksumPath, [System.Text.Encoding]::ASCII)
@@ -209,12 +209,12 @@ function Install-Codebox {
 			$_.Groups['name'].Value -ceq $asset
 		})
 		if ($rows.Count -ne 1) {
-			throw "SHA256SUMS de la release $tag ne contient pas exactement une entrée pour $asset."
+			throw "SHA256SUMS for release $tag does not contain exactly one entry for $asset."
 		}
 		$expected = $rows[0].Groups['hash'].Value.ToLowerInvariant()
 		$actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash.ToLowerInvariant()
 		if ($actual -cne $expected) {
-			throw "somme de contrôle non concordante pour $asset ; l'installation existante est inchangée."
+			throw "checksum mismatch for $asset; existing installation left unchanged."
 		}
 
 		$upgrading = Test-Path -LiteralPath $target -PathType Leaf
@@ -228,28 +228,28 @@ function Install-Codebox {
 		}
 
 		if (Test-CodeboxSetupComplete -Path $target) {
-			Write-Host 'Configuration existante conservée. Lancez "codebox" dans un dossier de projet pour démarrer.'
+			Write-Host 'Existing configuration kept. Run "codebox" in a project directory to start.'
 		} elseif (-not (Test-CodeboxInteractive)) {
-			Write-Host 'codebox est installé. Ouvrez un terminal dans le dossier d''un projet puis lancez "codebox".'
+			Write-Host 'codebox is installed. Open a terminal in a project directory and run "codebox".'
 		} else {
 			$setupExitCode = Invoke-CodeboxSetup -Path $target
 			if ($setupExitCode -ne 0) {
 				$recovery = if (Test-Path -LiteralPath $backup) {
-					' Le binaire précédent est conservé dans codebox.previous.exe pour le retour arrière.'
+					' The previous binary is preserved at codebox.previous.exe for rollback.'
 				} else {
 					''
 				}
-				throw "codebox est installé, mais la configuration s'est arrêtée avec le code de sortie $setupExitCode.$recovery"
+				throw "codebox is installed, but setup exited with code $setupExitCode.$recovery"
 			}
 		}
 
-		Write-Host "Installé $asset depuis la release $tag dans $target"
+		Write-Host "Installed $asset from release $tag to $target"
 		$pathEntries = @($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') })
 		if (-not ($pathEntries | Where-Object { $_ -ieq $InstallDirectory.TrimEnd('\') })) {
-			Write-Host "Ajoutez le répertoire d'installation à PATH pour les prochains shells. Pour cette session PowerShell, lancez :"
+			Write-Host "Add the installation directory to PATH for future shells. For this PowerShell session, run:"
 			$pathLiteral = $InstallDirectory.Replace("'", "''")
 			Write-Host "  `$env:Path = '$pathLiteral;' + `$env:Path"
-			Write-Host "L'installateur ne modifie ni les profils utilisateur ni les paramètres d'environnement."
+			Write-Host "The installer does not modify user profiles or environment settings."
 		}
 	} finally {
 		if (Test-Path -LiteralPath $tempDirectory) {
@@ -262,7 +262,7 @@ if ($MyInvocation.InvocationName -ne '.') {
 	try {
 		Install-Codebox
 	} catch {
-		[Console]::Error.WriteLine("installateur codebox : {0}", $_.Exception.Message)
+		[Console]::Error.WriteLine("codebox installer: {0}", $_.Exception.Message)
 		exit 1
 	}
 }

@@ -217,10 +217,10 @@ func ReadSetupJournal(fs FS, stateDir string) (SetupJournal, error) {
 	}
 	var j SetupJournal
 	if err := json.Unmarshal(data, &j); err != nil {
-		return SetupJournal{}, fmt.Errorf("journal de configuration %s corrompu (%w) : supprimez-le et relancez 'codebox setup' pour repartir de zéro", setupJournalPath(stateDir), err)
+		return SetupJournal{}, fmt.Errorf("corrupted setup journal %s (%w): delete it and rerun 'codebox setup' to start fresh", setupJournalPath(stateDir), err)
 	}
 	if j.SchemaVersion > setupJournalSchemaVersion {
-		return SetupJournal{}, fmt.Errorf("journal de configuration : schemaVersion %d est plus récent que ce que cette version prend en charge (%d)", j.SchemaVersion, setupJournalSchemaVersion)
+		return SetupJournal{}, fmt.Errorf("setup journal: schemaVersion %d is newer than supported by this version (%d)", j.SchemaVersion, setupJournalSchemaVersion)
 	}
 	return j, nil
 }

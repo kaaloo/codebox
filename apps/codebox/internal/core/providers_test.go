@@ -34,7 +34,7 @@ func (r stubRuntime) ConfigFields() []plugins.FieldSpec             { return nil
 func (r stubRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
 func (r stubRuntime) GuestLoopbackURL(port int) (string, error) {
 	if !r.supportsLoop {
-		return "", fmt.Errorf("loopback non pris en charge")
+		return "", fmt.Errorf("loopback unsupported")
 	}
 	return fmt.Sprintf("http://%s:%d/v1", r.loopHost, port), nil
 }
@@ -130,12 +130,12 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 		{
 			name:    "empty config fails closed without silent fallback",
 			configs: nil,
-			wantSub: "au moins un fournisseur",
+			wantSub: "at least one inference provider",
 		},
 		{
 			name:    "unknown provider kind",
 			configs: []plugins.ProviderInstanceConfig{{Kind: "unregistered"}},
-			wantSub: "inconnu",
+			wantSub: "unknown",
 		},
 		{
 			name: "duplicate single-instance mistral",
@@ -143,7 +143,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 				{Kind: mistral.ID},
 				{Kind: mistral.ID},
 			},
-			wantSub: "configuré plusieurs fois",
+			wantSub: "configured multiple times",
 		},
 		{
 			name: "duplicate multi-instance ID",
@@ -151,7 +151,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 				{ID: "gw", Kind: openaicompat.ID, Name: "A", BaseURL: "https://a.example.org/v1"},
 				{ID: "gw", Kind: openaicompat.ID, Name: "B", BaseURL: "https://b.example.org/v1"},
 			},
-			wantSub: "configurée plusieurs fois",
+			wantSub: "configured multiple times",
 		},
 		{
 			name: "shared host across two openai-compatible instances",
@@ -159,7 +159,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 				{ID: "gw1", Kind: openaicompat.ID, Name: "A", BaseURL: "https://shared.example.org/a/v1"},
 				{ID: "gw2", Kind: openaicompat.ID, Name: "B", BaseURL: "https://SHARED.EXAMPLE.ORG/b/v1"},
 			},
-			wantSub: "partagent l'hôte",
+			wantSub: "share host",
 		},
 		{
 			name: "openai-compatible colliding with mistral fixed host",
@@ -167,7 +167,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 				{Kind: mistral.ID},
 				{ID: "custom", Kind: openaicompat.ID, Name: "Mistral Alias", BaseURL: "https://api.mistral.ai/v1"},
 			},
-			wantSub: "partagent l'hôte",
+			wantSub: "share host",
 		},
 		{
 			name: "cross-host credentialRef forgery",
@@ -180,7 +180,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 					CredentialRef: "openai-compatible:trusted.example.org",
 				},
 			},
-			wantSub: "n'appartient pas au fournisseur",
+			wantSub: "does not belong to provider",
 		},
 		{
 			name: "cross-provider credentialRef forgery",
@@ -193,7 +193,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 					CredentialRef: "mistral:api.mistral.ai",
 				},
 			},
-			wantSub: "n'appartient pas au fournisseur",
+			wantSub: "does not belong to provider",
 		},
 		{
 			name: "duplicate local loopback port",
@@ -201,13 +201,13 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 				{ID: "ollama-a", Kind: local.ID, BaseURL: "http://localhost:11434/v1"},
 				{ID: "ollama-b", Kind: local.ID, BaseURL: "http://127.0.0.1:11434/v1"},
 			},
-			wantSub: "même port 11434",
+			wantSub: "same port 11434",
 		},
 		{
 			name:    "local server rejected on runtime without host loopback",
 			rt:      noLoopRT,
 			configs: []plugins.ProviderInstanceConfig{{ID: "ollama", Kind: local.ID, BaseURL: "http://localhost:11434/v1"}},
-			wantSub: "loopback hôte",
+			wantSub: "host loopback",
 		},
 	}
 

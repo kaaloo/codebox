@@ -26,33 +26,33 @@ func NormalizeBaseURL(raw string) string {
 func NormalizeHTTPSBaseURL(raw string) (baseURL, host string, err error) {
 	base := NormalizeBaseURL(raw)
 	if base == "" {
-		return "", "", fmt.Errorf("une URL de base HTTPS est requise")
+		return "", "", fmt.Errorf("an HTTPS base URL is required")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", "", fmt.Errorf("URL de base invalide : %w", err)
+		return "", "", fmt.Errorf("invalid base URL: %w", err)
 	}
 	if u.Scheme != "https" {
-		return "", "", fmt.Errorf("l'URL de base doit utiliser https")
+		return "", "", fmt.Errorf("base URL must use https")
 	}
 	if u.User != nil {
-		return "", "", fmt.Errorf("l'URL de base ne doit pas contenir d'identifiants")
+		return "", "", fmt.Errorf("base URL must not contain credentials")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", "", fmt.Errorf("l'URL de base ne doit pas contenir de chaîne de requête ni de fragment")
+		return "", "", fmt.Errorf("base URL must not contain a query string or fragment")
 	}
 	if port := u.Port(); port != "" && port != "443" {
-		return "", "", fmt.Errorf("l'URL de base doit utiliser le port https par défaut")
+		return "", "", fmt.Errorf("base URL must use the default https port")
 	}
 	host = strings.ToLower(u.Hostname())
 	if host == "" {
-		return "", "", fmt.Errorf("l'URL de base n'a pas d'hôte")
+		return "", "", fmt.Errorf("base URL has no host")
 	}
 	if net.ParseIP(host) != nil {
-		return "", "", fmt.Errorf("l'URL de base doit nommer un hôte DNS, pas une adresse IP")
+		return "", "", fmt.Errorf("base URL must name a DNS host, not an IP address")
 	}
 	if !plugins.IsDNSName(host) {
-		return "", "", fmt.Errorf("%q n'est pas un nom DNS que le proxy de secrets peut autoriser", host)
+		return "", "", fmt.Errorf("%q is not a DNS name that the secret proxy can allow", host)
 	}
 	// Strip explicit :443 and lowercase the host while preserving percent-encoded
 	// path segments so reserved characters (%23, %2F, %3F) are not decoded.
@@ -66,35 +66,35 @@ func NormalizeHTTPSBaseURL(raw string) (baseURL, host string, err error) {
 func NormalizeLocalBaseURL(raw string) (baseURL string, port int, err error) {
 	base := NormalizeBaseURL(raw)
 	if base == "" {
-		return "", 0, fmt.Errorf("une URL de base locale (http://localhost:<port>/v1) est requise pour un serveur local")
+		return "", 0, fmt.Errorf("a local base URL (http://localhost:<port>/v1) is required for a local server")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", 0, fmt.Errorf("URL de base locale invalide : %w", err)
+		return "", 0, fmt.Errorf("invalid local base URL: %w", err)
 	}
 	if u.Scheme != "http" {
-		return "", 0, fmt.Errorf("un serveur local doit utiliser http://localhost:<port>/v1")
+		return "", 0, fmt.Errorf("local server must use http://localhost:<port>/v1")
 	}
 	if u.User != nil {
-		return "", 0, fmt.Errorf("l'URL de base locale ne doit pas contenir d'identifiants")
+		return "", 0, fmt.Errorf("local base URL must not contain credentials")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", 0, fmt.Errorf("l'URL de base locale ne doit pas contenir de chaîne de requête ni de fragment")
+		return "", 0, fmt.Errorf("local base URL must not contain a query string or fragment")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host != "localhost" && host != "127.0.0.1" {
-		return "", 0, fmt.Errorf("un serveur local doit cibler localhost ou 127.0.0.1, pas %q", host)
+		return "", 0, fmt.Errorf("local server must target localhost or 127.0.0.1, not %q", host)
 	}
 	portStr := u.Port()
 	if portStr == "" {
-		return "", 0, fmt.Errorf("l'URL de base locale doit préciser un port (par exemple http://localhost:11434/v1)")
+		return "", 0, fmt.Errorf("local base URL must specify a port (for example http://localhost:11434/v1)")
 	}
 	port, err = strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
-		return "", 0, fmt.Errorf("port local invalide %q", portStr)
+		return "", 0, fmt.Errorf("invalid local port %q", portStr)
 	}
 	if u.Path != "/v1" {
-		return "", 0, fmt.Errorf("l'URL de base locale doit se terminer par /v1")
+		return "", 0, fmt.Errorf("local base URL must end with /v1")
 	}
 	return fmt.Sprintf("http://localhost:%d/v1", port), port, nil
 }

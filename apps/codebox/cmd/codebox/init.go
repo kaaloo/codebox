@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/mattn/go-runewidth"
 )
@@ -57,10 +58,10 @@ func initCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 	}
 	tty := initTTYFn()
 	if !tty && !opts.Yes {
-		return 1, fmt.Errorf("la configuration sans terminal n'accepte pas de réponses sur stdin ; fournissez les options nécessaires et --yes pour appliquer")
+		return 1, errors.New(ui18n.T("init.err.non_tty_requires_yes"))
 	}
 	if tty && !opts.Yes && !initStdoutTTYFn() {
-		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
+		return 1, errors.New(ui18n.Tf("init.err.stdout_not_tty", map[string]any{"DevNull": os.DevNull}))
 	}
 	if tty && !opts.Yes {
 		opts = initOptionsWithDisplayedRoot(opts)
@@ -83,7 +84,7 @@ func initCmdWithInvocation(inv InvocationContext, args []string) (int, error) {
 					return 1, err
 				}
 				if !replace {
-					fmt.Println("Configuration conservée ; rien n'a été modifié.")
+					fmt.Println(ui18n.T("init.replace.kept"))
 					return 0, nil
 				}
 				opts.Replace = true
@@ -99,12 +100,12 @@ var confirmInitReplaceFn = func(root string) (bool, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		manifestPath = codebox.ProjectManifestPath(pc.Root)
 	}
-	desc := fmt.Sprintf("Ce projet est déjà configuré (%s).\nVos choix actuels seront pré-remplis.", manifestPath)
+	desc := ui18n.Tf("init.replace.confirm_desc", map[string]any{"Path": manifestPath})
 	if wizardHuhFn() {
-		return huhConfirm("Remplacer la configuration ?", desc, true)
+		return huhConfirm(ui18n.T("init.replace.confirm_title"), desc, true)
 	}
 	fmt.Fprintln(os.Stderr, desc)
-	fmt.Fprint(os.Stderr, "Remplacer la configuration ? (O/n) ")
+	fmt.Fprint(os.Stderr, ui18n.T("init.replace.confirm_prompt"))
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
 	case "n", "non", "no":
@@ -164,20 +165,20 @@ func ensureInitSetup(in *bufio.Reader) (bool, int, error) {
 		return true, 0, err
 	}
 	if wizardHuhFn() {
-		proceed, herr := huhConfirm("Lancer 'codebox setup' d'abord ?", "La configuration initiale du poste n'a pas encore été faite.", true)
+		proceed, herr := huhConfirm(ui18n.T("init.setup.confirm_title"), ui18n.T("init.setup.confirm_desc"), true)
 		if herr != nil || !proceed {
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println(ui18n.T("init.setup.later"))
 			return false, 0, nil
 		}
 	} else {
-		answer, ok := promptLine(in, "La configuration initiale n'a pas été faite. Lancer 'codebox setup' d'abord ? [O/n] : ")
+		answer, ok := promptLine(in, ui18n.T("init.setup.confirm_prompt"))
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "n", "non", "no":
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println(ui18n.T("init.setup.later"))
 			return false, 0, nil
 		}
 		if !ok {
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println(ui18n.T("init.setup.later"))
 			return false, 0, nil
 		}
 	}
@@ -202,27 +203,7 @@ func printInitIntro(root string, in *bufio.Reader) bool {
 			root = filepath.Join("~", rel)
 		}
 	}
-	fmt.Printf(`Configuration du projet : %s
-Dossier : %s
-
-codebox va préparer une sandbox pour ce projet.
-Microsandbox (recommandé) travaille sur une copie filtrée : vos fichiers .env
-et les fichiers ignorés par git ne sont pas copiés.
-
-5 étapes :
-  1. Agent : le moteur qui travaille dans la sandbox.
-  2. Sandbox : le type d'environnement qui exécute l'agent.
-  3. Skills (facultatif) : des savoir-faire pour l'agent (sécurité, accessibilité…).
-  4. MCP (facultatif) : des services que l'agent peut interroger (data.gouv.fr, chrome-devtools…).
-  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
-
-Les réglages techniques (ressources, isolation…) ont des valeurs par défaut.
-Les autres types de sandbox et le partage du dossier qu'ils impliquent
-sont expliqués dans les réglages avancés.
-
-La configuration est enregistrée à la fin de ces étapes, puis le projet démarre.
-Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.
-`, project, root)
+	fmt.Println(ui18n.Tf("init.intro", map[string]any{"Project": project, "Root": root}))
 	_, ok := promptLine(in, "")
 	return ok
 }
@@ -305,13 +286,13 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 		a := args[i]
 		value := func() (string, error) {
 			if i+1 >= len(args) {
-				return "", fmt.Errorf("%s exige une valeur", a)
+				return "", errors.New(ui18n.Tf("init.err.flag_requires_value", map[string]any{"Flag": a}))
 			}
 			// A following flag is not a value: `init --root --yes` must be
 			// reported as a missing value rather than as a root named
 			// "--yes", which would fail later as an incomprehensible path.
 			if strings.HasPrefix(args[i+1], "-") {
-				return "", fmt.Errorf("%s exige une valeur ; l'option %q a été fournie", a, args[i+1])
+				return "", errors.New(ui18n.Tf("init.err.flag_requires_value_got_option", map[string]any{"Flag": a, "Got": args[i+1]}))
 			}
 			i++
 			return args[i], nil
@@ -331,13 +312,13 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 				return opts, err
 			}
 			if opts.Set["clear-skills"] {
-				return opts, fmt.Errorf("les options --skill et --clear-skills sont incompatibles")
+				return opts, errors.New(ui18n.T("init.err.skill_clear_conflict"))
 			}
 			opts.Skills = append(opts.Skills, v)
 			opts.Set["skills"] = true
 		case a == "--clear-skills":
 			if opts.Set["skills"] {
-				return opts, fmt.Errorf("les options --skill et --clear-skills sont incompatibles")
+				return opts, errors.New(ui18n.T("init.err.skill_clear_conflict"))
 			}
 			opts.Set["clear-skills"], opts.Set["skills"] = true, true
 		case a == "--mcp":
@@ -346,18 +327,18 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 				return opts, err
 			}
 			if opts.Set["clear-mcps"] {
-				return opts, fmt.Errorf("les options --mcp et --clear-mcps sont incompatibles")
+				return opts, errors.New(ui18n.T("init.err.mcp_clear_conflict"))
 			}
 			opts.MCPConnectors = append(opts.MCPConnectors, v)
 			opts.Set["mcps"] = true
 		case a == "--clear-mcps":
 			if opts.Set["mcps"] {
-				return opts, fmt.Errorf("les options --mcp et --clear-mcps sont incompatibles")
+				return opts, errors.New(ui18n.T("init.err.mcp_clear_conflict"))
 			}
 			opts.Set["clear-mcps"], opts.Set["mcps"] = true, true
 		case a == "--local-only-skills" || a == "--versioned-skills":
 			if opts.Set["skills-storage"] {
-				return opts, fmt.Errorf("choisissez un seul mode de stockage des skills")
+				return opts, errors.New(ui18n.T("init.err.single_skills_storage"))
 			}
 			opts.Set["skills-storage"] = true
 			opts.SkillsLocalOnly = a == "--local-only-skills"
@@ -378,11 +359,11 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			} else {
 				v = strings.TrimSpace(strings.TrimPrefix(a, "--runtime="))
 				if v == "" {
-					return opts, fmt.Errorf("--runtime exige une valeur")
+					return opts, errors.New(ui18n.Tf("init.err.flag_requires_value", map[string]any{"Flag": "--runtime"}))
 				}
 			}
 			if opts.Set["runtime"] && opts.Runtime != v {
-				return opts, fmt.Errorf("Sélectionnez exactement un runtime.")
+				return opts, errors.New(ui18n.T("init.err.single_runtime"))
 			}
 			opts.Runtime, opts.Set["runtime"] = v, true
 		case a == "--isolation" || strings.HasPrefix(a, "--isolation="):
@@ -396,11 +377,11 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			} else {
 				v = strings.TrimSpace(strings.TrimPrefix(a, "--isolation="))
 				if v == "" {
-					return opts, fmt.Errorf("--isolation exige une valeur")
+					return opts, errors.New(ui18n.Tf("init.err.flag_requires_value", map[string]any{"Flag": "--isolation"}))
 				}
 			}
 			if opts.Set["isolation"] && opts.Isolation != v {
-				return opts, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
+				return opts, errors.New(ui18n.T("init.err.single_isolation"))
 			}
 			opts.Isolation, opts.Set["isolation"] = v, true
 		case a == "--credential-store" || strings.HasPrefix(a, "--credential-store="):
@@ -414,15 +395,15 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			} else {
 				v = strings.TrimSpace(strings.TrimPrefix(a, "--credential-store="))
 				if v == "" {
-					return opts, fmt.Errorf("--credential-store exige un identifiant de plugin")
+					return opts, errors.New(ui18n.T("init.err.credential_store_requires_id"))
 				}
 			}
 			if opts.Set["credential-store"] && opts.CredentialStore != v {
-				return opts, fmt.Errorf("Sélectionnez exactement un magasin d'identifiants.")
+				return opts, errors.New(ui18n.T("init.err.single_credential_store"))
 			}
 			opts.CredentialStore, opts.Set["credential-store"] = v, true
 		case a == "--harness" || strings.HasPrefix(a, "--harness="):
-			return opts, fmt.Errorf("l'option --harness a été supprimée ; utilisez '--agent <id>'")
+			return opts, errors.New(ui18n.T("init.err.harness_removed"))
 		case a == "--agent" || strings.HasPrefix(a, "--agent="):
 			var v string
 			if a == "--agent" {
@@ -434,7 +415,7 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			} else {
 				v = strings.TrimSpace(strings.TrimPrefix(a, "--agent="))
 				if v == "" {
-					return opts, fmt.Errorf("--agent exige une valeur")
+					return opts, errors.New(ui18n.Tf("init.err.flag_requires_value", map[string]any{"Flag": "--agent"}))
 				}
 			}
 			if err := ensureReg(); err != nil {
@@ -446,7 +427,7 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			}
 			v = ag.Meta().ID
 			if opts.Set["harness"] && opts.Harness != v {
-				return opts, fmt.Errorf("Sélectionnez exactement un agent.")
+				return opts, errors.New(ui18n.T("init.err.single_agent"))
 			}
 			opts.Harness, opts.Set["harness"] = v, true
 		case a == "--model":
@@ -470,7 +451,7 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 				return opts, err
 			}
 			if _, err := inv.Registry.Provider(v); err != nil {
-				return opts, fmt.Errorf("--provider : %w", err)
+				return opts, fmt.Errorf("--provider: %w", err)
 			}
 			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: codebox.ProviderKind(v)})
 			opts.Set["providers"] = true
@@ -487,7 +468,7 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			}
 			n, err := strconv.Atoi(v)
 			if err != nil {
-				return opts, fmt.Errorf("--cpus exige un nombre entier, reçu %q", v)
+				return opts, errors.New(ui18n.Tf("init.err.cpus_integer", map[string]any{"Value": v}))
 			}
 			opts.CPUs, opts.Set["cpus"] = n, true
 		case a == "--memory-mb":
@@ -501,17 +482,25 @@ func parseInitArgsWithInvocation(inv InvocationContext, args []string) (initOpti
 			}
 			opts.MemoryMB, opts.Set["memory-mb"] = n, true
 		default:
-			return opts, fmt.Errorf("option inconnue pour 'codebox init' : %q (voir 'codebox help')", a)
+			return opts, errors.New(ui18n.Tf("init.err.unknown_option", map[string]any{"Option": a}))
 		}
 	}
 	return opts, nil
+}
+
+// initNoAnswerError implements the cancellation sentinel for the interactive
+// line wizard while rendering its message dynamically in the active locale.
+type initNoAnswerError struct{}
+
+func (initNoAnswerError) Error() string {
+	return ui18n.T("init.err.no_answer")
 }
 
 // initRun is the testable core: the reader and the TTY verdict are passed in,
 // so the non-TTY contract can be exercised without a terminal.
 // errInitNoAnswer is the cancellation signal for the interactive line wizard:
 // a closed input is a refusal to answer, never consent to apply defaults.
-var errInitNoAnswer = errors.New("aucune réponse ; rien n'a été enregistré")
+var errInitNoAnswer error = initNoAnswerError{}
 
 func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error) {
 	answers := codebox.InitAnswers{
@@ -542,8 +531,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// The root is the one answer that cannot be defaulted by the engine from
 	// nothing, and in a script it is the most likely thing to be wrong.
 	if !tty && !opts.Set["root"] {
-		return 1, fmt.Errorf("aucun terminal disponible : indiquez le projet explicitement, par exemple 'codebox init --root <dir> --yes'.\n" +
-			"Chaque question peut être répondue par une option : --runtime, --isolation, --model, --local-server, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes")
+		return 1, errors.New(ui18n.T("init.err.no_tty_missing_root"))
 	}
 	answers = seedInitAnswersFromManifest(opts, answers)
 	answers, err = resolveInitProviders(opts, answers)
@@ -574,7 +562,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 					if !opts.Advanced || !tty || opts.Yes {
 						return 1, err
 					}
-					fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
+					fmt.Fprintln(os.Stderr, ui18n.Tf("init.warn.generic", map[string]any{"Message": err}))
 				}
 			}
 			if defaultModel != "" {
@@ -627,10 +615,10 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	}
 	hostResources, hostErr := detectHostResourcesFn()
 	if hostErr != nil {
-		return 1, fmt.Errorf("impossible de déterminer la capacité du poste en processeurs et en mémoire ; impossible d'appliquer la limite de ressources de la sandbox : %v", hostErr)
+		return 1, errors.New(ui18n.Tf("init.err.host_resources_detect", map[string]any{"Err": hostErr}))
 	}
 	if hostResources.CPUs <= 0 || hostResources.MemoryMB <= 0 {
-		return 1, fmt.Errorf("la détection des ressources du poste a renvoyé une capacité incomplète en processeurs ou en mémoire ; impossible d'appliquer la limite de ressources de la sandbox")
+		return 1, errors.New(ui18n.T("init.err.host_resources_incomplete"))
 	}
 	wizardHostResources = hostResources
 	opts.hostCPUs = hostResources.CPUs
@@ -638,23 +626,26 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	opts.maxCPUs = codebox.MaxGuestCPUs(hostResources.CPUs)
 	opts.maxMemoryMB = codebox.MaxGuestMemoryMB(hostResources.MemoryMB)
 	if opts.maxCPUs < 1 {
-		return 1, fmt.Errorf("la détection des ressources du poste n'a trouvé aucun processeur logique à allouer à la sandbox")
+		return 1, errors.New(ui18n.T("init.err.host_no_cpus"))
 	}
 	if opts.maxMemoryMB < 1 {
-		return 1, fmt.Errorf("la mémoire du poste est trop faible pour allouer de la mémoire à la sandbox")
+		return 1, errors.New(ui18n.T("init.err.host_memory_too_low"))
 	}
 	if opts.Set["cpus"] && opts.CPUs > opts.maxCPUs {
-		return 2, fmt.Errorf("--cpus %d dépasse la capacité détectée du poste : %d processeurs logiques", opts.CPUs, opts.maxCPUs)
+		return 2, errors.New(ui18n.Tp("init.err.cpus_exceeds_host", opts.maxCPUs, map[string]any{"Requested": opts.CPUs}))
 	}
 	if opts.Set["memory-mb"] && opts.MemoryMB > opts.maxMemoryMB {
-		return 2, fmt.Errorf("--memory-mb %s dépasse la capacité détectée du poste : %s", codebox.FormatMemorySize(opts.MemoryMB), codebox.FormatMemorySize(opts.maxMemoryMB))
+		return 2, errors.New(ui18n.Tf("init.err.memory_exceeds_host", map[string]any{
+			"Requested": codebox.FormatMemorySize(opts.MemoryMB),
+			"Max":       codebox.FormatMemorySize(opts.maxMemoryMB),
+		}))
 	}
 	if !opts.Set["cpus"] && opts.maxCPUs == 1 {
 		if answers.CPUs > opts.maxCPUs {
 			answers.CPUs = 0
 		}
 		if tty && !opts.Yes {
-			fmt.Println("Un seul processeur complet est disponible pour la sandbox ; 1 processeur a été sélectionné automatiquement.")
+			fmt.Println(ui18n.T("init.notice.single_cpu_auto"))
 		}
 	}
 	var plan codebox.InitPlan
@@ -691,7 +682,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		// reject them, without weakening flag or non-interactive validation.
 		if tty && !opts.Yes && opts.Replace {
 			if field, repairErr := invalidInheritedInitSetting(opts, answers); repairErr != nil {
-				fmt.Printf("\nUn réglage du projet doit être corrigé avant l'application : %v\n", repairErr)
+				fmt.Printf("\n%s\n", ui18n.Tf("init.notice.repair_inherited", map[string]any{"Err": repairErr}))
 				askQuestions = false
 				if field == "runtime" {
 					// An invalid runtime goes back to the VM step (#333),
@@ -700,7 +691,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 						answers, err = askVMStepHuh(opts, answers)
 					} else {
 						if _, readErr := in.Peek(1); readErr != nil {
-							return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
+							return 1, fmt.Errorf("%s %w", ui18n.T("init.err.no_answer_prefix"), readErr)
 						}
 						answers, err = askVMStepLine(in, opts, answers)
 					}
@@ -710,7 +701,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 						answers, err = askInitAdvancedHuh(opts, answers)
 					} else {
 						if _, readErr := in.Peek(1); readErr != nil {
-							return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
+							return 1, fmt.Errorf("%s %w", ui18n.T("init.err.no_answer_prefix"), readErr)
 						}
 						answers, err = askInitAdvancedLine(in, opts, answers)
 					}
@@ -741,14 +732,14 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			var blocked error
 			switch {
 			case !status.HasOrigin:
-				blocked = fmt.Errorf("le projet n'a pas d'origine distante lisible ; configurez une origine GitHub.com pour permettre à l'agent de push")
+				blocked = errors.New(ui18n.T("init.github.err.no_origin"))
 			case status.TokenError != nil:
 				// A store that cannot be read is not a missing token: the
 				// remedy is to unlock it, and saying "add a token" would send
 				// the user down the wrong path.
-				blocked = fmt.Errorf("le trousseau d'identifiants GitHub n'a pas pu être lu : %w", status.TokenError)
+				blocked = fmt.Errorf("%s %w", ui18n.T("init.github.err.store_unreadable"), status.TokenError)
 			case !status.HasToken:
-				blocked = fmt.Errorf("aucun token GitHub n'est enregistré sur ce poste ; ajoutez-en un avec 'codebox auth add github'")
+				blocked = errors.New(ui18n.T("init.github.err.no_token"))
 			case status.Rights != codebox.GitHubRepoRightsOK:
 				blocked = errors.New(gitHubRightsMessage(status))
 			}
@@ -760,8 +751,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				if !tty || opts.Yes || opts.Set["github"] {
 					return 1, blocked
 				}
-				fmt.Printf("\nLa situation GitHub a changé depuis votre réponse : %v\n", blocked)
-				fmt.Println("Réouverture des questions ; vos réponses sont conservées.")
+				fmt.Printf("\n%s\n", ui18n.Tf("init.github.notice.changed", map[string]any{"Err": blocked}))
+				fmt.Println(ui18n.T("init.github.notice.reopening"))
 				askQuestions = true
 				continue
 			}
@@ -782,7 +773,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				answers, err = askInitAdvancedHuh(opts, answers)
 			} else {
 				if _, readErr := in.Peek(1); readErr != nil {
-					return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
+					return 1, fmt.Errorf("%s %w", ui18n.T("init.err.no_answer_prefix"), readErr)
 				}
 				answers, err = askInitAdvancedLine(in, opts, answers)
 			}
@@ -793,7 +784,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		}
 		allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 		if plan.ExistingManifest != nil && !allowReplace {
-			return 1, fmt.Errorf("%s existe déjà ; relancez avec --replace pour le remplacer, ou modifiez-le directement", plan.ManifestPath)
+			return 1, errors.New(ui18n.Tf("init.err.manifest_exists", map[string]any{"Path": plan.ManifestPath}))
 		}
 		// Interactive runs apply directly and get the recap afterwards
 		// (#333); non-interactive runs keep the full review before the
@@ -804,7 +795,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if !tty && !opts.Yes {
 			resourceWarnings := codebox.GuestResourceWarnings(hostResources, plan.GuestCPUs, plan.GuestMemoryMB)
 			if len(resourceWarnings) > 0 {
-				return 1, fmt.Errorf("la configuration sans terminal avec une allocation de ressources élevée exige une confirmation explicite ; relancez avec --yes")
+				return 1, errors.New(ui18n.T("init.err.non_tty_high_resources"))
 			}
 		}
 		break
@@ -815,7 +806,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		instance := codebox.InstanceName(plan.Answers.Root, filepath.Base(plan.Answers.Root))
 		path := codebox.BindingApprovalsPath(mcpBindingStateDirFn(), instance)
 		if err := codebox.RevokeBindingApproval(codebox.DefaultFS, path, codebox.CredentialContext7); err != nil {
-			return 1, fmt.Errorf("l'approbation de l'identifiant Context7 n'a pas pu être révoquée ; la sélection du projet n'a pas été modifiée : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("init.err.context7_revoke_host"), err)
 		}
 		// The revoke is attempted regardless of the recorded runtime: the
 		// recorded runtime can lag a runtime switch, and a preserved sandbox
@@ -831,11 +822,11 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		context7Revoked, context7Live, err = revokeMCPBindingFn(context.Background(), instance, codebox.CredentialContext7)
 		if err != nil {
 			if errors.Is(err, codebox.ErrLookupFailed) {
-				fmt.Fprintf(os.Stderr, "Attention : impossible de vérifier l'instance Microsandbox %s pour retirer l'enregistrement Context7 (%v) ; l'autorisation de ce poste est révoquée et l'enregistrement obsolète sera retiré au prochain démarrage.\n", instance, err)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("init.warn.context7_revoke_lookup", map[string]any{"Instance": instance, "Err": err}))
 				context7Revoked, context7Live = false, false
 				err = nil
 			} else {
-				return 1, fmt.Errorf("l'approbation de ce poste pour Context7 a été révoquée, mais l'identifiant Microsandbox n'a pas pu être révoqué ; la sélection du projet n'a pas été modifiée : %w", err)
+				return 1, fmt.Errorf("%s %w", ui18n.T("init.err.context7_revoke_guest"), err)
 			}
 		}
 	}
@@ -852,30 +843,30 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	}
 	if hasLoopbackProvider && plan.Answers.Runtime != "" && !wizardRuntimeSupportsHostLoopback(reg, plan.Answers.Runtime) {
 		if plan.Answers.Runtime != codebox.RuntimeAgentVM {
-			return 1, fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, plan.Answers.Runtime))
+			return 1, errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, plan.Answers.Runtime)}))
 		}
-		return 1, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+		return 1, errors.New(ui18n.T("init.err.local_server_microsandbox_only"))
 	}
 	if plan.Answers.Model != "" && modelRefIsLocal(plan.Answers.Model, plan.Answers.Providers) && !hasLocalProvider {
-		return 1, fmt.Errorf("le modèle %q exige un serveur local (--local-server)", plan.Answers.Model)
+		return 1, errors.New(ui18n.Tf("init.err.model_requires_local_server", map[string]any{"Model": plan.Answers.Model}))
 	}
 	allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 	if err := wizard.Apply(plan, allowReplace); err != nil {
 		if revokeContext7 {
-			return 1, fmt.Errorf("la configuration du projet n'a pas été écrite ; l'autorisation Context7 a été révoquée : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("init.err.apply_failed_context7_revoked"), err)
 		}
 		return 1, err
 	}
 	if plan.Answers.LocalServerCleared || (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) {
 		if err := removeLocalServerFromUserSettings(); err != nil {
-			return 1, fmt.Errorf("la configuration du projet a été écrite, mais le serveur local n'a pas pu être retiré des réglages de ce poste : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("init.err.local_server_remove_settings"), err)
 		}
-		fmt.Println("Serveur de modèles local retiré du projet et des réglages de ce poste.")
+		fmt.Println(ui18n.T("init.notice.local_server_removed"))
 	} else if opts.Set["local-server"] || plan.Answers.LocalServerApproved {
 		for _, p := range plan.Answers.Providers {
 			if p.Kind == codebox.ProviderLocal {
 				if err := approveLocalServerInUserSettings(p); err != nil {
-					return 1, fmt.Errorf("la configuration du projet a été écrite, mais l'approbation locale du serveur local n'a pas pu être enregistrée : %w", err)
+					return 1, fmt.Errorf("%s %w", ui18n.T("init.err.local_server_approve_settings"), err)
 				}
 				break
 			}
@@ -883,26 +874,26 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	}
 	if revokeContext7 {
 		if context7Revoked && context7Live {
-			fmt.Println("Approbation de l'identifiant Context7 révoquée et retirée de la sandbox en cours d'exécution.")
+			fmt.Println(ui18n.T("init.notice.context7_revoked_live"))
 		} else if context7Revoked {
-			fmt.Println("Approbation de l'identifiant Context7 révoquée et retirée de la sandbox arrêtée.")
+			fmt.Println(ui18n.T("init.notice.context7_revoked_stopped"))
 		} else {
-			fmt.Println("Approbation de l'identifiant Context7 révoquée sur ce poste.")
+			fmt.Println(ui18n.T("init.notice.context7_revoked_host"))
 		}
 	}
 	if plan.Answers.GitHubWorkflow {
 		if err := approveGitHubForProjectFn(plan.Answers.Root); err != nil {
-			return 1, fmt.Errorf("la configuration du projet a été écrite, mais l'accord GitHub n'a pas été enregistré ; lancez 'codebox bindings approve github' : %w", err)
+			return 1, fmt.Errorf("%s %w", ui18n.T("init.err.github_approve_failed"), err)
 		}
-		fmt.Println("Accord GitHub enregistré pour ce projet sur ce poste ; il n'est pas écrit dans le projet.")
+		fmt.Println(ui18n.T("init.notice.github_approved"))
 	}
 	if interactiveReview {
 		if conciseCombined {
 			for _, warning := range plan.Warnings {
-				fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
+				fmt.Fprintln(os.Stderr, ui18n.Tf("init.warn.generic", map[string]any{"Message": warning}))
 			}
 			if codebox.InitPlanReplacesCreationFixed(plan) {
-				fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
+				fmt.Println(ui18n.T("init.notice.recreate_on_next_launch"))
 			}
 		} else {
 			// The interactive recap lands after the write (#333): the wizard
@@ -916,14 +907,14 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// run it would describe a step the code does not need.
 	if opts.FromLaunch {
 		if conciseCombined {
-			fmt.Println("Projet configuré.")
+			fmt.Println(ui18n.T("init.done.configured"))
 		} else {
-			fmt.Println("\nProjet configuré. Poursuite du lancement…")
+			fmt.Printf("\n%s\n", ui18n.T("init.done.continuing_launch"))
 		}
 	} else if conciseCombined {
-		fmt.Println("Projet configuré.\nLancez l'agent : codebox")
+		fmt.Println(ui18n.T("init.done.launch_hint"))
 	} else {
-		fmt.Println("\nProjet configuré.\nLancez l'agent : codebox")
+		fmt.Printf("\n%s\n", ui18n.T("init.done.launch_hint"))
 	}
 	return 0, nil
 }
@@ -1001,10 +992,13 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		}
 	}
 	if !opts.Set["cpus"] && answers.CPUs != 0 && (answers.CPUs < 1 || answers.CPUs > opts.maxCPUs) {
-		return "cpus", fmt.Errorf("processeurs demandés : %d. Maximum sur ce poste : %d processeurs", answers.CPUs, opts.maxCPUs)
+		return "cpus", errors.New(ui18n.Tp("init.err.inherited_cpus_exceeds_host", opts.maxCPUs, map[string]any{"Requested": answers.CPUs}))
 	}
 	if !opts.Set["memory-mb"] && answers.MemoryMB != 0 && (answers.MemoryMB < 1 || answers.MemoryMB > opts.maxMemoryMB) {
-		return "memory-mb", fmt.Errorf("mémoire demandée : %s. Maximum sur ce poste : %s", codebox.FormatMemorySize(answers.MemoryMB), codebox.FormatMemorySize(opts.maxMemoryMB))
+		return "memory-mb", errors.New(ui18n.Tf("init.err.inherited_memory_exceeds_host", map[string]any{
+			"Requested": codebox.FormatMemorySize(answers.MemoryMB),
+			"Max":       codebox.FormatMemorySize(opts.maxMemoryMB),
+		}))
 	}
 	if !opts.Set["model"] && strings.TrimSpace(answers.Model) != "" {
 		if _, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, answers.Model, effectiveInitHarnessWithRegistry(reg, answers)); err != nil {
@@ -1197,7 +1191,7 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	userSettings, err := resolveProviderSettings()
 	if err != nil {
-		return answers, fmt.Errorf("impossible de lire les plateformes configurées : %w", err)
+		return answers, fmt.Errorf("%s %w", ui18n.T("init.err.read_providers"), err)
 	}
 	var explicitLocal *codebox.ProviderSettings
 	clearLocal := opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)
@@ -1274,7 +1268,7 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 				}
 			}
 			if !found {
-				return answers, fmt.Errorf("la plateforme %s n'est pas configurée sur ce poste ; lancez 'codebox setup' ou choisissez une plateforme enregistrée", requested.Kind)
+				return answers, errors.New(ui18n.Tf("init.err.provider_not_configured", map[string]any{"Kind": requested.Kind}))
 			}
 		}
 		answers.Providers = selected
@@ -1282,7 +1276,7 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 	if len(answers.Providers) == 0 {
 		providers, err := resolveWizardProviders(opts.registry(), effectiveUserSettings)
 		if err != nil {
-			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
+			return answers, fmt.Errorf("%s %w", ui18n.T("init.err.resolve_providers"), err)
 		}
 		answers.Providers = providerSettingsOf(providers)
 	} else {
@@ -1322,14 +1316,31 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		}
 	}
 	if err := validateWizardProjectProviders(opts.registry(), answers.Providers, effectiveUserSettings); err != nil {
-		return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
+		return answers, fmt.Errorf("%s %w", ui18n.T("init.err.resolve_providers"), err)
 	}
 	return answers, nil
 }
 
+func isClearSelectionValue(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none", "off", "aucun", "aucune":
+		return true
+	default:
+		return false
+	}
+}
+
+func isDefaultInput(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "default", "défaut", "defaut":
+		return true
+	default:
+		return false
+	}
+}
+
 func isClearLocalServerValue(raw string) bool {
-	v := strings.ToLower(strings.TrimSpace(raw))
-	return v == "none" || v == "aucun" || v == "off"
+	return isClearSelectionValue(raw)
 }
 
 // detectLocalModelServersFn is the probe seam for `--local-server auto`.
@@ -1338,12 +1349,12 @@ var detectLocalModelServersFn = codebox.DetectLocalModelServers
 func resolveInitLocalServer(ctx context.Context, raw string) (codebox.ProviderSettings, error) {
 	v := strings.TrimSpace(raw)
 	if v == "" {
-		return codebox.ProviderSettings{}, fmt.Errorf("--local-server exige 'auto', 'none', un port (ex. 11434) ou une URL http://localhost:<port>/v1")
+		return codebox.ProviderSettings{}, errors.New(ui18n.T("init.err.local_server_invalid_value"))
 	}
 	if strings.EqualFold(v, "auto") {
 		found := detectLocalModelServersFn(ctx, nil)
 		if len(found) == 0 {
-			return codebox.ProviderSettings{}, fmt.Errorf("aucun serveur local détecté (ports 11434, 1234, 8080)")
+			return codebox.ProviderSettings{}, errors.New(ui18n.T("init.err.local_server_none_detected"))
 		}
 		return codebox.ProviderSettings{
 			Kind:    codebox.ProviderLocal,
@@ -1351,7 +1362,7 @@ func resolveInitLocalServer(ctx context.Context, raw string) (codebox.ProviderSe
 			BaseURL: found[0].BaseURL,
 		}, nil
 	}
-	name := "Serveur local"
+	name := ui18n.T("init.local_server.default_name")
 	baseURL := v
 	if port, err := strconv.Atoi(v); err == nil {
 		baseURL = fmt.Sprintf("http://localhost:%d/v1", port)
@@ -1368,7 +1379,7 @@ func resolveInitLocalServer(ctx context.Context, raw string) (codebox.ProviderSe
 		BaseURL: baseURL,
 	})
 	if err != nil {
-		return codebox.ProviderSettings{}, fmt.Errorf("--local-server : %w", err)
+		return codebox.ProviderSettings{}, fmt.Errorf("--local-server: %w", err)
 	}
 	return codebox.ProviderSettings{
 		Kind:    codebox.ProviderLocal,
@@ -1547,9 +1558,9 @@ func validateInitOptions(opts initOptions) error {
 		}
 		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && !wizardRuntimeSupportsHostLoopback(reg, rt) {
 			if rt != codebox.RuntimeAgentVM {
-				return fmt.Errorf("--local-server nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, rt))
+				return errors.New(ui18n.Tf("init.err.local_server_flag_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
 			}
-			return fmt.Errorf("--local-server n'est pris en charge qu'avec Microsandbox")
+			return errors.New(ui18n.T("init.err.local_server_flag_microsandbox_only"))
 		}
 		if opts.Set["providers"] {
 			hasLoopback := false
@@ -1561,9 +1572,9 @@ func validateInitOptions(opts initOptions) error {
 			}
 			if hasLoopback && !wizardRuntimeSupportsHostLoopback(reg, rt) {
 				if rt != codebox.RuntimeAgentVM {
-					return fmt.Errorf("un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte (%s ne le prend pas en charge)", wizardRuntimeDisplayName(reg, rt))
+					return errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
 				}
-				return fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+				return errors.New(ui18n.T("init.err.local_server_microsandbox_only"))
 			}
 		}
 	}
@@ -1576,7 +1587,7 @@ func validateInitOptions(opts initOptions) error {
 				}
 			}
 			if opts.Set["model"] && modelRefIsLocal(normalizeInitModelInput(opts.Model), providersForLocalCheck) {
-				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un modèle local (--model)")
+				return errors.New(ui18n.T("init.err.local_server_clear_model_conflict"))
 			}
 		} else if !strings.EqualFold(strings.TrimSpace(opts.LocalServer), "auto") {
 			if _, err := resolveInitLocalServer(context.Background(), opts.LocalServer); err != nil {
@@ -1592,10 +1603,10 @@ func validateInitOptions(opts initOptions) error {
 	// An explicit zero is not "use the default": the flag being present means
 	// the caller wants to set the value, and 0 is outside the supported range.
 	if opts.Set["cpus"] && (opts.CPUs < 1 || opts.CPUs > codebox.MaxSandboxCPUs) {
-		return fmt.Errorf("--cpus doit être un entier de 1 à %d, reçu %d", codebox.MaxSandboxCPUs, opts.CPUs)
+		return errors.New(ui18n.Tf("init.err.cpus_range", map[string]any{"Max": codebox.MaxSandboxCPUs, "Value": opts.CPUs}))
 	}
 	if opts.Set["memory-mb"] && (opts.MemoryMB < 1 || opts.MemoryMB > codebox.MaxSandboxMemoryMB) {
-		return fmt.Errorf("--memory-mb doit être un entier de 1 à %d, reçu %d", codebox.MaxSandboxMemoryMB, opts.MemoryMB)
+		return errors.New(ui18n.Tf("init.err.memory_range", map[string]any{"Max": codebox.MaxSandboxMemoryMB, "Value": opts.MemoryMB}))
 	}
 	if opts.Set["mcps"] {
 		if _, err := codebox.ValidateMCPNewSelection(opts.MCPConnectors); err != nil {
@@ -1620,12 +1631,12 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 	}
 	fmt.Printf("\n%s\n", initHarnessStepTitle(opts))
 	if len(agents) == 2 && agents[0].Meta().ID == string(codebox.HarnessOpenCode) && agents[1].Meta().ID == string(codebox.HarnessPi) {
-		fmt.Println("OpenCode : agent historique, avec ses greffons et ses MCP. Pi : agent en terminal plus léger, dans la même sandbox.")
+		fmt.Println(ui18n.T("init.step.agent.builtin_summary"))
 	} else {
 		for _, ag := range agents {
 			desc := strings.TrimSpace(ag.Meta().Description)
 			if desc != "" {
-				fmt.Printf("  %s : %s\n", ag.Meta().DisplayName, desc)
+				fmt.Println(ui18n.Tf("init.step.item_desc", map[string]any{"Name": ag.Meta().DisplayName, "Description": desc}))
 			} else {
 				fmt.Printf("  %s\n", ag.Meta().DisplayName)
 			}
@@ -1638,7 +1649,10 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 		current = wizardDefaultAgentID(reg)
 	}
 	for {
-		answer, ok := promptLine(in, "  agent ["+current+"] ("+strings.Join(agentIDs, "/")+") : ")
+		answer, ok := promptLine(in, ui18n.Tf("init.step.agent.prompt", map[string]any{
+			"Current": current,
+			"Options": strings.Join(agentIDs, "/"),
+		}))
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1646,7 +1660,7 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 		if strings.TrimSpace(answer) != "" {
 			resolved, err := wizardValidateAgentID(reg, answer)
 			if err != nil {
-				fmt.Printf("  Répondez parmi : %s.\n", strings.Join(agentIDs, ", "))
+				fmt.Println(ui18n.Tf("init.step.agent.invalid", map[string]any{"Options": strings.Join(agentIDs, ", ")}))
 				continue
 			}
 			chosen = resolved
@@ -1690,12 +1704,12 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 	}
 	fmt.Printf("\n%s\n", initVMStepTitle(opts))
 	if len(runtimes) == 2 && runtimeIDs[0] == string(codebox.RuntimeMicrosandbox) && runtimeIDs[1] == string(codebox.RuntimeAgentVM) {
-		fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM.")
+		fmt.Println(ui18n.T("init.step.vm.builtin_summary"))
 	} else {
 		for _, rt := range runtimes {
 			desc := strings.TrimSpace(rt.Meta().Description)
 			if desc != "" {
-				fmt.Printf("  %s : %s\n", rt.Meta().DisplayName, desc)
+				fmt.Println(ui18n.Tf("init.step.item_desc", map[string]any{"Name": rt.Meta().DisplayName, "Description": desc}))
 			} else {
 				fmt.Printf("  %s\n", rt.Meta().DisplayName)
 			}
@@ -1711,7 +1725,10 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 		fmt.Println(notice)
 	}
 	for {
-		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] ("+strings.Join(runtimeIDs, "/")+") : ")
+		answer, ok := promptLine(in, ui18n.Tf("init.step.vm.prompt", map[string]any{
+			"Current": string(current),
+			"Options": strings.Join(runtimeIDs, "/"),
+		}))
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1747,12 +1764,12 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 // settings (isolation, resources, credential reference) are not asked here:
 // they open with --advanced (#333).
 func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
-	fmt.Println("codebox init — configuration du projet")
+	fmt.Println(ui18n.T("init.wizard.header"))
 	fmt.Println()
 	if !opts.Set["root"] {
 		currentRoot := answers.Root
-		fmt.Printf("Racine du projet [%s] :\n", answers.Root)
-		answer, ok := promptLine(in, "  racine : ")
+		fmt.Println(ui18n.Tf("init.step.root.header", map[string]any{"Root": answers.Root}))
+		answer, ok := promptLine(in, ui18n.T("init.step.root.prompt"))
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1784,7 +1801,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 	if !opts.Set["skills"] {
 		catalogue, catalogueErr := projectSkillCatalogueFn(context.Background())
 		if catalogueErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills pinné du projet est indisponible : %v\n", catalogueErr)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("init.skills.warn.catalogue_unavailable", map[string]any{"Err": catalogueErr}))
 		} else {
 			for _, skill := range catalogue {
 				answers.KnownSkills = append(answers.KnownSkills, skill.ID)
@@ -1793,7 +1810,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		if !answers.SkillsSet {
 			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
-				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
+				return answers, fmt.Errorf("%s %w", ui18n.T("init.skills.err.read_current"), err)
 			}
 			answers.Skills = current
 			if catalogueErr == nil && len(current) == 0 && !projectManifestExists(answers.Root) && initSkillInCatalogue(catalogue, "official/securite-developpement") {
@@ -1806,21 +1823,24 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 				printInitProjectSkills(answers.Skills, catalogue, initSkillsStepTitle(opts))
 				current := strings.Join(initSkillNames(answers.Skills), ",")
 				if current == "" {
-					current = "aucune"
+					current = ui18n.T("init.skills.none_label")
 				}
-				answer, ok := promptLine(in, fmt.Sprintf("  Skills sélectionnées (%d) [%s] (noms séparés par des virgules; Entrée garde, `none` efface): ", len(answers.Skills), current))
+				answer, ok := promptLine(in, ui18n.Tf("init.skills.prompt", map[string]any{
+					"Count":   len(answers.Skills),
+					"Current": current,
+				}))
 				if !ok {
 					return answers, errInitNoAnswer
 				}
 				if strings.TrimSpace(answer) != "" {
 					value := strings.TrimSpace(answer)
-					if strings.EqualFold(value, "none") {
+					if isClearSelectionValue(value) {
 						answers.Skills = nil
 						answers.SkillsSet = true
 					} else {
 						selected, err := parseInitSkillSelection(value)
 						if err != nil {
-							fmt.Printf("  %v. Corrigez votre sélection et réessayez.\n", err)
+							fmt.Println(ui18n.Tf("init.skills.retry", map[string]any{"Err": err}))
 							continue
 						}
 						selected = append(selected, retainedInitSkillIDs(answers.Skills, initSkillOptions(catalogue))...)
@@ -1844,7 +1864,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			// record them so Plan preserves their existing pins verbatim.
 			answers.RetainedSkills = retainedInitSkillIDs(answers.Skills, initSkillOptions(catalogue))
 		} else {
-			fmt.Println("La sélection actuelle est conservée. Relancez `codebox init` lorsque le catalogue est accessible pour modifier les skills.")
+			fmt.Println(ui18n.T("init.skills.catalogue_skipped"))
 		}
 	}
 	if !opts.Set["skills-storage"] {
@@ -1856,33 +1876,33 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 				}
 			}
 		}
-		defaultStorage := "Avec le projet"
+		defaultStorage := ui18n.T("init.skills.storage.project_label")
 		if localOnly {
-			defaultStorage = "Sur ce poste uniquement"
+			defaultStorage = ui18n.T("init.skills.storage.local_label")
 		}
-		fmt.Println("Où enregistrer les skills ?")
-		fmt.Println("  Avec le projet : elles sont versionnées, un coéquipier qui clone le projet les retrouve.")
-		fmt.Println("  Sur ce poste uniquement : rien n'est ajouté au repo.")
-		answer, ok := promptLine(in, "  stockage ["+defaultStorage+"]: ")
+		fmt.Println(ui18n.T("init.skills.storage.title"))
+		fmt.Println(ui18n.T("init.skills.storage.project_desc"))
+		fmt.Println(ui18n.T("init.skills.storage.local_desc"))
+		answer, ok := promptLine(in, ui18n.Tf("init.skills.storage.prompt", map[string]any{"Default": defaultStorage}))
 		if !ok {
 			return answers, errInitNoAnswer
 		}
 		answers.SkillsLocalOnly = localOnly
 		if strings.TrimSpace(answer) != "" {
 			switch strings.ToLower(strings.TrimSpace(answer)) {
-			case "projet", "avec le projet", "versioned":
+			case "project", "with the project", "versioned", "projet", "avec le projet":
 				answers.SkillsLocalOnly = false
-			case "poste", "sur ce poste uniquement", "local-only":
+			case "host", "local", "this host only", "on this host only", "local-only", "poste", "sur ce poste uniquement":
 				answers.SkillsLocalOnly = true
 			default:
-				return answers, fmt.Errorf("le stockage doit être 'projet' ou 'poste'")
+				return answers, errors.New(ui18n.T("init.skills.storage.invalid"))
 			}
 		}
 		answers.SkillsLocalOnlySet = true
 	}
 	if !opts.Set["mcps"] {
 		fmt.Printf("\n%s\n", initMCPStepTitle(opts))
-		fmt.Println(codebox.MCPStepIntro)
+		fmt.Println(codebox.MCPStepIntro())
 		current := append([]string(nil), answers.MCPConnectors...)
 		haveManifest := false
 		if !answers.MCPsSet {
@@ -1910,7 +1930,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			if currentLabel == "" {
 				currentLabel = "none"
 			}
-			answer, ok := promptLine(in, "  IDs MCP ["+currentLabel+"] (IDs séparés par des virgules ; Entrée garde la sélection, `none` efface tout) : ")
+			answer, ok := promptLine(in, ui18n.Tf("init.mcp.prompt", map[string]any{"Current": currentLabel}))
 			if !ok {
 				return answers, errInitNoAnswer
 			}
@@ -1918,7 +1938,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			if trimmed == "" {
 				break
 			}
-			if strings.EqualFold(trimmed, "none") {
+			if isClearSelectionValue(trimmed) {
 				if !promptNoMCPConfirmation(in) {
 					continue
 				}
@@ -1942,12 +1962,12 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			break
 		}
 		for _, id := range answers.MCPConnectors {
-			if reason, removed := codebox.RemovedMCPIDs[id]; removed {
-				fmt.Printf("  %s : %s.\n", id, reason)
+			if reason, removed := codebox.RemovedMCPReason(id); removed {
+				fmt.Println(ui18n.Tf("init.mcp.removed_notice", map[string]any{"ID": id, "Reason": reason}))
 			}
 		}
 		if codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-			fmt.Println(codebox.BrowserDownloadNote)
+			fmt.Println(codebox.BrowserDownloadNote())
 		}
 	}
 	if !opts.Set["github"] {
@@ -1972,7 +1992,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 				}
 				if quit {
 					recordInitAbandon(answers.Root, "github")
-					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+					return answers, errors.New(ui18n.T("init.err.wizard_aborted"))
 				}
 				answers.GitHubWorkflow = false
 				answers.GitHubRemote = codebox.GitHubRemote{}
@@ -1986,7 +2006,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 				}
 				if quit {
 					recordInitAbandon(answers.Root, "github")
-					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+					return answers, errors.New(ui18n.T("init.err.wizard_aborted"))
 				}
 				answers.GitHubWorkflow = false
 				answers.GitHubRemote = codebox.GitHubRemote{}
@@ -2004,7 +2024,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 				}
 				if quit {
 					recordInitAbandon(answers.Root, "github")
-					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+					return answers, errors.New(ui18n.T("init.err.wizard_aborted"))
 				}
 				answers.GitHubWorkflow = false
 				answers.GitHubRemote = codebox.GitHubRemote{}
@@ -2065,20 +2085,20 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	reg := opts.registry()
 	fmt.Println()
-	fmt.Println("Réglages avancés")
-	fmt.Println("Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.")
+	fmt.Println(ui18n.T("init.advanced.title"))
+	fmt.Println(ui18n.T("init.advanced.intro"))
 
 	if !opts.Set["isolation"] {
 		fmt.Println()
-		fmt.Println("Mode d'isolation :")
-		fmt.Println("  complet : l'agent et son interface tournent dans la sandbox")
-		fmt.Println("  partiel : l'interface tourne sur votre poste, l'agent dans la sandbox")
+		fmt.Println(ui18n.T("init.advanced.isolation.title"))
+		fmt.Println(ui18n.T("init.advanced.isolation.full_desc"))
+		fmt.Println(ui18n.T("init.advanced.isolation.partial_desc"))
 		current := answers.Isolation
 		if current == "" {
 			current = codebox.IsolationFull
 		}
 		for {
-			answer, ok := promptLine(in, "  isolation ["+isolationDisplayName(current)+"] (`default` revient à complet) : ")
+			answer, ok := promptLine(in, ui18n.Tf("init.advanced.isolation.prompt", map[string]any{"Current": isolationDisplayName(current)}))
 			if !ok {
 				return answers, errInitNoAnswer
 			}
@@ -2086,18 +2106,18 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 				break
 			}
 			switch strings.ToLower(strings.TrimSpace(answer)) {
-			case "default", "défaut":
+			case "default", "défaut", "defaut":
 				answers.Isolation = codebox.IsolationFull
-			case "complet", "full":
+			case "full", "complet":
 				answers.Isolation = codebox.IsolationFull
-			case "partiel", "backend":
+			case "partial", "partiel", "backend":
 				if err := wizardValidateIsolationChoice(reg, "backend", answers); err != nil {
 					fmt.Printf("  %v\n", err)
 					continue
 				}
 				answers.Isolation = codebox.IsolationBackend
 			default:
-				fmt.Println("  Choisissez complet ou partiel.")
+				fmt.Println(ui18n.T("init.advanced.isolation.invalid"))
 				continue
 			}
 			break
@@ -2106,8 +2126,10 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 
 	if !opts.Set["cpus"] {
 		for {
-			answer, ok := promptLine(in, fmt.Sprintf("  processeurs [%d] (maximum sur ce poste : %d ; `default` revient à la valeur par défaut) : ",
-				resolvedOrDefault(answers.CPUs, codebox.RecommendedDefaultGuestCPUs(opts.hostCPUs)), opts.maxCPUs))
+			answer, ok := promptLine(in, ui18n.Tf("init.advanced.cpus.prompt", map[string]any{
+				"Current": resolvedOrDefault(answers.CPUs, codebox.RecommendedDefaultGuestCPUs(opts.hostCPUs)),
+				"Max":     opts.maxCPUs,
+			}))
 			trimmed := strings.TrimSpace(answer)
 			if !ok {
 				return answers, errInitNoAnswer
@@ -2115,21 +2137,21 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			if trimmed == "" {
 				break
 			}
-			if strings.EqualFold(trimmed, "default") {
+			if isDefaultInput(trimmed) {
 				answers.CPUs = 0
 				break
 			}
 			n, convErr := strconv.Atoi(trimmed)
 			if convErr != nil {
-				fmt.Println("  Entrez un nombre entier.")
+				fmt.Println(ui18n.T("init.advanced.cpus.not_integer"))
 				continue
 			}
 			if n < 1 {
-				fmt.Println("  Au moins 1 processeur.")
+				fmt.Println(ui18n.T("init.advanced.cpus.min"))
 				continue
 			}
 			if n > opts.maxCPUs {
-				fmt.Printf("  Maximum sur ce poste : %d processeurs.\n", opts.maxCPUs)
+				fmt.Println(ui18n.Tp("init.advanced.cpus.max", opts.maxCPUs, nil))
 				continue
 			}
 			answers.CPUs = n
@@ -2139,8 +2161,9 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 
 	if !opts.Set["memory-mb"] {
 		for {
-			answer, ok := promptLine(in, fmt.Sprintf("  mémoire [%s] (6 Go conseillés avec chrome-devtools ; `default` revient à la valeur par défaut) : ",
-				codebox.FormatMemorySize(resolvedOrDefault(answers.MemoryMB, codebox.RecommendedDefaultGuestMemoryMB(opts.hostMemoryMB)))))
+			answer, ok := promptLine(in, ui18n.Tf("init.advanced.memory.prompt", map[string]any{
+				"Current": codebox.FormatMemorySize(resolvedOrDefault(answers.MemoryMB, codebox.RecommendedDefaultGuestMemoryMB(opts.hostMemoryMB))),
+			}))
 			trimmed := strings.TrimSpace(answer)
 			if !ok {
 				return answers, errInitNoAnswer
@@ -2148,21 +2171,21 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			if trimmed == "" {
 				break
 			}
-			if strings.EqualFold(trimmed, "default") {
+			if isDefaultInput(trimmed) {
 				answers.MemoryMB = 0
 				break
 			}
 			n, convErr := codebox.ParseMemorySize(trimmed)
 			if convErr != nil {
-				fmt.Println("  Format attendu : 4096, 4G ou 2.5G.")
+				fmt.Println(ui18n.T("init.advanced.memory.invalid_format"))
 				continue
 			}
 			if n < 1 {
-				fmt.Println("  Au moins 1 Mo.")
+				fmt.Println(ui18n.T("init.advanced.memory.min"))
 				continue
 			}
 			if n > opts.maxMemoryMB {
-				fmt.Printf("  Maximum sur ce poste : %s.\n", codebox.FormatMemorySize(opts.maxMemoryMB))
+				fmt.Println(ui18n.Tf("init.advanced.memory.max", map[string]any{"Max": codebox.FormatMemorySize(opts.maxMemoryMB)}))
 				continue
 			}
 			answers.MemoryMB = n
@@ -2175,7 +2198,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 	}
 	if !opts.Set["model"] {
 		for {
-			answer, ok := promptLine(in, "  modèle principal ["+initModelDisplayName(answers.Model)+"] ('défaut' reprend le modèle de setup ; Entrée conserve le choix) : ")
+			answer, ok := promptLine(in, ui18n.Tf("init.advanced.model.prompt", map[string]any{"Current": initModelDisplayName(answers.Model)}))
 			if !ok {
 				return answers, errInitNoAnswer
 			}
@@ -2200,9 +2223,9 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 // isolationDisplayName renders the isolation mode in the wizard's wording.
 func isolationDisplayName(iso codebox.Isolation) string {
 	if iso == codebox.IsolationBackend {
-		return "partiel"
+		return ui18n.T("init.isolation.partial")
 	}
-	return "complet"
+	return ui18n.T("init.isolation.full")
 }
 
 // promptNoMCPConfirmation asks the zero-selection confirmation and returns
@@ -2210,7 +2233,7 @@ func isolationDisplayName(iso codebox.Isolation) string {
 // own buffered reader: wrapping `in` in a fresh bufio.Reader here would
 // prefetch and discard the answers queued behind this one.
 func promptNoMCPConfirmation(in *bufio.Reader) bool {
-	fmt.Print("Aucun MCP sélectionné. Continuer sans MCP ? (O/n) ")
+	fmt.Print(ui18n.T("init.mcp.confirm_none"))
 	answer, err := in.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false
@@ -2236,35 +2259,32 @@ func printInitProjectSkills(selected []string, catalogue []codebox.ProjectSkill,
 		selectedSet[id] = true
 	}
 	fmt.Println("\n" + initSkillsTitle(len(selected), stepPrefix))
-	fmt.Println("Une skill apporte à l'agent un savoir-faire de l'État : règles, références, exemples.")
-	fmt.Println("Il s'en sert quand votre demande s'y rapporte.")
+	fmt.Println(ui18n.T("init.skills.intro_line1"))
+	fmt.Println(ui18n.T("init.skills.intro_line2"))
 	for _, id := range initSkillOrder {
 		check := " "
 		if selectedSet[id] {
 			check = "x"
 		}
 		name := strings.TrimPrefix(id, "official/")
-		line := fmt.Sprintf("  [%s] %s %s", check, name, initSkillDescriptions[id])
+		desc := initSkillDescription(id)
+		line := fmt.Sprintf("  [%s] %s %s", check, name, desc)
 		if ansi.StringWidth(line) > 80 {
-			fmt.Printf("  [%s] %s\n      %s\n", check, name, initSkillDescriptions[id])
+			fmt.Printf("  [%s] %s\n      %s\n", check, name, desc)
 		} else {
 			fmt.Println(line)
 		}
 	}
-	fmt.Println("Saisissez un ou plusieurs noms séparés par des virgules. Entrée garde la sélection.")
+	fmt.Println(ui18n.T("init.skills.input_hint"))
 	fmt.Println(initSkillsCountLabel(len(selected)))
 	retained := retainedInitSkillIDs(selected, initSkillOptions(catalogue))
 	if len(retained) > 0 {
-		fmt.Printf("Skills déjà configurées hors de la liste conservées si vous saisissez de nouveaux noms : %s. `none` efface tout.\n",
-			strings.Join(initSkillNames(retained), ", "))
+		fmt.Println(ui18n.Tf("init.skills.retained_note", map[string]any{"Skills": strings.Join(initSkillNames(retained), ", ")}))
 	}
 }
 
 func initSkillsCountLabel(count int) string {
-	if count == 1 {
-		return "1 skill sélectionnée."
-	}
-	return fmt.Sprintf("%d skills sélectionnées.", count)
+	return ui18n.Tp("init.skills.count", count, nil)
 }
 
 func initSkillNames(ids []string) []string {
@@ -2291,7 +2311,7 @@ func parseInitSkillSelection(input string) ([]string, error) {
 		name = strings.TrimSpace(name)
 		id, ok := byName[name]
 		if !ok {
-			return nil, fmt.Errorf("skill %q inconnue ; choisissez l'un des six noms proposés", name)
+			return nil, errors.New(ui18n.Tf("init.skills.err.unknown", map[string]any{"Name": name}))
 		}
 		if !seen[id] {
 			selected = append(selected, id)
@@ -2302,10 +2322,10 @@ func parseInitSkillSelection(input string) ([]string, error) {
 }
 
 func confirmNoInitSkills(in *bufio.Reader) (bool, error) {
-	fmt.Println("Aucune skill sélectionnée. Continuer sans skill ? (O/n)")
+	fmt.Println(ui18n.T("init.skills.confirm_none"))
 	answer, ok := promptLine(in, "  ")
 	if !ok {
-		return false, errors.New("aucune réponse à la confirmation de sélection vide de skills")
+		return false, errors.New(ui18n.T("init.skills.err.no_confirm_answer"))
 	}
 	answer = strings.TrimSpace(answer)
 	return answer == "" || strings.EqualFold(answer, "o") || strings.EqualFold(answer, "oui") || strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), nil
@@ -2357,50 +2377,33 @@ func gitHubRepoDisplay(r codebox.GitHubRemote) string {
 // gitHubAccountLabel names the account the verified token authenticates as.
 // The name is what makes the check verifiable by the reader. When GitHub did
 // not report it, the rights are still verified, so say that rather than
-// rendering an empty "compte ,". Both UIs share this so they cannot drift.
+// rendering an empty "account ,". Both UIs share this so they cannot drift.
 func gitHubAccountLabel(p codebox.GitHubProjectStatus) string {
 	if p.Login == "" {
-		return "token accepté"
+		return ui18n.T("init.github.account.token_accepted")
 	}
-	return "compte " + p.Login
+	return ui18n.Tf("init.github.account.login", map[string]any{"Login": p.Login})
 }
 
 func gitHubApprovedScreen(p codebox.GitHubProjectStatus, title string) string {
-	return fmt.Sprintf(`%s
-
-Repo détecté : %s
-Token GitHub : %s, droits vérifiés sur ce repo ✅
-
-Autoriser l'agent à push ses modifications sur une branche
-et à ouvrir une pull request en draft sur ce repo ? (O/n)
-Vous gardez la main : rien n'est mergé sans votre accord.
-`, title, gitHubRepoDisplay(p.Remote), gitHubAccountLabel(p))
+	return ui18n.Tf("init.github.screen.approved", map[string]any{
+		"Title":   title,
+		"Repo":    gitHubRepoDisplay(p.Remote),
+		"Account": gitHubAccountLabel(p),
+	})
 }
 
 func gitHubStoreErrorScreen(err error, title string) string {
-	return fmt.Sprintf(`%s
-
-Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être
-lu. Tant qu'il est verrouillé, codebox ne peut pas savoir si un token GitHub
-est disponible.
-
-  > Continuer sans GitHub
-    Quitter, déverrouiller le trousseau, puis relancer : codebox init
-
-Détail : %v
-`, title, err)
+	return ui18n.Tf("init.github.screen.store_error", map[string]any{
+		"Title": title,
+		"Err":   err,
+	})
 }
 
 func gitHubNoOriginScreen(title string) string {
-	return title + `
-
-Ce projet n'est pas relié à GitHub.
-L'agent travaille sur une copie du projet. Pour récupérer ses modifications
-dans votre dossier, vous les relirez puis les appliquerez avec : codebox workspace apply
-
-  > Continuer
-    Quitter, relier le projet à GitHub, puis relancer : codebox init
-`
+	return ui18n.Tf("init.github.screen.no_origin", map[string]any{
+		"Title": title,
+	})
 }
 
 // gitHubAvailableForRuntime reports whether the chosen runtime supports the
@@ -2419,86 +2422,66 @@ func gitHubRuntimeScreenWithRegistry(reg *plugins.Registry, runtime codebox.Runt
 		name = string(wizardDefaultRuntime(reg))
 	}
 	if runtime != "" && runtime != codebox.RuntimeAgentVM {
-		return fmt.Sprintf(`%s
-
-Le partage de modifications par GitHub n'est pas disponible avec %s.
-Il exige une sandbox à espace de travail scellé et proxy de secrets (comme Microsandbox).
-
-  > Continuer sans GitHub
-    Quitter, choisir une autre sandbox dans les questions précédentes, puis relancer
-`, title, wizardRuntimeDisplayName(reg, runtime))
+		return ui18n.Tf("init.github.screen.runtime_unsupported", map[string]any{
+			"Title":   title,
+			"Runtime": wizardRuntimeDisplayName(reg, runtime),
+		})
 	}
-	return fmt.Sprintf(`%s
-
-Le partage de modifications par GitHub n'est pas disponible avec %s.
-Il fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet.
-Avec agent-vm, le dossier du projet est monté dans la sandbox : vous
-récupérez les modifications directement dans votre dossier.
-
-  > Continuer sans GitHub
-    Quitter, choisir Microsandbox dans les questions précédentes, puis relancer
-`, title, name)
+	return ui18n.Tf("init.github.screen.runtime_agent_vm", map[string]any{
+		"Title":   title,
+		"Runtime": name,
+	})
 }
 
 func gitHubNoTokenScreen(p codebox.GitHubProjectStatus, title string) string {
-	return fmt.Sprintf(`%s
-
-Repo détecté : %s
-Aucun token GitHub n'est enregistré sur ce poste.
-
-  > Plus tard (codebox auth add github, puis codebox init)
-    Ajouter un token maintenant      → même écran qu'au setup (cf. 3.4)
-`, title, gitHubRepoDisplay(p.Remote))
+	return ui18n.Tf("init.github.screen.no_token", map[string]any{
+		"Title": title,
+		"Repo":  gitHubRepoDisplay(p.Remote),
+	})
 }
 
 func gitHubInsufficientScreen(p codebox.GitHubProjectStatus, title string) string {
-	return fmt.Sprintf(`%s
-
-Repo détecté : %s
-%s
-
-[R] Revérifier  [C] Continuer sans GitHub
-`, title, gitHubRepoDisplay(p.Remote), gitHubRightsMessage(p))
+	return ui18n.Tf("init.github.screen.insufficient", map[string]any{
+		"Title":  title,
+		"Repo":   gitHubRepoDisplay(p.Remote),
+		"Reason": gitHubRightsMessage(p),
+	})
 }
 
 func gitHubRightsMessage(p codebox.GitHubProjectStatus) string {
 	switch p.Rights {
 	case codebox.GitHubRepoRightsNoAccess:
-		return fmt.Sprintf("Votre token n'a pas accès à %s. Ajoutez ce repo au token sur GitHub.", p.Remote.Repo)
+		return ui18n.Tf("init.github.rights.no_access", map[string]any{"Repo": p.Remote.Repo})
 	case codebox.GitHubRepoRightsInsufficient:
-		return "Votre token n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."
+		return ui18n.T("init.github.rights.insufficient")
 	case codebox.GitHubRepoRightsSSO:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("Votre token n'est pas autorisé pour l'organisation %s. Autorisez-le pour cette organisation sur GitHub (Single sign-on), puis revérifiez.", owner)
+		return ui18n.Tf("init.github.rights.sso", map[string]any{"Owner": owner})
 	case codebox.GitHubRepoRightsOrgPending:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("L'organisation %s n'a pas encore approuvé votre token.", owner)
+		return ui18n.Tf("init.github.rights.org_pending", map[string]any{"Owner": owner})
 	case codebox.GitHubRepoRightsInvalid:
-		return "Votre token n'est plus accepté par GitHub. Vérifiez-le avec « codebox auth add github »."
+		return ui18n.T("init.github.rights.invalid")
 	default:
-		return "Impossible de vérifier les droits de votre token pour le moment (réseau)."
+		return ui18n.T("init.github.rights.unknown")
 	}
 }
 
-var gitHubNoOriginPrompt = "Continuer (Entrée) ou Quitter (q) : "
-var gitHubNoTokenPrompt = "Plus tard (Entrée) ou Ajouter un token maintenant (a) : "
-var gitHubRightsPrompt = "[R] Revérifier  [C] Continuer sans GitHub : "
-
-// gitHubYesDefault reads the case-1 (O/n) answer. Enter defaults to Oui;
-// only an explicit non/non declines.
+// gitHubYesDefault reads the case-1 (Y/n) answer. Enter defaults to yes;
+// only an explicit no/non declines.
 func gitHubYesDefault(in *bufio.Reader) (bool, error) {
 	for {
-		// The screen above already ends with the question and its (O/n)
+		// The screen above already ends with the question and its (Y/n)
 		// hint, so the prompt stays empty rather than asking twice.
 		answer, ok := promptLine(in, "")
 		if !ok {
-			return false, fmt.Errorf("aucune réponse ; rien n'a été écrit")
+			return false, errors.New(ui18n.T("init.github.err.no_answer"))
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "", "o", "oui", "y", "yes":
@@ -2506,73 +2489,73 @@ func gitHubYesDefault(in *bufio.Reader) (bool, error) {
 		case "n", "non", "no":
 			return false, nil
 		default:
-			fmt.Println("Réponse non reconnue. Répondez O (oui) ou n (non).")
+			fmt.Println(ui18n.T("init.github.err.unrecognized_yn"))
 		}
 	}
 }
 
 // gitHubContinueLoop reads the case-2 choice. It reports true when the user
-// chooses to quit init. Enter defaults to Continuer.
+// chooses to quit init. Enter defaults to Continue.
 func gitHubContinueLoop(in *bufio.Reader) (bool, error) {
 	for {
-		answer, ok := promptLine(in, gitHubNoOriginPrompt)
+		answer, ok := promptLine(in, ui18n.T("init.github.prompt.no_origin"))
 		if !ok {
-			return false, fmt.Errorf("aucune réponse ; rien n'a été écrit")
+			return false, errors.New(ui18n.T("init.github.err.no_answer"))
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "c", "continuer", "continuer sans github":
+		case "", "c", "continue", "continue without github", "continuer", "continuer sans github":
 			return false, nil
-		case "q", "quitter":
+		case "q", "quit", "quitter":
 			return true, nil
 		default:
-			fmt.Println("Réponse non reconnue. Continuer (Entrée) ou quitter (q).")
+			fmt.Println(ui18n.T("init.github.err.unrecognized_continue"))
 		}
 	}
 }
 
 // gitHubTokenLoop reads the case-3 choice. It reports true when the user
-// wants to add a token now. Enter defaults to Plus tard.
+// wants to add a token now. Enter defaults to Later.
 func gitHubTokenLoop(in *bufio.Reader) (bool, error) {
 	for {
-		answer, ok := promptLine(in, gitHubNoTokenPrompt)
+		answer, ok := promptLine(in, ui18n.T("init.github.prompt.no_token"))
 		if !ok {
-			return false, fmt.Errorf("aucune réponse ; rien n'a été écrit")
+			return false, errors.New(ui18n.T("init.github.err.no_answer"))
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "p", "plus tard":
+		case "", "l", "later", "p", "plus tard":
 			return false, nil
-		case "a", "ajouter", "ajouter un token maintenant", "ajouter un jeton maintenant":
+		case "a", "add", "add a token now", "add token now", "ajouter", "ajouter un token maintenant", "ajouter un jeton maintenant":
 			return true, nil
 		default:
-			fmt.Println("Réponse non reconnue. Plus tard (Entrée) ou Ajouter maintenant (a).")
+			fmt.Println(ui18n.T("init.github.err.unrecognized_token"))
 		}
 	}
 }
 
 // gitHubRightsLoop reads the case-4 choice. It reports true when the user
-// wants to re-verify. Enter defaults to Continuer sans GitHub.
+// wants to re-verify. Enter defaults to Continue without GitHub.
 func gitHubRightsLoop(in *bufio.Reader) (bool, error) {
 	for {
-		answer, ok := promptLine(in, gitHubRightsPrompt)
+		answer, ok := promptLine(in, ui18n.T("init.github.prompt.rights"))
 		if !ok {
-			return false, fmt.Errorf("aucune réponse ; rien n'a été écrit")
+			return false, errors.New(ui18n.T("init.github.err.no_answer"))
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "r", "revérifier", "reverifier":
+		case "r", "recheck", "re-check", "reverify", "re-verify", "revérifier", "reverifier":
 			return true, nil
-		case "", "c", "continuer", "continuer sans github":
+		case "", "c", "continue", "continue without github", "continuer", "continuer sans github":
 			return false, nil
 		default:
-			fmt.Println("Réponse non reconnue. [R] Revérifier ou [C] Continuer sans GitHub.")
+			fmt.Println(ui18n.T("init.github.err.unrecognized_rights"))
 		}
 	}
 }
 
-// initGitHubAddWizard builds a minimal setup wizard for the "Ajouter un jeton
-// maintenant" branch of the case-3 screen. It reuses setup's own token stage,
-// so the add flow and its validation are identical to setup's (cf. 3.4).
-// StateDir is required to record which store received the token; SkipJournal
-// keeps standalone `init` from writing a setup-journal.json that nothing later
+// initGitHubAddWizard builds a minimal setup wizard for the "Add a token now"
+// branch of the case-3 screen. It reuses setup's own token stage, so the add
+// flow and its validation are identical to setup's (cf. 3.4). StateDir is
+// required to record which store received the token; SkipJournal keeps
+// standalone `init` from writing a setup-journal.json that nothing later
 // clears (#509).
 func initGitHubAddWizard() codebox.SetupWizard {
 	stateDir := codebox.DefaultStateDir()
@@ -2618,11 +2601,11 @@ var githubInitProbeFn = func(root string) codebox.GitHubProjectStatus {
 // inherit a real keychain or repository remote.
 var githubInitPreflightFn = func(root string) (codebox.GitHubRemote, error) {
 	if _, err := codebox.ReadStoredCredential(context.Background(), codebox.CredentialGithub); err != nil {
-		return codebox.GitHubRemote{}, fmt.Errorf("le flux GitHub exige un identifiant GitHub enregistré ; ajoutez-en un avec 'codebox auth add github' : %w", err)
+		return codebox.GitHubRemote{}, fmt.Errorf("%s %w", ui18n.T("init.github.err.preflight_credential"), err)
 	}
 	remote, err := codebox.GitHubOriginForProject(context.Background(), root)
 	if err != nil {
-		return codebox.GitHubRemote{}, fmt.Errorf("le flux GitHub exige une origine distante GitHub.com : %w", err)
+		return codebox.GitHubRemote{}, fmt.Errorf("%s %w", ui18n.T("init.github.err.preflight_origin"), err)
 	}
 	return remote, nil
 }
@@ -2786,7 +2769,7 @@ func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, 
 	}
 	apiKey, err := resolveCatalogueModelAPIKey(ctx, projectRoot, target)
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : aucun identifiant compatible OpenAI ne permet de consulter le catalogue", nil
+		return ui18n.T("init.model.warn.no_credential"), nil
 	}
 	catalogueURL := target.CatalogueURL
 	if catalogueURL == "" {
@@ -2806,13 +2789,13 @@ func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, 
 		catalogue, err = catalogueModelFetchFn(ctx, nil, apiKey, catalogueURL)
 	}
 	if err != nil {
-		return "le modèle a été enregistré sans vérification : le catalogue de modèles est injoignable", nil
+		return ui18n.T("init.model.warn.catalogue_unreachable"), nil
 	}
 	found, ok := catalogue.Find(lookupID)
 	if !ok {
 		// A listed miss is the user's answer being wrong, not a validation
 		// outage: stop so the answer can change.
-		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		return "", errors.New(ui18n.Tf("init.model.err.not_in_catalogue", map[string]any{"Model": model}))
 	}
 	if found.Type != "" {
 		chat := false
@@ -2823,7 +2806,7 @@ func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, 
 			}
 		}
 		if !chat {
-			return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue ; lancez 'codebox models' pour connaître les identifiants valides", model)
+			return "", errors.New(ui18n.Tf("init.model.err.not_chat_model", map[string]any{"Model": model}))
 		}
 	}
 	return "", nil
@@ -2832,45 +2815,7 @@ func catalogueModelWarningForProviders(ctx context.Context, projectRoot string, 
 // initUsage is the init-specific help, kept next to the flags it documents so
 // the two cannot drift.
 func initUsage() {
-	fmt.Print(`Usage : codebox init [options]
-
-Configurez ce projet : où l'agent s'exécute, quel modèle il utilise, de quelle
-sandbox il dispose, quels MCP distants il peut employer, et quel identifiant il
-peut utiliser. Le résultat est .codebox/project.json (plus lock.json), lu par le
-chemin de lancement.
-
-Options :
-  --root <dir>            dossier du projet (par défaut : le dossier courant ;
-                          la racine d'un worktree Git est utilisée quand le
-                          dossier se trouve à l'intérieur d'un worktree)
-  --runtime <name>        microsandbox (par défaut) ou agent-vm
-  --isolation <level>     full (par défaut) ou backend
-  --agent <id>            opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle de l'agent (ex. openai-compatible/gpt-4.1 ou local/<modèle>) ;
-                          vide conserve le défaut intégré
-  --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
-                          'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
-                          ou 'none' pour le retirer du projet et de ce poste
-  --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
-  --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
-  --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
-  --credential-ref <ref>  référence d'identifiant OpenAI-compatible du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : openai-compatible,
-                          mistral ou local ; utilise une connexion enregistrée sur le poste
-  --github                autoriser l'envoi des modifications vers le repo GitHub du projet
-  --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
-  --clear-skills          retirer toutes les skills gérées du projet
-  --mcp <id>              sélectionner data-gouv ou context7 (répétable)
-  --clear-mcps            retirer tous les MCP distants gérés
-  --local-only-skills     garder la sélection et les versions pinnées des skills dans l'état du poste, pas dans le repo
-  --versioned-skills      enregistrer la sélection et les versions pinnées des skills dans .codebox/
-  --replace               autoriser le remplacement d'un manifeste existant
-  --yes, -y               appliquer la configuration sans parcours interactif
-
-Sans terminal, stdin n'est pas un second mode de questions : fournissez les
-options nécessaires et --yes. La commande n'attend jamais de réponse et nomme
-les entrées manquantes pour que les scripts et la CI puissent les ajouter.
-`)
+	fmt.Println(ui18n.T("init.usage"))
 }
 
 // isLaunchAction reports whether an action builds a guest, which is what makes
@@ -2918,9 +2863,10 @@ func offerProjectInitWithInvocationAndReader(inv *InvocationContext, projectRoot
 		// tolerate a broken manifest (so a read-only command keeps working),
 		// which means nothing downstream will say so: this is the one place
 		// holding the error, so it has to say it.
-		fmt.Fprintf(os.Stderr, "Attention : %s est illisible (%v) ; le lancement ignore les réglages qu'il contient.\n"+
-			"            Corrigez-le ou supprimez-le, ou lancez 'codebox init --replace' pour le réécrire.\n",
-			codebox.ProjectManifestPath(projectRoot), err)
+		fmt.Fprintln(os.Stderr, ui18n.Tf("init.offer.warn_unreadable_manifest", map[string]any{
+			"Path": codebox.ProjectManifestPath(projectRoot),
+			"Err":  err,
+		}))
 		return true, 0, nil
 	}
 	// An explicit flag or CODEBOX_* variable means the caller already made the
@@ -2937,12 +2883,13 @@ func offerProjectInitWithInvocationAndReader(inv *InvocationContext, projectRoot
 		return true, 0, nil
 	}
 	if !tty {
-		return false, 1, fmt.Errorf("ce projet n'a pas de configuration (%s) et aucun terminal n'est disponible pour la demander.\n"+
-			"Lancez 'codebox init --root %q --yes' pour accepter les valeurs par défaut, ou 'codebox init' dans un terminal pour choisir",
-			codebox.ProjectManifestPath(projectRoot), projectRoot)
+		return false, 1, errors.New(ui18n.Tf("init.offer.err_no_tty", map[string]any{
+			"Path": codebox.ProjectManifestPath(projectRoot),
+			"Root": projectRoot,
+		}))
 	}
 	if given == nil && !stdoutIsTTY() {
-		return false, 1, fmt.Errorf("la configuration interactive du projet exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
+		return false, 1, errors.New(ui18n.Tf("init.offer.err_stdout_not_tty", map[string]any{"DevNull": os.DevNull}))
 	}
 
 	in := given

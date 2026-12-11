@@ -15,6 +15,8 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -179,6 +181,7 @@ func newLaunchTestDispatcher(t *testing.T, cfg codebox.Config, instance string, 
 }
 
 func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	oldConfirm := confirmRecreateFn
 	confirmRecreateFn = func(codebox.Runtime) (int, error) { return 0, nil }
 	t.Cleanup(func() { confirmRecreateFn = oldConfirm })
@@ -212,7 +215,7 @@ func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 				if (err == nil) != healthy {
 					t.Fatalf("readiness error: %v", err)
 				}
-				if strings.Contains(output, "Agent prêt") != healthy {
+				if strings.Contains(output, "Agent ready") != healthy {
 					t.Fatalf("incorrect readiness checklist: %q", output)
 				}
 			})
@@ -360,6 +363,7 @@ func TestLaunchTrustDecisions(t *testing.T) {
 }
 
 func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	oldConfirm := confirmLaunchRecreateFn
 	oldRecover := launchRecreateRecoverFn
 	oldRun := launchRecreateRunFn
@@ -395,8 +399,8 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	recreateErr := &plugins.ErrRecreateNeeded{
 		RuntimeID: string(codebox.RuntimeMicrosandbox),
 		Instance:  "cb-test-recreate",
-		Reason:    "le serveur de modèles local a été activé sur le port 11434 (élément fixé à la création)",
-		Reasons:   []string{"le serveur de modèles local a été activé sur le port 11434"},
+		Reason:    "local model server was enabled on port 11434 (creation-fixed setting)",
+		Reasons:   []string{"local model server was enabled on port 11434"},
 	}
 
 	var code int
@@ -404,7 +408,7 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	errOut := captureStderr(t, func() {
 		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, host, cfg, string(codebox.RuntimeMicrosandbox), "cb-test-recreate", ws, nil, codebox.ManagedOverlay{}, recreateErr)
 	})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "rien n'a été détruit") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
 		t.Fatalf("declined recreate = code %d, err %v; want refusal preserving sandbox", code, err)
 	}
 	if !recoverCalled {
@@ -416,7 +420,7 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	if seenReason != recreateErr.Reason {
 		t.Fatalf("confirm prompt received reason %q, want %q", seenReason, recreateErr.Reason)
 	}
-	if !strings.Contains(errOut, "le serveur de modèles local a été activé sur le port 11434") {
+	if !strings.Contains(errOut, "local model server was enabled on port 11434") {
 		t.Fatalf("stderr must display the exact recreate cause:\n%s", errOut)
 	}
 }
@@ -581,13 +585,13 @@ func TestAttachCmdFailsFastOnRevokedProviderKey(t *testing.T) {
 	var checkedModel string
 	launchProviderKeyCheckFn = func(_ context.Context, _ codebox.Config, activeModel string) error {
 		checkedModel = activeModel
-		return errors.New("la clé OpenAI Compatible enregistrée a été refusée ou révoquée (HTTP 401)")
+		return errors.New("the saved OpenAI Compatible key was rejected or revoked (HTTP 401)")
 	}
 	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-proj-a"}
 	cfg := codebox.Config{Isolation: codebox.IsolationFull}
 	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", rt)
 	code, err := attachCmd(d, nil, cfg, string(codebox.RuntimeMicrosandbox), "cb-proj-a", t.TempDir(), nil, codebox.ManagedOverlay{Model: "openai-compatible/deepseek-v4-flash"})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "refusée ou révoquée") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "rejected or revoked") {
 		t.Fatalf("attachCmd with revoked key = code %d, err %v; want immediate rejection", code, err)
 	}
 	if checkedModel != "openai-compatible/deepseek-v4-flash" {

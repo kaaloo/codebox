@@ -71,12 +71,12 @@ func TestResolveInitLocalServerAutoAndPort(t *testing.T) {
 	origDetect := detectLocalModelServersFn
 	t.Cleanup(func() { detectLocalModelServersFn = origDetect })
 
-	// No running local server -> clear one-line French error.
+	// No running local server -> clear one-line English error.
 	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate {
 		return nil
 	}
-	if _, err := resolveInitLocalServer(context.Background(), "auto"); err == nil || !strings.Contains(err.Error(), "aucun serveur local détecté") {
-		t.Fatalf("auto with no server = %v, want one-line French error", err)
+	if _, err := resolveInitLocalServer(context.Background(), "auto"); err == nil || !strings.Contains(err.Error(), "no local server detected") {
+		t.Fatalf("auto with no server = %v, want one-line English error", err)
 	}
 
 	// Running Ollama detected -> returns canonical ProviderLocal.
@@ -401,8 +401,8 @@ func TestWarnIfLocalModelServerUnreachableNonBlocking(t *testing.T) {
 		return nil, errors.New("connection refused")
 	}
 	warnIfLocalModelServerUnreachable([]codebox.InferenceProvider{localProv}, launch)
-	if warnings := launch.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "Ollama") || !strings.Contains(warnings[0], "--local-server aucun") {
-		t.Fatalf("unreachable local server warnings = %v, want actionable French warning", warnings)
+	if warnings := launch.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "Ollama") || !strings.Contains(warnings[0], "--local-server none") {
+		t.Fatalf("unreachable local server warnings = %v, want actionable warning", warnings)
 	}
 
 	launchOK := &codebox.LaunchUX{Terminal: true}
@@ -416,7 +416,7 @@ func TestWarnIfLocalModelServerUnreachableNonBlocking(t *testing.T) {
 
 	var doctorOut strings.Builder
 	reportLocalModelServerDoctor(&doctorOut, []codebox.InferenceProvider{localProv})
-	if !strings.Contains(doctorOut.String(), "joignable (1 modèle(s) ; port du poste 11434)") {
+	if !strings.Contains(doctorOut.String(), "reachable (1 model; host port 11434)") {
 		t.Fatalf("doctor reachable output = %q", doctorOut.String())
 	}
 
@@ -425,7 +425,7 @@ func TestWarnIfLocalModelServerUnreachableNonBlocking(t *testing.T) {
 		return nil, errors.New("connection refused")
 	}
 	reportLocalModelServerDoctor(&doctorOut, []codebox.InferenceProvider{localProv})
-	if !strings.Contains(doctorOut.String(), "Ollama") || !strings.Contains(doctorOut.String(), "--local-server aucun") {
+	if !strings.Contains(doctorOut.String(), "Ollama") || !strings.Contains(doctorOut.String(), "--local-server none") {
 		t.Fatalf("doctor unreachable output = %q", doctorOut.String())
 	}
 }

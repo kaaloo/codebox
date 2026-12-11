@@ -69,7 +69,7 @@ func TestLogoutCallbackStateIsOutstandingAndSingleUse(t *testing.T) {
 		ts.server.Handler().ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := callback(state); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Déconnexion") {
+	if rec := callback(state); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Logout") {
 		t.Fatalf("logout callback = %d %q", rec.Code, rec.Body.String())
 	}
 	if rec := callback(state); rec.Code != http.StatusBadRequest {

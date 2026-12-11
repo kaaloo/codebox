@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // withApproveConfirmSeams installs a TTY plus a confirm function so approval
@@ -67,7 +69,7 @@ func TestBindingsApprovePromptsOnTTY(t *testing.T) {
 	if *calls != 1 {
 		t.Fatalf("a TTY approval must ask exactly once, got %d", *calls)
 	}
-	if !strings.Contains(out, "Annulé") {
+	if !strings.Contains(out, "Cancelled") {
 		t.Fatalf("a declined approval must say so: %q", out)
 	}
 	// Nothing may be recorded when the prompt is declined.
@@ -119,7 +121,7 @@ func TestBindingsApproveRejectsBeforeTouchingTheStore(t *testing.T) {
 	if code != 2 || err == nil {
 		t.Fatalf("a non-interactive approval without --yes must be refused: code=%d err=%v", code, err)
 	}
-	if strings.Contains(err.Error(), "impossible de lire") {
+	if strings.Contains(err.Error(), "could not read") {
 		t.Fatalf("the refusal must be the --yes requirement, not a lookup error: %v", err)
 	}
 	if counting.gets != 0 {
@@ -153,12 +155,33 @@ func TestBindingsApproveCancellationReportsAnExistingApproval(t *testing.T) {
 			t.Fatalf("declined re-run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Annulé") {
+	if !strings.Contains(out, "Cancelled") {
 		t.Fatalf("the cancellation must be reported: %q", out)
 	}
-	if !strings.Contains(out, "reste en vigueur") {
+	if !strings.Contains(out, "remains in effect") {
 		t.Fatalf("a declined re-run must say the previous approval still applies: %q", out)
 	}
+	t.Run("french cancellation", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		var promptTitle string
+		orig := projectSecretsConfirmFn
+		projectSecretsConfirmFn = func(title, _ string, _ bool) (bool, error) {
+			promptTitle = title
+			return false, nil
+		}
+		t.Cleanup(func() { projectSecretsConfirmFn = orig })
+		frOut := captureSecretsStdout(t, func() {
+			if code, err := secretsBindingsCmd([]string{"approve", "development", ".env", "API_KEY", "--destination", "other.example.com", "--root", root}); code != 0 || err != nil {
+				t.Fatalf("declined re-run (fr): code=%d err=%v", code, err)
+			}
+		})
+		if promptTitle != "Approuver cette liaison ?" {
+			t.Fatalf("french confirm title = %q", promptTitle)
+		}
+		if !strings.Contains(frOut, "Annulé") || !strings.Contains(frOut, "reste en vigueur") {
+			t.Fatalf("french cancellation output = %q", frOut)
+		}
+	})
 	// And the old destination must be the one still recorded.
 	list := captureSecretsStdout(t, func() {
 		if code, err := secretsBindingsCmd([]string{"list", "--root", root}); code != 0 || err != nil {

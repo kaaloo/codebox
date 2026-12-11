@@ -94,19 +94,19 @@ func (f *fakeGuestRuntime) VerifySealedWorkspace(context.Context) error {
 		return f.lookupErr
 	}
 	if !f.exists {
-		return fmt.Errorf("la sandbox %s n'existe pas encore", f.instanceName())
+		return fmt.Errorf("sandbox %s does not exist yet", f.instanceName())
 	}
 	if f.mountErr != nil {
-		return fmt.Errorf("impossible de vérifier l'isolation du workspace de %s : %w", f.instanceName(), f.mountErr)
+		return fmt.Errorf("could not verify workspace isolation for %s: %w", f.instanceName(), f.mountErr)
 	}
 	if f.mount != "" {
-		return fmt.Errorf("%s a toujours un workspace monté depuis le poste (%s) dans %s : cet environnement est antérieur au modèle de workspace scellé", f.instanceName(), f.mount, msbGuestWorkspace)
+		return fmt.Errorf("%s still has a workspace mounted from the host (%s) at %s: this environment predates the sealed workspace model", f.instanceName(), f.mount, msbGuestWorkspace)
 	}
 	if f.ownedErr != nil {
-		return fmt.Errorf("impossible de vérifier l'isolation du workspace de %s : %w", f.instanceName(), f.ownedErr)
+		return fmt.Errorf("could not verify workspace isolation for %s: %w", f.instanceName(), f.ownedErr)
 	}
 	if f.owned != nil && !*f.owned {
-		return fmt.Errorf("l'isolation du workspace de %s ne peut pas être prouvée : %s n'est pas un stockage propre à la sandbox", f.instanceName(), msbGuestWorkspace)
+		return fmt.Errorf("workspace isolation for %s cannot be proven: %s is not sandbox-owned storage", f.instanceName(), msbGuestWorkspace)
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func isShellMutation(command string) bool {
 		return true
 	case strings.Contains(command, "skill-staging") || strings.Contains(command, "project-skills.json\""):
 		return !strings.Contains(command, "cat -- \"$index\"")
-	case strings.Contains(command, "le répertoire de skill géré est absent") || strings.Contains(command, "la version pinnée du skill géré diffère"):
+	case strings.Contains(command, `if [ ! -d "$dest" ]; then`) || strings.Contains(command, `marker=$(cat -- "$dest/.codebox-source")`):
 		return true
 	default:
 		return false

@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "i18n"
+language: "go"
+layer: "library"
+tags:
+  - "shared-lib"
+
+project:
+  title: "Shared Internationalization Library"
+  description: "Embedded TOML UI message catalogs, locale resolution, and catalog parity guards backed by go-i18n/v2."

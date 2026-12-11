@@ -8,7 +8,7 @@ import (
 func TestGuestResourceWarningsAtHighAllocations(t *testing.T) {
 	warnings := GuestResourceWarnings(HostResources{CPUs: 8, MemoryMB: 16384}, 8, 13108)
 	joined := strings.Join(warnings, "; ")
-	if !strings.Contains(joined, "les 8 processeurs logiques du poste") || !strings.Contains(joined, "80.0 % de la mémoire détectée") {
+	if !strings.Contains(joined, "all 8 logical CPUs on this host") || !strings.Contains(joined, "80.0% of detected host memory") {
 		t.Fatalf("high allocation warnings missing: %q", joined)
 	}
 }
@@ -58,7 +58,7 @@ func TestValidateGuestResources(t *testing.T) {
 		name         string
 		cpus, memory int
 		want         string
-	}{{"cpu over cap", 9, 4096, "dépasse la capacité détectée du poste"}, {"memory over cap", 4, 16385, "dépasse la capacité détectée du poste"}} {
+	}{{"cpu over cap", 9, 4096, "exceeds detected host capacity"}, {"memory over cap", 4, 16385, "exceeds detected host capacity"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := ValidateGuestResources(host, tc.cpus, tc.memory); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ValidateGuestResources() error = %v, want substring %q", err, tc.want)
@@ -68,7 +68,7 @@ func TestValidateGuestResources(t *testing.T) {
 	if err := ValidateGuestResources(HostResources{CPUs: 1, MemoryMB: 4096}, 1, 2048); err != nil {
 		t.Fatalf("single logical CPU should be allowed: %v", err)
 	}
-	if err := ValidateGuestResources(HostResources{CPUs: 8}, 2, 4096); err == nil || !strings.Contains(err.Error(), "n'a pas pu être détectée") {
+	if err := ValidateGuestResources(HostResources{CPUs: 8}, 2, 4096); err == nil || !strings.Contains(err.Error(), "could not be detected") {
 		t.Fatalf("unknown host capacity error = %v, want detection error", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestParseAndFormatMemorySize(t *testing.T) {
 	for _, tc := range []struct {
 		memory int
 		want   string
-	}{{4096, "4G"}, {2560, "2.5G"}, {2304, "2.25G"}, {9830, "9830 Mo"}} {
+	}{{4096, "4G"}, {2560, "2.5G"}, {2304, "2.25G"}, {9830, "9830 MiB"}} {
 		if got := FormatMemorySize(tc.memory); got != tc.want {
 			t.Errorf("FormatMemorySize(%d) = %q, want %q", tc.memory, got, tc.want)
 		}

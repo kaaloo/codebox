@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // This file implements the P11 setup engine. The CLI layer (cmd/codebox)
@@ -141,16 +143,16 @@ func validateOpenAICompatibleKeyAt(ctx context.Context, client *http.Client, key
 			Data []json.RawMessage `json:"data"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un catalogue de modèles (endpoint mal configuré ?)"}
+			return CredentialProbe{Unreachable: true, Detail: ui18n.T("setupwiz.probe.openai_not_catalogue")}
 		}
 		if raw.Data == nil {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un catalogue de modèles (aucune donnée de modèles)"}
+			return CredentialProbe{Unreachable: true, Detail: ui18n.T("setupwiz.probe.openai_no_models")}
 		}
 		return CredentialProbe{}
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d (redirection non suivie : l'en-tête Authorization n'est jamais renvoyé vers un autre hôte)", resp.StatusCode)}
+		return CredentialProbe{Unreachable: true, Detail: ui18n.Tf("setupwiz.probe.redirect_not_followed", map[string]any{"Status": resp.StatusCode})}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d : la clé n'a pas été acceptée", resp.StatusCode)}
+		return CredentialProbe{Rejected: true, Detail: ui18n.Tf("setupwiz.probe.key_rejected", map[string]any{"Status": resp.StatusCode})}
 	default:
 		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
@@ -199,10 +201,10 @@ func validateGitHubTokenAt(ctx context.Context, client *http.Client, token, url 
 			Login string `json:"login"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un utilisateur (endpoint mal configuré ?)"}
+			return CredentialProbe{Unreachable: true, Detail: ui18n.T("setupwiz.probe.github_not_user")}
 		}
 		if raw.Login == "" {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un utilisateur (aucun identifiant de connexion)"}
+			return CredentialProbe{Unreachable: true, Detail: ui18n.T("setupwiz.probe.github_no_login")}
 		}
 		probe := CredentialProbe{Login: raw.Login}
 		if !strings.HasPrefix(token, githubFineGrainedPrefix) {
@@ -210,9 +212,9 @@ func validateGitHubTokenAt(ctx context.Context, client *http.Client, token, url 
 		}
 		return probe
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d (redirection non suivie : l'en-tête Authorization n'est jamais renvoyé vers un autre hôte)", resp.StatusCode)}
+		return CredentialProbe{Unreachable: true, Detail: ui18n.Tf("setupwiz.probe.redirect_not_followed", map[string]any{"Status": resp.StatusCode})}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d : le token n'a pas été accepté", resp.StatusCode)}
+		return CredentialProbe{Rejected: true, Detail: ui18n.Tf("setupwiz.probe.token_rejected", map[string]any{"Status": resp.StatusCode})}
 	default:
 		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
@@ -358,7 +360,7 @@ func (w SetupWizard) StoreCredential(ctx context.Context, kind CredentialKind, v
 type RejectedCredentialError struct{ Detail string }
 
 func (e RejectedCredentialError) Error() string {
-	return "la clé API a été refusée : " + e.Detail
+	return ui18n.Tf("setupwiz.error.api_key_rejected", map[string]any{"Detail": e.Detail})
 }
 
 // readUserSettingsForRegeneration reads existing v3 user settings for an
@@ -503,7 +505,7 @@ func (w SetupWizard) store(ctx context.Context) (SetupStore, error) {
 	}
 	s := DefaultCredentialStore()
 	if s == nil {
-		return nil, fmt.Errorf("aucun trousseau natif sur ce poste ; lancez 'codebox auth add --fallback' pour accepter le fichier réservé à votre utilisateur, ou relancez la configuration avec --fallback")
+		return nil, errors.New(ui18n.T("setupwiz.error.no_native_store"))
 	}
 	return s, nil
 }

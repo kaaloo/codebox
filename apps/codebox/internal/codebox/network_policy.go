@@ -37,7 +37,7 @@ func ParseNetworkMode(raw string) (NetworkMode, error) {
 	case string(NetworkModeOpen):
 		return NetworkModeOpen, nil
 	default:
-		return "", fmt.Errorf("mode réseau non pris en charge %q (attendu : strict, registries ou open)", raw)
+		return "", fmt.Errorf("unsupported network mode %q (expected: strict, registries, or open)", raw)
 	}
 }
 

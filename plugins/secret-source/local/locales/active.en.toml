@@ -1,0 +1,8 @@
+"meta.display_name" = "Local project secrets"
+"meta.description" = "Resolves project secrets imported locally into the host credential store for the project root."
+
+"field.projectRoot.label" = "Project root"
+"field.projectRoot.description" = "Canonical root directory of the project used to derive its isolation scope."
+
+"field.stateDir.label" = "Host state directory"
+"field.stateDir.description" = "Directory holding the project secret index on the host."

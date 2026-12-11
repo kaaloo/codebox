@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -46,7 +47,7 @@ func acpCmdWithInvocation(
 	}
 	endpoints, providerCaps, err := resolveProviderPluginEndpoints(reg, rtPlugin, cfg.Providers)
 	if err != nil {
-		return 2, fmt.Errorf("impossible de résoudre les plateformes d'inférence : %w", err)
+		return 2, wrapLocalizedError(ui18n.Tf("cli.err.resolve_providers", map[string]any{"Err": err}), err)
 	}
 	effOverlay := overlay.EffectiveOverlay()
 	endpoints = attachOverlayModelsToEndpoints(endpoints, effOverlay)
@@ -64,7 +65,7 @@ func acpCmdWithInvocation(
 		return 2, err
 	}
 	if d == nil {
-		return 1, fmt.Errorf("répartiteur de runtime manquant pour ACP")
+		return 1, errors.New("missing runtime dispatcher for ACP")
 	}
 	ctx := context.Background()
 	if err := d.Prepare(ctx, rtPlugin.Meta().ID); err != nil {

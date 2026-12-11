@@ -52,13 +52,13 @@ func BuildStatusBarBundle(
 	endpoints []plugins.InferenceEndpoint,
 ) (StatusBarBundle, error) {
 	if agent == nil {
-		return StatusBarBundle{}, errors.New("plugin d'agent manquant pour la barre d'état")
+		return StatusBarBundle{}, errors.New("missing agent plugin for status bar")
 	}
 	if !agent.Capabilities().SupportsStatusBar {
-		return StatusBarBundle{}, fmt.Errorf("l'agent %s ne prend pas en charge la barre d'état gérée", agent.Meta().DisplayName)
+		return StatusBarBundle{}, fmt.Errorf("agent %s does not support the managed status bar", agent.Meta().DisplayName)
 	}
 	if len(spec.StatusBarFiles) == 0 {
-		return StatusBarBundle{}, fmt.Errorf("l'agent %s ne fournit aucun fichier de barre d'état", agent.Meta().DisplayName)
+		return StatusBarBundle{}, fmt.Errorf("agent %s provides no status bar files", agent.Meta().DisplayName)
 	}
 
 	providerNames := make(map[string]string, len(endpoints))
@@ -92,7 +92,7 @@ func BuildStatusBarBundle(
 			return StatusBarBundle{}, err
 		}
 		if name == statusBarCoreFile || name == statusBarConfigFile || name == statusBarVersionFile {
-			return StatusBarBundle{}, fmt.Errorf("le fichier de barre d'état %q entre en conflit avec un fichier réservé", name)
+			return StatusBarBundle{}, fmt.Errorf("status bar file %q conflicts with a reserved file", name)
 		}
 		files[name] = append([]byte(nil), body...)
 	}
@@ -134,10 +134,10 @@ func InstallStatusBar(ctx context.Context, sess plugins.GuestSession, spec plugi
 		return err
 	}
 	if sess == nil {
-		return errors.New("session invitée manquante pour installer la barre d'état")
+		return errors.New("missing guest session to install status bar")
 	}
 	if len(bundle.Archive) == 0 || len(bundle.VersionDigest) < 16 || bundle.ArchiveSHA256 == "" {
-		return errors.New("lot de barre d'état incomplet")
+		return errors.New("incomplete status bar bundle")
 	}
 
 	archivePath := "/tmp/codebox-status-" + bundle.VersionDigest[:16] + ".tar.gz"
@@ -146,18 +146,18 @@ func InstallStatusBar(ctx context.Context, sess plugins.GuestSession, spec plugi
 		return err
 	}
 	if err := sess.WriteBytes(ctx, bundle.Archive, archivePath, 0o600); err != nil {
-		return fmt.Errorf("copie de la barre d'état gérée dans la sandbox : %w", err)
+		return fmt.Errorf("copying managed status bar into sandbox: %w", err)
 	}
 	res, err := sess.ExecShell(ctx, script)
 	if err != nil {
-		return fmt.Errorf("installation de la barre d'état gérée dans la sandbox : %w", err)
+		return fmt.Errorf("installing managed status bar in sandbox: %w", err)
 	}
 	if res.ExitCode != 0 {
 		detail := strings.TrimSpace(res.Stderr)
 		if detail == "" {
 			detail = strings.TrimSpace(res.Stdout)
 		}
-		return fmt.Errorf("installation de la barre d'état gérée échouée (code %d) : %s", res.ExitCode, detail)
+		return fmt.Errorf("managed status bar installation failed (exit code %d): %s", res.ExitCode, detail)
 	}
 	return nil
 }
@@ -171,38 +171,38 @@ func BuildStatusBarInstallScript(target, archivePath, versionDigest, archiveSHA2
 		return "", err
 	}
 	if strings.TrimSpace(archivePath) == "" || strings.TrimSpace(versionDigest) == "" {
-		return "", errors.New("paramètres d'installation de la barre d'état incomplets")
+		return "", errors.New("incomplete status bar installation parameters")
 	}
 
 	var b strings.Builder
 	b.WriteString("set -eu\n")
-	b.WriteString("if [ -z \"${HOME:-}\" ]; then echo 'HOME n’est pas défini dans la sandbox' >&2; exit 1; fi\n")
+	b.WriteString("if [ -z \"${HOME:-}\" ]; then echo 'HOME is not set in the sandbox' >&2; exit 1; fi\n")
 	b.WriteString("config_home=${XDG_CONFIG_HOME:-\"$HOME/.config\"}\n")
-	b.WriteString("case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME doit être un chemin absolu' >&2; exit 1 ;; esac\n")
+	b.WriteString("case \"$config_home\" in /*) ;; *) echo 'XDG_CONFIG_HOME must be an absolute path' >&2; exit 1 ;; esac\n")
 
 	prefix := "$HOME"
 	if anchor == "$XDG_CONFIG_HOME" {
 		prefix = "$config_home"
-		b.WriteString("if [ -L \"$config_home\" ]; then rm -f -- " + shellQuote(archivePath) + "; echo 'lien symbolique refusé dans le chemin de la barre d’état' >&2; exit 1; fi\n")
+		b.WriteString("if [ -L \"$config_home\" ]; then rm -f -- " + shellQuote(archivePath) + "; echo 'symlink refused in status bar path' >&2; exit 1; fi\n")
 	}
 
 	cur := prefix
 	for i := 0; i < len(segments)-1; i++ {
 		cur += "/" + segments[i]
-		fmt.Fprintf(&b, "if [ -L \"%s\" ]; then rm -f -- %s; echo 'lien symbolique refusé dans le chemin de la barre d’état' >&2; exit 1; fi\n", cur, shellQuote(archivePath))
+		fmt.Fprintf(&b, "if [ -L \"%s\" ]; then rm -f -- %s; echo 'symlink refused in status bar path' >&2; exit 1; fi\n", cur, shellQuote(archivePath))
 	}
 	fmt.Fprintf(&b, "parent=\"%s\"\n", cur)
 	fmt.Fprintf(&b, "dest=\"$parent/%s\"\n", segments[len(segments)-1])
 	fmt.Fprintf(&b, "archive=%s\n", shellQuote(archivePath))
 	fmt.Fprintf(&b, "version=%s\n", shellQuote(versionDigest))
-	b.WriteString("if [ -L \"$dest\" ]; then rm -f -- \"$archive\"; echo 'lien symbolique refusé au chemin de la barre d’état gérée' >&2; exit 1; fi\n")
+	b.WriteString("if [ -L \"$dest\" ]; then rm -f -- \"$archive\"; echo 'symlink refused at managed status bar path' >&2; exit 1; fi\n")
 	b.WriteString("if [ -e \"$dest\" ]; then\n")
-	b.WriteString("  if [ ! -d \"$dest\" ] || [ -L \"$dest/" + statusBarVersionFile + "\" ] || [ ! -f \"$dest/" + statusBarVersionFile + "\" ]; then rm -f -- \"$archive\"; echo 'le chemin de la barre d’état gérée entre en conflit avec des données utilisateur ; refus de l’écraser' >&2; exit 1; fi\n")
+	b.WriteString("  if [ ! -d \"$dest\" ] || [ -L \"$dest/" + statusBarVersionFile + "\" ] || [ ! -f \"$dest/" + statusBarVersionFile + "\" ]; then rm -f -- \"$archive\"; echo 'managed status bar path conflicts with user data; refusing to overwrite' >&2; exit 1; fi\n")
 	b.WriteString("  if [ \"$(cat -- \"$dest/" + statusBarVersionFile + "\")\" = \"$version\" ]; then rm -f -- \"$archive\"; exit 0; fi\n")
 	b.WriteString("fi\n")
 	if archiveSHA256 != "" {
 		b.WriteString("if ! (cd \"$(dirname \"$archive\")\" && printf '%s  %s\\n' ")
-		fmt.Fprintf(&b, "%s %s | sha256sum -c - >/dev/null); then rm -f -- \"$archive\"; echo 'l’archive de la barre d’état a changé pendant le transfert' >&2; exit 1; fi\n", shellQuote(archiveSHA256), shellQuote(archivePath))
+		fmt.Fprintf(&b, "%s %s | sha256sum -c - >/dev/null); then rm -f -- \"$archive\"; echo 'status bar archive changed during transfer' >&2; exit 1; fi\n", shellQuote(archiveSHA256), shellQuote(archivePath))
 	}
 	b.WriteString("mkdir -p -- \"$parent\" \"$config_home/codebox/status-staging\"\n")
 	b.WriteString("stage=$(mktemp -d \"$config_home/codebox/status-staging/codebox-status.XXXXXX\")\n")
@@ -234,15 +234,15 @@ func ParseGuestHomeTarget(target string) (anchor string, segments []string, err 
 		anchor = "$HOME"
 		rest = strings.TrimPrefix(trimmed, "$HOME/")
 	default:
-		return "", nil, fmt.Errorf("chemin invité invalide %q : doit commencer par $HOME/ ou $XDG_CONFIG_HOME/", target)
+		return "", nil, fmt.Errorf("invalid guest path %q: must start with $HOME/ or $XDG_CONFIG_HOME/", target)
 	}
 	parts := strings.Split(rest, "/")
 	if len(parts) == 0 {
-		return "", nil, fmt.Errorf("chemin invité invalide %q : segment manquant", target)
+		return "", nil, fmt.Errorf("invalid guest path %q: missing segment", target)
 	}
 	for _, seg := range parts {
 		if err := validateSafePathSegment(seg); err != nil {
-			return "", nil, fmt.Errorf("chemin invité invalide %q : %w", target, err)
+			return "", nil, fmt.Errorf("invalid guest path %q: %w", target, err)
 		}
 	}
 	return anchor, parts, nil
@@ -250,13 +250,13 @@ func ParseGuestHomeTarget(target string) (anchor string, segments []string, err 
 
 func validateSafePathSegment(seg string) error {
 	if seg == "" || seg == "." || seg == ".." || len(seg) > 128 {
-		return fmt.Errorf("segment de chemin non autorisé %q", seg)
+		return fmt.Errorf("disallowed path segment %q", seg)
 	}
 	for i := 0; i < len(seg); i++ {
 		c := seg[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
 		if !ok {
-			return fmt.Errorf("caractère non autorisé dans le segment %q", seg)
+			return fmt.Errorf("disallowed character in segment %q", seg)
 		}
 	}
 	return nil
@@ -264,7 +264,7 @@ func validateSafePathSegment(seg string) error {
 
 func validateStatusBarFileName(name string) error {
 	if strings.ContainsAny(name, `/\`) {
-		return fmt.Errorf("nom de fichier de barre d'état invalide %q : sous-dossier interdit", name)
+		return fmt.Errorf("invalid status bar filename %q: subdirectories are forbidden", name)
 	}
 	return validateSafePathSegment(name)
 }

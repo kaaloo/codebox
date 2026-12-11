@@ -5,6 +5,7 @@ toolchain go1.26.10
 use (
 	./apps/codebox
 	./apps/codebox-server
+	./packages/i18n
 	./packages/plugins
 	./packages/secrets
 	./plugins/agent/opencode

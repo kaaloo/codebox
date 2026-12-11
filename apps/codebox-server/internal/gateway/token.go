@@ -73,16 +73,16 @@ const (
 func NewTokenIssuer(seedB64 string, issuer string, maxLife time.Duration, now func() time.Time) (*TokenIssuer, error) {
 	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(seedB64))
 	if err != nil {
-		return nil, fmt.Errorf("la graine de signature de tokens doit être en base64url sans remplissage : %w", err)
+		return nil, fmt.Errorf("token signing seed must be unpadded base64url: %w", err)
 	}
 	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("la graine de signature de tokens doit faire %d octets une fois décodée, %d obtenus", ed25519.SeedSize, len(seed))
+		return nil, fmt.Errorf("token signing seed must decode to %d bytes, got %d", ed25519.SeedSize, len(seed))
 	}
 	if strings.TrimSpace(issuer) == "" {
-		return nil, errors.New("l'émetteur de tokens ne doit pas être vide")
+		return nil, errors.New("token issuer must not be empty")
 	}
 	if maxLife <= 0 || maxLife > 24*time.Hour {
-		return nil, errors.New("la durée de vie des tokens doit être positive et d'au plus 24 h")
+		return nil, errors.New("token lifetime must be positive and at most 24h")
 	}
 	if now == nil {
 		now = time.Now
@@ -102,7 +102,7 @@ func NewTokenIssuer(seedB64 string, issuer string, maxLife time.Duration, now fu
 func NewTokenSeed() (string, error) {
 	seed := make([]byte, ed25519.SeedSize)
 	if _, err := crand.Read(seed); err != nil {
-		return "", fmt.Errorf("génération de la graine de signature de tokens : %w", err)
+		return "", fmt.Errorf("generating token signing seed: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(seed), nil
 }
@@ -122,13 +122,13 @@ func (t *TokenIssuer) IssueTicket(claims TokenClaims, ttl time.Duration) (string
 
 func (t *TokenIssuer) issue(claims TokenClaims, purpose string, ttl time.Duration) (string, time.Time, error) {
 	if claims.Email == "" || claims.Subject == "" {
-		return "", time.Time{}, errors.New("les revendications du token exigent sub et email")
+		return "", time.Time{}, errors.New("token claims require sub and email")
 	}
 	now := t.now().UTC()
 	exp := now.Add(ttl)
 	jtiBytes := make([]byte, 16)
 	if _, err := crand.Read(jtiBytes); err != nil {
-		return "", time.Time{}, fmt.Errorf("identifiant de token : %w", err)
+		return "", time.Time{}, fmt.Errorf("generating token ID: %w", err)
 	}
 	jti := base64.RawURLEncoding.EncodeToString(jtiBytes)
 	header, err := json.Marshal(tokenHeader{Alg: "EdDSA", Typ: tokenType})
@@ -159,12 +159,12 @@ func (t *TokenIssuer) issue(claims TokenClaims, purpose string, ttl time.Duratio
 func (t *TokenIssuer) Verify(token, purpose string) (TokenClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return TokenClaims{}, errors.New("token malformé")
+		return TokenClaims{}, errors.New("malformed token")
 	}
 	signingInput := parts[0] + "." + parts[1]
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return TokenClaims{}, errors.New("signature de token malformée")
+		return TokenClaims{}, errors.New("malformed token signature")
 	}
 	// RawURLEncoding accepts encodings with nonzero unused bits. Reject any
 	// segment that is not its own canonical encoding, so a re-encoded ticket
@@ -172,37 +172,37 @@ func (t *TokenIssuer) Verify(token, purpose string) (TokenClaims, error) {
 	for _, segment := range parts {
 		decoded, err := base64.RawURLEncoding.DecodeString(segment)
 		if err != nil || base64.RawURLEncoding.EncodeToString(decoded) != segment {
-			return TokenClaims{}, errors.New("les segments du token doivent utiliser l'encodage base64url canonique sans remplissage")
+			return TokenClaims{}, errors.New("token segments must use canonical unpadded base64url encoding")
 		}
 	}
 	if !ed25519.Verify(t.public, []byte(signingInput), signature) {
-		return TokenClaims{}, errors.New("signature de token invalide")
+		return TokenClaims{}, errors.New("invalid token signature")
 	}
 	rawHeader, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return TokenClaims{}, errors.New("en-tête de token malformé")
+		return TokenClaims{}, errors.New("malformed token header")
 	}
 	var header tokenHeader
 	if err := json.Unmarshal(rawHeader, &header); err != nil || header.Alg != "EdDSA" || header.Typ != tokenType {
-		return TokenClaims{}, errors.New("en-tête de token non pris en charge")
+		return TokenClaims{}, errors.New("unsupported token header")
 	}
 	rawPayload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return TokenClaims{}, errors.New("charge de token malformée")
+		return TokenClaims{}, errors.New("malformed token payload")
 	}
 	var payload tokenPayload
 	if err := json.Unmarshal(rawPayload, &payload); err != nil {
-		return TokenClaims{}, errors.New("charge de token malformée")
+		return TokenClaims{}, errors.New("malformed token payload")
 	}
 	if payload.Issuer != t.issuer || payload.Purpose != purpose {
-		return TokenClaims{}, errors.New("ce token n'est pas valide pour ce service")
+		return TokenClaims{}, errors.New("this token is not valid for this service")
 	}
 	now := t.now().UTC()
 	if payload.ExpiresAt <= now.Unix() {
-		return TokenClaims{}, errors.New("token expiré")
+		return TokenClaims{}, errors.New("token expired")
 	}
 	if payload.IssuedAt > now.Add(time.Minute).Unix() {
-		return TokenClaims{}, errors.New("token émis dans le futur")
+		return TokenClaims{}, errors.New("token issued in the future")
 	}
 	return TokenClaims{
 		Subject:   payload.Subject,

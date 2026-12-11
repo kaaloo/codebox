@@ -208,7 +208,7 @@ func TestCoreTrustGateAcrossMultipleAgentsContentHashingAndConfinement(t *testin
 		t.Fatal(err)
 	}
 	changed, err := core.DiscoverUnapprovedTrustInputs(stateDir, root, agents)
-	if err != nil || len(changed) != 1 || changed[0].RelPath != ".pi/extensions/ext.ts" || !strings.Contains(changed[0].Reason, "modifié") {
+	if err != nil || len(changed) != 1 || changed[0].RelPath != ".pi/extensions/ext.ts" || !strings.Contains(changed[0].Reason, "modified") {
 		t.Fatalf("after mutation = (%+v, %v)", changed, err)
 	}
 
@@ -226,7 +226,7 @@ func TestCoreTrustGateAcrossMultipleAgentsContentHashingAndConfinement(t *testin
 	if err != nil {
 		t.Fatalf("DiscoverUnapprovedTrustInputs malicious: %v", err)
 	}
-	if len(escapeUnapproved) != 1 || escapeUnapproved[0].Hash != "" || !strings.Contains(escapeUnapproved[0].Reason, "illisible") {
+	if len(escapeUnapproved) != 1 || escapeUnapproved[0].Hash != "" || !strings.Contains(escapeUnapproved[0].Reason, "unreadable") {
 		t.Fatalf("escaping path was not blocked by Core confinement: %+v", escapeUnapproved)
 	}
 }

@@ -1,0 +1,7 @@
+"mcp.browser_download_note" = "The browser is downloaded inside the sandbox on first launch (about 2.6 GB). Plan for at least 4 GB of memory."
+"mcp.catalogue.chrome_devtools.description" = "browser inside the sandbox, to test a web application: console, network, performance"
+"mcp.catalogue.data_gouv.description" = "search and read data from data.gouv.fr"
+"mcp.removed.context7" = "is no longer offered by codebox (private service outside the French State); the existing selection is kept but inactive"
+"mcp.removed.playwright" = "is no longer offered by codebox (duplicate of chrome-devtools for testing a web application); the existing selection is kept but inactive"
+"mcp.step.intro" = "An MCP gives the agent access to a service or tool."
+"mcp.step.title" = "[4/5] MCP (optional)"

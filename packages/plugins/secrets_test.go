@@ -47,13 +47,13 @@ func TestValidateCredentialKind(t *testing.T) {
 func TestStoreErrorFormattingAndUnwrap(t *testing.T) {
 	t.Parallel()
 
-	inner := errors.New("collection verrouillée")
+	inner := errors.New("collection locked")
 	se := &StoreError{Op: "get", Kind: "secret-service", State: StoreStateLocked, Err: inner}
 	if !errors.Is(se, inner) {
 		t.Fatal("StoreError.Unwrap did not preserve inner error")
 	}
 	got := se.Error()
-	for _, want := range []string{"secret-service", "get", StoreStateLocked, "collection verrouillée"} {
+	for _, want := range []string{"secret-service", "get", StoreStateLocked, "collection locked"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("StoreError.Error() = %q, missing %q", got, want)
 		}
