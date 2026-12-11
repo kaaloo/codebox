@@ -19,6 +19,7 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/gatewayclient"
+	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -35,6 +36,20 @@ func main() {
 
 func run(args []string) (int, error) {
 	return runWithInvocation(InvocationContext{}, args)
+}
+
+func resolveStartupLocale(flagLang string, lookup func(string) (string, bool)) (i18n.ResolvedLocale, error) {
+	var userLang string
+	if settingsPath, err := core.UserSettingsPath(); err == nil {
+		if us, rerr := core.ReadUserSettings(settingsPath); rerr == nil {
+			userLang = us.Language
+		}
+	}
+	return i18n.ResolveLocale(i18n.ResolveInput{
+		Flag: flagLang,
+		User: userLang,
+		Env:  lookup,
+	})
 }
 
 func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
@@ -64,6 +79,11 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	resolvedLocale, err := resolveStartupLocale(parsed.lang, os.LookupEnv)
+	if err != nil {
+		return 2, err
+	}
+	i18n.SetLocale(resolvedLocale.Tag)
 	var acpOutput *os.File
 	if parsed.action == "acp" {
 		acpOutput = os.Stdout
@@ -854,6 +874,8 @@ type parsedArgs struct {
 	isolation string
 	// networkMode is the raw --network value (strict, registries, open), or "".
 	networkMode string
+	// lang is the raw --lang value (en, fr, or BCP-47 variant), or "".
+	lang string
 	// stopAll records the explicit --all flag: `stop --all` stops every
 	// managed instance, not just the current project's (P06).
 	stopAll bool
@@ -984,6 +1006,15 @@ func parseArgs(args []string) (parsedArgs, error) {
 				return p, fmt.Errorf("Sélectionnez exactement un mode réseau.")
 			}
 			p.networkMode = value
+		case a == "--lang" || strings.HasPrefix(a, "--lang="):
+			value, err := consumeFlagValue(args, &i, "--lang", "--lang exige une langue : en ou fr")
+			if err != nil {
+				return p, err
+			}
+			if p.lang != "" && p.lang != value {
+				return p, fmt.Errorf("Sélectionnez exactement une langue.")
+			}
+			p.lang = value
 		case a == "-h" || a == "--help":
 			p.action = "help"
 			actionSet = true
@@ -1577,15 +1608,76 @@ func configCmd(parsed parsedArgs) (int, error) {
 func configCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
+		fmt.Fprintln(os.Stderr, "Usage : codebox config <explain|lang>")
 		return 2, nil
 	}
 	switch args[0] {
 	case "explain":
 		return configExplainCmdWithInvocation(inv, parsed)
+	case "lang":
+		return configLangCmd(parsed)
 	default:
-		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
+		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain ou lang)", args[0])
 	}
+}
+
+// configLangCmd inspects or updates the persisted user UI language in
+// ~/.config/codebox/settings.json without touching any other settings.
+func configLangCmd(parsed parsedArgs) (int, error) {
+	args := parsed.configArgs[1:]
+	if len(args) > 1 {
+		return 2, fmt.Errorf("Usage : codebox config lang [en|fr|auto]")
+	}
+	settingsPath, err := core.UserSettingsPath()
+	if err != nil {
+		return 1, err
+	}
+	us, err := core.ReadUserSettings(settingsPath)
+	if err != nil {
+		return 1, err
+	}
+	if len(args) == 0 {
+		resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
+			Flag: parsed.lang,
+			User: us.Language,
+			Env:  os.LookupEnv,
+		})
+		if err != nil {
+			return 2, err
+		}
+		fmt.Printf("%s (%s)\n", resolved.Code, resolved.Source)
+		return 0, nil
+	}
+
+	raw := strings.TrimSpace(args[0])
+	if strings.EqualFold(raw, i18n.AutoValue) {
+		us.Language = ""
+		if err := core.WriteUserSettings(settingsPath, us); err != nil {
+			return 1, err
+		}
+		resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
+			Flag: parsed.lang,
+			Env:  os.LookupEnv,
+		})
+		if err != nil {
+			return 2, err
+		}
+		i18n.SetLocale(resolved.Tag)
+		fmt.Printf("language: auto (%s, %s)\n", resolved.Code, resolved.Source)
+		return 0, nil
+	}
+
+	tag, code, err := i18n.ParseSupported(raw)
+	if err != nil {
+		return 2, fmt.Errorf("langue non prise en charge %q (attendu : en, fr ou auto)", raw)
+	}
+	us.Language = code
+	if err := core.WriteUserSettings(settingsPath, us); err != nil {
+		return 1, err
+	}
+	i18n.SetLocale(tag)
+	fmt.Printf("language: %s\n", code)
+	return 0, nil
 }
 
 // configExplainCmd resolves all plugin axes, plugin-owned config fields, and
@@ -1635,6 +1727,7 @@ func configExplainCmdWithInvocation(inv InvocationContext, parsed parsedArgs) (i
 			CredentialStore: parsed.credentialStore,
 			Isolation:       parsed.isolation,
 			NetworkMode:     parsed.networkMode,
+			Lang:            parsed.lang,
 		},
 		Env:     os.LookupEnv,
 		User:    &us,
@@ -2125,7 +2218,7 @@ func usage() {
 	fmt.Println(`codebox — gérer la sandbox de codage isolée
 
 Usage :
-  codebox [commande] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open]
+  codebox [commande] [--runtime <id>] [--agent <id>] [--credential-store <id>] [--isolation backend | full] [--network strict | registries | open] [--lang <en|fr>]
 
 Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
 poste non configuré, la valeur par défaut est Microsandbox/full avec OpenCode :
@@ -2147,7 +2240,7 @@ Commandes :
   shell      Ouvrir un shell dans le runtime sélectionné
   clean      Supprimer la sandbox sélectionnée et son état local
   doctor     Vérifier l'installation du runtime sélectionné
-  config     Afficher la configuration gérée (explain)
+  config     Afficher la configuration gérée ou régler la langue (explain, lang)
   auth       Gérer les identifiants globaux (add, status, remove)
   bindings   Approuver ou révoquer les liaisons d'identifiants optionnelles de
              ce projet (list, approve, revoke)

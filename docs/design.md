@@ -22,3 +22,4 @@
 - [ACP comme interface IDE de l'agent invité](decisions/2026-11-20-acp-ide.md)
 - [Architecture à plugins en quatre axes et rupture propre v3/v9](decisions/2026-12-07-plugin-architecture.md)
 - [Découpage monorepo des plugins Go (`plugins/` et `packages/plugins`)](decisions/2026-12-10-monorepo-plugin-modules.md)
+- [Internationalisation (`packages/i18n`) et anglais par défaut](decisions/2026-12-11-i18n-architecture.md)

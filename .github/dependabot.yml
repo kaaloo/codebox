@@ -38,6 +38,18 @@ updates:
         # One PR per week for all Go updates in apps/codebox.
         patterns: ["*"]
 
+  # Go: shared internationalization library.
+  - package-ecosystem: "gomod"
+    directory: "/packages/i18n"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go-i18n-pkg:
+        patterns: ["*"]
+
   # Go: shared plugin contracts and utilities library.
   - package-ecosystem: "gomod"
     directory: "/packages/plugins"

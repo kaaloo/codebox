@@ -723,3 +723,155 @@ func TestReadProjectManifestRefusesSymlinkAndNonStringNetworkMode(t *testing.T) 
 		t.Fatal("expected ValidateUserSettings to reject malformed ProviderModelIDs key")
 	}
 }
+
+func TestConfigResolverLanguagePrecedence(t *testing.T) {
+	t.Parallel()
+
+	reg := newTestConfigRegistry(t, "linux")
+	resolver, err := core.NewConfigResolver(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envMap := func(m map[string]string) core.EnvLookup {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	cases := []struct {
+		name       string
+		flags      core.FlagOverrides
+		env        map[string]string
+		userLang   string
+		wantLang   string
+		wantSource core.ConfigSource
+		wantErr    bool
+	}{
+		{
+			name:       "default english",
+			wantLang:   "en",
+			wantSource: core.SourceDefault,
+		},
+		{
+			name:       "os locale auto-detects french",
+			env:        map[string]string{"LANG": "fr_FR.UTF-8"},
+			wantLang:   "fr",
+			wantSource: core.SourceOS,
+		},
+		{
+			name:       "user setting overrides os locale",
+			env:        map[string]string{"LC_ALL": "fr_FR.UTF-8"},
+			userLang:   "en",
+			wantLang:   "en",
+			wantSource: core.SourceUser,
+		},
+		{
+			name:       "CODEBOX_LANG overrides user setting",
+			env:        map[string]string{core.EnvLang: "fr-CA", "LANG": "en_US.UTF-8"},
+			userLang:   "en",
+			wantLang:   "fr",
+			wantSource: core.SourceEnv,
+		},
+		{
+			name:       "flag overrides CODEBOX_LANG and user setting",
+			flags:      core.FlagOverrides{Lang: "en-GB"},
+			env:        map[string]string{core.EnvLang: "fr"},
+			userLang:   "fr",
+			wantLang:   "en",
+			wantSource: core.SourceFlag,
+		},
+		{
+			name:    "invalid flag fails closed",
+			flags:   core.FlagOverrides{Lang: "de"},
+			wantErr: true,
+		},
+		{
+			name:    "invalid CODEBOX_LANG fails closed",
+			env:     map[string]string{core.EnvLang: "de"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var user *core.UserSettings
+			if tc.userLang != "" {
+				user = &core.UserSettings{
+					SchemaVersion: core.UserSettingsSchemaVersion,
+					Language:      tc.userLang,
+				}
+			}
+			res, err := resolver.Resolve(core.ResolveInput{
+				Flags: tc.flags,
+				Env:   envMap(tc.env),
+				User:  user,
+			})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Resolve succeeded (%q, %s), want error", res.Language, res.LanguageSource)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve unexpected error: %v", err)
+			}
+			if res.Language != tc.wantLang || res.LanguageSource != tc.wantSource {
+				t.Fatalf("Language = (%q, %s), want (%q, %s)", res.Language, res.LanguageSource, tc.wantLang, tc.wantSource)
+			}
+			explainText := core.FormatExplain(res.Explain)
+			wantRow := "language"
+			found := false
+			for _, entry := range res.Explain {
+				if entry.Field == wantRow {
+					found = true
+					if entry.Value != tc.wantLang || entry.Source != tc.wantSource {
+						t.Errorf("Explain language entry = (%q, %s), want (%q, %s)", entry.Value, entry.Source, tc.wantLang, tc.wantSource)
+					}
+				}
+			}
+			if !found || !strings.Contains(explainText, "language") {
+				t.Errorf("Explain output missing language row:\n%s", explainText)
+			}
+		})
+	}
+}
+
+func TestUserSettingsLanguageValidationAndCanonicalization(t *testing.T) {
+	t.Parallel()
+
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	if err := core.WriteUserSettings(settingsPath, core.UserSettings{
+		SchemaVersion: core.UserSettingsSchemaVersion,
+		Language:      "fr-CA",
+		Git:           core.GitIdentity{Name: "Ada", Email: "ada@example.test"},
+	}); err != nil {
+		t.Fatalf("WriteUserSettings(fr-CA): %v", err)
+	}
+	loaded, err := core.ReadUserSettings(settingsPath)
+	if err != nil {
+		t.Fatalf("ReadUserSettings: %v", err)
+	}
+	if loaded.Language != "fr" {
+		t.Fatalf("loaded.Language = %q, want canonical %q", loaded.Language, "fr")
+	}
+	if loaded.Git.Name != "Ada" || loaded.Git.Email != "ada@example.test" {
+		t.Fatalf("loaded.Git = %+v, want preserved Ada identity", loaded.Git)
+	}
+
+	if err := core.WriteUserSettings(settingsPath, core.UserSettings{
+		SchemaVersion: core.UserSettingsSchemaVersion,
+		Language:      "de",
+	}); err == nil {
+		t.Fatal("WriteUserSettings(de) = nil, want error")
+	}
+
+	badPath := filepath.Join(t.TempDir(), "bad-settings.json")
+	if err := os.WriteFile(badPath, []byte(`{"schemaVersion":3,"language":"de"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.ReadUserSettings(badPath); err == nil {
+		t.Fatal("ReadUserSettings(language=de) = nil, want error")
+	}
+}

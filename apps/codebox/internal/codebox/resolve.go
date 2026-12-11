@@ -129,6 +129,7 @@ type UserSettings struct {
 	CredentialRef     string `json:"-"`
 	StatsEnabled      bool   `json:"statsEnabled,omitempty"`
 	StatsConsentAsked bool   `json:"statsConsentAsked,omitempty"`
+	Language          string `json:"language,omitempty"`
 }
 
 const userSettingsSchemaVersion = core.UserSettingsSchemaVersion
@@ -144,6 +145,7 @@ func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 		ProviderModelIDs: cloneSettingsStringMap(us.ProviderModelIDs),
 		Git:              core.GitIdentity{Name: us.GitName, Email: us.GitEmail},
 		Stats:            core.StatsSettings{Enabled: us.StatsEnabled, ConsentAsked: us.StatsConsentAsked},
+		Language:         strings.TrimSpace(us.Language),
 	}
 	if id := strings.TrimSpace(us.CredentialStore); id != "" {
 		c.CredentialStore = &core.PluginRef{ID: id, Config: cloneRawJSON(us.CredentialStoreConfig)}
@@ -216,6 +218,7 @@ func FromCoreUserSettings(c core.UserSettings) UserSettings {
 		GitEmail:          c.Git.Email,
 		StatsEnabled:      c.Stats.Enabled,
 		StatsConsentAsked: c.Stats.ConsentAsked,
+		Language:          strings.TrimSpace(c.Language),
 	}
 	if c.CredentialStore != nil {
 		us.CredentialStore = c.CredentialStore.ID

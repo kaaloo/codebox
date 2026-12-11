@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
 )
 
 // Readers and writers for the three managed file formats (settings.json v3,
@@ -258,6 +259,13 @@ func atomicWrite(fs FS, path string, data []byte, perm os.FileMode) error {
 // WriteUserSettings validates and atomically writes the v3 global settings file.
 func WriteUserSettings(fs FS, path string, us UserSettings) error {
 	c := us.ToCoreUserSettings()
+	if c.Language != "" {
+		_, code, err := i18n.ParseSupported(c.Language)
+		if err != nil {
+			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+		}
+		c.Language = code
+	}
 	if err := core.ValidateUserSettings(c); err != nil {
 		return err
 	}

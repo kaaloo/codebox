@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -43,10 +44,11 @@ const (
 	EnvIsolation       = "CODEBOX_ISOLATION"
 	EnvNetwork         = "CODEBOX_NETWORK"
 	EnvModel           = "CODEBOX_MODEL"
+	EnvLang            = i18n.EnvLang
 )
 
 // ConfigSource ranks non-secret configuration sources, strongest first:
-// explicit flags > CODEBOX_* environment > project manifest > user settings > defaults.
+// explicit flags > CODEBOX_* environment > project manifest > user settings > OS locale > defaults.
 type ConfigSource int
 
 const (
@@ -55,6 +57,7 @@ const (
 	SourceProject
 	SourceUser
 	SourceDefault
+	SourceOS
 )
 
 func (s ConfigSource) String() string {
@@ -67,6 +70,8 @@ func (s ConfigSource) String() string {
 		return "project"
 	case SourceUser:
 		return "user"
+	case SourceOS:
+		return "os"
 	default:
 		return "default"
 	}
@@ -127,6 +132,7 @@ type UserSettings struct {
 	ProviderModelIDs map[string]string                `json:"providerModelIDs,omitempty"`
 	Git              GitIdentity                      `json:"git,omitempty"`
 	Stats            StatsSettings                    `json:"stats,omitempty"`
+	Language         string                           `json:"language,omitempty"`
 }
 
 // ProjectSecretsConfig is the secret-free project-level secret source block in
@@ -480,6 +486,11 @@ func ValidateUserSettings(us UserSettings) error {
 			return fmt.Errorf("paramètres utilisateur.providerModelIDs : identifiant API vide pour %q", ref)
 		}
 	}
+	if strings.TrimSpace(us.Language) != "" {
+		if _, _, err := i18n.ParseSupported(us.Language); err != nil {
+			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+		}
+	}
 	return nil
 }
 
@@ -698,6 +709,15 @@ func decodeStrictRaw(data []byte, dst *any) error {
 // WriteUserSettings validates and atomically writes a v3 settings.json file.
 func WriteUserSettings(path string, us UserSettings) error {
 	us.SchemaVersion = UserSettingsSchemaVersion
+	if strings.TrimSpace(us.Language) != "" {
+		_, code, err := i18n.ParseSupported(us.Language)
+		if err != nil {
+			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+		}
+		us.Language = code
+	} else {
+		us.Language = ""
+	}
 	if err := ValidateUserSettings(us); err != nil {
 		return err
 	}
@@ -786,6 +806,7 @@ type FlagOverrides struct {
 	Isolation       string
 	NetworkMode     string
 	Model           string
+	Lang            string
 }
 
 // ResolveInput supplies all non-secret sources for ConfigResolver.Resolve.
@@ -857,6 +878,8 @@ type ResolvedConfig struct {
 	NetworkSource   ConfigSource
 	Model           string
 	ModelSource     ConfigSource
+	Language        string
+	LanguageSource  ConfigSource
 	Providers       []plugins.ProviderInstanceConfig
 	ProvidersSource ConfigSource
 	Models          []string
@@ -1184,6 +1207,29 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 		out.ModelsSource = SourceDefault
 	}
 
+	// 10. UI language (user-scoped: --lang > CODEBOX_LANG > user settings > OS locale > en).
+	var userLang string
+	if input.User != nil {
+		userLang = input.User.Language
+	}
+	resolvedLang, err := i18n.ResolveLocale(i18n.ResolveInput{
+		Flag: input.Flags.Lang,
+		User: userLang,
+		Env:  lookup,
+	})
+	if err != nil {
+		return nil, err
+	}
+	langSource := mapI18nSource(resolvedLang.Source)
+	out.Language = resolvedLang.Code
+	out.LanguageSource = langSource
+	explain = append(explain, ExplainEntry{
+		Field:  "language",
+		Value:  resolvedLang.Code,
+		Set:    langSource != SourceDefault,
+		Source: langSource,
+	})
+
 	// Append plugin-specific non-secret field provenance rows.
 	explain = append(explain, rtFieldRows...)
 	explain = append(explain, agFieldRows...)
@@ -1192,6 +1238,21 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	out.Explain = explain
 
 	return out, nil
+}
+
+func mapI18nSource(s i18n.Source) ConfigSource {
+	switch s {
+	case i18n.SourceFlag:
+		return SourceFlag
+	case i18n.SourceEnv:
+		return SourceEnv
+	case i18n.SourceUser:
+		return SourceUser
+	case i18n.SourceOS:
+		return SourceOS
+	default:
+		return SourceDefault
+	}
 }
 
 // FormatExplain renders secret-free provenance rows as stable aligned text.

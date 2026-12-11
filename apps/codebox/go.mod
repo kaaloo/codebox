@@ -11,6 +11,7 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/creack/pty v1.1.24
+	github.com/etalab-ia/codebox/packages/i18n v0.0.0
 	github.com/etalab-ia/codebox/packages/plugins v0.0.0
 	github.com/etalab-ia/codebox/packages/secrets v0.0.0
 	github.com/etalab-ia/codebox/plugins/agent/opencode v0.0.0
@@ -36,6 +37,7 @@ require (
 )
 
 require (
+	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/catppuccin/go v0.2.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
@@ -51,14 +53,17 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
+	github.com/nicksnyder/go-i18n/v2 v2.7.0 // indirect
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
 	github.com/superradcompany/microsandbox/sdk/go v0.8.4 // indirect
 	github.com/superradcompany/microsandbox/sdk/go/core v0.8.4 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace (
+	github.com/etalab-ia/codebox/packages/i18n => ../../packages/i18n
 	github.com/etalab-ia/codebox/packages/plugins => ../../packages/plugins
 	github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
 	github.com/etalab-ia/codebox/plugins/agent/opencode => ../../plugins/agent/opencode

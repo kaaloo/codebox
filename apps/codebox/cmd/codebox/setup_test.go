@@ -16,6 +16,8 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // defaultProvidersForSetup is the default single-platform configuration.
@@ -761,6 +763,8 @@ func setupTestEnv(t *testing.T) (stateDir, settingsPath string) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	i18ntest.ClearLocaleEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	gitConfig := filepath.Join(home, ".gitconfig")
 	if err := os.WriteFile(gitConfig, []byte("[user]\n\tname = Test User\n\temail = test@example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
