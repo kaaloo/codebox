@@ -44,7 +44,7 @@ export GATEWAY_URL="https://gateway.test.local"
 go build -trimpath -ldflags="-X github.com/etalab-ia/codebox/apps/codebox/internal/codebox.CodeboxServerURLDefault=$GATEWAY_URL" \
   -o "$tmp/codebox" ./cmd/codebox
 set +e
-CODEBOX_SERVER_URL="" "$tmp/codebox" secrets check >"$tmp/codebox.out" 2>&1
+CODEBOX_SERVER_URL="" CODEBOX_LANG="" LC_ALL=C.UTF-8 LANG=C.UTF-8 "$tmp/codebox" secrets check >"$tmp/codebox.out" 2>&1
 code=$?
 set -e
 if [ "$code" -eq 0 ]; then
@@ -52,6 +52,6 @@ if [ "$code" -eq 0 ]; then
   cat "$tmp/codebox.out" >&2
   exit 1
 fi
-grep -q "aucune session de passerelle" "$tmp/codebox.out"
+grep -q "no gateway session" "$tmp/codebox.out"
 
 echo "codebox-server e2e smoke: health OK, CLI failed closed without a session"
