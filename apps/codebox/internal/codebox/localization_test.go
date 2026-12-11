@@ -12,85 +12,15 @@ import (
 	"testing"
 )
 
-var englishUserProse = regexp.MustCompile(`(?i)\b(the|and|to|from|for|of|by|this|that|these|those|it|its|as|with|without|cannot|could not|must|failed|failure|found|missing|invalid|unsupported|requires|required|when|while|after|before|using|is|are|was|were|should|would|could|available|unable|expected|unexpected|refusing|refused|exceeds|exceeded|not|no|already|still|only|unknown|duplicate|malformed|warning|returned|all|any|each|every|some|none|more|less|than|then|there|here|where|which|whose|what|how|why|got|empty|too|newer|older|larger|smaller|once|twice|again|next|previous|first|last|current|existing|directory|profile|environment|settings|review|ready|target|credential|credentials|download|downloaded|upload|checksum|request|response|body|value|following)\b`)
-var technicalLiteralTokens = regexp.MustCompile("--[A-Za-z0-9][A-Za-z0-9-]*|`[^`]*`|'[A-Za-z0-9][A-Za-z0-9_-]*'|<[A-Za-z][A-Za-z0-9_-]*>|(?i:pull requests?)|Windows Credential Manager|KEY=value|Value:\\[REDACTED\\]|codebox secrets profile")
-var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|case|esac)\b`)
-
 var frenchInternalProse = regexp.MustCompile(`[àâäéèêëîïôöùûüçÀÂÄÉÈÊËÎÏÔÖÙÛÜÇ]|(?i)\b(impossible|invalide|introuvable|requis|requise|manquant|manquante|échec|erreur|refusé|refusée|inconnu|inconnue|non supporté|doit être|ne peut pas|aucun|aucune|veuillez|vérifiez)\b`)
 
-// internalCodeboxUIHelperFiles lists the remaining wizard helper files in
-// apps/codebox/internal/codebox that stay French until Layer 6 migrates them
-// to apps/codebox/internal/ui18n.
-var internalCodeboxUIHelperFiles = map[string]bool{
-	"initwizard.go":     true,
-	"mcp.go":            true,
-	"setupkvm_unix.go":  true,
-	"setuppreflight.go": true,
-	"setupwizard.go":    true,
-}
-
-// cmdCodeboxWizardFiles lists the remaining interactive wizard/Huh files in
-// apps/codebox/cmd/codebox that stay French until Layer 6 migrates them to
-// apps/codebox/internal/ui18n.
-var cmdCodeboxWizardFiles = map[string]bool{
-	"first_run.go":      true,
-	"huh_ui.go":         true,
-	"init.go":           true,
-	"setup.go":          true,
-	"wizard_fields.go":  true,
-	"wizard_plugins.go": true,
-}
-
-// TestUserFacingStringsAvoidEnglish guards the remaining unmigrated French
-// wizard files until Layer 6 migrates them to apps/codebox/internal/ui18n.
-func TestUserFacingStringsAvoidEnglish(t *testing.T) {
-	t.Parallel()
-
-	roots := []string{".", "../../cmd/codebox"}
-	for _, root := range roots {
-		root := root
-		t.Run(root, func(t *testing.T) {
-			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
-				base := filepath.Base(path)
-				if root == "." && (!internalCodeboxUIHelperFiles[base] || base == "mcp.go") {
-					return
-				}
-				if root == "../../cmd/codebox" && !cmdCodeboxWizardFiles[base] {
-					return
-				}
-				ast.Inspect(file, func(node ast.Node) bool {
-					switch node := node.(type) {
-					case *ast.CallExpr:
-						for _, index := range userFacingCallArgs(node) {
-							if index < len(node.Args) {
-								checkEnglishLiterals(t, fset, path, node.Args[index])
-							}
-						}
-					case *ast.KeyValueExpr:
-						key, ok := node.Key.(*ast.Ident)
-						if ok && userFacingField(key.Name) {
-							checkEnglishLiterals(t, fset, path, node.Value)
-						}
-					case *ast.ReturnStmt:
-						// Formatters and preview/screen builders often return prose
-						// directly instead of passing it to a print call.
-						if enclosingDisplayFunction(file, node.Pos()) {
-							for _, result := range node.Results {
-								checkEnglishLiterals(t, fset, path, result)
-							}
-						}
-					}
-					return true
-				})
-			})
-		})
-	}
-}
-
-// TestNonUIStringsAvoidFrench guards all migrated Go source files (both
-// English-only internal/package/server code and TOML-backed CLI/plugin code)
-// so hardcoded French prose cannot creep back into Go source files.
-func TestNonUIStringsAvoidFrench(t *testing.T) {
+// TestGoSourcesAvoidHardcodedFrench guards the packages/i18n localization
+// boundary across the entire monorepo: user-facing UI strings live in embedded
+// TOML catalogs (verified by i18ntest.AssertCatalogParity and
+// AssertKeysReferencedExist), and all lower-level Go errors/logs/diagnostics
+// remain English-only. Hardcoded French prose must never creep back into Go
+// source files.
+func TestGoSourcesAvoidHardcodedFrench(t *testing.T) {
 	t.Parallel()
 
 	roots := []string{
@@ -98,22 +28,17 @@ func TestNonUIStringsAvoidFrench(t *testing.T) {
 		"../../cmd/codebox",
 		"../../../../packages/plugins",
 		"../../../../packages/secrets",
+		"../../../../packages/i18n",
 		"../../../../plugins",
 		"../../../../apps/codebox-server",
 		"../gatewayclient",
 		"../core",
+		"../ui18n",
 	}
 	for _, root := range roots {
 		root := root
 		t.Run(root, func(t *testing.T) {
 			walkLocalizationRoot(t, root, func(t *testing.T, fset *token.FileSet, path string, file *ast.File) {
-				base := filepath.Base(path)
-				if root == "." && internalCodeboxUIHelperFiles[base] {
-					return
-				}
-				if root == "../../cmd/codebox" && cmdCodeboxWizardFiles[base] {
-					return
-				}
 				ast.Inspect(file, func(node ast.Node) bool {
 					switch node := node.(type) {
 					case *ast.CallExpr:
@@ -184,7 +109,7 @@ func checkFrenchLiterals(t *testing.T, fset *token.FileSet, expression ast.Expr)
 			return true
 		}
 		if match := frenchInternalProse.FindString(text); match != "" {
-			t.Errorf("%s: English-only non-UI text contains French %q: %s", fset.Position(literal.Pos()), match, strconv.Quote(text))
+			t.Errorf("%s: Go source text contains hardcoded French %q (move UI strings to TOML catalogs or keep internal errors in English): %s", fset.Position(literal.Pos()), match, strconv.Quote(text))
 		}
 		return true
 	})
@@ -273,29 +198,4 @@ func enclosingDisplayFunction(file *ast.File, position token.Pos) bool {
 		}
 	}
 	return false
-}
-
-func checkEnglishLiterals(t *testing.T, fset *token.FileSet, path string, expression ast.Expr) {
-	t.Helper()
-	ast.Inspect(expression, func(node ast.Node) bool {
-		literal, ok := node.(*ast.BasicLit)
-		if !ok || literal.Kind != token.STRING {
-			return true
-		}
-		text, err := strconv.Unquote(literal.Value)
-		if err != nil {
-			t.Errorf("unquote %s: %v", fset.Position(literal.Pos()), err)
-			return true
-		}
-		text = technicalLiteralTokens.ReplaceAllString(text, " ")
-		if strings.Contains(text, ">&2") || strings.Contains(text, "$(") {
-			// Preserve the diagnostic echo text while ignoring the surrounding
-			// shell grammar in an embedded guest script.
-			text = shellSyntaxKeywords.ReplaceAllString(text, " ")
-		}
-		if match := englishUserProse.FindString(text); match != "" {
-			t.Errorf("%s: codebox-owned user-facing text contains English %q: %s", fset.Position(literal.Pos()), match, strconv.Quote(text))
-		}
-		return true
-	})
 }

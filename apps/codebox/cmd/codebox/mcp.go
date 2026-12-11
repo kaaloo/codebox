@@ -49,7 +49,7 @@ func mcpCommand(args []string) (int, error) {
 			}))
 			continue
 		}
-		if reason, removed := codebox.RemovedMCPIDs[id]; removed {
+		if reason, removed := codebox.RemovedMCPReason(id); removed {
 			fmt.Fprintf(os.Stdout, "%-16s %s\n", id, ui18n.Tf("mcp_cmd.removed", map[string]any{
 				"Reason": reason,
 			}))

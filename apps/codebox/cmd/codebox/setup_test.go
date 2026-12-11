@@ -876,14 +876,14 @@ func TestSetupDoctorPlainOutputSeparatesSections(t *testing.T) {
 		return codebox.DiagnosticsReport{
 			Platform: "test/arch",
 			Sections: []codebox.DiagnosticSection{
-				{Title: "Capacité de l'hôte", Items: []codebox.DiagnosticItem{
-					{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK},
+				{Title: "Host capability", Items: []codebox.DiagnosticItem{
+					{Name: "Virtualization", Value: "ok", Status: codebox.DiagnosticOK},
 				}},
-				{Title: "Runtime et état de l'instance du projet", Items: []codebox.DiagnosticItem{
-					{Name: "Runtime Microsandbox géré", Value: "ok", Status: codebox.DiagnosticOK},
+				{Title: "Runtime and project instance state", Items: []codebox.DiagnosticItem{
+					{Name: "Managed Microsandbox runtime", Value: "ok", Status: codebox.DiagnosticOK},
 				}},
-				{Title: "Vérification OpenAI-compatible", Items: []codebox.DiagnosticItem{
-					{Name: "Endpoint OpenAI-compatible", Value: "validé", Status: codebox.DiagnosticOK},
+				{Title: "OpenAI-compatible check", Items: []codebox.DiagnosticItem{
+					{Name: "OpenAI-compatible endpoint", Value: "verified", Status: codebox.DiagnosticOK},
 				}},
 			},
 		}
@@ -898,7 +898,7 @@ func TestSetupDoctorPlainOutputSeparatesSections(t *testing.T) {
 			t.Fatalf("setup doctor: code=%d err=%v", code, err)
 		}
 	})
-	for _, want := range []string{"Capacité de l'hôte:", "Runtime et état de l'instance du projet:", "Vérification OpenAI-compatible:", "Résultat : aucun problème bloquant détecté"} {
+	for _, want := range []string{"Host capability:", "Runtime and project instance state:", "OpenAI-compatible check:", "Result: no blocking issues detected"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q: %q", want, out)
 		}
@@ -910,8 +910,8 @@ func TestSetupDoctorFailedItemReturnsNonZero(t *testing.T) {
 	origCollect := setupDoctorCollectFn
 	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
 		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Vérification OpenAI-compatible",
-			Items: []codebox.DiagnosticItem{{Name: "Endpoint OpenAI-compatible", Value: "refusé", Status: codebox.DiagnosticFailed}},
+			Title: "OpenAI-compatible check",
+			Items: []codebox.DiagnosticItem{{Name: "OpenAI-compatible endpoint", Value: "rejected", Status: codebox.DiagnosticFailed}},
 		}}}
 	}
 	origRender := doctorRendererFn
@@ -924,7 +924,7 @@ func TestSetupDoctorFailedItemReturnsNonZero(t *testing.T) {
 			t.Fatalf("failed diagnostics must return code 1: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "au moins un contrôle a échoué") {
+	if !strings.Contains(out, "one or more checks failed") {
 		t.Fatalf("doctor output must state the failure: %q", out)
 	}
 }
@@ -934,8 +934,8 @@ func TestSetupDoctorJSONOutputIsMachineReadable(t *testing.T) {
 	origCollect := setupDoctorCollectFn
 	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
 		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Capacité de l'hôte",
-			Items: []codebox.DiagnosticItem{{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK}},
+			Title: "Host capability",
+			Items: []codebox.DiagnosticItem{{Name: "Virtualization", Value: "ok", Status: codebox.DiagnosticOK}},
 		}}}
 	}
 	t.Cleanup(func() { setupDoctorCollectFn = origCollect })
@@ -950,7 +950,7 @@ func TestSetupDoctorJSONOutputIsMachineReadable(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("doctor JSON output is invalid: %v: %q", err, out)
 	}
-	if report.Platform != "test/arch" || len(report.Sections) != 1 || report.Sections[0].Title != "Capacité de l'hôte" {
+	if report.Platform != "test/arch" || len(report.Sections) != 1 || report.Sections[0].Title != "Host capability" {
 		t.Fatalf("doctor JSON report = %+v", report)
 	}
 }
@@ -960,8 +960,8 @@ func TestSetupDoctorNoColorUsesPlainOutput(t *testing.T) {
 	origCollect, origRender, origNoColor := setupDoctorCollectFn, doctorRendererFn, wizardNoColor
 	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
 		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Capacité de l'hôte",
-			Items: []codebox.DiagnosticItem{{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK}},
+			Title: "Host capability",
+			Items: []codebox.DiagnosticItem{{Name: "Virtualization", Value: "ok", Status: codebox.DiagnosticOK}},
 		}}}
 	}
 	doctorRendererFn = func() bool { return !wizardNoColor }
@@ -976,7 +976,7 @@ func TestSetupDoctorNoColorUsesPlainOutput(t *testing.T) {
 			t.Fatalf("setup doctor --no-color: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Capacité de l'hôte:") || strings.Contains(out, "│") {
+	if !strings.Contains(out, "Host capability:") || strings.Contains(out, "│") {
 		t.Fatalf("--no-color did not use the plain doctor renderer: %q", out)
 	}
 }
@@ -1002,23 +1002,25 @@ func readUserSettingsFile(t *testing.T) map[string]any {
 }
 
 // TestSetupIntroScreenContent pins the screen shown before any prompt: the
-// README banner, the "3 étapes" announcement the [n/3] counter later follows,
+// README banner, the "3 steps" announcement the [n/3] counter later follows,
 // the duration/disk figures, and the Ctrl+C hint.
 func TestSetupIntroScreenContent(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
+	screen := setupIntroScreen()
 	for _, want := range []string{
 		"___ ___   __| | ___| |__   _____  __",
-		"codebox : coder avec l'IA dans une sandbox isolée.",
-		"Cette configuration se fait une seule fois sur ce poste.",
-		"Durée : quelques minutes pour répondre aux questions. Espace disque : au moins 1 Go libre pour la sandbox.",
-		"3 étapes :",
-		"1. Plateformes d'inférence (au moins une)",
-		"2. Sélection des modèles à utiliser.",
-		"3. GitHub (facultatif)",
-		"Vos identifiants sont enregistrés au fil des questions,",
-		"pour que la configuration puisse reprendre si elle est interrompue.",
-		"Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.",
+		"codebox: code with AI in an isolated sandbox.",
+		"This setup runs once on this machine.",
+		"Time: a few minutes to answer the prompts. Disk space: at least 1 GB free for the sandbox.",
+		"3 steps:",
+		"1. Inference platforms (at least one)",
+		"2. Select the models to use.",
+		"3. GitHub (optional)",
+		"Your credentials are saved as you go,",
+		"so setup can resume if interrupted.",
+		"Press Enter to begin, or Ctrl+C to quit.",
 	} {
-		if !strings.Contains(setupIntroScreen, want) {
+		if !strings.Contains(screen, want) {
 			t.Errorf("intro screen is missing %q", want)
 		}
 	}
@@ -1117,11 +1119,12 @@ func TestSetupWizardShowsIntroBeforeAnyPrompt(t *testing.T) {
 			t.Errorf("wizard run after intro: code=%d err=%v", code, err)
 		}
 	})
-	introAt := strings.Index(out, "3 étapes :")
+	introAt := strings.Index(out, "3 steps:")
 	if introAt < 0 {
 		t.Fatalf("fresh run did not print the intro screen; output:\n%s", out)
 	}
-	keyAt := strings.Index(out, "[1/3] Clé OpenAI Compatible")
+	keyHeader := providerKeyScreenHeader(defaultProvidersForSetup()[0], true)
+	keyAt := strings.Index(out, keyHeader)
 	if keyAt < 0 {
 		t.Fatalf("the OpenAI Compatible prompt never appeared; output:\n%s", out)
 	}
@@ -1157,10 +1160,10 @@ func TestSetupWizardReconfigurationSkipsFirstRunIntro(t *testing.T) {
 			t.Errorf("reconfiguration run: code=%d err=%v", code, err)
 		}
 	})
-	if strings.Contains(out, "3 étapes :") || strings.Contains(out, "Cette configuration se fait une seule fois") {
+	if strings.Contains(out, "3 steps:") || strings.Contains(out, "This setup runs once") {
 		t.Fatalf("a completed installation must not see the first-run intro; output:\n%s", out)
 	}
-	if !strings.Contains(out, "Configuration existante détectée") {
+	if !strings.Contains(out, "Existing configuration detected") {
 		t.Fatalf("reconfiguration notice missing; output:\n%s", out)
 	}
 }
@@ -1206,10 +1209,10 @@ func TestSetupWizardResumeSkipsIntro(t *testing.T) {
 			t.Errorf("resume run: code=%d err=%v", code, err)
 		}
 	})
-	if strings.Contains(out, "3 étapes :") {
+	if strings.Contains(out, "3 steps:") {
 		t.Errorf("a resumed run must not re-print the intro screen; output:\n%s", out)
 	}
-	if !strings.Contains(out, "Reprise de la configuration là où elle s'était arrêtée") {
+	if !strings.Contains(out, "Resuming setup where it left off") {
 		t.Errorf("resume notice missing; output:\n%s", out)
 	}
 }
@@ -1239,7 +1242,7 @@ func TestSetupWizardNoIntroWithoutTerminal(t *testing.T) {
 			t.Errorf("wizard run without intro: code=%d err=%v", code, err)
 		}
 	})
-	if strings.Contains(out, "3 étapes :") {
+	if strings.Contains(out, "3 steps:") {
 		t.Errorf("a run without a terminal must not print the intro screen; output:\n%s", out)
 	}
 }
@@ -1283,8 +1286,9 @@ func TestSetupWizardRejectedKeyStoresNothing(t *testing.T) {
 }
 
 func TestSetupCompletionMessageDescribesFullDefault(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	message := setupCompletionMessage()
-	for _, want := range []string{"Configuration terminée.", "cd mon-projet", "codebox setup doctor"} {
+	for _, want := range []string{"Setup complete.", "cd my-project", "codebox setup doctor"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("setup completion message = %q, want %q", message, want)
 		}
@@ -1295,17 +1299,18 @@ func TestSetupCompletionMessageDescribesFullDefault(t *testing.T) {
 }
 
 func TestSetupRuntimeSummaryDescribesReuseWithoutDownload(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	message := setupRuntimeSummary(codebox.SetupPreflight{RuntimeInstalled: true})
-	if !strings.Contains(message, "déjà installée") || !strings.Contains(message, "réutilisera") {
+	if !strings.Contains(message, "already installed") || !strings.Contains(message, "reuse") {
 		t.Fatalf("runtime reuse summary = %q", message)
 	}
-	if strings.Contains(message, "2 Go") || strings.Contains(message, "téléchargera") {
+	if strings.Contains(message, "2 GB") || strings.Contains(message, "will download") {
 		t.Fatalf("reused runtime summary must not promise a download or disk use: %q", message)
 	}
 	conditional := setupRuntimeSummary(codebox.SetupPreflight{})
-	if !strings.Contains(conditional, "si aucune installation valide n'est disponible") ||
-		!strings.Contains(conditional, "téléchargement, installation, puis démarrage") ||
-		!strings.Contains(conditional, "dépend de votre connexion") || !strings.Contains(conditional, "1 Go libre") {
+	if !strings.Contains(conditional, "if no valid installation is available") ||
+		!strings.Contains(conditional, "download, installation, then startup") ||
+		!strings.Contains(conditional, "depends on your connection") || !strings.Contains(conditional, "1 GB free") {
 		t.Fatalf("missing-runtime summary should separate download, install and first launch without promising a duration: %q", conditional)
 	}
 }
@@ -1416,13 +1421,13 @@ func TestSetupWizardApplyCancelsPendingGitHubReplacement(t *testing.T) {
 	})
 	// The cleanup runs before the apply (#333), so the recap must state the kept
 	// token without promising a replacement the run is not making.
-	if !strings.Contains(out, "Remplacement GitHub annulé ; le token existant sera conservé.") {
+	if !strings.Contains(out, "GitHub replacement cancelled; the existing token will be kept.") {
 		t.Errorf("apply must clear the pending replacement; output:\n%s", out)
 	}
-	if strings.Contains(out, "remplacement en attente") {
+	if strings.Contains(out, "pending replacement") {
 		t.Errorf("the recap must not announce a pending replacement; output:\n%s", out)
 	}
-	if !strings.Contains(out, "Récapitulatif") {
+	if !strings.Contains(out, "Summary") {
 		t.Errorf("the recap must be printed after the apply; output:\n%s", out)
 	}
 	if _, err := os.Stat(codebox.SetupJournalPath(stateDir)); !os.IsNotExist(err) {
@@ -1450,7 +1455,7 @@ func TestLegacySetupJournalRecapReportsUnknownCredentialVerification(t *testing.
 			t.Fatalf("completed setup: code=%d err=%v", code, err)
 		}
 	})
-	for _, want := range []string{"état inconnu (journal historique)", "état de vérification inconnu (journal historique)"} {
+	for _, want := range []string{"unknown status (legacy journal)", "verification status unknown (legacy journal)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("legacy recap should report unknown status %q; output:\n%s", want, out)
 		}
@@ -1461,22 +1466,24 @@ func TestLegacySetupJournalRecapReportsUnknownCredentialVerification(t *testing.
 // counter, the platform name/URL, and that the key goes to the keychain (not
 // the projects).
 func TestProviderKeyScreenShowsStepAndStore(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
 	if err != nil {
 		t.Fatal(err)
 	}
 	header := providerKeyScreenHeader(provider, false)
 	for _, want := range []string{
-		"[1/3] Clé " + codebox.DefaultOpenAICompatibleName,
+		"[1/3]",
+		codebox.DefaultOpenAICompatibleName,
 		codebox.DefaultOpenAICompatibleBaseURL,
-		"La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets.",
+		"The key is stored in this host's keychain, never in your projects.",
 	} {
 		if !strings.Contains(header, want) {
 			t.Errorf("provider key screen is missing %q:\n%s", want, header)
 		}
 	}
 	prompt := providerKeyPrompt(provider)
-	if !strings.Contains(prompt, "elle ne s'affiche pas") {
+	if !strings.Contains(prompt, "hidden input") {
 		t.Errorf("the key prompt must say the value is not displayed: %q", prompt)
 	}
 }
@@ -1485,19 +1492,20 @@ func TestProviderKeyScreenShowsStepAndStore(t *testing.T) {
 // --fallback the key goes to a consented owner-only file, not the keychain, so
 // the screen must not promise a keychain.
 func TestProviderKeyScreenDescribesTheActualStore(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
 	if err != nil {
 		t.Fatal(err)
 	}
 	native := providerKeyScreenHeader(provider, false)
 	fallback := providerKeyScreenHeader(provider, true)
-	if !strings.Contains(native, "trousseau") {
+	if !strings.Contains(native, "keychain") {
 		t.Errorf("the native store wording must name the keychain: %q", native)
 	}
-	if strings.Contains(fallback, "trousseau") {
+	if strings.Contains(fallback, "keychain") {
 		t.Errorf("the fallback wording must not claim a keychain: %q", fallback)
 	}
-	if !strings.Contains(fallback, "fichier") {
+	if !strings.Contains(fallback, "file") {
 		t.Errorf("the fallback wording must say the key is stored in a file: %q", fallback)
 	}
 }
@@ -1505,6 +1513,7 @@ func TestProviderKeyScreenDescribesTheActualStore(t *testing.T) {
 // TestProviderRejectionMessageDistinguishesFromNetwork pins that a refusal
 // says it was refused and never reads like the network message.
 func TestProviderRejectionMessageDistinguishesFromNetwork(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	provider, err := codebox.ProviderForKind(codebox.ProviderOpenAICompatible)
 	if err != nil {
 		t.Fatal(err)
@@ -1513,7 +1522,7 @@ func TestProviderRejectionMessageDistinguishesFromNetwork(t *testing.T) {
 	if !strings.Contains(msg, provider.Name) {
 		t.Errorf("a rejected key must name the provider: %q", msg)
 	}
-	if !strings.Contains(msg, "refusé") {
+	if !strings.Contains(msg, "rejected") {
 		t.Errorf("a rejected key must say it was refused: %q", msg)
 	}
 	unreachable := providerUnreachableMessage(provider)
@@ -1526,9 +1535,9 @@ func TestProviderRejectionMessageDistinguishesFromNetwork(t *testing.T) {
 }
 
 // TestSetupWizardRejectedKeyReasksInsteadOfExiting pins 3.2's acceptance
-// criterion "une erreur ne fait jamais quitter l'assistant": after a refusal
-// the wizard asks for the key again, and a valid key entered the second time
-// completes setup.
+// criterion that an error never exits the wizard: after a refusal the wizard
+// asks for the key again, and a valid key entered the second time completes
+// setup.
 func TestSetupWizardRejectedKeyReasksInsteadOfExiting(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
@@ -1555,7 +1564,7 @@ func TestSetupWizardRejectedKeyReasksInsteadOfExiting(t *testing.T) {
 	if len(attempts) != 2 || attempts[0] != "bad-key" || attempts[1] != "good-key" {
 		t.Fatalf("the wizard must re-ask after a refusal; validated keys: %v", attempts)
 	}
-	if !strings.Contains(out, "refusé") || !strings.Contains(out, "✅ Clé valide.") {
+	if !strings.Contains(out, "rejected") || !strings.Contains(out, "✅ Valid key.") {
 		t.Errorf("expected a refusal notice then a success notice; output:\n%s", out)
 	}
 }
@@ -1623,7 +1632,7 @@ func TestSetupWizardUnreachableContinueStoresUnvalidated(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("C must not re-validate; validation calls=%d", calls)
 	}
-	if !strings.Contains(out, "Clé enregistrée sans vérification.") {
+	if !strings.Contains(out, "Key saved without verification.") {
 		t.Errorf("continuing must say the key was stored unvalidated; output:\n%s", out)
 	}
 	// A completed setup removes the journal, so assert on the outcome the
@@ -1637,8 +1646,8 @@ func TestSetupWizardUnreachableContinueStoresUnvalidated(t *testing.T) {
 }
 
 // TestSetupWizardFlowIsKeyThenModelsThenGitHub pins the epic's announced order:
-// clé OpenAI Compatible -> modèles -> GitHub. The [n/3] counters and the
-// intro's "3 étapes" are only truthful in that order.
+// OpenAI Compatible key -> models -> GitHub. The [n/3] counters and the
+// intro's "3 steps" are only truthful in that order.
 func TestSetupWizardFlowIsKeyThenModelsThenGitHub(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
@@ -1654,9 +1663,10 @@ func TestSetupWizardFlowIsKeyThenModelsThenGitHub(t *testing.T) {
 			t.Fatalf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	keyAt := strings.Index(out, "[1/3] Clé OpenAI Compatible")
-	modelAt := strings.Index(out, "Modèles (références séparées")
-	githubAt := strings.Index(out, "[3/3] GitHub (facultatif)")
+	keyHeader := providerKeyScreenHeader(defaultProvidersForSetup()[0], true)
+	keyAt := strings.Index(out, keyHeader)
+	modelAt := strings.Index(out, "Models (comma-separated")
+	githubAt := strings.Index(out, "[3/3] GitHub (optional)")
 	if keyAt < 0 || modelAt < 0 || githubAt < 0 {
 		t.Fatalf("flow markers missing (key=%d model=%d github=%d); output:\n%s", keyAt, modelAt, githubAt, out)
 	}
@@ -1864,10 +1874,10 @@ func TestSetupUnreachableTypoReasksInsteadOfExiting(t *testing.T) {
 			t.Fatalf("a typo must not end the run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Réponse non reconnue.") {
+	if !strings.Contains(out, "Unrecognized response.") {
 		t.Errorf("an unrecognized answer must be reported; output:\n%s", out)
 	}
-	if !strings.Contains(out, "Clé enregistrée sans vérification.") {
+	if !strings.Contains(out, "Key saved without verification.") {
 		t.Errorf("C must still continue after a typo; output:\n%s", out)
 	}
 }
@@ -1973,41 +1983,42 @@ func storedGitHubToken(t *testing.T) (string, error) {
 // without it, which token to create, the two rights, and the store wording —
 // which must not promise a keychain under --fallback.
 func TestGitHubScreenText(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	native := githubScreenText(false)
 	for _, want := range []string{
-		"[3/3] GitHub (facultatif)",
+		"[3/3] GitHub (optional)",
 		"codebox workspace apply",
-		"token GitHub « fine-grained »",
+		"fine-grained GitHub token",
 		githubTokenURL,
-		"Contents (lecture et écriture), Pull requests (lecture et écriture)",
-		"elle peut devoir approuver le token",
-		"enregistré dans le trousseau de ce poste",
+		"Contents (read and write), Pull requests (read and write)",
+		"it may need to approve the token",
+		"stored in this host's keychain",
 	} {
 		if !strings.Contains(native, want) {
 			t.Errorf("screen is missing %q", want)
 		}
 	}
 	fallback := githubScreenText(true)
-	if strings.Contains(fallback, "trousseau") {
+	if strings.Contains(fallback, "keychain") {
 		t.Errorf("the fallback screen must not promise a keychain: %q", fallback)
 	}
-	if !strings.Contains(fallback, "lisible par votre seul compte") {
+	if !strings.Contains(fallback, "readable only by your account") {
 		t.Errorf("the fallback screen must describe the file store: %q", fallback)
 	}
 }
 
 // TestSetupWizardGitHubDefaultsToLater pins the stage's safe default: an
-// empty answer (and an EOF) is "Plus tard", nothing is probed or stored, and
+// empty answer (and an EOF) is "Later", nothing is probed or stored, and
 // the remedy is printed.
 func TestSetupWizardGitHubDefaultsToLater(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
 	journalPastPreflight(t, stateDir)
 	calls := forceGitHubProbe(t, func(string) codebox.CredentialProbe {
-		t.Fatal("the probe must not run when the user chooses Plus tard")
+		t.Fatal("the probe must not run when the user chooses Later")
 		return codebox.CredentialProbe{}
 	})
-	// key, model (empty = keep), GitHub (empty = Plus tard), name, email, apply.
+	// key, model (empty = keep), GitHub (empty = Later), name, email, apply.
 	input := "the-key\n\n\nTest User\ntest@example.test\ny\n"
 	out := captureStdout(t, func() {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
@@ -2019,18 +2030,18 @@ func TestSetupWizardGitHubDefaultsToLater(t *testing.T) {
 		}
 	})
 	if len(*calls) != 0 {
-		t.Errorf("the probe ran %d times on a Plus tard answer", len(*calls))
+		t.Errorf("the probe ran %d times on a Later answer", len(*calls))
 	}
-	if !strings.Contains(out, githubLaterMessage) {
-		t.Errorf("the Plus tard remedy is missing; output:\n%s", out)
+	if !strings.Contains(out, githubLaterMessage()) {
+		t.Errorf("the Later remedy is missing; output:\n%s", out)
 	}
 	if _, err := storedGitHubToken(t); err == nil {
-		t.Error("no token may be stored on a Plus tard answer")
+		t.Error("no token may be stored on a Later answer")
 	}
 }
 
 // TestSetupWizardGitHubLegacyNoAnswerKeepsLater pins that "n" — the answer
-// the previous yes/no prompt took — still means "Plus tard".
+// the previous yes/no prompt took — still means "Later".
 func TestSetupWizardGitHubLegacyNoAnswerKeepsLater(t *testing.T) {
 	stateDir, _ := setupTestEnv(t)
 	forceNonTTY(t)
@@ -2039,7 +2050,7 @@ func TestSetupWizardGitHubLegacyNoAnswerKeepsLater(t *testing.T) {
 		t.Fatal("the probe must not run when the user answers n")
 		return codebox.CredentialProbe{}
 	})
-	// key, model, GitHub ("n" = Plus tard), name, email, apply.
+	// key, model, GitHub ("n" = Later), name, email, apply.
 	input := "the-key\n\nn\nTest User\ntest@example.test\ny\n"
 	out := captureStdout(t, func() {
 		code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader(input)),
@@ -2050,8 +2061,8 @@ func TestSetupWizardGitHubLegacyNoAnswerKeepsLater(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, githubLaterMessage) {
-		t.Errorf("the Plus tard remedy is missing; output:\n%s", out)
+	if !strings.Contains(out, githubLaterMessage()) {
+		t.Errorf("the Later remedy is missing; output:\n%s", out)
 	}
 }
 
@@ -2076,13 +2087,13 @@ func TestSetupWizardGitHubValidFineGrainedToken(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "✅ Token valide : compte moncompte.") {
+	if !strings.Contains(out, "✅ Valid token: account moncompte.") {
 		t.Errorf("the success line must name the account; output:\n%s", out)
 	}
 	if strings.Contains(out, "github_pat_secretvalue") {
 		t.Errorf("the token must never be displayed; output:\n%s", out)
 	}
-	for _, want := range []string{"Clé OpenAI Compatible enregistrée dans un fichier protégé (vérifiée)", "GitHub              token vérifié, compte @moncompte", "téléchargement, installation, puis démarrage"} {
+	for _, want := range []string{"Key OpenAI Compatible saved in a protected file (verified)", "GitHub              verified token, account @moncompte", "download, installation, then startup"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("recap is missing %q; output:\n%s", want, out)
 		}
@@ -2119,7 +2130,7 @@ func TestSetupWizardGitHubRefusedTokenReasks(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau.") {
+	if !strings.Contains(out, "GitHub rejected this token. Check that it is complete, or create a new one.") {
 		t.Errorf("the refusal message is missing; output:\n%s", out)
 	}
 	stored, err := storedGitHubToken(t)
@@ -2171,7 +2182,7 @@ func TestSetupWizardGitHubClassicTokenWarning(t *testing.T) {
 					t.Errorf("wizard run: code=%d err=%v", code, err)
 				}
 			})
-			if !strings.Contains(out, githubClassicMessage) {
+			if !strings.Contains(out, githubClassicMessage()) {
 				t.Errorf("the classic-token warning is missing; output:\n%s", out)
 			}
 			stored, err := storedGitHubToken(t)
@@ -2205,7 +2216,7 @@ func TestSetupWizardGitHubUnreachable(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, githubUnreachableMessage) {
+	if !strings.Contains(out, githubUnreachableMessage()) {
 		t.Errorf("the unreachable message is missing; output:\n%s", out)
 	}
 	if stored, err := storedGitHubToken(t); err != nil || stored != "github_pat_good" {
@@ -2233,7 +2244,7 @@ func TestSetupWizardGitHubUnreachableContinueStoresUnvalidated(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Token enregistré sans vérification.") {
+	if !strings.Contains(out, "Token saved without verification.") {
 		t.Errorf("the unverified-storage notice is missing; output:\n%s", out)
 	}
 	if stored, err := storedGitHubToken(t); err != nil || stored != "tok-offline" {
@@ -2402,4 +2413,159 @@ func TestValidateModelAgainstCatalogueCustomInstancePrefix(t *testing.T) {
 	if len(fetchedURLs) != 0 {
 		t.Fatalf("custom local model triggered OpenAI-compatible fetch: %v", fetchedURLs)
 	}
+}
+
+func TestSetupLocaleRenderingAndBilingualPrompts(t *testing.T) {
+	t.Run("english rendering", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		if got := setupIntroScreen(); !strings.Contains(got, "3 steps:") || !strings.Contains(got, "Press Enter to begin") {
+			t.Errorf("EN intro screen = %q", got)
+		}
+		if got := setupCompletionMessage(); !strings.Contains(got, "Setup complete.") || !strings.Contains(got, "cd my-project") {
+			t.Errorf("EN completion = %q", got)
+		}
+		if got := githubScreenText(false); !strings.Contains(got, "[3/3] GitHub (optional)") || !strings.Contains(got, "this host's keychain") {
+			t.Errorf("EN GitHub screen = %q", got)
+		}
+		if _, err := setupCmd([]string{"--bogus"}); err == nil || !strings.Contains(err.Error(), "unknown setup argument") {
+			t.Errorf("EN unknown arg err = %v", err)
+		}
+		if got := formatSetupLocalPlatformLabel([]codebox.LocalServerCandidate{{Name: "Ollama", Port: 11434, Models: []string{"m1"}}}); !strings.Contains(got, "1 model") {
+			t.Errorf("EN singular local server label = %q", got)
+		}
+		if got := formatSetupLocalPlatformLabel([]codebox.LocalServerCandidate{{Name: "Ollama", Port: 11434, Models: []string{"m1", "m2"}}}); !strings.Contains(got, "2 models") {
+			t.Errorf("EN plural local server label = %q", got)
+		}
+		if got := humanBytes(2 << 30); got != "2.0 GB" {
+			t.Errorf("EN humanBytes(2 GiB) = %q, want 2.0 GB", got)
+		}
+	})
+
+	t.Run("french rendering", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+
+		if got := setupIntroScreen(); !strings.Contains(got, "3 étapes :") || !strings.Contains(got, "Appuyez sur Entrée pour commencer") {
+			t.Errorf("FR intro screen = %q", got)
+		}
+		if got := setupCompletionMessage(); !strings.Contains(got, "Configuration terminée.") || !strings.Contains(got, "cd mon-projet") {
+			t.Errorf("FR completion = %q", got)
+		}
+		if got := githubScreenText(false); !strings.Contains(got, "[3/3] GitHub (facultatif)") || !strings.Contains(got, "le trousseau de ce poste") {
+			t.Errorf("FR GitHub screen = %q", got)
+		}
+		if _, err := setupCmd([]string{"--bogus"}); err == nil || !strings.Contains(err.Error(), "argument inconnu pour setup") {
+			t.Errorf("FR unknown arg err = %v", err)
+		}
+		if got := formatSetupLocalPlatformLabel([]codebox.LocalServerCandidate{{Name: "Ollama", Port: 11434, Models: []string{"m1"}}}); !strings.Contains(got, "1 modèle") {
+			t.Errorf("FR singular local server label = %q", got)
+		}
+		if got := formatSetupLocalPlatformLabel([]codebox.LocalServerCandidate{{Name: "Ollama", Port: 11434, Models: []string{"m1", "m2"}}}); !strings.Contains(got, "2 modèles") {
+			t.Errorf("FR plural local server label = %q", got)
+		}
+		if got := humanBytes(2 << 30); got != "2.0 Go" {
+			t.Errorf("FR humanBytes(2 GiB) = %q, want 2.0 Go", got)
+		}
+
+		origCollect, origRender := setupDoctorCollectFn, doctorRendererFn
+		setupDoctorCollectFn = func() codebox.DiagnosticsReport {
+			return codebox.DiagnosticsReport{Platform: "test/arch"}
+		}
+		doctorRendererFn = func() bool { return false }
+		t.Cleanup(func() { setupDoctorCollectFn, doctorRendererFn = origCollect, origRender })
+		out := captureStdout(t, func() {
+			if code, err := setupDoctorCmd(false); code != 0 || err != nil {
+				t.Fatalf("FR setup doctor: code=%d err=%v", code, err)
+			}
+		})
+		if !strings.Contains(out, "Plateforme : test/arch") || !strings.Contains(out, "Résultat : aucun problème bloquant détecté") {
+			t.Errorf("FR setup doctor output = %q", out)
+		}
+	})
+
+	t.Run("bilingual line prompt shortcuts", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		forceLineWizard(t)
+		for _, in := range []string{"l\n", "later\n", "p\n", "plus tard\n", "n\n", "no\n", "non\n", "s\n", "skip\n"} {
+			captureStdout(t, func() {
+				if githubAddChoice(bufio.NewReader(strings.NewReader(in))) {
+					t.Errorf("githubAddChoice(%q) = true, want false", in)
+				}
+			})
+		}
+		for _, in := range []string{"a\n", "add\n", "ajouter\n", "y\n", "yes\n", "o\n", "oui\n"} {
+			captureStdout(t, func() {
+				if !githubAddChoice(bufio.NewReader(strings.NewReader(in))) {
+					t.Errorf("githubAddChoice(%q) = false, want true", in)
+				}
+			})
+		}
+		for _, in := range []string{"y\n", "yes\n", "o\n", "oui\n"} {
+			captureStdout(t, func() {
+				ok, err := confirmProviderEnvKeyStorage(bufio.NewReader(strings.NewReader(in)), false)
+				if err != nil || !ok {
+					t.Errorf("confirmProviderEnvKeyStorage(%q) = (%v, %v), want (true, nil)", in, ok, err)
+				}
+			})
+		}
+		for _, in := range []string{"n\n", "no\n", "non\n"} {
+			captureStdout(t, func() {
+				ok, err := confirmProviderEnvKeyStorage(bufio.NewReader(strings.NewReader(in)), false)
+				if err != nil || ok {
+					t.Errorf("confirmProviderEnvKeyStorage(%q) = (%v, %v), want (false, nil)", in, ok, err)
+				}
+			})
+		}
+		for _, in := range []string{"r\n", "retry\n", "réessayer\n", "reessayer\n"} {
+			captureStdout(t, func() {
+				retry, abort := credentialRetryChoice(bufio.NewReader(strings.NewReader(in)), "unreachable")
+				if !retry || abort {
+					t.Errorf("credentialRetryChoice(%q) = (retry=%v, abort=%v), want (true, false)", in, retry, abort)
+				}
+			})
+		}
+		for _, in := range []string{"c\n", "continue\n", "continuer\n"} {
+			captureStdout(t, func() {
+				retry, abort := credentialRetryChoice(bufio.NewReader(strings.NewReader(in)), "unreachable")
+				if retry || abort {
+					t.Errorf("credentialRetryChoice(%q) = (retry=%v, abort=%v), want (false, false)", in, retry, abort)
+				}
+			})
+		}
+		for _, in := range []string{"r\n", "replace\n", "remplacer\n"} {
+			captureStdout(t, func() {
+				replace, abort := githubClassicChoice(bufio.NewReader(strings.NewReader(in)))
+				if !replace || abort {
+					t.Errorf("githubClassicChoice(%q) = (replace=%v, abort=%v), want (true, false)", in, replace, abort)
+				}
+			})
+		}
+		for _, in := range []string{"c\n", "continue\n", "continuer\n"} {
+			captureStdout(t, func() {
+				replace, abort := githubClassicChoice(bufio.NewReader(strings.NewReader(in)))
+				if replace || abort {
+					t.Errorf("githubClassicChoice(%q) = (replace=%v, abort=%v), want (false, false)", in, replace, abort)
+				}
+			})
+		}
+		provider := defaultProvidersForSetup()[0]
+		for _, in := range []string{"u\n", "use\n", "utiliser\n", "y\n", "yes\n", "o\n", "oui\n"} {
+			captureStdout(t, func() {
+				use, err := providerEnvKeyChoice(bufio.NewReader(strings.NewReader(in)), provider)
+				if err != nil || !use {
+					t.Errorf("providerEnvKeyChoice(%q) = (%v, %v), want (true, nil)", in, use, err)
+				}
+			})
+		}
+		for _, in := range []string{"e\n", "enter\n", "s\n", "saisir\n", "n\n", "no\n", "non\n"} {
+			captureStdout(t, func() {
+				use, err := providerEnvKeyChoice(bufio.NewReader(strings.NewReader(in)), provider)
+				if err != nil || use {
+					t.Errorf("providerEnvKeyChoice(%q) = (%v, %v), want (false, nil)", in, use, err)
+				}
+			})
+		}
+	})
 }

@@ -1,0 +1,203 @@
+# Messages de l'assistant de configuration (codebox setup / setup doctor) (français).
+# Les clés plates DOIVENT précéder les tables [plurielles] en TOML.
+
+"setup.cancelled" = "Configuration annulée."
+"setup.complete.message" = '''
+Configuration terminée.
+
+Étape suivante, dans le dossier d'un projet :
+  cd mon-projet
+  codebox
+
+Vérifier l'installation à tout moment : codebox setup doctor'''
+"setup.doctor.platform" = "Plateforme : {{.Platform}}"
+"setup.doctor.result_failed" = "Résultat : au moins un contrôle a échoué. Corrigez les échecs ci-dessus puis relancez."
+"setup.doctor.result_ok" = "Résultat : aucun problème bloquant détecté. Lancez 'codebox' dans un dossier de projet pour démarrer."
+"setup.endpoint.name_prompt" = "Nom de la plateforme [{{.Current}}] : "
+"setup.endpoint.name_title" = "Nom de la plateforme (ex. OpenAI Compatible, Scaleway)"
+"setup.endpoint.url_prompt" = "URL de base [{{.Current}}] : "
+"setup.endpoint.url_title" = "URL de base (ex. https://api.openai.com/v1)"
+"setup.env_key.description" = "Une clé est disponible dans la variable d'environnement {{.EnvVar}}. Elle ne sera jamais affichée."
+"setup.env_key.line_notice" = "Une clé {{.Provider}} est disponible dans la variable d'environnement {{.EnvVar}} (sa valeur n'est pas affichée)."
+"setup.env_key.line_prompt" = "[U]tiliser cette clé  [S]aisir une autre clé : "
+"setup.env_key.option_other" = "Saisir une autre clé"
+"setup.env_key.option_use" = "Utiliser cette clé"
+"setup.env_key.store_file_question" = "Enregistrer cette clé dans un fichier de ce poste, lisible par votre seul compte ?"
+"setup.env_key.store_keychain_question" = "Enregistrer cette clé dans le trousseau de ce poste ?"
+"setup.env_key.title" = "Clé {{.Provider}} trouvée"
+"setup.err.cancelled_resume" = "setup annulé ; relancez 'codebox setup' pour reprendre là où il s'était arrêté (journal : {{.Path}})"
+"setup.err.check_complete_extra_args" = "--check-complete ne prend pas d'autre argument"
+"setup.err.complete_failed" = "la configuration a été enregistrée, mais son état final n'a pas pu être écrit :"
+"setup.err.credential_store_missing" = "--credential-store exige un identifiant de plugin"
+"setup.err.json_doctor_only" = "--json n'est valable qu'avec 'codebox setup doctor'"
+"setup.err.openai_unreachable" = "impossible de joindre l'endpoint compatible OpenAI : {{.Detail}}"
+"setup.err.single_credential_store" = "Sélectionnez exactement un trousseau d'identifiants."
+"setup.err.stdout_not_tty" = "la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers {{.DevNull}}"
+"setup.err.unknown_arg" = "argument inconnu pour setup : {{.Arg}} (attendu : doctor, --credential-store, --fallback, --no-color, --json ou --check-complete)"
+"setup.existing_config_notice" = "Configuration existante détectée ; les valeurs enregistrées sont proposées par défaut."
+"setup.github.choice_prompt" = "[A] Ajouter un token maintenant  [P] Plus tard (codebox auth add github) [P] : "
+"setup.github.classic_option_continue" = "Continuer"
+"setup.github.classic_option_replace" = "Remplacer"
+"setup.github.classic_prompt" = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé. [C] Continuer  [R] Remplacer"
+"setup.github.classic_warning" = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé."
+"setup.github.kept_existing" = "Le token déjà enregistré est conservé."
+"setup.github.kept_replace_pending" = "Le token précédent est conservé. Le remplacement reste à terminer lors de la reprise."
+"setup.github.later_notice" = "Plus tard : l'étape se rattrape avec : codebox auth add github"
+"setup.github.option_add" = "Ajouter un token maintenant"
+"setup.github.option_later" = "Plus tard (codebox auth add github)"
+"setup.github.refused" = "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau."
+"setup.github.replace_cancelled" = "Remplacement GitHub annulé ; le token existant sera conservé."
+"setup.github.saved_unverified" = "Token enregistré sans vérification."
+"setup.github.screen" = '''
+[3/3] GitHub (facultatif)
+
+À quoi ça sert : l'agent travaille dans une sandbox. Pour récupérer son travail,
+il peut push ses modifications sur GitHub et ouvrir une pull request en draft,
+que vous relisez avant d'accepter les modifications.
+Sans GitHub, vous récupérez les modifications avec : codebox workspace apply
+
+Il faut un token GitHub « fine-grained » :
+  1. Créez-le ici : {{.URL}}
+  2. Accès aux repos : uniquement les repos sur lesquels l'agent travaillera.
+  3. Droits : Contents (lecture et écriture), Pull requests (lecture et écriture).
+  4. Si le repo appartient à une organisation, elle peut devoir approuver le token.
+
+{{.StoreLine}} Il n'est activé pour un projet
+qu'après votre accord, lors de la configuration de ce projet.'''
+"setup.github.store_file" = "Le token est enregistré dans un fichier de ce poste, lisible par votre seul compte."
+"setup.github.store_keychain" = "Le token est enregistré dans le trousseau de ce poste."
+"setup.github.token_hint" = "L'entrée est masquée. Laissez vide pour passer cette étape."
+"setup.github.token_prompt" = "Collez votre token (il ne s'affiche pas ; vide pour passer) : "
+"setup.github.token_title" = "Token GitHub"
+"setup.github.unreachable" = "GitHub ne répond pas. Vérifiez votre connexion ou votre proxy."
+"setup.github.valid" = "✅ Token valide."
+"setup.github.valid_login" = "✅ Token valide : compte {{.Login}}."
+"setup.identity.email_label" = "Adresse e-mail"
+"setup.identity.err_required" = "le nom et l'adresse e-mail sont nécessaires pour signer les commits"
+"setup.identity.intro" = "L'agent signe ses commits à votre nom. Votre git config n'en contient pas : indiquez-les."
+"setup.identity.name_label" = "Prénom et nom"
+"setup.identity.prompt_default" = "{{.Title}} [{{.Current}}] : "
+"setup.identity.prompt_empty" = "{{.Title}} : "
+"setup.intro.body" = '''
+codebox : coder avec l'IA dans une sandbox isolée.
+
+Cette configuration se fait une seule fois sur ce poste.
+Durée : quelques minutes pour répondre aux questions. Espace disque : au moins 1 Go libre pour la sandbox.
+
+3 étapes :
+  1. Plateformes d'inférence (au moins une) : Compatible OpenAI, Mistral AI ou serveur local.
+  2. Sélection des modèles à utiliser.
+  3. GitHub (facultatif) : pour push les modifications sur GitHub en pull request.
+
+Vos identifiants sont enregistrés au fil des questions,
+pour que la configuration puisse reprendre si elle est interrompue.
+Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.'''
+"setup.intro.interrupted" = "Configuration interrompue."
+"setup.key.already_saved" = "Clé {{.Provider}} déjà enregistrée."
+"setup.key.default_title" = "Clé {{.Provider}}"
+"setup.key.huh_hint" = "L'entrée est masquée. Laissez vide pour annuler."
+"setup.key.incompatible_detail" = "La réponse de {{.Provider}} n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). ({{.Detail}})"
+"setup.key.incompatible_short" = "La réponse de {{.Provider}} n'est pas un catalogue de modèles compatible OpenAI. ({{.Detail}})"
+"setup.key.prompt" = "Collez votre clé (elle ne s'affiche pas) : "
+"setup.key.rejected" = "{{.Provider}} a refusé cette clé ({{.Detail}}). Vérifiez qu'elle est complète et active."
+"setup.key.rejected_mistral" = "Mistral AI a refusé cette clé ({{.Detail}}). Vérifiez qu'elle est complète, sans espace, ou créez-en une nouvelle : https://console.mistral.ai"
+"setup.key.saved_unverified" = "Clé enregistrée sans vérification."
+"setup.key.store_file" = "La clé est enregistrée dans un fichier de ce poste, lisible par votre seul compte, jamais dans vos projets."
+"setup.key.store_keychain" = "La clé est enregistrée dans le trousseau de ce poste, jamais dans vos projets."
+"setup.key.unreachable" = "{{.Provider}} ne répond pas. Vérifiez votre connexion, votre proxy ou l'URL de base."
+"setup.key.valid" = "✅ Clé valide."
+"setup.legacy_settings_notice" = "Ancienne configuration utilisateur détectée ; 'codebox setup' va la régénérer au format v3."
+"setup.local.input_description" = "Port local (ex. 11434 pour Ollama, 1234 pour LM Studio, 8080 pour llama.cpp) ou URL http://localhost:<port>/v1."
+"setup.local.label_many" = "Serveur local              {{.Names}} détectés — sans clé"
+"setup.local.label_none" = "Serveur local              Ollama, LM Studio, llama.cpp (localhost, sans clé)"
+"setup.local.label_one_no_models" = "Serveur local              {{.Name}} détecté (localhost:{{.Port}}) — sans clé"
+"setup.local.line_prompt" = "Port local ou URL http://localhost:<port>/v1 (ex. 11434 pour Ollama) : "
+"setup.local.option_custom" = "Saisir un port ou une URL locale…"
+"setup.local.select_description" = "Choisissez le serveur local détecté sur ce poste (Microsandbox uniquement)."
+"setup.local.title" = "Serveur de modèles local"
+"setup.models.catalogue_unavailable_current" = "Catalogue {{.Provider}} indisponible : sélection actuelle conservée."
+"setup.models.catalogue_unavailable_default" = "Catalogue {{.Provider}} indisponible : sélection par défaut conservée."
+"setup.models.current_model_name" = "Modèle actuel"
+"setup.models.default_description" = "Le modèle utilisé au démarrage d'une session. Les autres restent accessibles avec /models."
+"setup.models.default_title" = "{{.Prefix}} Modèle par défaut"
+"setup.models.err_no_valid_configured" = "aucun modèle valide pour les plateformes configurées ; relancez 'codebox setup' pour en choisir un"
+"setup.models.err_none_in_catalogues" = "aucun modèle sélectionné n'est disponible dans les catalogues"
+"setup.models.err_none_on_platforms" = "aucun modèle n'est disponible sur les plateformes configurées"
+"setup.models.err_select_available" = "sélectionnez au moins un modèle disponible"
+"setup.models.err_select_one" = "sélectionnez au moins un modèle"
+"setup.models.external_default_option" = "{{.Model}} (hors catalogue, conservé)"
+"setup.models.kept_from_settings" = "conservé depuis les réglages existants"
+"setup.models.kept_from_settings_with_id" = "{{.ID}} (conservé depuis les réglages existants)"
+"setup.models.line_help" = "Modèles (références séparées par des virgules, par exemple openai-compatible/gpt-4.1 ou mistral/mistral-large-latest ; Entrée conserve la sélection actuelle) :"
+"setup.models.line_prompt" = "Modèles : "
+"setup.models.none_selected_retry" = "Aucun modèle valide n'est actuellement sélectionné. Saisissez au moins un identifiant de modèle."
+"setup.models.option_with_desc" = "{{.Label}} : {{.Description}}"
+"setup.models.picker_description" = "Choisissez les modèles que l'agent pourra utiliser. Vous pourrez passer de l'un à l'autre pendant une session avec /models.\nEspace ou x pour cocher/décocher ; Entrée pour valider la liste."
+"setup.models.picker_external_note" = "Modèle actuel hors catalogue : {{.Model}} (conservé si vous ne choisissez pas d'autre défaut)."
+"setup.models.picker_title" = "{{.Prefix}} Sélection des modèles à utiliser"
+"setup.models.warn_not_in_catalogue" = "le modèle {{printf \"%q\" .Model}} n'est pas dans le catalogue ; il a peut-être été retiré. 'codebox models' liste les identifiants valides."
+"setup.platforms.err_invalid_choice" = "choix invalide {{printf \"%q\" .Token}} ; entrez un ou plusieurs numéros de 1 à {{.Max}}"
+"setup.platforms.err_none_registered" = "aucune plateforme d'inférence n'est enregistrée dans cette version de codebox"
+"setup.platforms.err_select_one" = "connectez au moins une plateforme d'inférence"
+"setup.platforms.err_unknown" = "plateforme inconnue ; choisissez parmi : {{.Options}}"
+"setup.platforms.huh_description" = "Plateformes d'inférence (https://github.com/etalab-ia/codebox#plateforme-et-cl%C3%A9)\nEspace : cocher ou décocher. Entrée : valider."
+"setup.platforms.line_help" = "Choisissez où l'agent envoie ses demandes. Entrez les numéros séparés par des virgules pour en connecter plusieurs."
+"setup.platforms.line_prompt" = "Plateformes (Entrée pour confirmer la sélection affichée) : "
+"setup.platforms.title" = "[1/3] Plateformes d'inférence"
+"setup.preflight.aborted" = "installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox setup'"
+"setup.preflight.cannot_run" = "Ce poste ne peut pas exécuter la sandbox de codebox :"
+"setup.preflight.disk_failed" = "  Espace disque libre : échec du contrôle ({{.Detail}})"
+"setup.preflight.disk_low" = "  Espace disque libre : {{.Size}} (au moins 1 Go requis)"
+"setup.preflight.platform" = "  Plateforme : {{.Platform}}"
+"setup.preflight.virtualization" = "  Virtualisation : {{.Detail}}"
+"setup.prompt.unrecognized" = "Réponse non reconnue."
+"setup.prompt.unrecognized_with_prompt" = "Réponse non reconnue. {{.Prompt}}"
+"setup.prompt.yes_no_default_yes" = "{{.Question}} [O/n] "
+"setup.recap.commit_identity" = "  Signature commits   {{.Name}} <{{.Email}}>"
+"setup.recap.disk_space" = "  Espace disque       {{.Size}} disponibles"
+"setup.recap.github_later" = "  GitHub              plus tard"
+"setup.recap.github_unknown_legacy" = "  GitHub              token enregistré, état de vérification inconnu (journal historique)"
+"setup.recap.github_unverified" = "  GitHub              token enregistré, non vérifié"
+"setup.recap.github_verified_login" = "  GitHub              token vérifié, compte @{{.Login}}"
+"setup.recap.github_verified_no_login" = "  GitHub              token vérifié, compte non disponible"
+"setup.recap.key_unknown_legacy" = "état inconnu (journal historique)"
+"setup.recap.key_unverified" = "non vérifiée"
+"setup.recap.key_verified" = "vérifiée"
+"setup.recap.models_default_fallback" = "  Modèles             DeepSeek V4 Flash (par défaut)"
+"setup.recap.models_kept" = "  Modèles             sélection actuelle conservée"
+"setup.recap.models_selected" = "  Modèles             {{.Models}} (par défaut : {{.Default}})"
+"setup.recap.platforms" = "  Plateformes         {{.Platforms}}"
+"setup.recap.provider_key" = "  Clé {{printf \"%-16s\" .Name}} enregistrée dans {{.Store}} ({{.Status}})"
+"setup.recap.provider_no_key" = "  {{printf \"%-19s\" .Name}} {{.BaseURL}} (sans clé)"
+"setup.recap.stats_disabled" = "  Statistiques d'usage : désactivées (activer avec 'codebox stats on')"
+"setup.recap.stats_enabled" = "  Statistiques d'usage : partagées (désactiver avec 'codebox stats off')"
+"setup.recap.store_file" = "un fichier protégé"
+"setup.recap.store_keychain" = "le trousseau"
+"setup.recap.title" = "Récapitulatif"
+"setup.resume_notice" = "Reprise de la configuration là où elle s'était arrêtée (les clés déjà enregistrées sont conservées)."
+"setup.resume_platforms.line_prompt" = "[C]ontinuer  [M]odifier : "
+"setup.resume_platforms.option_continue" = "Continuer avec ces plateformes"
+"setup.resume_platforms.option_modify" = "Modifier la sélection"
+"setup.resume_platforms.selected" = "Plateformes sélectionnées avant l'interruption : {{.Selection}}."
+"setup.resume_platforms.title" = "Reprise de la configuration"
+"setup.retry.option_continue" = "Continuer sans vérifier"
+"setup.retry.option_retry" = "Réessayer"
+"setup.retry.prompt" = "[R] Réessayer  [C] Continuer sans vérifier"
+"setup.runtime.summary_installed" = "La sandbox est déjà installée. codebox la vérifiera et la réutilisera, sans téléchargement."
+"setup.runtime.summary_missing" = "codebox téléchargera et vérifiera la sandbox si aucune installation valide n'est disponible.\nLa préparation au premier lancement se fait en trois temps : téléchargement, installation, puis démarrage. La durée dépend de votre connexion ; le contrôle bloque sous 1 Go libre."
+"setup.size.b" = "{{.Value}} o"
+"setup.size.gb" = "{{.Value}} Go"
+"setup.size.mb" = "{{.Value}} Mo"
+"setup.status.fail" = "ÉCHEC"
+"setup.status.ok" = "ok"
+"setup.warning" = "Attention : {{.Warning}}"
+
+# Entrées au pluriel (CLDR one/other)
+
+["setup.local.label_one_with_models"]
+one = "Serveur local              {{.Name}} détecté (localhost:{{.Port}}, {{.Count}} modèle) — sans clé"
+other = "Serveur local              {{.Name}} détecté (localhost:{{.Port}}, {{.Count}} modèles) — sans clé"
+
+["setup.local.option_with_models"]
+one = "{{.Name}} — {{.BaseURL}} ({{.Count}} modèle)"
+other = "{{.Name}} — {{.BaseURL}} ({{.Count}} modèles)"

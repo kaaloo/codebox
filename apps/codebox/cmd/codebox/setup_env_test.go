@@ -80,7 +80,7 @@ func TestProviderEnvKeyAcceptedStoresWithoutPrintingValue(t *testing.T) {
 	if len(validated) != 1 || validated[0] != envTestSecret {
 		t.Fatalf("the env key must go through the same validation as a typed key: %v", validated)
 	}
-	if !strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") || !strings.Contains(out, "Enregistrer cette clé dans un fichier") {
+	if !strings.Contains(out, "OPENAI_COMPATIBLE_API_KEY") || !strings.Contains(out, "Save this key in a file") {
 		t.Errorf("the source and the storage agreement must be shown; output:\n%s", out)
 	}
 	if strings.Contains(out, envTestSecret) {
@@ -104,7 +104,7 @@ func TestProviderEnvKeyDeclinedUseFallsBackToManualEntry(t *testing.T) {
 	if !errors.Is(err, errSetupCancelled) {
 		t.Fatalf("the manual loop must follow a refusal; err = %v", err)
 	}
-	if !strings.Contains(out, "Collez votre clé") {
+	if !strings.Contains(out, "Paste your key") {
 		t.Errorf("the manual key prompt must be offered after a refusal; output:\n%s", out)
 	}
 	if len(store.puts) != 0 || len(validated) != 0 {
@@ -135,7 +135,7 @@ func TestProviderEnvKeyDeclinedStorageFallsBackToManualEntry(t *testing.T) {
 	if len(validated) != 1 || validated[0] != envTestSecret {
 		t.Fatalf("the env key must be validated before the storage question: %v", validated)
 	}
-	if !strings.Contains(out, "Enregistrer cette clé") {
+	if !strings.Contains(out, "Save this key") {
 		t.Errorf("the storage agreement was not asked; output:\n%s", out)
 	}
 }
@@ -157,7 +157,7 @@ func TestProviderEnvKeyRejectedFallsBackToManualEntry(t *testing.T) {
 	if len(store.puts) != 0 {
 		t.Fatalf("a rejected env key must never be stored: %+v", store.puts)
 	}
-	if !strings.Contains(out, "Collez votre clé") {
+	if !strings.Contains(out, "Paste your key") {
 		t.Errorf("the manual key prompt must follow a rejection; output:\n%s", out)
 	}
 }
@@ -209,7 +209,7 @@ func TestProviderEnvKeyUnreachableContinueStoresUnverified(t *testing.T) {
 	if store.puts[envTestStoreKind] != envTestSecret {
 		t.Fatalf("puts = %+v", store.puts)
 	}
-	if !strings.Contains(out, "Clé enregistrée sans vérification.") {
+	if !strings.Contains(out, "Key saved without verification.") {
 		t.Errorf("the unverified storage must be stated; output:\n%s", out)
 	}
 }

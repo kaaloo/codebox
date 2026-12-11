@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 )
 
 // TestSetupPlatformStageUnreachableRetryThenContinue pins the retry answer for
@@ -170,16 +173,21 @@ func resumeTestWizard(stateDir string, store *fakeSetupStore) codebox.SetupWizar
 // answer re-asks, and EOF keeps the selection so piped runs keep their
 // pre-#305 behavior.
 func TestConfirmResumePlatformsTextAnswers(t *testing.T) {
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	forceLineWizard(t)
 	platforms := []codebox.SetupPlatform{defaultOpenAISetupPlatform(), {Kind: "mistral"}}
+	wantSelection := fmt.Sprintf("Platforms selected before interruption: %s, %s.", setupPlatformDisplayName("openai-compatible"), setupPlatformDisplayName("mistral"))
 	for _, tc := range []struct {
 		name, input string
 		want        bool
 	}{
 		{"empty keeps", "\n", true},
 		{"c keeps", "c\n", true},
+		{"continue keeps", "continue\n", true},
 		{"continuer keeps", "continuer\n", true},
+		{"k keeps", "k\n", true},
 		{"m modifies", "m\n", false},
+		{"modify modifies", "modify\n", false},
 		{"modifier modifies", "modifier\n", false},
 		{"unknown then modify", "x\nm\n", false},
 		{"EOF keeps", "", true},
@@ -194,10 +202,10 @@ func TestConfirmResumePlatformsTextAnswers(t *testing.T) {
 					t.Fatalf("keep = %v, want %v", keep, tc.want)
 				}
 			})
-			if !strings.Contains(out, "Plateformes sélectionnées avant l'interruption : Compatible OpenAI, Mistral AI.") {
-				t.Errorf("selection line missing; output:\n%s", out)
+			if !strings.Contains(out, wantSelection) {
+				t.Errorf("selection line missing %q; output:\n%s", wantSelection, out)
 			}
-			if tc.name == "unknown then modify" && !strings.Contains(out, "Réponse non reconnue.") {
+			if tc.name == "unknown then modify" && !strings.Contains(out, "Unrecognized response.") {
 				t.Errorf("unrecognized answer must re-ask; output:\n%s", out)
 			}
 		})
@@ -248,22 +256,37 @@ func TestConfirmResumePlatformsHuhDefaultsToKeep(t *testing.T) {
 	}
 }
 
-// TestConfirmResumePlatformsHuhAbortCancelsInFrench pins the explicit Ctrl+C
-// behavior: unlike EOF, an abort cancels setup with a French message.
-func TestConfirmResumePlatformsHuhAbortCancelsInFrench(t *testing.T) {
+// TestConfirmResumePlatformsHuhAbortCancels pins the explicit Ctrl+C
+// behavior: unlike EOF, an abort cancels setup with a localized message.
+func TestConfirmResumePlatformsHuhAbortCancels(t *testing.T) {
 	originalHuh, originalRun := wizardHuhFn, huhRun
 	origTTY := stdinIsTTYFn
 	wizardHuhFn = func() bool { return true }
 	stdinIsTTYFn = func() bool { return true }
 	huhRun = func(*huh.Form) error { return huh.ErrUserAborted }
 	t.Cleanup(func() { wizardHuhFn, huhRun, stdinIsTTYFn = originalHuh, originalRun, origTTY })
-	_, err := confirmResumePlatforms([]codebox.SetupPlatform{{Kind: "mistral"}}, bufio.NewReader(strings.NewReader("")), t.TempDir())
-	if !errors.Is(err, errSetupCancelled) {
-		t.Fatalf("abort must cancel setup, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "setup annulé") || !strings.Contains(err.Error(), "codebox setup") {
-		t.Fatalf("cancellation must be French and point at the resume command: %v", err)
-	}
+
+	t.Run("english default", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		_, err := confirmResumePlatforms([]codebox.SetupPlatform{{Kind: "mistral"}}, bufio.NewReader(strings.NewReader("")), t.TempDir())
+		if !errors.Is(err, errSetupCancelled) {
+			t.Fatalf("abort must cancel setup, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "setup cancelled") || !strings.Contains(err.Error(), "codebox setup") {
+			t.Fatalf("cancellation must be English and point at the resume command: %v", err)
+		}
+	})
+
+	t.Run("french", func(t *testing.T) {
+		i18ntest.UseLocale(t, i18n.LocaleFrench)
+		_, err := confirmResumePlatforms([]codebox.SetupPlatform{{Kind: "mistral"}}, bufio.NewReader(strings.NewReader("")), t.TempDir())
+		if !errors.Is(err, errSetupCancelled) {
+			t.Fatalf("abort must cancel setup, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "setup annulé") || !strings.Contains(err.Error(), "codebox setup") {
+			t.Fatalf("cancellation must be French and point at the resume command: %v", err)
+		}
+	})
 }
 
 // TestSetupPlatformStageResumePipedAsksMissingKeys: a piped resume after an
@@ -287,7 +310,7 @@ func TestSetupPlatformStageResumePipedAsksMissingKeys(t *testing.T) {
 	if store.puts[codebox.CredentialKind("openai-compatible:api.openai.com")] != "openai-key" || len(store.puts) != 1 {
 		t.Fatalf("puts = %+v", store.puts)
 	}
-	if strings.Contains(out, "[C]ontinuer") {
+	if strings.Contains(out, "[C]ontinue") || strings.Contains(out, "[C]ontinuer") {
 		t.Errorf("a piped resume must not ask the resume question; output:\n%s", out)
 	}
 }
@@ -335,7 +358,7 @@ func TestSetupPlatformStageResumeModifyDeselectsMistral(t *testing.T) {
 	if len(j.Platforms) != 1 || j.Platforms[0].Kind != string(codebox.ProviderOpenAICompatible) {
 		t.Fatalf("journal platforms = %+v", j.Platforms)
 	}
-	if !strings.Contains(out, "Clé OpenAI Compatible déjà enregistrée.") {
+	if !strings.Contains(out, "OpenAI Compatible key already saved.") {
 		t.Errorf("the stored OpenAI-compatible key must be kept without re-asking; output:\n%s", out)
 	}
 }
@@ -542,13 +565,13 @@ func TestProviderKeyStagePresentsIncompatibleURLMessage(t *testing.T) {
 	if !errors.Is(err, errSetupCancelled) {
 		t.Fatalf("the URL correction prompt must follow the message; err = %v", err)
 	}
-	if !strings.Contains(out, "n'est pas un catalogue de modèles compatible OpenAI") || !strings.Contains(out, "Vérifiez l'URL de base") {
-		t.Errorf("the French URL-compatibility message is missing; output:\n%s", out)
+	if !strings.Contains(out, "is not an OpenAI-compatible model catalogue") || !strings.Contains(out, "Check the base URL") {
+		t.Errorf("the URL-compatibility message is missing; output:\n%s", out)
 	}
-	if !strings.Contains(out, "Nom de la plateforme") {
+	if !strings.Contains(out, "Platform name") {
 		t.Errorf("the URL correction prompt must be offered; output:\n%s", out)
 	}
-	if strings.Contains(out, "Vérifiez votre connexion") {
+	if strings.Contains(out, "Check your connection") {
 		t.Errorf("a 404 must not read as a connection problem; output:\n%s", out)
 	}
 	if len(store.puts) != 0 {
@@ -585,7 +608,7 @@ func TestSetupWizardResumeDroppingOpenAICompatibleRepairsModels(t *testing.T) {
 			t.Fatalf("resume run: code=%d err=%v", code, err)
 		}
 	})
-	if got := strings.Count(out, "Aucun modèle valide n'est actuellement sélectionné"); got != 3 {
+	if got := strings.Count(out, "No valid model is currently selected"); got != 3 {
 		t.Fatalf("the empty state and both provider-invalid answers must require another answer (got %d):\n%s", got, out)
 	}
 	settingsPath, err := codebox.UserSettingsPath()

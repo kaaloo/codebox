@@ -71,8 +71,8 @@ func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, env.home, fakeBin)
-	_ = session.waitForAll(20*time.Second, "dossier personnel (~)", "Non")
-	session.write("\r") // default answer is Non
+	_ = session.waitForAll(20*time.Second, "home directory (~)", "No")
+	session.write("\r") // default answer is No
 
 	exitCode, fullOut := session.waitExit(15 * time.Second)
 	if exitCode == 0 {
@@ -81,8 +81,8 @@ func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
 	for _, want := range []string{
 		"Installing codebox",
 		"Starting setup...",
-		"[1/6] Bienvenue dans codebox",
-		"configuration annulée",
+		"[1/6] Welcome to codebox",
+		"configuration cancelled",
 		"codebox is installed, but setup is not complete.",
 		"Resume anytime: ~/.local/bin/codebox",
 	} {
@@ -206,13 +206,13 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	// 6 screens (#563). Declining (n) exits cleanly without showing step [1/6]
 	// or mutating `.codebox/project.json`.
 	declineReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
-	_ = declineReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
+	_ = declineReplace.waitForAll(20*time.Second, "Replace the configuration?", "This project is already configured", "n No")
 	declineReplace.write("n\r")
 	code, out := declineReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("declining upfront replacement failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "[1/6] Bienvenue dans codebox") {
+	if strings.Contains(out, "[1/6] Welcome to codebox") {
 		t.Fatalf("declining upfront replacement still entered the 6-step wizard:\n%s", out)
 	}
 	afterDecline, err := os.ReadFile(codebox.ProjectManifestPath(project))
@@ -223,10 +223,19 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 		t.Fatalf("declining upfront replacement mutated project.json")
 	}
 
+	// Passing --lang fr renders the same interactive Huh prompt in French.
+	declineFrench := startCommandPTY(t, env, project, builtCodeboxBin, "--lang", "fr", "init")
+	_ = declineFrench.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
+	declineFrench.write("n\r")
+	code, out = declineFrench.waitExit(20 * time.Second)
+	if code != 0 {
+		t.Fatalf("declining French upfront replacement failed (exit %d):\n%s", code, out)
+	}
+
 	// Accepting the upfront confirmation proceeds through the 6 screens and
 	// saves the updated manifest without losing choices at the end (#563).
 	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
-	_ = acceptReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "entrée continuer")
+	_ = acceptReplace.waitForAll(20*time.Second, "Replace the configuration?", "This project is already configured", "enter continue")
 	acceptReplace.write("\r")
 	driveCombinedSixScreens(acceptReplace, false, true)
 	code, out = acceptReplace.waitExit(20 * time.Second)
@@ -249,7 +258,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "Remplacer la configuration ?") {
+	if strings.Contains(out, "Replace the configuration?") {
 		t.Fatalf("codebox init --replace unexpectedly asked upfront confirmation:\n%s", out)
 	}
 }
@@ -380,32 +389,32 @@ func TestE2ENonTTYRefusesInteractiveWizardWithoutWrites(t *testing.T) {
 
 func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, selectPi bool) {
 	session.t.Helper()
-	_ = session.waitForAll(20*time.Second, "[1/6] Bienvenue dans codebox", "entrée continuer")
+	_ = session.waitForAll(20*time.Second, "[1/6] Welcome to codebox", "enter continue")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/6] Provider and key", "enter continue")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Sélection des modèles à utiliser", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/6] Select models to use", "enter continue")
 	session.write("\r")
 
 	if expectDefaultModelScreen {
-		_ = session.waitForAll(15*time.Second, "[2/6] Modèle par défaut", "entrée continuer")
+		_ = session.waitForAll(15*time.Second, "[2/6] Default model", "enter continue")
 		session.write("\r")
 	}
 
-	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "enter continue")
 	if selectPi {
 		session.write("\x1b[B") // move cursor from OpenCode to Pi
 	}
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[4/6] Sandbox", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[4/6] Sandbox", "enter continue")
 	session.write("\r")
 
 	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is
 	// skipped gracefully and step [6/6] MCP follows directly.
-	_ = session.waitForAll(15*time.Second, "[6/6] MCP (facultatif)", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[6/6] MCP (optional)", "enter continue")
 	session.write("\r")
 }
 

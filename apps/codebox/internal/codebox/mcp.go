@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 )
 
 // MCPConnector is a curated remote integration. Credentials are intentionally
@@ -45,35 +47,47 @@ type MCPSelection struct {
 // and outside the State (#168). Playwright duplicated chrome-devtools (#175).
 // The ids stay valid for manifests written before the withdrawal: start and
 // doctor keep reading them, only new selections are refused.
-const removedMCPExplanation = "n'est plus proposé par codebox"
 
-// RemovedMCPIDs lists catalogue entries withdrawn from the offering, with the
-// reason shown to the user when a previous selection still references them.
-var RemovedMCPIDs = map[string]string{
-	"context7": removedMCPExplanation + " (service privé hors de l'État) ; la sélection existante est conservée mais inactive",
-	"playwright": removedMCPExplanation +
-		" (doublon de chrome-devtools pour tester une application web) ; la sélection existante est conservée mais inactive",
+// RemovedMCPReason reports whether id was withdrawn from the managed offering
+// and returns the localized explanation shown to the user when a previous
+// selection still references it.
+func RemovedMCPReason(id string) (string, bool) {
+	switch id {
+	case "context7":
+		return ui18n.T("mcp.removed.context7"), true
+	case "playwright":
+		return ui18n.T("mcp.removed.playwright"), true
+	default:
+		return "", false
+	}
 }
 
 // BrowserDownloadNote announces the guest browser cost while the chrome-devtools
 // box is checked. Figures await Luis's final values; the disk figure is the P03
 // measurement already cited by BrowserResourceGuidance and the memory figure is
 // the default guest allocation.
-const BrowserDownloadNote = "Le navigateur est téléchargé dans la sandbox au premier lancement (environ 2,6 Go). Prévoyez au moins 4 Go de mémoire."
+func BrowserDownloadNote() string {
+	return ui18n.T("mcp.browser_download_note")
+}
 
 // DefaultFreshMCPIDs is the pre-checked selection for a fresh initialization
 // (no manifest, no flag): data-gouv is offered by default (#168).
 var DefaultFreshMCPIDs = []string{"data-gouv"}
 
-// MCPStepTitle is the wizard screen title from #168. The live screens compute
-// the counter with initStepPrefix (#312, renumbered to five steps by #333);
-// this value is the beginner-path spelling other packages and tests reuse.
-const MCPStepTitle = "[4/5] MCP (facultatif)"
+// MCPStepTitle returns the wizard screen title from #168 in the active locale.
+// The live screens compute the counter with initStepPrefix (#312, renumbered to
+// five steps by #333); this value is the beginner-path spelling other packages
+// and tests reuse.
+func MCPStepTitle() string {
+	return ui18n.T("mcp.step.title")
+}
 
-// MCPStepIntro is the one-line explanation printed under the MCP screen
-// title. The line wizard and the huh form both render it (#168 texts, QA
-// #301 bloquant 2), so the two renders cannot diverge again.
-const MCPStepIntro = "Un MCP donne à l'agent l'accès à un service ou à un outil."
+// MCPStepIntro returns the one-line explanation printed under the MCP screen
+// title in the active locale. The line wizard and the huh form both render it
+// (#168 texts, QA #301 bloquant 2), so the two renders cannot diverge again.
+func MCPStepIntro() string {
+	return ui18n.T("mcp.step.intro")
+}
 
 // ProbeRemoteMCPFunc probes a remote connector with an MCP initialize
 // handshake. The init wizard uses it for the review screen's reachability
@@ -94,7 +108,6 @@ var ProbeRemoteMCPFunc = func(ctx context.Context, connector MCPConnector) error
 var mcpCatalogue = map[string]MCPConnector{
 	"data-gouv": {
 		ID: "data-gouv", Name: "data-gouv",
-		Description:  "rechercher et lire les données de data.gouv.fr",
 		Endpoint:     "https://mcp.data.gouv.fr/mcp",
 		Destination:  "data.gouv.fr",
 		Transport:    "Streamable HTTP",
@@ -103,16 +116,18 @@ var mcpCatalogue = map[string]MCPConnector{
 	},
 }
 
-// MCPConnectors lists the curated catalogue in stable display order.
+// MCPConnectors lists the curated catalogue in stable display order with
+// localized descriptions.
 func MCPConnectors() []MCPConnector {
-	return []MCPConnector{mcpCatalogue["data-gouv"]}
+	c := mcpCatalogue["data-gouv"]
+	c.Description = ui18n.T("mcp.catalogue.data_gouv.description")
+	return []MCPConnector{c}
 }
 
 var browserMPCCatalogue = map[string]BrowserMCP{
 	"chrome-devtools": {
 		ID: "chrome-devtools", Name: "chrome-devtools",
-		Description: "navigateur dans la sandbox, pour tester une application web : console, réseau, performances",
-		Package:     "chrome-devtools-mcp", Version: "1.10.1", Command: "chrome-devtools-mcp",
+		Package: "chrome-devtools-mcp", Version: "1.10.1", Command: "chrome-devtools-mcp",
 		// Both opt-outs are mandatory, not tuning (#370). Upstream enables
 		// them by default: usage statistics go to Google's Clearcut endpoint,
 		// and the performance tools send URLs taken from the recorded traces
@@ -128,13 +143,19 @@ var browserMPCCatalogue = map[string]BrowserMCP{
 	},
 }
 
-// BrowserMCPs lists the individually selectable guest-local browser tools.
+// BrowserMCPs lists the individually selectable guest-local browser tools with
+// localized descriptions.
 func BrowserMCPs() []BrowserMCP {
-	return []BrowserMCP{browserMPCCatalogue["chrome-devtools"]}
+	c := browserMPCCatalogue["chrome-devtools"]
+	c.Description = ui18n.T("mcp.catalogue.chrome_devtools.description")
+	return []BrowserMCP{c}
 }
 
 func BrowserMCPByID(id string) (BrowserMCP, bool) {
 	connector, ok := browserMPCCatalogue[id]
+	if ok && id == "chrome-devtools" {
+		connector.Description = ui18n.T("mcp.catalogue.chrome_devtools.description")
+	}
 	return connector, ok
 }
 
@@ -197,7 +218,7 @@ func ValidateMCPConnectorIDs(ids []string) ([]string, error) {
 		id := strings.TrimSpace(raw)
 		if _, remote := mcpCatalogue[id]; !remote {
 			if _, local := browserMPCCatalogue[id]; !local {
-				if _, removed := RemovedMCPIDs[id]; !removed {
+				if _, removed := RemovedMCPReason(id); !removed {
 					return nil, fmt.Errorf("unknown managed MCP %q (managed catalogue: data-gouv, chrome-devtools)", id)
 				}
 			}
@@ -217,7 +238,7 @@ func ValidateMCPConnectorIDs(ids []string) ([]string, error) {
 func ValidateMCPNewSelection(ids []string) ([]string, error) {
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
-		if reason, removed := RemovedMCPIDs[id]; removed {
+		if reason, removed := RemovedMCPReason(id); removed {
 			return nil, fmt.Errorf("MCP %q is refused: %s", id, reason)
 		}
 	}

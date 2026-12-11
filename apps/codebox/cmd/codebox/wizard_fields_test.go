@@ -199,8 +199,11 @@ func TestPromptPluginFieldsAdvancedBoolAndDiscoverErrorFallback(t *testing.T) {
 	if res.Config["localURL"] != "http://localhost:11434/v1" {
 		t.Fatalf("localURL = %v, want http://localhost:11434/v1", res.Config["localURL"])
 	}
-	if !strings.Contains(errBuf.String(), "détection automatique indisponible") {
+	if !strings.Contains(errBuf.String(), "automatic detection unavailable") {
 		t.Fatalf("expected discovery warning on stderr, got:\n%s", errBuf.String())
+	}
+	if !initialFieldBool("yes") || !initialFieldBool("Y") || !initialFieldBool("oui") || !initialFieldBool("O") {
+		t.Fatal("initialFieldBool must accept both English (y/yes) and French (o/oui) values")
 	}
 }
 
@@ -309,7 +312,7 @@ func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *tes
 	if chosenAgent != "opencode" {
 		t.Fatalf("chosenAgent = %q, want opencode", chosenAgent)
 	}
-	if foundPi && !strings.Contains(outBuf.String(), "Options masquées") {
+	if foundPi && !strings.Contains(outBuf.String(), "Hidden options") {
 		t.Fatalf("expected masked incompatibility notice for Pi, got:\n%s", outBuf.String())
 	}
 
@@ -473,7 +476,7 @@ func TestFieldSelectPreservesExistingValueAbsentFromDiscoveryLineMode(t *testing
 	if res.Config["baseURL"] != "http://localhost:9999/v1" {
 		t.Fatalf("baseURL = %v, want http://localhost:9999/v1", res.Config["baseURL"])
 	}
-	if !strings.Contains(outBuf.String(), "valeur actuelle") {
+	if !strings.Contains(outBuf.String(), "current value") {
 		t.Fatalf("expected current-value label in output, got:\n%s", outBuf.String())
 	}
 

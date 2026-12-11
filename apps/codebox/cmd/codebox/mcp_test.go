@@ -79,7 +79,8 @@ func TestMCPStatusDoesNotProbeGuestLocalOrWithdrawnServersFromHost(t *testing.T)
 	if !strings.Contains(out, "local to the sandbox, configured") {
 		t.Fatalf("mcp status output = %q, want browser local notice", out)
 	}
-	if !strings.Contains(out, "inactive: "+codebox.RemovedMCPIDs["chrome-devtools"]) {
-		t.Fatalf("mcp status output = %q, want withdrawn server notice", out)
+	playwrightReason, ok := codebox.RemovedMCPReason("playwright")
+	if !ok || !strings.Contains(out, "inactive: "+playwrightReason) {
+		t.Fatalf("mcp status output = %q, want withdrawn server notice %q", out, playwrightReason)
 	}
 }

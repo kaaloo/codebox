@@ -1,0 +1,313 @@
+# Project initialization wizard (`codebox init`, English).
+# Flat keys MUST precede pluralized [table] entries in TOML.
+
+"init.advanced.cpus.min" = "  At least 1 CPU."
+"init.advanced.cpus.not_integer" = "  Enter an integer."
+"init.advanced.cpus.prompt" = "  CPUs [{{.Current}}] (maximum on this host: {{.Max}}; `default` resets to default): "
+"init.advanced.intro" = "These values work well for most projects. Change them only if needed."
+"init.advanced.isolation.full_desc" = "  full: the agent and its interface run inside the sandbox"
+"init.advanced.isolation.invalid" = "  Choose full or partial."
+"init.advanced.isolation.partial_desc" = "  partial: the interface runs on your host, the agent inside the sandbox"
+"init.advanced.isolation.prompt" = "  isolation [{{.Current}}] (`default` resets to full): "
+"init.advanced.isolation.title" = "Isolation mode:"
+"init.advanced.memory.invalid_format" = "  Expected format: 4096, 4G, or 2.5G."
+"init.advanced.memory.max" = "  Maximum on this host: {{.Max}}."
+"init.advanced.memory.min" = "  At least 1 MB."
+"init.advanced.memory.prompt" = "  memory [{{.Current}}] (6 GB recommended with chrome-devtools; `default` resets to default): "
+"init.advanced.model.prompt" = "  main model [{{.Current}}] ('default' uses the setup model; Enter keeps the current choice): "
+"init.advanced.title" = "Advanced settings"
+
+"init.done.configured" = "Project configured."
+"init.done.continuing_launch" = "Project configured. Continuing launch…"
+"init.done.launch_hint" = "Project configured.\nStart the agent: codebox"
+
+"init.err.apply_failed_context7_revoked" = "project configuration was not written; Context7 approval was revoked:"
+"init.err.context7_revoke_guest" = "this host's approval for Context7 was revoked, but the Microsandbox credential could not be revoked; the project selection was not modified:"
+"init.err.context7_revoke_host" = "Context7 credential approval could not be revoked; the project selection was not modified:"
+"init.err.cpus_integer" = "--cpus requires an integer, got {{printf \"%q\" .Value}}"
+"init.err.cpus_range" = "--cpus must be an integer from 1 to {{.Max}}, got {{.Value}}"
+"init.err.credential_store_requires_id" = "--credential-store requires a plugin ID"
+"init.err.flag_requires_value" = "{{.Flag}} requires a value"
+"init.err.flag_requires_value_got_option" = "{{.Flag}} requires a value; option {{printf \"%q\" .Got}} was provided"
+"init.err.github_approve_failed" = "project configuration was written, but GitHub approval was not saved; run 'codebox bindings approve github':"
+"init.err.harness_removed" = "the --harness option has been removed; use '--agent <id>'"
+"init.err.host_memory_too_low" = "host memory is too low to allocate memory to the sandbox"
+"init.err.host_no_cpus" = "host resource detection found no logical CPUs available to allocate to the sandbox"
+"init.err.host_resources_detect" = "could not determine host CPU and memory capacity; cannot enforce sandbox resource limits: {{.Err}}"
+"init.err.host_resources_incomplete" = "host resource detection returned incomplete CPU or memory capacity; cannot enforce sandbox resource limits"
+"init.err.inherited_memory_exceeds_host" = "requested memory: {{.Requested}}. Maximum on this host: {{.Max}}"
+"init.err.local_server_approve_settings" = "project configuration was written, but the local approval for the local server could not be saved:"
+"init.err.local_server_clear_model_conflict" = "disabling the local server (--local-server) is incompatible with a local model (--model)"
+"init.err.local_server_flag_microsandbox_only" = "--local-server is only supported with Microsandbox"
+"init.err.local_server_flag_requires_loopback" = "--local-server requires a runtime that supports host loopback access ({{.Runtime}} does not support it)"
+"init.err.local_server_invalid_value" = "--local-server requires 'auto', 'none', a port (e.g. 11434), or a URL http://localhost:<port>/v1"
+"init.err.local_server_microsandbox_only" = "a local model server is only supported with Microsandbox"
+"init.err.local_server_none_detected" = "no local server detected (ports 11434, 1234, 8080)"
+"init.err.local_server_remove_settings" = "project configuration was written, but the local server could not be removed from this host's settings:"
+"init.err.local_server_requires_loopback" = "a local model server requires a runtime that supports host loopback access ({{.Runtime}} does not support it)"
+"init.err.manifest_exists" = "{{.Path}} already exists; re-run with --replace to replace it, or edit it directly"
+"init.err.mcp_clear_conflict" = "--mcp and --clear-mcps cannot be used together"
+"init.err.memory_exceeds_host" = "--memory-mb {{.Requested}} exceeds the detected host capacity: {{.Max}}"
+"init.err.memory_range" = "--memory-mb must be an integer from 1 to {{.Max}}, got {{.Value}}"
+"init.err.model_requires_local_server" = "model {{printf \"%q\" .Model}} requires a local server (--local-server)"
+"init.err.no_answer" = "no answer; nothing was saved"
+"init.err.no_answer_prefix" = "no answer; nothing was saved:"
+"init.err.no_tty_missing_root" = "no terminal available: specify the project explicitly, for example 'codebox init --root <dir> --yes'.\nEvery question can be answered with an option: --runtime, --isolation, --model, --local-server, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes"
+"init.err.non_tty_high_resources" = "non-interactive configuration with high resource allocation requires explicit confirmation; re-run with --yes"
+"init.err.non_tty_requires_yes" = "non-interactive configuration does not accept answers on stdin; provide the required options and --yes to apply"
+"init.err.provider_not_configured" = "provider {{.Kind}} is not configured on this host; run 'codebox setup' or choose a saved provider"
+"init.err.read_providers" = "unable to read configured providers:"
+"init.err.resolve_providers" = "unable to resolve project providers:"
+"init.err.single_agent" = "Select exactly one agent."
+"init.err.single_credential_store" = "Select exactly one credential store."
+"init.err.single_isolation" = "Select exactly one isolation level."
+"init.err.single_runtime" = "Select exactly one runtime."
+"init.err.single_skills_storage" = "choose only one skills storage mode"
+"init.err.skill_clear_conflict" = "--skill and --clear-skills cannot be used together"
+"init.err.stdout_not_tty" = "interactive configuration requires standard output to be a terminal; it is redirected or points to {{.DevNull}}"
+"init.err.unknown_option" = "unknown option for 'codebox init': {{printf \"%q\" .Option}} (see 'codebox help')"
+"init.err.wizard_aborted" = "you exited the wizard; nothing was written"
+
+"init.github.account.login" = "account {{.Login}}"
+"init.github.account.token_accepted" = "token accepted"
+"init.github.err.no_answer" = "no answer; nothing was written"
+"init.github.err.no_origin" = "the project has no readable remote origin; configure a GitHub.com origin to allow the agent to push"
+"init.github.err.no_token" = "no GitHub token is stored on this host; add one with 'codebox auth add github'"
+"init.github.err.preflight_credential" = "the GitHub workflow requires a stored GitHub credential; add one with 'codebox auth add github':"
+"init.github.err.preflight_origin" = "the GitHub workflow requires a GitHub.com remote origin:"
+"init.github.err.store_unreadable" = "the GitHub credential store could not be read:"
+"init.github.err.unrecognized_continue" = "Unrecognized answer. Continue (Enter) or quit (q)."
+"init.github.err.unrecognized_rights" = "Unrecognized answer. [R] Recheck or [C] Continue without GitHub."
+"init.github.err.unrecognized_token" = "Unrecognized answer. Later (Enter) or Add now (a)."
+"init.github.err.unrecognized_yn" = "Unrecognized answer. Reply Y (yes) or n (no)."
+"init.github.notice.changed" = "The GitHub status changed since your answer: {{.Err}}"
+"init.github.notice.reopening" = "Reopening the questions; your answers are kept."
+"init.github.prompt.no_origin" = "Continue (Enter) or Quit (q): "
+"init.github.prompt.no_token" = "Later (Enter) or Add a token now (a): "
+"init.github.prompt.rights" = "[R] Recheck  [C] Continue without GitHub: "
+"init.github.rights.insufficient" = "Your token does not have the required permissions. It needs read and write access to Contents and Pull requests."
+"init.github.rights.invalid" = "Your token is no longer accepted by GitHub. Check it with 'codebox auth add github'."
+"init.github.rights.no_access" = "Your token does not have access to {{.Repo}}. Add this repo to the token on GitHub."
+"init.github.rights.org_pending" = "Organization {{.Owner}} has not yet approved your token."
+"init.github.rights.sso" = "Your token is not authorized for organization {{.Owner}}. Authorize it for this organization on GitHub (Single sign-on), then recheck."
+"init.github.rights.unknown" = "Unable to verify your token's permissions right now (network)."
+"init.github.screen.approved" = """
+{{.Title}}
+
+Detected repo: {{.Repo}}
+GitHub token: {{.Account}}, permissions verified on this repo ✅
+
+Allow the agent to push its changes to a branch
+and open a draft pull request on this repo? (Y/n)
+You stay in control: nothing is merged without your consent.
+"""
+"init.github.screen.insufficient" = """
+{{.Title}}
+
+Detected repo: {{.Repo}}
+{{.Reason}}
+
+[R] Recheck  [C] Continue without GitHub
+"""
+"init.github.screen.no_origin" = """
+{{.Title}}
+
+This project is not linked to GitHub.
+The agent works on a copy of the project. To bring its changes back into
+your folder, review and apply them with: codebox workspace apply
+
+  > Continue
+    Quit, link the project to GitHub, then re-run: codebox init
+"""
+"init.github.screen.no_token" = """
+{{.Title}}
+
+Detected repo: {{.Repo}}
+No GitHub token is stored on this host.
+
+  > Later (codebox auth add github, then codebox init)
+    Add a token now                  → same screen as setup (see 3.4)
+"""
+"init.github.screen.runtime_agent_vm" = """
+{{.Title}}
+
+Sharing changes via GitHub is not available with {{.Runtime}}.
+It works with Microsandbox, which operates on an isolated copy of the project.
+With agent-vm, the project folder is mounted in the sandbox: you get
+changes directly in your folder.
+
+  > Continue without GitHub
+    Quit, choose Microsandbox in the previous questions, then re-run
+"""
+"init.github.screen.runtime_unsupported" = """
+{{.Title}}
+
+Sharing changes via GitHub is not available with {{.Runtime}}.
+It requires a sandbox with a sealed workspace and credential proxy (such as Microsandbox).
+
+  > Continue without GitHub
+    Quit, choose another sandbox in the previous questions, then re-run
+"""
+"init.github.screen.store_error" = """
+{{.Title}}
+
+Your host's keychain protects stored credentials and could not be read.
+While it is locked, codebox cannot tell whether a GitHub token is available.
+
+  > Continue without GitHub
+    Quit, unlock the keychain, then re-run: codebox init
+
+Details: {{.Err}}
+"""
+
+"init.intro" = """
+Project configuration: {{.Project}}
+Folder: {{.Root}}
+
+codebox will prepare a sandbox for this project.
+Microsandbox (recommended) works on a filtered copy: your .env files
+and git-ignored files are not copied.
+
+5 steps:
+  1. Agent: the engine that works inside the sandbox.
+  2. Sandbox: the environment type that runs the agent.
+  3. Skills (optional): domain knowledge for the agent (security, accessibility…).
+  4. MCP (optional): services the agent can query (data.gouv.fr, chrome-devtools…).
+  5. GitHub (optional): allow the agent to propose its changes on this repo.
+
+Technical settings (resources, isolation…) have defaults.
+Other sandbox types and the folder sharing they involve
+are explained in the advanced settings.
+
+The configuration is saved at the end of these steps, then the project starts.
+Press Enter to begin, or Ctrl+C to quit."""
+
+"init.isolation.full" = "full"
+"init.isolation.partial" = "partial"
+
+"init.local_server.default_name" = "Local server"
+
+"init.mcp.confirm_none" = "No MCP selected. Continue without MCP? (Y/n) "
+"init.mcp.prompt" = "  MCP IDs [{{.Current}}] (comma-separated IDs; Enter keeps selection, `none` clears all): "
+"init.mcp.removed_notice" = "  {{.ID}}: {{.Reason}}."
+
+"init.model.err.not_chat_model" = "model {{printf \"%q\" .Model}} is not a chat model in the catalogue; run 'codebox models' to list valid IDs"
+"init.model.err.not_in_catalogue" = "model {{printf \"%q\" .Model}} is not in the catalogue; run 'codebox models' to list valid IDs"
+"init.model.warn.catalogue_unreachable" = "model saved without verification: the model catalogue is unreachable"
+"init.model.warn.no_credential" = "model saved without verification: no OpenAI-compatible credential is available to query the catalogue"
+
+"init.notice.context7_revoked_host" = "Context7 credential approval revoked on this host."
+"init.notice.context7_revoked_live" = "Context7 credential approval revoked and removed from the running sandbox."
+"init.notice.context7_revoked_stopped" = "Context7 credential approval revoked and removed from the stopped sandbox."
+"init.notice.github_approved" = "GitHub approval saved for this project on this host; it is not written into the project."
+"init.notice.local_server_removed" = "Local model server removed from the project and this host's settings."
+"init.notice.recreate_on_next_launch" = "If a sandbox already exists, the next launch will offer to back up your work and recreate it."
+"init.notice.repair_inherited" = "A project setting must be corrected before applying: {{.Err}}"
+"init.notice.single_cpu_auto" = "Only one full CPU is available for the sandbox; 1 CPU was selected automatically."
+
+"init.offer.err_no_tty" = "this project has no configuration ({{.Path}}) and no terminal is available to ask for it.\nRun 'codebox init --root {{printf \"%q\" .Root}} --yes' to accept the defaults, or 'codebox init' in a terminal to choose"
+"init.offer.err_stdout_not_tty" = "interactive project configuration requires standard output to be a terminal; it is redirected or points to {{.DevNull}}"
+"init.offer.warn_unreadable_manifest" = "Warning: {{.Path}} is unreadable ({{.Err}}); launch will ignore its settings.\n         Fix or delete it, or run 'codebox init --replace' to rewrite it."
+
+"init.replace.confirm_desc" = "This project is already configured ({{.Path}}).\nYour current choices will be pre-filled."
+"init.replace.confirm_prompt" = "Replace the configuration? (Y/n) "
+"init.replace.confirm_title" = "Replace the configuration?"
+"init.replace.kept" = "Configuration kept; nothing was modified."
+
+"init.setup.confirm_desc" = "Initial host setup has not been completed yet."
+"init.setup.confirm_prompt" = "Initial setup has not been completed yet. Run 'codebox setup' first? [Y/n]: "
+"init.setup.confirm_title" = "Run 'codebox setup' first?"
+"init.setup.later" = "You can run 'codebox setup' before configuring this project."
+
+"init.skills.catalogue_skipped" = "The current selection is kept. Re-run `codebox init` when the catalogue is reachable to change skills."
+"init.skills.confirm_none" = "No skills selected. Continue without skills? (Y/n)"
+"init.skills.err.no_confirm_answer" = "no answer to the empty skills selection confirmation"
+"init.skills.err.read_current" = "unable to read the project's current skills:"
+"init.skills.err.unknown" = "unknown skill {{printf \"%q\" .Name}}; choose one of the six listed names"
+"init.skills.input_hint" = "Enter one or more comma-separated names. Press Enter to keep the selection."
+"init.skills.intro_line1" = "A skill gives the agent French State domain knowledge: rules, references, examples."
+"init.skills.intro_line2" = "It uses it whenever your request relates to it."
+"init.skills.none_label" = "none"
+"init.skills.prompt" = "  Selected skills ({{.Count}}) [{{.Current}}] (comma-separated names; Enter keeps, `none` clears): "
+"init.skills.retained_note" = "Previously configured skills outside this list are kept if you enter new names: {{.Skills}}. `none` clears all."
+"init.skills.retry" = "  {{.Err}}. Fix your selection and try again."
+"init.skills.storage.invalid" = "storage must be 'project' or 'host'"
+"init.skills.storage.local_desc" = "  On this host only: nothing is added to the repo."
+"init.skills.storage.local_label" = "On this host only"
+"init.skills.storage.project_desc" = "  With the project: they are versioned, so a teammate who clones the project gets them too."
+"init.skills.storage.project_label" = "With the project"
+"init.skills.storage.prompt" = "  storage [{{.Default}}]: "
+"init.skills.storage.title" = "Where should skills be saved?"
+"init.skills.warn.catalogue_unavailable" = "Warning: the pinned project skills catalogue is unavailable: {{.Err}}"
+
+"init.step.agent.builtin_summary" = "OpenCode: the original agent, with its plugins and MCPs. Pi: a lighter terminal agent in the same sandbox."
+"init.step.agent.invalid" = "  Choose one of: {{.Options}}."
+"init.step.agent.prompt" = "  agent [{{.Current}}] ({{.Options}}): "
+"init.step.item_desc" = "  {{.Name}}: {{.Description}}"
+"init.step.root.header" = "Project root [{{.Root}}]:"
+"init.step.root.prompt" = "  root: "
+"init.step.vm.builtin_summary" = "Microsandbox: filtered copy of the project (.env and secrets excluded), fast startup. agent-vm: your folder is shared with the VM."
+"init.step.vm.prompt" = "  sandbox [{{.Current}}] ({{.Options}}): "
+
+"init.usage" = """
+Usage: codebox init [options]
+
+Configure this project: where the agent runs, which model it uses, which
+sandbox it gets, which remote MCPs it can use, and which credential it can
+use. The result is .codebox/project.json (plus lock.json), read by the
+launch path.
+
+Options:
+  --root <dir>            project directory (default: current directory;
+                          the Git worktree root is used when the directory
+                          is inside a worktree)
+  --runtime <name>        microsandbox (default) or agent-vm
+  --isolation <level>     full (default) or backend
+  --agent <id>            opencode (default) or pi; pi requires full isolation
+  --model <id>            agent model (e.g. openai-compatible/gpt-4.1 or local/<model>);
+                          empty keeps the built-in default
+  --local-server <val>    local OpenAI-compatible server (Microsandbox only):
+                          'auto' (ports 11434, 1234, 8080), a port, http://localhost:<port>/v1,
+                          or 'none' to remove it from the project and this host
+  --advanced              open advanced settings (model, local server, resources)
+  --cpus <n>              sandbox CPUs (maximum: detected host capacity)
+  --memory-mb <size>      sandbox memory in MiB or GiB (e.g. 4096, 4G, 2.5G; maximum: detected host RAM)
+  --credential-ref <ref>  project OpenAI-compatible credential reference (default: global reference)
+  --provider <kind>       project provider, repeatable: openai-compatible,
+                          mistral, or local; uses a saved connection on this host
+  --github                allow pushing changes to the project's GitHub repo
+  --skill <id>            select an exact skill from the catalogue (repeatable; e.g. official/rgaa)
+  --clear-skills          remove all managed project skills
+  --mcp <id>              select data-gouv or context7 (repeatable)
+  --clear-mcps            remove all managed remote MCPs
+  --local-only-skills     keep skill selection and pinned versions in host state, not in the repo
+  --versioned-skills      save skill selection and pinned versions in .codebox/
+  --replace               allow replacing an existing manifest
+  --yes, -y               apply configuration without interactive prompts
+
+Without a terminal, stdin is not a second prompt mode: provide the required
+options and --yes. The command never waits for input and names the missing
+inputs so scripts and CI can supply them."""
+
+"init.warn.context7_revoke_lookup" = "Warning: unable to verify Microsandbox instance {{.Instance}} to remove the Context7 registration ({{.Err}}); this host's approval is revoked and the stale registration will be removed on next start."
+"init.warn.generic" = "Warning: {{.Message}}"
+
+"init.wizard.header" = "codebox init — project configuration"
+
+# Pluralized entries (CLDR one/other)
+
+["init.advanced.cpus.max"]
+one = "  Maximum on this host: {{.Count}} CPU."
+other = "  Maximum on this host: {{.Count}} CPUs."
+
+["init.err.cpus_exceeds_host"]
+one = "--cpus {{.Requested}} exceeds the detected host capacity: {{.Count}} logical CPU"
+other = "--cpus {{.Requested}} exceeds the detected host capacity: {{.Count}} logical CPUs"
+
+["init.err.inherited_cpus_exceeds_host"]
+one = "requested CPUs: {{.Requested}}. Maximum on this host: {{.Count}} CPU"
+other = "requested CPUs: {{.Requested}}. Maximum on this host: {{.Count}} CPUs"
+
+["init.skills.count"]
+one = "{{.Count}} skill selected."
+other = "{{.Count}} skills selected."

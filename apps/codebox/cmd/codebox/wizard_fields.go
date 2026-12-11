@@ -13,6 +13,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -33,7 +34,7 @@ func (r FieldPromptResult) ConfigJSON() (json.RawMessage, error) {
 	if len(r.Config) == 0 {
 		return nil, nil
 	}
-	if err := core.CheckNoSecretFields("configuration de plugin", r.Config, false); err != nil {
+	if err := core.CheckNoSecretFields("plugin config", r.Config, false); err != nil {
 		return nil, err
 	}
 	data, err := json.Marshal(r.Config)
@@ -130,16 +131,16 @@ func showPluginTrustNotice(displayName, notice string, opts FieldPromptOptions) 
 	if opts.useHuh() {
 		title := displayName
 		if title == "" {
-			title = "Avertissement de sécurité"
+			title = ui18n.T("wizfield.trust_notice.default_title")
 		}
 		note := huh.NewNote().
 			Title(title).
 			Description(notice).
 			Next(true).
-			NextLabel("Continuer")
+			NextLabel(ui18n.T("wizfield.trust_notice.continue"))
 		return huhRun(huh.NewForm(huh.NewGroup(note)))
 	}
-	_, _ = fmt.Fprintf(opts.errOut(), "Attention (%s) : %s\n", displayName, notice)
+	_, _ = fmt.Fprintln(opts.errOut(), ui18n.Tf("wizfield.trust_notice.line", map[string]any{"Name": displayName, "Notice": notice}))
 	return nil
 }
 
@@ -158,7 +159,7 @@ func resolveSelectOptions(ctx context.Context, f plugins.FieldSpec, currentVal s
 		allowManual = true
 		discovered, err := f.Discover(ctx)
 		if err != nil {
-			_, _ = fmt.Fprintf(errOut, "Attention : détection automatique indisponible pour %s (%v) ; saisie manuelle disponible.\n", f.Label, err)
+			_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.discover.unavailable", map[string]any{"Label": f.Label, "Err": err}))
 		} else {
 			for _, opt := range discovered {
 				if opt.Value == "" || seen[opt.Value] {
@@ -174,7 +175,7 @@ func resolveSelectOptions(ctx context.Context, f plugins.FieldSpec, currentVal s
 		merged = append([]plugins.FieldOption{{
 			Value:       current,
 			Label:       current,
-			Description: "valeur actuelle",
+			Description: ui18n.T("wizfield.select.current_value"),
 		}}, merged...)
 	}
 	return merged, allowManual
@@ -205,7 +206,7 @@ func initialFieldBool(v any) bool {
 		return b
 	case string:
 		lower := strings.ToLower(strings.TrimSpace(b))
-		return lower == "true" || lower == "1" || lower == "o" || lower == "oui"
+		return lower == "true" || lower == "1" || lower == "y" || lower == "yes" || lower == "o" || lower == "oui"
 	default:
 		return false
 	}
@@ -215,7 +216,7 @@ func validateStringField(f plugins.FieldSpec, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		if f.Required {
-			return "", fmt.Errorf("le champ %q est requis", f.Label)
+			return "", errors.New(ui18n.Tf("wizfield.err.required", map[string]any{"Label": f.Label}))
 		}
 		return "", nil
 	}
@@ -231,13 +232,13 @@ func validateIntField(f plugins.FieldSpec, raw string) (int, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		if f.Required {
-			return 0, false, fmt.Errorf("le champ %q est requis", f.Label)
+			return 0, false, errors.New(ui18n.Tf("wizfield.err.required", map[string]any{"Label": f.Label}))
 		}
 		return 0, false, nil
 	}
 	n, err := strconv.Atoi(trimmed)
 	if err != nil {
-		return 0, false, fmt.Errorf("nombre entier attendu pour %q", f.Label)
+		return 0, false, errors.New(ui18n.Tf("wizfield.err.int_expected", map[string]any{"Label": f.Label}))
 	}
 	if f.Validate != nil {
 		if err := f.Validate(n); err != nil {
@@ -267,8 +268,8 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugins.PluginMeta, fields 
 			confirm := huh.NewConfirm().
 				Title(f.Label).
 				Description(f.Description).
-				Affirmative("Oui").
-				Negative("Non").
+				Affirmative(ui18n.T("huh.confirm.yes")).
+				Negative(ui18n.T("huh.confirm.no")).
 				Value(&val)
 			if err := huhRun(huh.NewForm(huh.NewGroup(confirm))); err != nil {
 				return FieldPromptResult{}, err
@@ -305,7 +306,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugins.PluginMeta, fields 
 			spec := f
 			desc := f.Description
 			if desc == "" {
-				desc = "Saisie masquée. Le secret est enregistré dans le trousseau, jamais dans un fichier JSON."
+				desc = ui18n.T("wizfield.secret.default_description")
 			}
 			input := huh.NewInput().
 				Title(f.Label).
@@ -357,7 +358,7 @@ func promptPluginFieldsHuh(ctx context.Context, meta plugins.PluginMeta, fields 
 				}
 			}
 			if allowManual {
-				huhOpts = append(huhOpts, huh.NewOption("Saisir une autre valeur…", manualSelectSentinel))
+				huhOpts = append(huhOpts, huh.NewOption(ui18n.T("wizfield.select.manual_option"), manualSelectSentinel))
 			}
 			if !matchedDefault {
 				chosen = options[0].Value
@@ -425,7 +426,7 @@ func promptPluginFieldsLine(ctx context.Context, meta plugins.PluginMeta, fields
 		Secrets: map[string]string{},
 	}
 	if notice := strings.TrimSpace(meta.TrustNotice); notice != "" {
-		_, _ = fmt.Fprintf(opts.errOut(), "Attention (%s) : %s\n", meta.DisplayName, notice)
+		_, _ = fmt.Fprintln(opts.errOut(), ui18n.Tf("wizfield.trust_notice.line", map[string]any{"Name": meta.DisplayName, "Notice": notice}))
 	}
 
 	reader := opts.lineInput()
@@ -521,7 +522,7 @@ func readTrimmedLine(r io.Reader) (string, bool, error) {
 				return strings.TrimSpace(b.String()), false, nil
 			}
 			if b.Len() >= maxPromptLineBytes {
-				return "", false, errors.New("ligne de saisie trop longue")
+				return "", false, errors.New("input line too long")
 			}
 			b.WriteByte(buf[0])
 		}
@@ -543,16 +544,16 @@ func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 	}
 	for {
 		if def != "" {
-			_, _ = fmt.Fprintf(out, "%s [%s] : ", f.Label, def)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.line.prompt_default", map[string]any{"Label": f.Label, "Default": def}))
 		} else {
-			_, _ = fmt.Fprintf(out, "%s : ", f.Label)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.line.prompt", map[string]any{"Label": f.Label}))
 		}
 		raw, eof, err := readTrimmedLine(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) && def != "" {
 				return validateStringField(f, def)
 			}
-			return "", fmt.Errorf("saisie interrompue pour %q : %w", f.Label, err)
+			return "", wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": f.Label, "Err": err}), err)
 		}
 		if raw == "" {
 			raw = def
@@ -561,7 +562,7 @@ func promptStringLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 		if verr == nil {
 			return val, nil
 		}
-		_, _ = fmt.Fprintf(errOut, "Entrée invalide : %v\n", verr)
+		_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.line.invalid_input", map[string]any{"Err": verr}))
 		if eof {
 			return "", verr
 		}
@@ -574,16 +575,16 @@ func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec,
 	}
 	for {
 		if def != "" {
-			_, _ = fmt.Fprintf(out, "%s [%s] : ", f.Label, def)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.line.prompt_default", map[string]any{"Label": f.Label, "Default": def}))
 		} else {
-			_, _ = fmt.Fprintf(out, "%s : ", f.Label)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.line.prompt", map[string]any{"Label": f.Label}))
 		}
 		raw, eof, err := readTrimmedLine(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) && def != "" {
 				return validateIntField(f, def)
 			}
-			return 0, false, fmt.Errorf("saisie interrompue pour %q : %w", f.Label, err)
+			return 0, false, wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": f.Label, "Err": err}), err)
 		}
 		if raw == "" {
 			raw = def
@@ -592,7 +593,7 @@ func promptIntLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec,
 		if verr == nil {
 			return n, set, nil
 		}
-		_, _ = fmt.Fprintf(errOut, "Entrée invalide : %v\n", verr)
+		_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.line.invalid_input", map[string]any{"Err": verr}))
 		if eof {
 			return 0, false, verr
 		}
@@ -603,12 +604,12 @@ func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec
 	if f.Description != "" {
 		_, _ = fmt.Fprintln(out, f.Description)
 	}
-	hint := "o/N"
+	hint := ui18n.T("wizfield.bool.hint_default_no")
 	if def {
-		hint = "O/n"
+		hint = ui18n.T("wizfield.bool.hint_default_yes")
 	}
 	for {
-		_, _ = fmt.Fprintf(out, "%s (%s) : ", f.Label, hint)
+		_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.bool.prompt", map[string]any{"Label": f.Label, "Hint": hint}))
 		raw, eof, err := readTrimmedLine(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -619,7 +620,7 @@ func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec
 				}
 				return def, nil
 			}
-			return false, fmt.Errorf("saisie interrompue pour %q : %w", f.Label, err)
+			return false, wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": f.Label, "Err": err}), err)
 		}
 		var val bool
 		switch strings.ToLower(raw) {
@@ -630,15 +631,15 @@ func promptBoolLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSpec
 		case "n", "non", "no", "0", "false":
 			val = false
 		default:
-			_, _ = fmt.Fprintln(errOut, "Répondez par o (oui) ou n (non).")
+			_, _ = fmt.Fprintln(errOut, ui18n.T("wizfield.bool.invalid_hint"))
 			if eof {
-				return false, fmt.Errorf("réponse booléenne invalide pour %q", f.Label)
+				return false, errors.New(ui18n.Tf("wizfield.bool.err_invalid", map[string]any{"Label": f.Label}))
 			}
 			continue
 		}
 		if f.Validate != nil {
 			if verr := f.Validate(val); verr != nil {
-				_, _ = fmt.Fprintf(errOut, "Entrée invalide : %v\n", verr)
+				_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.line.invalid_input", map[string]any{"Err": verr}))
 				if eof {
 					return false, verr
 				}
@@ -663,7 +664,7 @@ func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 				return "", err
 			}
 		} else {
-			_, _ = fmt.Fprintf(out, "%s (saisie masquée lorsque le terminal le permet) : ", f.Label)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.secret.line_prompt", map[string]any{"Label": f.Label}))
 			if useProcessStdin && isTTY() {
 				raw, err = readPassword()
 				_, _ = fmt.Fprintln(out)
@@ -673,7 +674,7 @@ func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 			} else {
 				raw, eof, err = readTrimmedLine(reader)
 				if err != nil {
-					return "", fmt.Errorf("saisie interrompue pour %q : %w", f.Label, err)
+					return "", wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": f.Label, "Err": err}), err)
 				}
 			}
 		}
@@ -681,7 +682,7 @@ func promptSecretLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 		if verr == nil {
 			return val, nil
 		}
-		_, _ = fmt.Fprintf(errOut, "Entrée invalide : %v\n", verr)
+		_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.line.invalid_input", map[string]any{"Err": verr}))
 		if eof || customRead != nil {
 			return "", verr
 		}
@@ -710,16 +711,16 @@ func promptSelectLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 	manualIdx := 0
 	if allowManual {
 		manualIdx = len(options) + 1
-		_, _ = fmt.Fprintf(out, "  %d. Saisir une autre valeur…\n", manualIdx)
+		_, _ = fmt.Fprintf(out, "  %d. %s\n", manualIdx, ui18n.T("wizfield.select.manual_option"))
 	}
 	for {
-		_, _ = fmt.Fprintf(out, "%s [%d] : ", f.Label, defaultIdx)
+		_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.line.prompt_default", map[string]any{"Label": f.Label, "Default": defaultIdx}))
 		raw, eof, err := readTrimmedLine(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return validateStringField(f, options[defaultIdx-1].Value)
 			}
-			return "", fmt.Errorf("saisie interrompue pour %q : %w", f.Label, err)
+			return "", wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": f.Label, "Err": err}), err)
 		}
 		if raw == "" {
 			return validateStringField(f, options[defaultIdx-1].Value)
@@ -742,9 +743,9 @@ func promptSelectLine(reader io.Reader, out, errOut io.Writer, f plugins.FieldSp
 				return val, nil
 			}
 		}
-		_, _ = fmt.Fprintf(errOut, "Choix invalide %q ; saisissez un numéro entre 1 et %d.\n", raw, maxChoiceIndex(len(options), allowManual))
+		_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.select.invalid_choice_hint", map[string]any{"Raw": raw, "Max": maxChoiceIndex(len(options), allowManual)}))
 		if eof {
-			return "", fmt.Errorf("choix invalide %q pour %q", raw, f.Label)
+			return "", errors.New(ui18n.Tf("wizfield.select.err_invalid_choice", map[string]any{"Raw": raw, "Label": f.Label}))
 		}
 	}
 }
@@ -803,7 +804,7 @@ func AgentPickerOptions(reg *plugins.Registry, rt plugins.RuntimePlugin, iso plu
 			}
 		} else if iso == plugins.IsolationBackend && ag.Capabilities().RequiresFullIsolation {
 			opt.Compatible = false
-			opt.Reason = fmt.Sprintf("l'agent %s nécessite l'isolation full", ag.Meta().DisplayName)
+			opt.Reason = ui18n.Tf("wizfield.compat.agent_requires_full", map[string]any{"Agent": ag.Meta().DisplayName})
 		}
 		out = append(out, opt)
 	}
@@ -824,11 +825,14 @@ func ProviderPickerOptions(reg *plugins.Registry, rt plugins.RuntimePlugin, ag p
 		caps := p.Capabilities()
 		if rt != nil && caps.RequiresHostLoop && !rt.Capabilities().SupportsHostLoopback {
 			opt.Compatible = false
-			opt.Reason = fmt.Sprintf("le fournisseur %s nécessite un accès loopback hôte non pris en charge par %s", p.Meta().DisplayName, rt.Meta().DisplayName)
+			opt.Reason = ui18n.Tf("wizfield.compat.provider_requires_loopback", map[string]any{
+				"Provider": p.Meta().DisplayName,
+				"Runtime":  rt.Meta().DisplayName,
+			})
 		}
 		if opt.Compatible && ag != nil && len(ag.Capabilities().SupportedProtocols) == 0 {
 			opt.Compatible = false
-			opt.Reason = fmt.Sprintf("l'agent %s ne déclare aucun protocole d'inférence", ag.Meta().DisplayName)
+			opt.Reason = ui18n.Tf("wizfield.compat.agent_no_protocols", map[string]any{"Agent": ag.Meta().DisplayName})
 		}
 		out = append(out, opt)
 	}
@@ -863,7 +867,7 @@ func SecretSourcePickerOptions(reg *plugins.Registry) []PluginPickerOption {
 }
 
 // SelectPluginOption prompts the user to select one compatible plugin from
-// options, surfacing French notes explaining any skipped incompatible options.
+// options, surfacing localized notes explaining any skipped incompatible options.
 func SelectPluginOption(title, description string, options []PluginPickerOption, currentID string, opts FieldPromptOptions) (string, error) {
 	compatible := make([]PluginPickerOption, 0, len(options))
 	var skipped []string
@@ -873,17 +877,17 @@ func SelectPluginOption(title, description string, options []PluginPickerOption,
 			continue
 		}
 		if opt.Reason != "" {
-			skipped = append(skipped, fmt.Sprintf("%s : %s", opt.Meta.DisplayName, opt.Reason))
+			skipped = append(skipped, ui18n.Tf("wizfield.picker.skipped_item", map[string]any{"Name": opt.Meta.DisplayName, "Reason": opt.Reason}))
 		}
 	}
 	if len(compatible) == 0 {
 		if len(skipped) > 0 {
-			return "", fmt.Errorf("aucun plugin compatible disponible (%s)", strings.Join(skipped, " ; "))
+			return "", errors.New(ui18n.Tf("wizfield.picker.err_no_compatible", map[string]any{"Reasons": strings.Join(skipped, ui18n.T("wizfield.picker.skipped_sep"))}))
 		}
-		return "", errors.New("aucun plugin disponible pour cet axe dans ce binaire")
+		return "", errors.New(ui18n.T("wizfield.picker.err_none_available"))
 	}
 	if len(skipped) > 0 {
-		note := "Options masquées (incompatibles) : " + strings.Join(skipped, " ; ")
+		note := ui18n.Tf("wizfield.picker.hidden_incompatible", map[string]any{"Reasons": strings.Join(skipped, ui18n.T("wizfield.picker.skipped_sep"))})
 		if description != "" {
 			description += "\n" + note
 		} else {
@@ -916,7 +920,7 @@ func SelectPluginOption(title, description string, options []PluginPickerOption,
 	}
 	id, _ := res.Config["plugin"].(string)
 	if id == "" {
-		return "", errors.New("aucun plugin sélectionné")
+		return "", errors.New(ui18n.T("wizfield.picker.err_none_selected"))
 	}
 	return id, nil
 }
@@ -932,17 +936,17 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 			continue
 		}
 		if opt.Reason != "" {
-			skipped = append(skipped, fmt.Sprintf("%s : %s", opt.Meta.DisplayName, opt.Reason))
+			skipped = append(skipped, ui18n.Tf("wizfield.picker.skipped_item", map[string]any{"Name": opt.Meta.DisplayName, "Reason": opt.Reason}))
 		}
 	}
 	if len(compatible) == 0 {
 		if len(skipped) > 0 {
-			return nil, fmt.Errorf("aucun plugin compatible disponible (%s)", strings.Join(skipped, " ; "))
+			return nil, errors.New(ui18n.Tf("wizfield.picker.err_no_compatible", map[string]any{"Reasons": strings.Join(skipped, ui18n.T("wizfield.picker.skipped_sep"))}))
 		}
-		return nil, errors.New("aucun plugin disponible pour cet axe dans ce binaire")
+		return nil, errors.New(ui18n.T("wizfield.picker.err_none_available"))
 	}
 	if len(skipped) > 0 {
-		note := "Options masquées (incompatibles) : " + strings.Join(skipped, " ; ")
+		note := ui18n.Tf("wizfield.picker.hidden_incompatible", map[string]any{"Reasons": strings.Join(skipped, ui18n.T("wizfield.picker.skipped_sep"))})
 		if description != "" {
 			description += "\n" + note
 		} else {
@@ -972,9 +976,9 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 		}
 		desc := description
 		if desc != "" {
-			desc += "\n" + multiSelectKeyHint
+			desc += "\n" + multiSelectKeyHint()
 		} else {
-			desc = multiSelectKeyHint
+			desc = multiSelectKeyHint()
 		}
 		ms := huh.NewMultiSelect[string]().
 			Title(title).
@@ -1008,9 +1012,9 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 	reader := opts.lineInput()
 	for {
 		if len(defNums) > 0 {
-			_, _ = fmt.Fprintf(out, "%s (numéros séparés par des virgules) [%s] : ", title, strings.Join(defNums, ","))
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.multiselect.line_prompt_default", map[string]any{"Title": title, "Defaults": strings.Join(defNums, ",")}))
 		} else {
-			_, _ = fmt.Fprintf(out, "%s (numéros séparés par des virgules) : ", title)
+			_, _ = fmt.Fprint(out, ui18n.Tf("wizfield.multiselect.line_prompt", map[string]any{"Title": title}))
 		}
 		raw, eof, err := readTrimmedLine(reader)
 		if err != nil {
@@ -1023,7 +1027,7 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 				}
 				return defaults, nil
 			}
-			return nil, fmt.Errorf("saisie interrompue pour %q : %w", title, err)
+			return nil, wrapLocalizedError(ui18n.Tf("wizfield.err.input_interrupted", map[string]any{"Label": title, "Err": err}), err)
 		}
 		if raw == "" {
 			var defaults []string
@@ -1063,7 +1067,7 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 				}
 			}
 			if !matched {
-				_, _ = fmt.Fprintf(errOut, "Choix invalide %q ; saisissez des numéros entre 1 et %d.\n", tok, len(compatible))
+				_, _ = fmt.Fprintln(errOut, ui18n.Tf("wizfield.multiselect.invalid_choice_hint", map[string]any{"Raw": tok, "Max": len(compatible)}))
 				valid = false
 				break
 			}
@@ -1072,7 +1076,7 @@ func MultiSelectPluginOptions(title, description string, options []PluginPickerO
 			return chosen, nil
 		}
 		if eof {
-			return nil, fmt.Errorf("sélection invalide pour %q", title)
+			return nil, errors.New(ui18n.Tf("wizfield.multiselect.err_invalid_selection", map[string]any{"Title": title}))
 		}
 	}
 }

@@ -82,12 +82,12 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("combined first run = %d, %v", code, err)
 	}
-	if providerTitle != "[2/6] Provider et clé" {
+	if providerTitle != "[2/6] Provider and key" {
 		t.Fatalf("provider title = %q", providerTitle)
 	}
-	if len(*forms) != 3 || !strings.Contains((*forms)[0], "[1/6] Bienvenue dans codebox") ||
-		!strings.Contains((*forms)[1], "[2/6] Sélection des modèles à utiliser") ||
-		!strings.Contains((*forms)[2], "[2/6] Modèle par défaut") {
+	if len(*forms) != 3 || !strings.Contains((*forms)[0], "[1/6] Welcome to codebox") ||
+		!strings.Contains((*forms)[1], "[2/6] Select models to use") ||
+		!strings.Contains((*forms)[2], "[2/6] Default model") {
 		t.Fatalf("first-run forms = %v", *forms)
 	}
 	if !initOpts.Combined || !initOpts.Set["providers"] || len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderOpenAICompatible {
@@ -256,7 +256,7 @@ func TestCombinedFirstRunRejectsEmbeddingOnlyProviderCatalogue(t *testing.T) {
 	}
 	t.Cleanup(func() { firstRunChooseModelsFn = chooseModels })
 	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "aucun modèle de conversation vérifiable") {
+	if code == 0 || err == nil || !strings.Contains(err.Error(), "no verifiable chat model") {
 		t.Fatalf("embedding-only provider = %d, %v; want verifiable-chat-model error", code, err)
 	}
 }
@@ -535,7 +535,7 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 		if err != nil {
 			t.Fatalf("chooseSetupPlatformsWithTitle: %v", err)
 		}
-		if !strings.Contains(platformView, "Serveur local") || !strings.Contains(platformView, "Ollama détecté (localhost:11434, 2 modèles)") {
+		if !strings.Contains(platformView, "Local server") || !strings.Contains(platformView, "Ollama detected (localhost:11434, 2 models)") {
 			t.Fatalf("step [2/6] platform screen missing detected Ollama:\n%s", platformView)
 		}
 		platformChosen = true
@@ -562,14 +562,14 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 	// Verify step [2/6] showed Ollama models in the model picker and printed checked summary line.
 	sawLocalPicker := false
 	for _, view := range *forms {
-		if strings.Contains(view, "[2/6] Sélection des modèles à utiliser") && strings.Contains(view, "qwen2.5:3b") {
+		if strings.Contains(view, "[2/6] Select models to use") && strings.Contains(view, "qwen2.5:3b") {
 			sawLocalPicker = true
 		}
 	}
 	if !sawLocalPicker {
 		t.Fatalf("expected Ollama models in [2/6] model picker, forms=%v", *forms)
 	}
-	if !strings.Contains(stdout, "[2/6] Provider et clé : Ollama · local/qwen2.5:3b ✅") {
+	if !strings.Contains(stdout, "[2/6] Provider and key: Ollama · local/qwen2.5:3b ✅") {
 		t.Fatalf("step [2/6] summary missing local server:\n%s", stdout)
 	}
 	settingsPath, err := codebox.UserSettingsPath()
@@ -921,7 +921,7 @@ func TestFirstRunDefaultModelRequiresVerifiedChatModel(t *testing.T) {
 	}
 	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
 	model, err := firstRunDefaultModel(t.TempDir(), []codebox.InferenceProvider{provider})
-	if err == nil || model != "" || !strings.Contains(err.Error(), "modèle explicite") {
+	if err == nil || model != "" || !strings.Contains(err.Error(), "explicit model") {
 		t.Fatalf("non-chat default = %q, %v; want explicit-model error", model, err)
 	}
 }
@@ -1012,14 +1012,14 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 		{got: initHarnessStepTitle(opts), want: "[3/6] Agent"},
 		{got: initVMStepTitle(opts), want: "[4/6] Sandbox"},
 		{got: initSkillsStepTitle(opts), want: "[5/6] "},
-		{got: initMCPStepTitle(opts), want: "[6/6] MCP (facultatif)"},
+		{got: initMCPStepTitle(opts), want: "[6/6] MCP (optional)"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("combined title = %q, want %q", tc.got, tc.want)
 		}
 	}
 	for _, view := range views {
-		if strings.Contains(view, "Où enregistrer les skills ?") || strings.Contains(view, "Aucune skill sélectionnée") || strings.Contains(view, "Aucun MCP sélectionné") || strings.Contains(view, "GitHub") {
+		if strings.Contains(view, "Where should skills be saved?") || strings.Contains(view, "No skills selected") || strings.Contains(view, "No MCP selected") || strings.Contains(view, "GitHub") {
 			t.Fatalf("combined flow contains advanced or confirmation screen:\n%s", view)
 		}
 	}
@@ -1227,7 +1227,7 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 					t.Errorf("removed runtime tart must not appear in options: %+v", option)
 				}
 				agent = agent || option.Value == string(codebox.RuntimeAgentVM)
-				if option.Value != string(codebox.RuntimeMicrosandbox) && !strings.Contains(option.Key, "expérimental") {
+				if option.Value != string(codebox.RuntimeMicrosandbox) && !strings.Contains(option.Key, "experimental") {
 					t.Errorf("non-default runtime must be experimental: %+v", option)
 				}
 			}
@@ -1269,7 +1269,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
 	}
 	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
-	catalogueModelWarningFn = func(string, string) (string, error) { return "avertissement de test", nil }
+	catalogueModelWarningFn = func(string, string) (string, error) { return "test warning", nil }
 	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
 
 	t.Run("combined from launch hides file list and long review but keeps warnings", func(t *testing.T) {
@@ -1297,17 +1297,17 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré."} {
+		for _, want := range []string{"[3/6] Agent: OpenCode ✅", "[4/6] Sandbox: Microsandbox ✅", "[5/6] Skills: none ✅", "[6/6] MCP: none ✅", "Project configured."} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("combined FromLaunch stdout missing %q, got:\n%s", want, stdout)
 			}
 		}
-		for _, unwanted := range []string{"Écrit ", "Récapitulatif du projet", "Fichiers modifiés", "L'initialisation ne démarre", "Poursuite du lancement"} {
+		for _, unwanted := range []string{"Wrote ", "Project summary", "Files modified", "Initialization does not start", "Continuing launch"} {
 			if strings.Contains(stdout, unwanted) || strings.Contains(stderr, unwanted) {
 				t.Errorf("combined output leaked %q:\nstdout=%q\nstderr=%q", unwanted, stdout, stderr)
 			}
 		}
-		if !strings.Contains(stderr, "Attention : avertissement de test") {
+		if !strings.Contains(stderr, "Warning: test warning") {
 			t.Fatalf("combined output dropped plan warning: stderr=%q", stderr)
 		}
 	})
@@ -1332,7 +1332,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun standalone combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré.\nLancez l'agent : codebox"} {
+		for _, want := range []string{"[3/6] Agent: OpenCode ✅", "[4/6] Sandbox: Microsandbox ✅", "[5/6] Skills: none ✅", "[6/6] MCP: none ✅", "Project configured.\nStart the agent: codebox"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("standalone combined stdout missing %q, got:\n%s", want, stdout)
 			}
@@ -1360,7 +1360,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun advanced = %d, %v", code, err)
 		}
-		if !strings.Contains(stdout, "Récapitulatif du projet") || !strings.Contains(stdout, "Écrit ") {
+		if !strings.Contains(stdout, "Project summary") || !strings.Contains(stdout, "Wrote ") {
 			t.Fatalf("--advanced must preserve full interactive review, got:\n%s", stdout)
 		}
 	})
@@ -1405,7 +1405,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 		view := ansi.Strip(form.View())
 		*forms = append(*forms, view)
-		if strings.Contains(view, "[2/6] Clé OpenAI Compatible") {
+		if strings.Contains(view, "[2/6] OpenAI Compatible key") {
 			field := form.GetFocusedField()
 			field.Focus()
 			for _, r := range "synthetic-test-key" {
@@ -1426,19 +1426,19 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	// Key screen header and links must be rendered inside Huh (so they clear on submit), never left on stdout.
 	sawKeyForm := false
 	for _, view := range *forms {
-		if strings.Contains(view, "[2/6] Clé OpenAI Compatible") && strings.Contains(view, codebox.DefaultOpenAICompatibleBaseURL) {
+		if strings.Contains(view, "[2/6] OpenAI Compatible key") && strings.Contains(view, codebox.DefaultOpenAICompatibleBaseURL) {
 			sawKeyForm = true
 		}
 	}
 	if !sawKeyForm {
 		t.Fatalf("expected key screen header inside Huh form, forms=%v", *forms)
 	}
-	for _, leaked := range []string{codebox.DefaultOpenAICompatibleBaseURL, "✅ Clé valide.", "déjà enregistrée"} {
+	for _, leaked := range []string{codebox.DefaultOpenAICompatibleBaseURL, "✅ Valid key.", "already saved"} {
 		if strings.Contains(stdout, leaked) {
 			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
 		}
 	}
-	for _, want := range []string{"[1/6] Bienvenue :", "[2/6] Provider et clé :", "✅"} {
+	for _, want := range []string{"[1/6] Welcome:", "[2/6] Provider and key:", "✅"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected checked step line %q in stdout:\n%s", want, stdout)
 		}
@@ -1619,13 +1619,13 @@ func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
 
 	err := firstRunWelcome(home)
 	if err == nil {
-		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
+		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default No; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {
+	if !strings.Contains(rendered, "home directory") || !strings.Contains(rendered, "cd ") {
 		t.Fatalf("firstRunWelcome(HOME) must warn about home directory and suggest cd into a project:\n%s", rendered)
 	}
-	if !strings.Contains(err.Error(), "dossier de projet") {
-		t.Fatalf("abort error = %q, want French project-directory guidance", err.Error())
+	if !strings.Contains(err.Error(), "project directory") {
+		t.Fatalf("abort error = %q, want project-directory guidance", err.Error())
 	}
 }
 
@@ -1640,13 +1640,13 @@ func TestFirstRunWelcomeAllowsExplicitConfirmInHomeDir(t *testing.T) {
 	huhRun = func(form *huh.Form) error {
 		form.Init()
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		// Toggle confirm from default Non to Oui and submit.
+		// Toggle confirm from default No to Yes and submit.
 		_, _ = form.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
 		return nil
 	}
 
 	if err := firstRunWelcome(home); err != nil {
-		t.Fatalf("firstRunWelcome(HOME) with explicit Oui confirmation = %v, want nil", err)
+		t.Fatalf("firstRunWelcome(HOME) with explicit Yes confirmation = %v, want nil", err)
 	}
 }
 
@@ -1673,7 +1673,7 @@ func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
 	if err := firstRunWelcome(project); err != nil {
 		t.Fatalf("firstRunWelcome(~/mon-projet) = %v, want nil", err)
 	}
-	if strings.Contains(rendered, "dossier personnel") {
+	if strings.Contains(rendered, "home directory") {
 		t.Fatalf("project subdirectory under HOME must not trigger home-dir warning:\n%s", rendered)
 	}
 }
@@ -1704,9 +1704,9 @@ func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
 	}
 
 	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default Non; rendered:\n%s", rendered)
+		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default No; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "Dossier : ~") {
+	if !strings.Contains(rendered, "home directory") || !strings.Contains(rendered, "Directory: ~") {
 		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
 	}
 }
@@ -1745,10 +1745,10 @@ func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
 	}
 
 	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default Non; rendered:\n%s", rendered)
+		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default No; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "dossier personnel") {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
+	if !strings.Contains(rendered, "Directory: ~") || !strings.Contains(rendered, "home directory") {
+		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Directory: ~ and warn:\n%s", rendered)
 	}
 }
 
@@ -1828,7 +1828,7 @@ func TestOfferProjectInitAndFirstRunForwardCredentialStore(t *testing.T) {
 			form.Init()
 			_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 			view := ansi.Strip(form.View())
-			if strings.Contains(view, "[2/6] Clé OpenAI Compatible") {
+			if strings.Contains(view, "[2/6] OpenAI Compatible key") {
 				field := form.GetFocusedField()
 				field.Focus()
 				for _, r := range "sk-first-run-file-key" {

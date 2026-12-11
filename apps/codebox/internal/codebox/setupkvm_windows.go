@@ -6,4 +6,4 @@ package codebox
 // default branch runs instead); the stub keeps the file set building.
 func probeKVM() (bool, string) { return false, "" }
 
-func probeKVMFailure() string { return "/dev/kvm n'existe pas sous Windows" }
+func probeKVMFailure() string { return "/dev/kvm does not exist on Windows" }

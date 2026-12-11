@@ -1,0 +1,7 @@
+"mcp.browser_download_note" = "Le navigateur est téléchargé dans la sandbox au premier lancement (environ 2,6 Go). Prévoyez au moins 4 Go de mémoire."
+"mcp.catalogue.chrome_devtools.description" = "navigateur dans la sandbox, pour tester une application web : console, réseau, performances"
+"mcp.catalogue.data_gouv.description" = "rechercher et lire les données de data.gouv.fr"
+"mcp.removed.context7" = "n'est plus proposé par codebox (service privé hors de l'État) ; la sélection existante est conservée mais inactive"
+"mcp.removed.playwright" = "n'est plus proposé par codebox (doublon de chrome-devtools pour tester une application web) ; la sélection existante est conservée mais inactive"
+"mcp.step.intro" = "Un MCP donne à l'agent l'accès à un service ou à un outil."
+"mcp.step.title" = "[4/5] MCP (facultatif)"

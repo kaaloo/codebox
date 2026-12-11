@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 	lipglosstable "charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 	"golang.org/x/term"
 )
@@ -53,7 +55,7 @@ var wizardNoColor bool
 // rendering it: which fields a project gets is the testable part, and it
 // needs no terminal.
 var huhRun = func(form *huh.Form) error {
-	return form.WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap()).
+	return form.WithTheme(codeboxTheme{}).WithKeyMap(codeboxKeyMap()).
 		WithProgramOptions(tea.WithOutput(os.Stdout)).Run()
 }
 
@@ -87,54 +89,54 @@ func (codeboxTheme) Theme(isDark bool) *huh.Styles {
 	return styles
 }
 
-// frenchKeyMap translates the help bar and disables single-select filtering:
-// the wizard's lists are short, and the stock English "/ filter" hint misled
-// testers (#445). Multi-select filtering stays available — the MCP and
-// dotenv lists can grow, and the resize regressions exercise it.
-func frenchKeyMap() *huh.KeyMap {
+// codeboxKeyMap localizes the help bar and disables single-select filtering:
+// the wizard's lists are short, and the stock "/ filter" hint misled testers
+// (#445). Multi-select filtering stays available — the MCP and dotenv lists
+// can grow, and the resize regressions exercise it.
+func codeboxKeyMap() *huh.KeyMap {
 	keys := huh.NewDefaultKeyMap()
-	keys.Quit.SetHelp("ctrl+c", "quitter")
-	keys.Select.Up.SetHelp("↑", "haut")
-	keys.Select.Down.SetHelp("↓", "bas")
+	keys.Quit.SetHelp("ctrl+c", ui18n.T("huh.key.quit"))
+	keys.Select.Up.SetHelp("↑", ui18n.T("huh.key.up"))
+	keys.Select.Down.SetHelp("↓", ui18n.T("huh.key.down"))
 	keys.Select.Filter.SetEnabled(false)
 	keys.Select.SetFilter.SetEnabled(false)
 	keys.Select.ClearFilter.SetEnabled(false)
-	keys.Select.Next.SetHelp("entrée", "continuer")
-	keys.Select.Prev.SetHelp("maj+tab", "précédent")
-	keys.Select.Submit.SetHelp("entrée", "continuer")
-	keys.Select.HalfPageUp.SetHelp("ctrl+u", "½ page haut")
-	keys.Select.HalfPageDown.SetHelp("ctrl+d", "½ page bas")
-	keys.Select.GotoTop.SetHelp("g/début", "début")
-	keys.Select.GotoBottom.SetHelp("G/fin", "fin")
-	keys.MultiSelect.Up.SetHelp("↑", "haut")
-	keys.MultiSelect.Down.SetHelp("↓", "bas")
-	keys.MultiSelect.Toggle.SetHelp("espace", "cocher")
-	keys.MultiSelect.Filter.SetHelp("/", "filtrer")
-	keys.MultiSelect.SetFilter.SetHelp("esc", "valider le filtre")
-	keys.MultiSelect.ClearFilter.SetHelp("esc", "effacer le filtre")
-	keys.MultiSelect.Next.SetHelp("entrée", "continuer")
-	keys.MultiSelect.Prev.SetHelp("maj+tab", "précédent")
-	keys.MultiSelect.Submit.SetHelp("entrée", "continuer")
-	keys.MultiSelect.SelectAll.SetHelp("ctrl+a", "tout cocher")
-	keys.MultiSelect.SelectNone.SetHelp("ctrl+a", "tout décocher")
-	keys.MultiSelect.HalfPageUp.SetHelp("ctrl+u", "½ page haut")
-	keys.MultiSelect.HalfPageDown.SetHelp("ctrl+d", "½ page bas")
-	keys.MultiSelect.GotoTop.SetHelp("g/début", "début")
-	keys.MultiSelect.GotoBottom.SetHelp("G/fin", "fin")
-	keys.Input.AcceptSuggestion.SetHelp("ctrl+e", "compléter")
-	keys.Input.Next.SetHelp("entrée", "continuer")
-	keys.Input.Prev.SetHelp("maj+tab", "précédent")
-	keys.Input.Submit.SetHelp("entrée", "continuer")
-	keys.Confirm.Next.SetHelp("entrée", "continuer")
-	keys.Confirm.Prev.SetHelp("maj+tab", "précédent")
-	keys.Confirm.Submit.SetHelp("entrée", "continuer")
-	keys.Confirm.Toggle.SetHelp("←/→", "choisir")
+	keys.Select.Next.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Select.Prev.SetHelp(ui18n.T("huh.key.shift_tab_key"), ui18n.T("huh.key.prev"))
+	keys.Select.Submit.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Select.HalfPageUp.SetHelp("ctrl+u", ui18n.T("huh.key.half_page_up"))
+	keys.Select.HalfPageDown.SetHelp("ctrl+d", ui18n.T("huh.key.half_page_down"))
+	keys.Select.GotoTop.SetHelp(ui18n.T("huh.key.goto_top_key"), ui18n.T("huh.key.goto_top"))
+	keys.Select.GotoBottom.SetHelp(ui18n.T("huh.key.goto_bottom_key"), ui18n.T("huh.key.goto_bottom"))
+	keys.MultiSelect.Up.SetHelp("↑", ui18n.T("huh.key.up"))
+	keys.MultiSelect.Down.SetHelp("↓", ui18n.T("huh.key.down"))
+	keys.MultiSelect.Toggle.SetHelp(ui18n.T("huh.key.space_key"), ui18n.T("huh.key.toggle"))
+	keys.MultiSelect.Filter.SetHelp("/", ui18n.T("huh.key.filter"))
+	keys.MultiSelect.SetFilter.SetHelp("esc", ui18n.T("huh.key.set_filter"))
+	keys.MultiSelect.ClearFilter.SetHelp("esc", ui18n.T("huh.key.clear_filter"))
+	keys.MultiSelect.Next.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.MultiSelect.Prev.SetHelp(ui18n.T("huh.key.shift_tab_key"), ui18n.T("huh.key.prev"))
+	keys.MultiSelect.Submit.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.MultiSelect.SelectAll.SetHelp("ctrl+a", ui18n.T("huh.key.select_all"))
+	keys.MultiSelect.SelectNone.SetHelp("ctrl+a", ui18n.T("huh.key.select_none"))
+	keys.MultiSelect.HalfPageUp.SetHelp("ctrl+u", ui18n.T("huh.key.half_page_up"))
+	keys.MultiSelect.HalfPageDown.SetHelp("ctrl+d", ui18n.T("huh.key.half_page_down"))
+	keys.MultiSelect.GotoTop.SetHelp(ui18n.T("huh.key.goto_top_key"), ui18n.T("huh.key.goto_top"))
+	keys.MultiSelect.GotoBottom.SetHelp(ui18n.T("huh.key.goto_bottom_key"), ui18n.T("huh.key.goto_bottom"))
+	keys.Input.AcceptSuggestion.SetHelp("ctrl+e", ui18n.T("huh.key.accept_suggestion"))
+	keys.Input.Next.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Input.Prev.SetHelp(ui18n.T("huh.key.shift_tab_key"), ui18n.T("huh.key.prev"))
+	keys.Input.Submit.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Confirm.Next.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Confirm.Prev.SetHelp(ui18n.T("huh.key.shift_tab_key"), ui18n.T("huh.key.prev"))
+	keys.Confirm.Submit.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Confirm.Toggle.SetHelp("←/→", ui18n.T("huh.key.choose"))
 	// Accept/Reject keep their y/n keys and labels: huh's Confirm view
 	// rewrites their help from the field's Affirmative/Negative strings on
-	// every render, and every codebox confirm already says "Oui"/"Non".
-	keys.Note.Next.SetHelp("entrée", "continuer")
-	keys.Note.Prev.SetHelp("maj+tab", "précédent")
-	keys.Note.Submit.SetHelp("entrée", "continuer")
+	// every render, and every codebox confirm sets localized Yes/No labels.
+	keys.Note.Next.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
+	keys.Note.Prev.SetHelp(ui18n.T("huh.key.shift_tab_key"), ui18n.T("huh.key.prev"))
+	keys.Note.Submit.SetHelp(ui18n.T("huh.key.enter_key"), ui18n.T("huh.key.continue"))
 	return keys
 }
 
@@ -143,7 +145,7 @@ func frenchKeyMap() *huh.KeyMap {
 // and nothing else on the screen says so. Testers completed init believing
 // Enter had selected the highlighted item, and the project was created with
 // nothing (#156).
-const multiSelectKeyHint = "Espace ou x pour cocher/décocher ; Entrée pour valider la liste ; / pour filtrer."
+func multiSelectKeyHint() string { return ui18n.T("huh.multiselect.hint") }
 
 // resizeCursorMultiSelect compensates for huh 2.0.3 resizing a MultiSelect's
 // viewport without bringing its current option back into view.
@@ -199,13 +201,23 @@ func keepMultiSelectCursorOnResize(field *huh.MultiSelect[string]) huh.Field {
 	return &resizeCursorMultiSelect{MultiSelect: field}
 }
 
-var initSkillDescriptions = map[string]string{
-	"official/securite-developpement": "règles de sécurité de l'État, issues des guides ANSSI",
-	"official/anssi-guides":           "trouver le bon guide ANSSI et le citer",
-	"official/rgaa":                   "accessibilité numérique (RGAA)",
-	"official/react-dsfr":             "interfaces React au Design System de l'État (DSFR)",
-	"official/lasuite-ui-kit":         "interfaces des applications La Suite (Docs, Drive…)",
-	"official/datagouv-apis":          "utiliser les API de data.gouv.fr",
+func initSkillDescription(id string) string {
+	switch id {
+	case "official/securite-developpement":
+		return ui18n.T("huh.skill.desc.securite_developpement")
+	case "official/anssi-guides":
+		return ui18n.T("huh.skill.desc.anssi_guides")
+	case "official/rgaa":
+		return ui18n.T("huh.skill.desc.rgaa")
+	case "official/react-dsfr":
+		return ui18n.T("huh.skill.desc.react_dsfr")
+	case "official/lasuite-ui-kit":
+		return ui18n.T("huh.skill.desc.lasuite_ui_kit")
+	case "official/datagouv-apis":
+		return ui18n.T("huh.skill.desc.datagouv_apis")
+	default:
+		return ""
+	}
 }
 
 var initSkillOrder = []string{
@@ -221,7 +233,7 @@ func initSkillOptions(catalogue []codebox.ProjectSkill) []huh.Option[string] {
 	options := make([]huh.Option[string], 0, len(initSkillOrder))
 	for _, id := range initSkillOrder {
 		if known[id] {
-			options = append(options, huh.NewOption(strings.TrimPrefix(id, "official/")+"   "+initSkillDescriptions[id], id))
+			options = append(options, huh.NewOption(strings.TrimPrefix(id, "official/")+"   "+initSkillDescription(id), id))
 		}
 	}
 	return options
@@ -258,7 +270,7 @@ func retainedSkillOptions(options []huh.Option[string], selected []string) []huh
 	}
 	for _, id := range selected {
 		if !seen[id] {
-			retained = append(retained, huh.NewOption(id+" (déjà configurée, non proposée)", id))
+			retained = append(retained, huh.NewOption(ui18n.Tf("huh.skill.retained_option", map[string]any{"ID": id}), id))
 			seen[id] = true
 		}
 	}
@@ -299,7 +311,7 @@ func initHarnessStepTitle(opts initOptions) string {
 	if opts.Combined {
 		step = 3
 	}
-	return initStepPrefix(opts, step) + "Agent"
+	return initStepPrefix(opts, step) + ui18n.T("huh.step.agent")
 }
 
 // initVMStepTitle is the VM screen title with the same counter rule as the
@@ -309,7 +321,7 @@ func initVMStepTitle(opts initOptions) string {
 	if opts.Combined {
 		step = 4
 	}
-	return initStepPrefix(opts, step) + "Sandbox"
+	return initStepPrefix(opts, step) + ui18n.T("huh.step.sandbox")
 }
 
 func initSkillsStepTitle(opts initOptions) string {
@@ -321,28 +333,28 @@ func initSkillsStepTitle(opts initOptions) string {
 }
 
 // initMCPStepTitle is the MCP screen title with the same counter rule as the
-// other steps (#312); the base wording is codebox.MCPStepTitle's.
+// other steps (#312); the base wording matches codebox.MCPStepTitle().
 func initMCPStepTitle(opts initOptions) string {
 	step := 4
 	if opts.Combined {
 		step = 6
 	}
-	return initStepPrefix(opts, step) + "MCP (facultatif)"
+	return initStepPrefix(opts, step) + ui18n.T("huh.step.mcp_optional")
 }
 
 // GitHub is conditional on a repository remote and stays outside the six
 // default screens, so the combined flow gives it no contradictory counter.
 func initGitHubStepTitle(opts initOptions) string {
 	if opts.Combined {
-		return "GitHub (facultatif)"
+		return ui18n.T("huh.step.github_optional")
 	}
-	return initStepPrefix(opts, 5) + "GitHub (facultatif)"
+	return initStepPrefix(opts, 5) + ui18n.T("huh.step.github_optional")
 }
 
 func newProjectSkillsMultiSelect(skillOptions []huh.Option[string], value *[]string, stepPrefix string) *huh.MultiSelect[string] {
 	return huh.NewMultiSelect[string]().
 		TitleFunc(func() string { return initSkillsTitle(len(*value), stepPrefix) }, value).
-		Description("Savoir-faire de l'État pour l'agent (https://github.com/etalab-ia/codebox#skills). " + multiSelectKeyHint).
+		Description(ui18n.Tf("huh.skills.description", map[string]any{"Hint": multiSelectKeyHint()})).
 		Height(len(skillOptions) + 10).
 		Filterable(true).
 		Options(skillOptions...).
@@ -350,7 +362,10 @@ func newProjectSkillsMultiSelect(skillOptions []huh.Option[string], value *[]str
 }
 
 func initSkillsTitle(count int, stepPrefix string) string {
-	return fmt.Sprintf("%sSkills (facultatif) — %s", stepPrefix, strings.TrimSuffix(initSkillsCountLabel(count), "."))
+	return ui18n.Tf("huh.skills.title", map[string]any{
+		"Prefix":     stepPrefix,
+		"CountLabel": strings.TrimSuffix(initSkillsCountLabel(count), "."),
+	})
 }
 
 func keepEmptyInitSkillsForRetry(answers *codebox.InitAnswers) {
@@ -386,7 +401,11 @@ func commitInitHuhSkills(opts initOptions, answers *codebox.InitAnswers, skills 
 // var so tests can place the question in the form sequence and script its
 // answer, the same pattern as huhRun.
 var initEmptySkillsConfirmFn = func() (bool, error) {
-	return huhConfirm("Aucune skill sélectionnée. Continuer sans skill ?", "Appuyez sur Entrée pour continuer, ou choisissez non pour revenir à la sélection.", true)
+	return huhConfirm(
+		ui18n.T("huh.skills.empty_confirm.title"),
+		ui18n.T("huh.skills.empty_confirm.description"),
+		true,
+	)
 }
 
 // commitInitHuhMCPs copies the MCP submission into answers. The zero-MCP
@@ -420,21 +439,24 @@ func newInitSkillsGroup(skillOptions []huh.Option[string], skills *[]string, ski
 	}
 	if includeStorage {
 		fields = append(fields, huh.NewSelect[bool]().
-			Title("Où enregistrer les skills ?").
-			Description("Avec le projet : elles sont versionnées et un coéquipier qui clone le projet les retrouve. Sur ce poste uniquement : rien n'est ajouté au repo.").
-			Options(huh.NewOption("Avec le projet", false), huh.NewOption("Sur ce poste uniquement", true)).
+			Title(ui18n.T("huh.skills.storage.title")).
+			Description(ui18n.T("huh.skills.storage.description")).
+			Options(
+				huh.NewOption(ui18n.T("huh.skills.storage.with_project"), false),
+				huh.NewOption(ui18n.T("huh.skills.storage.local_only"), true),
+			).
 			Value(skillsLocalOnly))
 	}
 	if len(fields) == 0 {
 		return nil
 	}
-	return huh.NewGroup(fields...).Title("Skills")
+	return huh.NewGroup(fields...).Title(ui18n.T("huh.skills.group_title"))
 }
 
 func newProjectMCPsMultiSelect(mcpOptions []huh.Option[string], value *[]string, title string) huh.Field {
 	return keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
 		Title(title).
-		Description(codebox.MCPStepIntro + " " + multiSelectKeyHint).
+		Description(codebox.MCPStepIntro() + " " + multiSelectKeyHint()).
 		Height(len(mcpOptions) + 10).
 		Filterable(true).
 		Options(mcpOptions...).
@@ -442,7 +464,7 @@ func newProjectMCPsMultiSelect(mcpOptions []huh.Option[string], value *[]string,
 }
 
 func newProjectMCPsGroup(fields []huh.Field) *huh.Group {
-	return huh.NewGroup(fields...).Title("MCP")
+	return huh.NewGroup(fields...).Title(ui18n.T("huh.mcp.group_title"))
 }
 
 // retainedMCPOptions appends non-selectable options for withdrawn MCP ids
@@ -450,11 +472,11 @@ func newProjectMCPsGroup(fields []huh.Field) *huh.Group {
 // value from its options on submit, so without them a legacy context7 or
 // playwright entry would silently vanish and the write-back would flag a
 // selection change (--replace rewriting the manifest). The label names the
-// withdrawal, matching the review screen's « non repris » row.
+// withdrawal, matching the review screen's inactive row.
 func retainedMCPOptions(options []huh.Option[string], selected []string) []huh.Option[string] {
 	retained := append([]huh.Option[string](nil), options...)
 	for _, id := range selected {
-		reason, removed := codebox.RemovedMCPIDs[id]
+		reason, removed := codebox.RemovedMCPReason(id)
 		if !removed {
 			continue
 		}
@@ -464,12 +486,11 @@ func retainedMCPOptions(options []huh.Option[string], selected []string) []huh.O
 }
 
 // confirmNoMCPsHuh asks the zero-selection confirmation through huh, matching
-// the line wizard's « Continuer sans MCP ? » (O/n, Enter keeps the MCP-less
-// project).
+// the line wizard's "Continue without MCP?" prompt.
 func confirmNoMCPsHuh() (bool, error) {
 	return huhConfirm(
-		"Aucun MCP sélectionné. Continuer sans MCP ?",
-		"L'agent n'aura accès à aucun service distant ni outil de navigateur géré ; un MCP restera ajoutable plus tard.",
+		ui18n.T("huh.mcp.empty_confirm.title"),
+		ui18n.T("huh.mcp.empty_confirm.description"),
 		false,
 	)
 }
@@ -508,8 +529,8 @@ func huhConfirm(title, description string, defaultYes bool) (bool, error) {
 			huh.NewConfirm().
 				Title(title).
 				Description(description).
-				Affirmative("Oui").
-				Negative("Non").
+				Affirmative(ui18n.T("huh.confirm.yes")).
+				Negative(ui18n.T("huh.confirm.no")).
 				Value(&value),
 		),
 	))
@@ -521,7 +542,7 @@ func huhConfirm(title, description string, defaultYes bool) (bool, error) {
 
 func initModelDisplayName(model string) string {
 	if model == "" {
-		return "modèle par défaut de setup"
+		return ui18n.T("huh.model.default_from_setup")
 	}
 	id := canonicalOpenAICompatibleModelRef(model)
 	short := strings.TrimPrefix(id, string(codebox.ProviderOpenAICompatible)+"/")
@@ -545,14 +566,14 @@ func initLocalServerDisplayName(providers []codebox.ProviderSettings) string {
 		}
 		name := strings.TrimSpace(p.Name)
 		if name == "" {
-			name = "Serveur local"
+			name = ui18n.T("huh.local_server.default_name")
 		}
 		if base := strings.TrimSpace(p.BaseURL); base != "" {
 			return fmt.Sprintf("%s (%s)", name, base)
 		}
 		return name
 	}
-	return "aucun"
+	return ui18n.T("huh.local_server.none_short")
 }
 
 func localProviderSetting(providers []codebox.ProviderSettings) (codebox.ProviderSettings, bool) {
@@ -584,38 +605,34 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		memory := resolvedOrDefault(answers.MemoryMB, codebox.RecommendedDefaultGuestMemoryMB(opts.hostMemoryMB))
 		var options []huh.Option[string]
 		if !opts.Set["isolation"] {
-			options = append(options, huh.NewOption("Mode d'isolation : "+isolationDisplayName(iso), "isolation"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.isolation", map[string]any{"Value": isolationDisplayName(iso)}), "isolation"))
 		}
 		if !opts.Set["cpus"] {
-			options = append(options, huh.NewOption(fmt.Sprintf("Processeurs de la sandbox : %d", cpus), "cpus"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.cpus", map[string]any{"CPUs": cpus}), "cpus"))
 		}
 		if !opts.Set["memory-mb"] {
-			options = append(options, huh.NewOption("Mémoire de la sandbox : "+codebox.FormatMemorySize(memory), "memory"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.memory", map[string]any{"Memory": codebox.FormatMemorySize(memory)}), "memory"))
 		}
 		if !opts.Set["model"] {
-			options = append(options, huh.NewOption("Modèle principal : "+initModelDisplayName(answers.Model), "model"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.model", map[string]any{"Model": initModelDisplayName(answers.Model)}), "model"))
 		}
 		if !opts.Set["skills-storage"] {
-			storage := "avec le projet"
+			storage := ui18n.T("huh.advanced.storage.with_project")
 			if answers.SkillsLocalOnly {
-				storage = "sur ce poste uniquement"
+				storage = ui18n.T("huh.advanced.storage.local_only")
 			}
-			options = append(options, huh.NewOption("Stockage des skills : "+storage, "skills-storage"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.skills_storage", map[string]any{"Storage": storage}), "skills-storage"))
 		}
 		if !opts.Set["local-server"] && wizardRuntimeSupportsHostLoopback(reg, effectiveInitRuntimeWithRegistry(reg, answers)) {
-			options = append(options, huh.NewOption("Serveur de modèles local : "+initLocalServerDisplayName(answers.Providers), "local-server"))
+			options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.option.local_server", map[string]any{"Server": initLocalServerDisplayName(answers.Providers)}), "local-server"))
 		}
-		options = append(options, huh.NewOption("Terminer", "back"))
+		options = append(options, huh.NewOption(ui18n.T("huh.advanced.option.done"), "back"))
 		if len(options) == 1 {
 			choice = "back"
 		}
-		description := "Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.\n\n" +
-			"Serveur local : Ollama, LM Studio ou llama.cpp sur ce poste (Microsandbox ; exige une recréation si le port change).\n" +
-			"6 Go conseillés avec chrome-devtools.\n\n" +
-			modelWarning +
-			"\n\n↑ ↓ : choisir un réglage. Entrée : modifier. Échap : terminer."
+		description := ui18n.Tf("huh.advanced.description", map[string]any{"ModelWarning": modelWarning})
 		back, err := runInitAdvancedForm(huh.NewForm(huh.NewGroup(
-			huh.NewSelect[string]().Title("Réglages avancés").Description(description).
+			huh.NewSelect[string]().Title(ui18n.T("huh.advanced.title")).Description(description).
 				Options(options...).Value(&choice),
 		)))
 		if err != nil {
@@ -631,29 +648,35 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		switch choice {
 		case "isolation":
 			input = string(iso)
-			field = huh.NewSelect[string]().Title("Mode d'isolation").
-				Description("complet : l'agent et son interface tournent dans la sandbox. partiel : l'interface tourne sur votre poste, l'agent dans la sandbox.").
-				Options(huh.NewOption("complet (recommandé)", "full"), huh.NewOption("partiel", "backend")).
+			field = huh.NewSelect[string]().Title(ui18n.T("huh.advanced.isolation.title")).
+				Description(ui18n.T("huh.advanced.isolation.description")).
+				Options(
+					huh.NewOption(ui18n.T("huh.advanced.isolation.full_recommended"), "full"),
+					huh.NewOption(ui18n.T("huh.advanced.isolation.backend"), "backend"),
+				).
 				Validate(func(value string) error { return wizardValidateIsolationChoice(reg, value, answers) }).
 				Value(&input)
 		case "cpus":
 			input = strconv.Itoa(cpus)
-			field = huh.NewInput().Title("Processeurs de la sandbox").
-				Description(fmt.Sprintf("De 1 à %d. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", opts.maxCPUs)).
+			field = huh.NewInput().Title(ui18n.T("huh.advanced.cpus.title")).
+				Description(ui18n.Tf("huh.advanced.cpus.description", map[string]any{"Max": opts.maxCPUs})).
 				Validate(func(s string) error { _, _, err := parseGuestCPUsInput(s, opts.maxCPUs); return err }).Value(&input)
 		case "memory":
 			input = codebox.FormatMemorySize(memory)
-			field = huh.NewInput().Title("Mémoire de la sandbox").
-				Description(fmt.Sprintf("Maximum sur ce poste : %s. 6 Go conseillés avec chrome-devtools. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", codebox.FormatMemorySize(opts.maxMemoryMB))).
+			field = huh.NewInput().Title(ui18n.T("huh.advanced.memory.title")).
+				Description(ui18n.Tf("huh.advanced.memory.description", map[string]any{"Max": codebox.FormatMemorySize(opts.maxMemoryMB)})).
 				Validate(func(s string) error { _, _, err := parseGuestMemoryInput(s, opts.maxMemoryMB); return err }).Value(&input)
 		case "model":
 			input = canonicalOpenAICompatibleModelRef(answers.Model)
 			field = newInitModelSelectWithRegistry(reg, answers, &input)
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
-				Title("Où enregistrer les skills ?").
-				Description("Avec le projet : elles sont versionnées avec le projet. Sur ce poste uniquement : rien n'est ajouté au repo.").
-				Options(huh.NewOption("Avec le projet", false), huh.NewOption("Sur ce poste uniquement", true)).
+				Title(ui18n.T("huh.skills.storage.title")).
+				Description(ui18n.T("huh.advanced.skills_storage.description")).
+				Options(
+					huh.NewOption(ui18n.T("huh.skills.storage.with_project"), false),
+					huh.NewOption(ui18n.T("huh.skills.storage.local_only"), true),
+				).
 				Value(&skillStorageInput)
 		case "local-server":
 			detectCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -665,7 +688,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			}
 			field = newInitLocalServerSelect(answers.Providers, detectedLocal, &input)
 		default:
-			return answers, fmt.Errorf("réglage avancé inconnu : %q", choice)
+			return answers, fmt.Errorf("unknown advanced setting: %q", choice)
 		}
 		back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(field)))
 		if err != nil {
@@ -676,8 +699,8 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		}
 		if choice == "model" && input == initCustomModelSentinel {
 			customInput := answers.Model
-			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
-				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
+			customField := huh.NewInput().Title(ui18n.T("huh.advanced.custom_model.title")).
+				Description(ui18n.T("huh.advanced.custom_model.description")).
 				Validate(func(s string) error {
 					_, err := validateInitModelInputForProvidersWithRegistry(initCatalogueContext(opts), reg, answers.Root, answers.Providers, s, effectiveInitHarnessWithRegistry(reg, answers))
 					return err
@@ -696,8 +719,8 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			if cur, ok := localProviderSetting(answers.Providers); ok {
 				customServer = cur.BaseURL
 			}
-			customField := huh.NewInput().Title("Serveur de modèles local").
-				Description("Port local (ex. 11434 pour Ollama, 1234 pour LM Studio) ou URL http://localhost:<port>/v1. Échap : annuler.").
+			customField := huh.NewInput().Title(ui18n.T("huh.advanced.local_server.title")).
+				Description(ui18n.T("huh.advanced.local_server.custom_description")).
 				Validate(func(s string) error {
 					_, err := resolveInitLocalServer(context.Background(), s)
 					return err
@@ -796,7 +819,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 
 func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []codebox.LocalServerCandidate, value *string) *huh.Select[string] {
 	options := []huh.Option[string]{
-		huh.NewOption("Aucun (désactivé — retire le serveur du projet et de ce poste)", initLocalServerNoneSentinel),
+		huh.NewOption(ui18n.T("huh.advanced.local_server.none_option"), initLocalServerNoneSentinel),
 	}
 	seen := map[string]bool{}
 	for _, cand := range detected {
@@ -805,24 +828,26 @@ func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []c
 		}
 		seen[cand.BaseURL] = true
 		label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
-		if len(cand.Models) == 1 {
-			label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
-		} else if len(cand.Models) > 1 {
-			label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
+		if len(cand.Models) > 0 {
+			label = ui18n.Tp("huh.advanced.local_server.detected_models", len(cand.Models), map[string]any{
+				"Name":    cand.Name,
+				"BaseURL": cand.BaseURL,
+				"Count":   len(cand.Models),
+			})
 		}
 		options = append(options, huh.NewOption(label, cand.BaseURL))
 	}
 	if cur, ok := localProviderSetting(providers); ok && strings.TrimSpace(cur.BaseURL) != "" && !seen[cur.BaseURL] {
 		name := strings.TrimSpace(cur.Name)
 		if name == "" {
-			name = "Serveur local"
+			name = ui18n.T("huh.local_server.default_name")
 		}
-		options = append(options, huh.NewOption(fmt.Sprintf("%s — %s (actuel)", name, cur.BaseURL), cur.BaseURL))
+		options = append(options, huh.NewOption(ui18n.Tf("huh.advanced.local_server.current_option", map[string]any{"Name": name, "BaseURL": cur.BaseURL}), cur.BaseURL))
 	}
-	options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
+	options = append(options, huh.NewOption(ui18n.T("huh.advanced.local_server.custom_option"), initLocalServerCustomSentinel))
 	return huh.NewSelect[string]().
-		Title("Serveur de modèles local").
-		Description("Ouvre uniquement le port local choisi vers la sandbox (Microsandbox) pour les modèles locaux. Changer ce réglage sur une sandbox existante exige une recréation.").
+		Title(ui18n.T("huh.advanced.local_server.title")).
+		Description(ui18n.T("huh.advanced.local_server.description")).
 		Options(options...).
 		Value(value)
 }
@@ -835,7 +860,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 
 func newInitModelSelectWithRegistry(reg *plugins.Registry, answers codebox.InitAnswers, value *string) *huh.Select[string] {
 	options := []huh.Option[string]{
-		huh.NewOption("Modèle par défaut", ""),
+		huh.NewOption(ui18n.T("huh.advanced.model.default_option"), ""),
 	}
 	seen := map[string]bool{"": true}
 	addOption := func(label, ref string) {
@@ -869,7 +894,7 @@ func newInitModelSelectWithRegistry(reg *plugins.Registry, answers codebox.InitA
 		if err == nil {
 			name := strings.TrimSpace(localPS.Name)
 			if name == "" {
-				name = "Serveur local"
+				name = ui18n.T("huh.local_server.default_name")
 			}
 			localPrefix := strings.TrimSpace(localPS.ID)
 			if localPrefix == "" {
@@ -885,12 +910,12 @@ func newInitModelSelectWithRegistry(reg *plugins.Registry, answers codebox.InitA
 		addOption(initModelDisplayName(ref), ref)
 	}
 	if cur := canonicalOpenAICompatibleModelRef(answers.Model); cur != "" {
-		addOption(initModelDisplayName(cur)+" (actuel)", cur)
+		addOption(ui18n.Tf("huh.advanced.model.current_option", map[string]any{"Model": initModelDisplayName(cur)}), cur)
 	}
-	options = append(options, huh.NewOption("Saisir un identifiant personnalisé…", initCustomModelSentinel))
+	options = append(options, huh.NewOption(ui18n.T("huh.advanced.model.custom_option"), initCustomModelSentinel))
 	return huh.NewSelect[string]().
-		Title("Modèle principal").
-		Description("Choisissez le modèle principal du projet ou saisissez un identifiant personnalisé ('codebox models'). Échap : annuler.").
+		Title(ui18n.T("huh.advanced.model.title")).
+		Description(ui18n.T("huh.advanced.model.description")).
 		Options(options...).
 		Validate(func(s string) error {
 			if s == initCustomModelSentinel {
@@ -928,9 +953,9 @@ func validateInitModelInputForProvidersWithRegistry(ctx context.Context, reg *pl
 	if wizardAgentRequiresReliableToolStream(reg, agentID) {
 		if reason := codebox.PiUnsupportedModelReason(model); reason != "" {
 			if agentID == string(codebox.HarnessPi) {
-				return "", fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal, ou OpenCode", reason)
+				return "", errors.New(ui18n.Tf("huh.model.unsupported_for_pi", map[string]any{"Reason": reason}))
 			}
-			return "", fmt.Errorf("%s. Ce modèle est écarté pour %s : choisissez un autre modèle principal", reason, wizardAgentDisplayName(reg, agentID))
+			return "", errors.New(ui18n.Tf("huh.model.unsupported_for_agent", map[string]any{"Reason": reason, "Agent": wizardAgentDisplayName(reg, agentID)}))
 		}
 	}
 	return validateCatalogueModelForInit(ctx, root, providers, model)
@@ -938,7 +963,7 @@ func validateInitModelInputForProvidersWithRegistry(ctx context.Context, reg *pl
 
 // The filter distinguishes Escape (back) from Ctrl+C (cancel init).
 var runInitAdvancedForm = func(form *huh.Form) (back bool, err error) {
-	err = form.WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap()).WithShowHelp(false).WithProgramOptions(tea.WithOutput(os.Stdout), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+	err = form.WithTheme(codeboxTheme{}).WithKeyMap(codeboxKeyMap()).WithShowHelp(false).WithProgramOptions(tea.WithOutput(os.Stdout), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
 		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" {
 			back = true
 			return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
@@ -975,13 +1000,13 @@ func askHarnessStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.I
 		harness = wizardDefaultAgentID(reg)
 	}
 	agents := wizardAgentOrder(reg)
-	description := "OpenCode (complet) ou Pi (léger). Détails : https://github.com/etalab-ia/codebox#agent"
+	description := ui18n.T("huh.harness.description_default")
 	if len(agents) != 2 || agents[0].Meta().ID != string(codebox.HarnessOpenCode) || agents[1].Meta().ID != string(codebox.HarnessPi) {
 		names := make([]string, 0, len(agents))
 		for _, ag := range agents {
 			names = append(names, wizardAgentDisplayName(reg, ag.Meta().ID))
 		}
-		description = "Choisissez l'agent de codage (" + strings.Join(names, ", ") + "). Détails : https://github.com/etalab-ia/codebox#agent"
+		description = ui18n.Tf("huh.harness.description_custom", map[string]any{"Agents": strings.Join(names, ", ")})
 	}
 	field := huh.NewSelect[string]().
 		Title(initHarnessStepTitle(opts)).
@@ -1047,10 +1072,13 @@ func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAn
 		goos = reg.GOOS()
 	}
 	selectedRuntime := string(current)
-	description := "Microsandbox : copie filtrée du projet, démarrage rapide. Détails : https://github.com/etalab-ia/codebox#sandbox"
+	description := ui18n.T("huh.vm.description_default")
 	if reg != nil {
 		if p, err := reg.Runtime(string(current)); err == nil && !isBuiltinRuntimeID(p.Meta().ID) && strings.TrimSpace(p.Meta().Description) != "" {
-			description = p.Meta().DisplayName + " : " + strings.TrimSpace(p.Meta().Description) + ". Détails : https://github.com/etalab-ia/codebox#sandbox"
+			description = ui18n.Tf("huh.vm.description_custom", map[string]any{
+				"Name":        p.Meta().DisplayName,
+				"Description": strings.TrimSpace(p.Meta().Description),
+			})
 		}
 	}
 	if notice := wizardRuntimeNotice(context.Background(), reg, current); notice != "" {
@@ -1087,7 +1115,7 @@ func parseGuestCPUsInput(value string, maximum int) (guestCPUs int, useDefault b
 	}
 	guestCPUs, err = strconv.Atoi(value)
 	if err != nil || guestCPUs < 1 || guestCPUs > maximum {
-		return 0, false, fmt.Errorf("entrez un nombre entier de processeurs (de 1 à %d). Maximum sur ce poste : %d processeurs", maximum, maximum)
+		return 0, false, errors.New(ui18n.Tf("huh.resources.cpus_invalid", map[string]any{"Max": maximum}))
 	}
 	return guestCPUs, false, nil
 }
@@ -1099,10 +1127,10 @@ func parseGuestMemoryInput(value string, maximum int) (memoryMB int, useDefault 
 	}
 	memoryMB, err = codebox.ParseMemorySize(value)
 	if err != nil {
-		return 0, false, fmt.Errorf("format attendu : 4096, 4G ou 2.5G")
+		return 0, false, errors.New(ui18n.T("huh.resources.memory_format"))
 	}
 	if memoryMB < 1 || memoryMB > maximum {
-		return 0, false, fmt.Errorf("au moins 1 Mo. Maximum sur ce poste : %s", codebox.FormatMemorySize(maximum))
+		return 0, false, errors.New(ui18n.Tf("huh.resources.memory_range", map[string]any{"Max": codebox.FormatMemorySize(maximum)}))
 	}
 	return memoryMB, false, nil
 }
@@ -1128,7 +1156,7 @@ func huhDiagnosticsDescription(report codebox.DiagnosticsReport) string {
 	var b strings.Builder
 	for _, section := range report.Sections {
 		t := lipglosstable.New().
-			Headers("Contrôle", "État", "Valeur").
+			Headers(ui18n.T("huh.diag.col.check"), ui18n.T("huh.diag.col.status"), ui18n.T("huh.diag.col.value")).
 			Width(huhReviewTableWidth()).
 			StyleFunc(func(row, column int) lipgloss.Style {
 				if row == lipglosstable.HeaderRow || column == 0 {
@@ -1174,7 +1202,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	if !opts.Set["skills"] {
 		catalogue, catalogueErr = projectSkillCatalogueFn(context.Background())
 		if catalogueErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills pinné du projet est indisponible : %v\n", catalogueErr)
+			fmt.Fprintln(os.Stderr, ui18n.Tf("huh.init.skills_catalogue_unavailable", map[string]any{"Err": catalogueErr}))
 		} else {
 			for _, skill := range catalogue {
 				answers.KnownSkills = append(answers.KnownSkills, skill.ID)
@@ -1220,7 +1248,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			return answers, stepErr
 		}
 		if showStepLines && !step3Printed {
-			fmt.Printf("[3/6] Agent : %s ✅\n", wizardAgentDisplayName(opts.registry(), answers.Harness))
+			fmt.Println(ui18n.Tf("huh.init.step3_done", map[string]any{"Agent": wizardAgentDisplayName(opts.registry(), answers.Harness)}))
 			step3Printed = true
 		}
 		answers, stepErr = askVMStepHuh(opts, answers)
@@ -1229,7 +1257,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			return answers, stepErr
 		}
 		if showStepLines && !step4Printed {
-			fmt.Printf("[4/6] Sandbox : %s ✅\n", wizardRuntimeDisplayName(opts.registry(), answers.Runtime))
+			fmt.Println(ui18n.Tf("huh.init.step4_done", map[string]any{"Sandbox": wizardRuntimeDisplayName(opts.registry(), answers.Runtime)}))
 			step4Printed = true
 		}
 		// Local copies the form binds to; written back to answers on success.
@@ -1244,7 +1272,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		if !answers.SkillsSet {
 			current, err := currentProjectSkillSelection(answers.Root, opts.Replace)
 			if err != nil {
-				return answers, fmt.Errorf("impossible de lire les skills actuelles du projet : %w", err)
+				return answers, wrapLocalizedError(ui18n.Tf("huh.init.read_skills_failed", map[string]any{"Err": err}), err)
 			}
 			skills = current
 			// The comparison baseline below must match what the form
@@ -1277,16 +1305,16 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		if !opts.Set["root"] {
 			rootGroup = huh.NewGroup(
 				huh.NewInput().
-					Title("Racine du projet").
-					Description(fmt.Sprintf("Dossier qui contient le manifeste et la configuration de la sandbox. Laissez vide pour conserver %s.", answers.Root)).
+					Title(ui18n.T("huh.init.root.title")).
+					Description(ui18n.Tf("huh.init.root.description", map[string]any{"Root": answers.Root})).
 					Placeholder(answers.Root).
 					Value(&root),
-			).Title("Projet")
+			).Title(ui18n.T("huh.init.root.group_title"))
 		}
 
 		// Runtime, isolation, model, resources and the credential reference
 		// are expert settings: they no longer appear in the default path and
-		// live behind the review's "Réglages avancés" entry (#170).
+		// live behind the review's "Advanced settings" entry (#170).
 
 		skillsGroup := newInitSkillsGroup(skillOptionsPass, &skills, &skillsLocalOnly,
 			!opts.Set["skills"] && !skipSkills, !opts.Combined && !opts.Set["skills-storage"], initSkillsStepTitle(opts))
@@ -1371,7 +1399,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			emptySkillsConfirmed = true
 		}
 		if showStepLines && !step5Printed {
-			fmt.Printf("[5/6] Skills : %s ✅\n", formatInitSelectionSummary(answers.Skills, "aucune"))
+			fmt.Println(ui18n.Tf("huh.init.step5_done", map[string]any{"Skills": formatInitSelectionSummary(answers.Skills, ui18n.T("huh.init.skills_none"))}))
 			step5Printed = true
 		}
 		if mcpGroup != nil {
@@ -1391,7 +1419,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			continue
 		}
 		if showStepLines {
-			fmt.Printf("[6/6] MCP : %s ✅\n", formatInitSelectionSummary(answers.MCPConnectors, "aucun"))
+			fmt.Println(ui18n.Tf("huh.init.step6_done", map[string]any{"MCPs": formatInitSelectionSummary(answers.MCPConnectors, ui18n.T("huh.init.mcp_none"))}))
 		}
 		// The GitHub step is a distinct screen, not a field of the main
 		// form: it renders one of the four situations and verifies on that
@@ -1487,9 +1515,9 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 			// proxy secret transport, so the screen states it rather than
 			// letting the review fail after every other answer (#155).
 			choice := "continue"
-			desc := fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))
+			desc := ui18n.Tf("huh.github.unavailable_agentvm", map[string]any{"Runtime": string(answers.Runtime)})
 			if answers.Runtime != codebox.RuntimeAgentVM {
-				desc = fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl exige une sandbox à espace de travail scellé et proxy de secrets (comme Microsandbox).", wizardRuntimeDisplayName(reg, answers.Runtime))
+				desc = ui18n.Tf("huh.github.unavailable_other", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, answers.Runtime)})
 			}
 			err := huhRun(huh.NewForm(
 				huh.NewGroup(
@@ -1497,10 +1525,10 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 						Title(title).
 						Description(desc),
 					huh.NewSelect[string]().
-						Title("GitHub").
+						Title(ui18n.T("huh.github.select_title")).
 						Options(
-							huh.NewOption("Continuer sans GitHub", "continue"),
-							huh.NewOption("Quitter pour changer de type de sandbox", "quit"),
+							huh.NewOption(ui18n.T("huh.github.option.continue_without"), "continue"),
+							huh.NewOption(ui18n.T("huh.github.option.quit_change_sandbox"), "quit"),
 						).
 						Value(&choice),
 				),
@@ -1509,7 +1537,7 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				return answers, err
 			}
 			if choice == "quit" {
-				return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+				return answers, errors.New(ui18n.T("huh.github.err_aborted"))
 			}
 			answers.GitHubWorkflow = false
 			answers.GitHubRemote = codebox.GitHubRemote{}
@@ -1521,12 +1549,12 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description("Ce projet n'est pas relié à GitHub.\nL'agent travaille sur une copie du projet. Pour récupérer ses modifications dans votre dossier, vous les relirez puis les appliquerez avec : codebox workspace apply"),
+						Description(ui18n.T("huh.github.no_origin.description")),
 					huh.NewSelect[string]().
-						Title("Que voulez-vous faire ?").
+						Title(ui18n.T("huh.github.no_origin.title")).
 						Options(
-							huh.NewOption("Continuer", "continue"),
-							huh.NewOption("Quitter, relier le projet à GitHub, puis relancer : codebox init", "quit"),
+							huh.NewOption(ui18n.T("huh.github.option.continue"), "continue"),
+							huh.NewOption(ui18n.T("huh.github.option.quit_connect_github"), "quit"),
 						).
 						Value(&choice),
 				),
@@ -1535,7 +1563,7 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				return answers, err
 			}
 			if choice == "quit" {
-				return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+				return answers, errors.New(ui18n.T("huh.github.err_aborted"))
 			}
 			answers.GitHubWorkflow = false
 			answers.GitHubRemote = codebox.GitHubRemote{}
@@ -1550,12 +1578,12 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être lu.\nTant qu'il est verrouillé, codebox ne peut pas savoir si un token GitHub est disponible.\n\nDétail : %v", probe.TokenError)),
+						Description(ui18n.Tf("huh.github.token_error.description", map[string]any{"Err": probe.TokenError})),
 					huh.NewSelect[string]().
-						Title("GitHub").
+						Title(ui18n.T("huh.github.select_title")).
 						Options(
-							huh.NewOption("Continuer sans GitHub", "continue"),
-							huh.NewOption("Quitter pour déverrouiller, puis relancer", "quit"),
+							huh.NewOption(ui18n.T("huh.github.option.continue_without"), "continue"),
+							huh.NewOption(ui18n.T("huh.github.option.quit_unlock"), "quit"),
 						).
 						Value(&choice),
 				),
@@ -1564,7 +1592,7 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				return answers, err
 			}
 			if choice == "quit" {
-				return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
+				return answers, errors.New(ui18n.T("huh.github.err_aborted"))
 			}
 			answers.GitHubWorkflow = false
 			answers.GitHubRemote = codebox.GitHubRemote{}
@@ -1576,12 +1604,12 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Repo détecté : %s\nAucun token GitHub n'est enregistré sur ce poste.", gitHubRepoDisplay(probe.Remote))),
+						Description(ui18n.Tf("huh.github.no_token.description", map[string]any{"Repo": gitHubRepoDisplay(probe.Remote)})),
 					huh.NewSelect[string]().
-						Title("Token GitHub").
+						Title(ui18n.T("huh.github.token_title")).
 						Options(
-							huh.NewOption("Plus tard (codebox auth add github)", "later"),
-							huh.NewOption("Ajouter un token maintenant", "add"),
+							huh.NewOption(ui18n.T("huh.github.option.later"), "later"),
+							huh.NewOption(ui18n.T("huh.github.option.add_now"), "add"),
 						).
 						Value(&choice),
 				),
@@ -1612,12 +1640,15 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Repo détecté : %s\nToken GitHub : %s, droits vérifiés sur ce repo ✅", gitHubRepoDisplay(probe.Remote), gitHubAccountLabel(probe))),
+						Description(ui18n.Tf("huh.github.rights_ok.description", map[string]any{
+							"Repo":    gitHubRepoDisplay(probe.Remote),
+							"Account": gitHubAccountLabel(probe),
+						})),
 					huh.NewConfirm().
-						Title("Autoriser l'agent à push ses modifications sur une branche et à ouvrir une pull request en draft sur ce repo ?").
-						Description("Vous gardez la main : rien n'est mergé sans votre accord.").
-						Affirmative("Oui").
-						Negative("Non").
+						Title(ui18n.T("huh.github.rights_ok.confirm_title")).
+						Description(ui18n.T("huh.github.rights_ok.confirm_description")).
+						Affirmative(ui18n.T("huh.confirm.yes")).
+						Negative(ui18n.T("huh.confirm.no")).
 						Value(&yes),
 				),
 			))
@@ -1634,12 +1665,15 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Repo détecté : %s\n%s", gitHubRepoDisplay(probe.Remote), gitHubRightsMessage(probe))),
+						Description(ui18n.Tf("huh.github.rights_other.description", map[string]any{
+							"Repo":    gitHubRepoDisplay(probe.Remote),
+							"Message": gitHubRightsMessage(probe),
+						})),
 					huh.NewSelect[string]().
-						Title("Token GitHub").
+						Title(ui18n.T("huh.github.token_title")).
 						Options(
-							huh.NewOption("Revérifier", "reverify"),
-							huh.NewOption("Continuer sans GitHub", "continue"),
+							huh.NewOption(ui18n.T("huh.github.option.reverify"), "reverify"),
+							huh.NewOption(ui18n.T("huh.github.option.continue_without"), "continue"),
 						).
 						Value(&choice),
 				),

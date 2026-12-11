@@ -71,12 +71,12 @@ func TestResolveInitLocalServerAutoAndPort(t *testing.T) {
 	origDetect := detectLocalModelServersFn
 	t.Cleanup(func() { detectLocalModelServersFn = origDetect })
 
-	// No running local server -> clear one-line French error.
+	// No running local server -> clear one-line English error.
 	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate {
 		return nil
 	}
-	if _, err := resolveInitLocalServer(context.Background(), "auto"); err == nil || !strings.Contains(err.Error(), "aucun serveur local détecté") {
-		t.Fatalf("auto with no server = %v, want one-line French error", err)
+	if _, err := resolveInitLocalServer(context.Background(), "auto"); err == nil || !strings.Contains(err.Error(), "no local server detected") {
+		t.Fatalf("auto with no server = %v, want one-line English error", err)
 	}
 
 	// Running Ollama detected -> returns canonical ProviderLocal.

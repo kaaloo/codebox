@@ -5,6 +5,7 @@ package codebox
 import (
 	"os"
 
+	"github.com/etalab-ia/codebox/apps/codebox/internal/ui18n"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,13 +23,13 @@ func probeKVM() (bool, string) {
 	if err := unix.Access("/dev/kvm", unix.R_OK|unix.W_OK); err != nil {
 		return false, ""
 	}
-	return true, "/dev/kvm présent et accessible"
+	return true, ui18n.T("preflight.kvm.available")
 }
 
 // probeKVMFailure explains the failure for the user.
 func probeKVMFailure() string {
 	if fi, err := osStatKVM(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		return "/dev/kvm existe mais cet utilisateur ne peut pas l'ouvrir : ajoutez-vous au groupe kvm (sudo usermod -aG kvm $USER, puis reconnectez-vous)"
+		return ui18n.T("preflight.kvm.permission_denied")
 	}
-	return "/dev/kvm est absent ou inaccessible : installez le support KVM (sur une machine hébergeant des VM, activez la virtualisation imbriquée)"
+	return ui18n.T("preflight.kvm.missing")
 }

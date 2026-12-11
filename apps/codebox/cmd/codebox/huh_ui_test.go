@@ -52,7 +52,7 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 	assertHint := func(name string, field huh.Field) {
 		t.Helper()
 		content := huh.NewGroup(field).Content()
-		for _, want := range []string{"Espace ou x pour cocher/décocher", "Entrée pour valider la liste"} {
+		for _, want := range []string{"Space or x to toggle", "Enter to confirm the list"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("%s must announce %q in its description, got:\n%s", name, want, content)
 			}
@@ -63,7 +63,7 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 		[]huh.Option[string]{huh.NewOption("pdf", "pdf")}, &skillsValue, "[1/3] "))
 	mcpValue := []string{}
 	assertHint("MCPs", newProjectMCPsMultiSelect(
-		[]huh.Option[string]{huh.NewOption("data-gouv", "data-gouv")}, &mcpValue, codebox.MCPStepTitle))
+		[]huh.Option[string]{huh.NewOption("data-gouv", "data-gouv")}, &mcpValue, codebox.MCPStepTitle()))
 	dotenvValue := []string{}
 	dotenvContent := huh.NewGroup(newDotenvFilesMultiSelect(
 		[]huh.Option[string]{huh.NewOption(".env", ".env")}, &dotenvValue)).Content()
@@ -75,16 +75,16 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 }
 
 // TestProjectMCPsScreenUsesWizardTexts pins QA #301 bloquant 2: the huh MCP
-// screen must render the #168 French texts, and it must take them from the
-// same constants the line wizard prints, so the two renders cannot diverge
-// again. The group title is asserted too: the old "MCPs and storage" header
-// described a storage question that lives on the skills screen.
+// screen must render the shared localized wizard texts from the same helpers
+// the line wizard prints, so the two renders cannot diverge again. The group
+// title is asserted too: the old "MCPs and storage" header described a storage
+// question that lives on the skills screen.
 func TestProjectMCPsScreenUsesWizardTexts(t *testing.T) {
 	mcpValue := []string{}
 	field := newProjectMCPsMultiSelect(
-		[]huh.Option[string]{huh.NewOption("data-gouv — données publiques", "data-gouv")}, &mcpValue, codebox.MCPStepTitle)
+		[]huh.Option[string]{huh.NewOption("data-gouv — public data", "data-gouv")}, &mcpValue, codebox.MCPStepTitle())
 	content := newProjectMCPsGroup([]huh.Field{field}).Content()
-	for _, want := range []string{codebox.MCPStepTitle, codebox.MCPStepIntro, "data-gouv"} {
+	for _, want := range []string{codebox.MCPStepTitle(), codebox.MCPStepIntro(), "data-gouv"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("MCP screen must render %q, got:\n%s", want, content)
 		}
@@ -111,25 +111,25 @@ func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
 		t.Fatalf("skill option count = %d, want 6", len(options))
 	}
 	for i, option := range options {
-		if option.Value != initSkillOrder[i] || !strings.Contains(option.Key, initSkillDescriptions[option.Value]) {
+		if option.Value != initSkillOrder[i] || !strings.Contains(option.Key, initSkillDescription(option.Value)) {
 			t.Errorf("option %d = %q (%q), want %q with its short description", i, option.Key, option.Value, initSkillOrder[i])
 		}
 	}
 	selected := []string{"official/securite-developpement"}
 	localOnly := false
 	content := newInitSkillsGroup(options, &selected, &localOnly, true, true, "[1/3] ").Content()
-	for _, want := range []string{"Espace ou x pour cocher/décocher", "Entrée pour valider", "https://github.com/etalab-ia/codebox#skills"} {
+	for _, want := range []string{"Space or x to toggle", "Enter to confirm", "https://github.com/etalab-ia/codebox#skills"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("skills screen missing %q: %s", want, content)
 		}
 	}
-	if got := initSkillsTitle(1, "[1/3] "); got != "[1/3] Skills (facultatif) — 1 skill sélectionnée" {
+	if got := initSkillsTitle(1, "[1/3] "); got != "[1/3] Skills (optional) — 1 skill selected" {
 		t.Errorf("one-skill title = %q", got)
 	}
-	if got := initSkillsTitle(0, ""); !strings.Contains(got, "0 skills sélectionnées") {
+	if got := initSkillsTitle(0, ""); !strings.Contains(got, "0 skills selected") {
 		t.Errorf("zero-skill title = %q", got)
 	}
-	for _, want := range []string{"Où enregistrer les skills ?", "Avec le projet", "Sur ce poste uniquement", "rien n'est ajouté au repo"} {
+	for _, want := range []string{"Where should skills be saved?", "With the project", "On this host only", "nothing is added to the repository"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("skills screen missing storage detail %q: %s", want, content)
 		}
@@ -280,11 +280,11 @@ func TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry(t *testing.T) {
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 		view := ansi.Strip(form.View())
 		switch {
-		case strings.Contains(view, "OpenCode (complet) ou Pi (léger)"):
+		case strings.Contains(view, "OpenCode (full-featured) or Pi (lightweight)"):
 			// Harness step: keep the default and move on.
 		case strings.Contains(view, "Sandbox"):
 			// VM step: keep the default and move on.
-		case strings.Contains(view, "Aucun MCP sélectionné"):
+		case strings.Contains(view, "No MCP selected"):
 			mcpConfirmations++
 			if mcpConfirmations == 1 {
 				events = append(events, "mcp-decline")
@@ -292,10 +292,10 @@ func TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry(t *testing.T) {
 			}
 			events = append(events, "mcp-accept")
 			_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"}))
-		case strings.Contains(view, "MCP (facultatif)"):
+		case strings.Contains(view, "MCP (optional)"):
 			events = append(events, "mcp-clear")
 			_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Text: " "}))
-		case strings.Contains(view, "Savoir-faire de l'État"):
+		case strings.Contains(view, "French State engineering know-how"):
 			events = append(events, "skills")
 			if !skillsCleared {
 				_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Text: " "}))
@@ -627,7 +627,7 @@ func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 			if _, ok := field.(*huh.Select[string]); !ok {
 				t.Fatalf("expected model select, got %T", field)
 			}
-			// Index 0 is "Modèle par défaut", index 1 is GPT-4o (openai-compatible/gpt-4o).
+			// Index 0 is "Default model", index 1 is GPT-4o (openai-compatible/gpt-4o).
 			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 3:
@@ -666,7 +666,7 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 			}
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		case 2:
-			// Move to the last option ("Saisir un identifiant personnalisé…").
+			// Move to the last option ("Enter a custom identifier…").
 			for i := 0; i < len(codebox.DefaultOpenAICompatibleModels())+1; i++ {
 				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			}
@@ -723,7 +723,7 @@ func TestInitModelInputRefusesUnsupportedModelForPi(t *testing.T) {
 		return "", nil
 	})
 	_, err := validateInitModelInput("project", "openai-compatible/qwen3-coder", codebox.HarnessPi)
-	if err == nil || !strings.Contains(err.Error(), "écarté pour Pi") {
+	if err == nil || !strings.Contains(err.Error(), "excluded for Pi") {
 		t.Fatalf("Pi qwen3-coder validation error = %v, want a refusal naming the harness", err)
 	}
 	if calls != 0 {
@@ -786,7 +786,7 @@ func TestInitRuntimeNoticeNamesOnlySharedRuntimes(t *testing.T) {
 		if !strings.Contains(got, "install-example") {
 			t.Fatalf("missing installation hint: %s", got)
 		}
-		shared := strings.Contains(got, "y compris .env")
+		shared := strings.Contains(got, "including .env")
 		if shared != (rt != codebox.RuntimeMicrosandbox) {
 			t.Fatalf("incorrect sharing warning for %s: %s", rt, got)
 		}
@@ -850,14 +850,14 @@ func TestRetainedSkillOptionsPreserveUnavailablePins(t *testing.T) {
 		t.Fatalf("retained option values = %v, %v, %v", options[0].Value, options[1].Value, options[2].Value)
 	}
 	for _, option := range options[1:] {
-		if !strings.Contains(option.Key, "déjà configurée, non proposée") {
+		if !strings.Contains(option.Key, "already configured, not offered") {
 			t.Errorf("retained option %q is not distinguished from new choices", option.Key)
 		}
 	}
 	selected := []string{"official/securite-developpement", "official/rgaa", "experimental/rag-parse"}
 	localOnly := false
 	content := newInitSkillsGroup(options, &selected, &localOnly, true, false, "").Content()
-	for _, id := range []string{"official/rgaa (déjà configurée, non proposée)", "experimental/rag-parse (déjà configurée, non proposée)"} {
+	for _, id := range []string{"official/rgaa (already configured, not offered)", "experimental/rag-parse (already configured, not offered)"} {
 		if !strings.Contains(content, id) {
 			t.Errorf("retained option is missing from the form: %s", content)
 		}
@@ -888,8 +888,8 @@ func TestDecliningNoSkillsConfirmationKeepsTheReselectionEmpty(t *testing.T) {
 
 func TestRetainedMCPOptions(t *testing.T) {
 	options := []huh.Option[string]{
-		huh.NewOption("data-gouv — rechercher les données", "data-gouv"),
-		huh.NewOption("chrome-devtools — navigateur", "chrome-devtools"),
+		huh.NewOption("data-gouv — search data", "data-gouv"),
+		huh.NewOption("chrome-devtools — browser", "chrome-devtools"),
 	}
 	// A withdrawn id still referenced by the manifest is appended as a
 	// retained option labelled with its withdrawal reason; offered ids are
@@ -901,7 +901,7 @@ func TestRetainedMCPOptions(t *testing.T) {
 	if got[2].Value != "context7" {
 		t.Fatalf("expected retained option value context7, got %q", got[2].Value)
 	}
-	if !strings.Contains(got[2].Key, "n'est plus proposé par codebox") {
+	if !strings.Contains(got[2].Key, "is no longer offered by codebox") {
 		t.Fatalf("retained option label must name the withdrawal, got %q", got[2].Key)
 	}
 	if len(options) != 2 {
