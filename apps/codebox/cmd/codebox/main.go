@@ -98,6 +98,124 @@ func resolveCLILocale(flagLang, userLang string, lookup func(string) (string, bo
 	return resolved, nil
 }
 
+// subcommandsCapturingArgs lists subcommands whose trailing argv tokens are
+// captured verbatim by parseArgs rather than parsed as top-level flags.
+var subcommandsCapturingArgs = map[string]bool{
+	"config":    true,
+	"ports":     true,
+	"secrets":   true,
+	"auth":      true,
+	"bindings":  true,
+	"workspace": true,
+	"init":      true,
+	"trust":     true,
+	"models":    true,
+	"setup":     true,
+	"stats":     true,
+	"update":    true,
+	"plugins":   true,
+}
+
+// extractTopLevelLangFlag scans top-level argv for a single unambiguous --lang
+// value before parseArgs runs, mirroring parseArgs's value-taking flags and
+// subcommand capture boundaries so parser errors render in the requested
+// locale.
+func extractTopLevelLangFlag(args []string) (value string, conflicting bool) {
+	actionSet := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--runtime" || a == "--agent" || a == "--credential-store" || a == "--isolation" || a == "--network":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case strings.HasPrefix(a, "--runtime=") ||
+			strings.HasPrefix(a, "--agent=") ||
+			strings.HasPrefix(a, "--credential-store=") ||
+			strings.HasPrefix(a, "--isolation=") ||
+			strings.HasPrefix(a, "--network="):
+			// Value is inline; do not consume the next argument.
+		case a == "--lang" || strings.HasPrefix(a, "--lang="):
+			v := ""
+			if a == "--lang" {
+				if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+					i++
+					v = strings.TrimSpace(args[i])
+				}
+			} else {
+				v = strings.TrimSpace(strings.TrimPrefix(a, "--lang="))
+			}
+			if v != "" {
+				if value != "" && value != v {
+					conflicting = true
+				} else {
+					value = v
+				}
+			}
+		case a == "-h" || a == "--help":
+			actionSet = true
+		case !actionSet && subcommandsCapturingArgs[a]:
+			// Everything after a capturing subcommand belongs to it.
+			return value, conflicting
+		case !actionSet && (a == "mcp" || actionNames[a]):
+			actionSet = true
+		}
+	}
+	return value, conflicting
+}
+
+// resolveFallbackLocale resolves the highest-precedence valid non-flag locale
+// source (CODEBOX_LANG, saved settings.json language, or OS locale) for
+// rendering parser and fail-closed locale errors when --lang is absent,
+// conflicting, or invalid. It returns ok=false when only the default fallback
+// would apply so callers preserve any active locale.
+func resolveFallbackLocale(lookup func(string) (string, bool)) (i18n.ResolvedLocale, bool) {
+	if lookup != nil {
+		if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+			if tag, code, err := i18n.ParseSupported(v); err == nil {
+				return i18n.ResolvedLocale{Tag: tag, Code: code, Source: i18n.SourceEnv, Raw: strings.TrimSpace(v)}, true
+			}
+		}
+	}
+	if settingsPath, err := core.UserSettingsPath(); err == nil {
+		if us, rerr := core.ReadUserSettings(settingsPath); rerr == nil && strings.TrimSpace(us.Language) != "" {
+			if tag, code, err := i18n.ParseSupported(us.Language); err == nil {
+				return i18n.ResolvedLocale{Tag: tag, Code: code, Source: i18n.SourceUser, Raw: strings.TrimSpace(us.Language)}, true
+			}
+		}
+	}
+	if lookup != nil {
+		osOnlyLookup := func(k string) (string, bool) {
+			if k == i18n.EnvLang {
+				return "", false
+			}
+			return lookup(k)
+		}
+		if resolved, err := i18n.ResolveLocale(i18n.ResolveInput{Env: osOnlyLookup}); err == nil && resolved.Source == i18n.SourceOS {
+			return resolved, true
+		}
+	}
+	return i18n.ResolvedLocale{}, false
+}
+
+// preResolveLocaleForParse sets the active UI locale before parseArgs runs so
+// argument-parsing errors and fail-closed startup locale rejections render in
+// the user's selected locale (--lang > CODEBOX_LANG > settings.json > OS).
+// Authoritative fail-closed validation still runs via resolveStartupLocale
+// immediately after parseArgs succeeds.
+func preResolveLocaleForParse(args []string, lookup func(string) (string, bool)) {
+	flagLang, conflicting := extractTopLevelLangFlag(args)
+	if !conflicting {
+		if resolved, err := resolveStartupLocale(flagLang, lookup); err == nil {
+			i18n.SetLocale(resolved.Tag)
+			return
+		}
+	}
+	if resolved, ok := resolveFallbackLocale(lookup); ok {
+		i18n.SetLocale(resolved.Tag)
+	}
+}
+
 func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// Hidden flag for CI (msb-runtime-watch workflow): prints the Microsandbox
 	// SDK version the binary embeds, without touching config or runtimes.
@@ -117,6 +235,10 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 		_ = codebox.FlushStats(context.Background(), codebox.DefaultFS, codebox.DefaultStateDir())
 		return 0, nil
 	}
+
+	// Pre-resolve the active UI locale before parseArgs runs so parser errors
+	// and fail-closed locale rejections render in the user's requested locale.
+	preResolveLocaleForParse(args, os.LookupEnv)
 
 	// Parse arguments before any config load: `config explain` reports the
 	// resolver's view (flags > CODEBOX_* env > project > user > default) using

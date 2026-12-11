@@ -327,3 +327,133 @@ func TestStartupFailsClosedOnInvalidSavedLanguage(t *testing.T) {
 		t.Fatalf("run(--lang en version) with invalid saved language = (%d, %v), want (0, nil)", code, err)
 	}
 }
+
+func TestParseErrorsRespectResolvedLocale(t *testing.T) {
+	t.Run("explicit --lang before broken flag", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		code, err, _ := captureRunOutput(t, "--lang", "fr", "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime exige un identifiant de runtime") {
+			t.Fatalf("run(--lang fr --runtime) = (%d, %v), want exit 2 with French missing-runtime error", code, err)
+		}
+	})
+
+	t.Run("explicit --lang after broken flag and = variant", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		for _, args := range [][]string{
+			{"--runtime", "--lang", "fr"},
+			{"--lang=fr-CA", "--runtime"},
+			{"--runtime", "config", "--lang", "fr", "--bogus"},
+		} {
+			i18n.SetLocale(i18n.LocaleEnglish)
+			code, err, _ := captureRunOutput(t, args...)
+			if code != 2 || err == nil {
+				t.Fatalf("run(%v) = (%d, %v), want exit 2 error", args, code, err)
+			}
+			want := "--runtime exige un identifiant de runtime"
+			if args[len(args)-1] == "--bogus" {
+				want = "Argument inconnu : --bogus"
+			}
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("run(%v) = %q, want substring %q", args, err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("CODEBOX_LANG env applies to parser errors", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		t.Setenv(i18n.EnvLang, "fr")
+
+		code, err, _ := captureRunOutput(t, "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime exige un identifiant de runtime") {
+			t.Fatalf("CODEBOX_LANG=fr run(--runtime) = (%d, %v), want exit 2 with French error", code, err)
+		}
+
+		// Higher-priority --lang en still overrides CODEBOX_LANG=fr.
+		code, err, _ = captureRunOutput(t, "--lang", "en", "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime requires a runtime ID") {
+			t.Fatalf("CODEBOX_LANG=fr run(--lang en --runtime) = (%d, %v), want exit 2 with English error", code, err)
+		}
+	})
+
+	t.Run("saved user language applies to parser and fail-closed locale errors", func(t *testing.T) {
+		_, settingsPath := setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		if err := core.WriteUserSettings(settingsPath, core.UserSettings{
+			SchemaVersion: core.UserSettingsSchemaVersion,
+			Language:      "fr",
+		}); err != nil {
+			t.Fatalf("WriteUserSettings: %v", err)
+		}
+
+		for _, tc := range []struct {
+			args        []string
+			wantContain string
+		}{
+			{[]string{"--runtime"}, "--runtime exige un identifiant de runtime"},
+			{[]string{"--lang"}, "--lang exige une langue"},
+			{[]string{"--lang", "en", "--lang", "fr", "--runtime"}, "Sélectionnez exactement une langue"},
+			{[]string{"--lang", "de", "version"}, "langue non prise en charge"},
+			{[]string{"--lang", "en", "--runtime"}, "--runtime requires a runtime ID"},
+		} {
+			i18n.SetLocale(i18n.LocaleEnglish)
+			code, err, _ := captureRunOutput(t, tc.args...)
+			if code != 2 || err == nil || !strings.Contains(err.Error(), tc.wantContain) {
+				t.Errorf("saved fr run(%v) = (%d, %v), want exit 2 containing %q", tc.args, code, err, tc.wantContain)
+			}
+		}
+	})
+
+	t.Run("OS locale applies to parser errors and does not leak across runs", func(t *testing.T) {
+		setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+		t.Setenv("LANG", "fr_FR.UTF-8")
+
+		code, err, _ := captureRunOutput(t, "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime exige un identifiant de runtime") {
+			t.Fatalf("LANG=fr_FR.UTF-8 run(--runtime) = (%d, %v), want exit 2 with French error", code, err)
+		}
+
+		// Clearing LANG on a subsequent invocation must revert to English default
+		// rather than keeping the previous run's French locale.
+		t.Setenv("LANG", "")
+		code, err, _ = captureRunOutput(t, "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime requires a runtime ID") {
+			t.Fatalf("cleared LANG run(--runtime) = (%d, %v), want exit 2 with English default error", code, err)
+		}
+	})
+
+	t.Run("subcommand args do not leak as global --lang and explicit --lang overrides invalid settings", func(t *testing.T) {
+		_, settingsPath := setupTestEnv(t)
+		i18ntest.ClearLocaleEnv(t)
+		i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+		// --lang after `config` belongs to the config subcommand, not top-level argv.
+		code, err, _ := captureRunOutput(t, "config", "--lang", "fr")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "Unknown config command: --lang") {
+			t.Fatalf("run(config --lang fr) = (%d, %v), want English unknown config command error", code, err)
+		}
+
+		// Explicit --lang fr still overrides an invalid saved settings.json language on parse errors.
+		if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settingsPath, []byte(`{"schemaVersion":3,"language":"de"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		i18n.SetLocale(i18n.LocaleEnglish)
+		code, err, _ = captureRunOutput(t, "--lang", "fr", "--runtime")
+		if code != 2 || err == nil || !strings.Contains(err.Error(), "--runtime exige un identifiant de runtime") {
+			t.Fatalf("invalid saved lang + run(--lang fr --runtime) = (%d, %v), want French missing-runtime error", code, err)
+		}
+	})
+}
