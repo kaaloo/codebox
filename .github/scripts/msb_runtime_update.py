@@ -37,8 +37,8 @@ ASSET_PLATFORMS = {
     "microsandbox-windows-x86_64.tar.gz": ("windows", "amd64"),
 }
 
-RUNTIME_SOURCE = "apps/codebox/internal/codebox/msb_runtime_install.go"
-RUNTIME_TEST = "apps/codebox/internal/codebox/msb_runtime_install_test.go"
+RUNTIME_SOURCE = "plugins/runtime/microsandbox/runtime_install.go"
+RUNTIME_TEST = "plugins/runtime/microsandbox/runtime_install_test.go"
 PLUGIN_DIR = "plugins/runtime/microsandbox"
 NATIVE_DIR = "apps/codebox/tests/integration/project-secrets/native"
 SDK_MODULES = (PLUGIN_DIR, "apps/codebox", NATIVE_DIR)
@@ -208,7 +208,7 @@ def write_pr_body(
         f"{cooldown_line}\n"
         f"Closes #{issue_number}\n\n"
         "<details><summary>Update details</summary>\n\n"
-        "- Main and native-kit Go module pins, including `go.sum`\n"
+        "- Microsandbox plugin, CLI, and native-kit Go module pins, including `go.sum`\n"
         "- Runtime version, release URL, five embedded digests, and digest test table\n"
         "- Runtime and native-kit documentation\n\n"
         "| Archive | Verified SHA-256 |\n|---|---|\n"

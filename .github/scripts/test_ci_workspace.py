@@ -371,5 +371,56 @@ class UpstreamUpdateTest(unittest.TestCase):
                 CI_WS.test_upstream_update(Path(tmp), target="unknown", run_cmd=FakeRunner(lambda c, w, e, cap: make_completed(c)))
 
 
+class VerifyPureGoTest(unittest.TestCase):
+    def test_verify_pure_go_happy_path_sets_cgo_zero_and_checks_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def handler(cmd, cwd, env, cap):
+                if len(cmd) >= 3 and cmd[1:] == ["plugins", "--json"]:
+                    return make_completed(cmd, stdout=json.dumps({"runtimes": [{"id": "agent-vm"}]}))
+                if len(cmd) >= 2 and cmd[1] == "-print-msb-sdk-version":
+                    return make_completed(cmd, returncode=1, stderr="non compilé")
+                return make_completed(cmd)
+
+            runner = FakeRunner(handler)
+            CI_WS.verify_pure_go(root, run_cmd=runner, base_env={"PATH": "/usr/bin"})
+            self.assertEqual(4, len(runner.calls))
+            self.assertEqual("0", runner.calls[0][2]["CGO_ENABLED"])
+            self.assertEqual("build", runner.calls[0][0][3])
+            self.assertIn("no_microsandbox", runner.calls[0][0])
+            self.assertEqual(["plugins", "--json"], runner.calls[1][0][1:])
+            self.assertEqual(["-print-msb-sdk-version"], runner.calls[2][0][1:])
+            self.assertEqual("0", runner.calls[3][2]["CGO_ENABLED"])
+            self.assertEqual("test", runner.calls[3][0][3])
+            self.assertIn(CI_WS.PURE_GO_TEST_PATTERN, runner.calls[3][0])
+
+    def test_verify_pure_go_fails_if_microsandbox_registered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def handler(cmd, cwd, env, cap):
+                if len(cmd) >= 3 and cmd[1:] == ["plugins", "--json"]:
+                    return make_completed(cmd, stdout=json.dumps({"runtimes": [{"id": "microsandbox"}]}))
+                return make_completed(cmd)
+
+            with self.assertRaisesRegex(CI_WS.WorkspaceError, "unexpectedly registered microsandbox"):
+                CI_WS.verify_pure_go(root, run_cmd=FakeRunner(handler), base_env={"PATH": "/usr/bin"})
+
+    def test_verify_pure_go_fails_if_print_msb_sdk_version_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def handler(cmd, cwd, env, cap):
+                if len(cmd) >= 3 and cmd[1:] == ["plugins", "--json"]:
+                    return make_completed(cmd, stdout=json.dumps({"runtimes": [{"id": "agent-vm"}]}))
+                if len(cmd) >= 2 and cmd[1] == "-print-msb-sdk-version":
+                    return make_completed(cmd, returncode=0, stdout="0.8.4\n")
+                return make_completed(cmd)
+
+            with self.assertRaisesRegex(CI_WS.WorkspaceError, "expected -print-msb-sdk-version to fail"):
+                CI_WS.verify_pure_go(root, run_cmd=FakeRunner(handler), base_env={"PATH": "/usr/bin"})
+
+
 if __name__ == "__main__":
     unittest.main()

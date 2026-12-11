@@ -35,7 +35,7 @@ Défauts découverts ensuite et corrigés dans le même esprit :
 
 Contrats comportementaux reproduits : secrets absents des arguments de processus ; isolation par préfixe `opencode-` ; endpoints de santé ; relance du backend (SIGTERM puis SIGKILL après 10 sondes) ; détection des runtimes actifs et résolution de conflits.
 
-Le SDK embarque une bibliothèque FFI propre à chaque plateforme et nécessite CGO. Les binaires de publication sont donc construits sur des runners natifs pour macOS arm64, Linux amd64/arm64 et Windows amd64/arm64. macOS Intel n'est pas publié : le SDK Microsandbox 0.7.6 ne fournit pas de bibliothèque FFI pour `darwin/amd64`.
+Le SDK Microsandbox embarque une bibliothèque FFI propre à chaque plateforme et nécessite CGO ; il est isolé dans le module `plugins/runtime/microsandbox`. Les binaires de publication complets sont donc construits sur des runners natifs pour macOS arm64, Linux amd64/arm64 et Windows amd64/arm64. macOS Intel n'est pas publié : le SDK Microsandbox ne fournit pas de bibliothèque FFI pour `darwin/amd64`. Exclure ce plugin via `-tags no_microsandbox` permet en revanche une compilation pure Go (`CGO_ENABLED=0`).
 
 ```bash
 moon run :fmt-check :vet
@@ -48,6 +48,9 @@ for dir in plugins/*/*; do GOWORK=off go -C "$dir" test -race ./...; done
 
 # Compilation sur la plateforme cible (CGO activé)
 CGO_ENABLED=1 go -C apps/codebox build -trimpath -ldflags="-s -w" -o ../../codebox ./cmd/codebox
+
+# Compilation pure Go sans le plugin Microsandbox
+CGO_ENABLED=0 go -C apps/codebox build -tags no_microsandbox -o ../../codebox-purego ./cmd/codebox
 ```
 
 ## Hooks pre-commit
@@ -107,8 +110,8 @@ Le runtime évolue indépendamment du CLI. `codebox` télécharge les archives d
 
 **Montée de version du SDK (PR revue).** La PR met à jour ensemble :
 
-1. Les pins `github.com/superradcompany/microsandbox/sdk/go` et les `go.sum` du module principal et du kit natif.
-2. `msbRuntimeVersion`, `msbRuntimeReleaseURL`, les cinq empreintes et leur table de test, ainsi que les versions documentées et le kit natif candidat. `TestMSBRuntimeVersionMatchesSDK` et `TestProjectSecretNativeKitMatchesRuntimeSDK` bloquent un décalage.
+1. Les pins `github.com/superradcompany/microsandbox/sdk/go` et les `go.sum` du plugin `plugins/runtime/microsandbox`, du module CLI `apps/codebox` et du kit natif.
+2. `msbRuntimeVersion`, `msbRuntimeReleaseURL`, les cinq empreintes et leur table de test dans `plugins/runtime/microsandbox/runtime_install*.go`, ainsi que les versions documentées et le kit natif candidat. `TestMSBRuntimeVersionMatchesSDK` et `TestProjectSecretNativeKitMatchesRuntimeSDK` bloquent un décalage.
 3. Le corps de PR porte les empreintes vérifiées, un lien de fermeture vers l'issue de suivi et la version de la dernière preuve native. La revue doit aussi examiner les changements amont : les contrôles mécaniques ne prouvent pas l'absence de régression du runtime.
 
 **Preuves natives historiques.** `TestProjectSecretNativeEvidenceIntegrity` vérifie l'intégrité des transcripts macOS à la version qu'ils ont réellement exercée. Une montée de version ne les réécrit pas et ne prétend pas les rafraîchir. Pour une nouvelle qualification macOS, suivre `apps/codebox/tests/integration/project-secrets/native/README.md` et fournir `CODEBOX_QUALIFICATION_SOURCE` avec le SHA complet de la révision testée. Les nouveaux transcripts et leur empreinte ne peuvent venir que d'exécutions réelles.

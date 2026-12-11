@@ -8,8 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,25 +78,6 @@ func (c SDKClient) Doctor(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("microsandbox doctor : %w", err)
 	}
 	return string(output), fmt.Errorf("microsandbox doctor : %w : %s", err, detail)
-}
-
-func msbRuntimeBinary() (string, error) {
-	if path := os.Getenv("MSB_PATH"); path != "" {
-		return path, nil
-	}
-	home := os.Getenv("MSB_HOME")
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("résolution du répertoire personnel : %w", err)
-		}
-		home = filepath.Join(userHome, ".microsandbox")
-	}
-	name := "msb"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return filepath.Join(home, "bin", name), nil
 }
 
 func (SDKClient) Lookup(ctx context.Context, name string) (SandboxInfo, bool, error) {

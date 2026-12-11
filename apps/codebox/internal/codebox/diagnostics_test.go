@@ -468,11 +468,18 @@ func TestDiagnosticsValidatesExplicitRuntimeWithoutManagedInstall(t *testing.T) 
 	if runtime.GOOS == "windows" {
 		t.Skip("shell runtime fixture is Unix-only")
 	}
+	if !microsandboxCompiled {
+		t.Skip("microsandbox runtime excluded (-tags no_microsandbox)")
+	}
+	rtVersion := MSBRuntimeVersion()
+	if rtVersion == "" {
+		t.Fatal("MSBRuntimeVersion() is empty in a Microsandbox-enabled build")
+	}
 	setupDiagnosticsEnv(t)
 	dir := t.TempDir()
 	msbPath := filepath.Join(dir, "msb")
 	libPath := filepath.Join(dir, "libkrunfw")
-	if err := os.WriteFile(msbPath, []byte("#!/bin/sh\necho 'msb "+msbRuntimeVersion+"'\n"), 0o755); err != nil {
+	if err := os.WriteFile(msbPath, []byte("#!/bin/sh\necho 'msb "+rtVersion+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(libPath, []byte("library"), 0o644); err != nil {

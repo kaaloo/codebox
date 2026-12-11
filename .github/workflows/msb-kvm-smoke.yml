@@ -65,7 +65,7 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Run real Microsandbox libkrun KVM smoke test
         env:

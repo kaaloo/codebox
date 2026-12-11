@@ -1,11 +1,11 @@
 // Package microsandbox implements the Microsandbox Sandbox Runtime plugin
-// (plugin.RuntimePlugin, plugin.InstancePortInspector, plugin.RuntimeInstance,
-// plugin.Reconciler, plugin.PortInspector, plugin.DesiredPortReporter,
-// plugin.GuestSession, and plugin.StreamExecutor).
+// (plugins.RuntimePlugin, plugins.InstancePortInspector, plugins.RuntimeInstance,
+// plugins.Reconciler, plugins.PortInspector, plugins.DesiredPortReporter,
+// plugins.GuestSession, and plugins.StreamExecutor).
 //
-// It depends exclusively on internal/plugin, rtutil, the Microsandbox Go SDK,
-// and the Go standard library — never on internal/core, internal/codebox, or
-// any coding agent or inference provider plugin.
+// It depends exclusively on packages/plugins, packages/plugins/rtutil, the
+// Microsandbox Go SDK, golang.org/x/term, and the Go standard library — never
+// on apps/* or any other plugin.
 package microsandbox
 
 import (
@@ -220,7 +220,12 @@ type Plugin struct {
 // New constructs a Microsandbox RuntimePlugin configured with opts.
 func New(opts ...Option) *Plugin {
 	p := &Plugin{
-		client: SDKClient{},
+		client: SDKClient{
+			EnsureInstalledFn:   EnsureRuntime,
+			ValidateInstalledFn: ValidateInstalledRuntime,
+		},
+		runtimeInstaller: EnsureRuntime,
+		runtimeValidator: ValidateInstalledRuntime,
 		checkInstalled: func(_ context.Context) (bool, string) {
 			_, err := msb.ResolveRuntime(msb.RuntimeConfig{})
 			return err == nil, ""

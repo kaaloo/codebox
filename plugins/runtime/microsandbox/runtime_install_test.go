@@ -1,4 +1,4 @@
-package codebox
+package microsandbox
 
 import (
 	"archive/tar"
@@ -214,7 +214,7 @@ func TestManagedMSBRuntimeTrustMarker(t *testing.T) {
 	}
 }
 
-func TestRuntimeInstallCheckRecognizesManagedMicrosandbox(t *testing.T) {
+func TestValidateInstalledRuntimeRecognizesManagedMicrosandbox(t *testing.T) {
 	artifact, err := msbRuntimeArtifactFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Skipf("unsupported test platform: %v", err)
@@ -223,8 +223,8 @@ func TestRuntimeInstallCheckRecognizesManagedMicrosandbox(t *testing.T) {
 	t.Setenv("MSB_HOME", home)
 	t.Setenv("MSB_PATH", "")
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
-	if installed, hint := RuntimeInstallCheck(RuntimeMicrosandbox); installed || hint != "" {
-		t.Fatalf("missing runtime check = %v, %q; want false, \"\"", installed, hint)
+	if err := ValidateInstalledRuntime(context.Background()); err == nil {
+		t.Fatal("missing runtime validation succeeded; want error")
 	}
 	archive := runtimeArchive(t, map[string]string{artifact.msbName: "runtime", artifact.libName: "library"})
 	if err := extractMSBRuntime(bytes.NewReader(archive), home, artifact); err != nil {
@@ -233,13 +233,13 @@ func TestRuntimeInstallCheckRecognizesManagedMicrosandbox(t *testing.T) {
 	if err := writeMSBRuntimeMarker(home, artifact); err != nil {
 		t.Fatal(err)
 	}
-	if installed, _ := RuntimeInstallCheck(RuntimeMicrosandbox); !installed {
-		t.Fatal("a trusted managed runtime must be recognized")
+	if err := ValidateInstalledRuntime(context.Background()); err != nil {
+		t.Fatalf("a trusted managed runtime must be recognized, got: %v", err)
 	}
 	// An explicit but broken override must not be hidden by the managed copy.
 	t.Setenv("MSB_PATH", filepath.Join(home, "missing"))
-	if installed, _ := RuntimeInstallCheck(RuntimeMicrosandbox); installed {
-		t.Fatal("an invalid explicit runtime override must be reported")
+	if err := ValidateInstalledRuntime(context.Background()); err == nil {
+		t.Fatal("an invalid explicit runtime override must be rejected")
 	}
 }
 
@@ -273,16 +273,16 @@ func TestExternalMSBRuntimeValidatesVersion(t *testing.T) {
 	}
 }
 
-func TestValidateInstalledMSBRuntimeRejectsIncompleteExternalRuntime(t *testing.T) {
+func TestValidateInstalledRuntimeRejectsIncompleteExternalRuntime(t *testing.T) {
 	t.Setenv("MSB_PATH", filepath.Join(t.TempDir(), "msb"))
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
-	err := ValidateInstalledMSBRuntime(context.Background())
+	err := ValidateInstalledRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "définissez à la fois MSB_PATH et MSB_LIBKRUNFW_PATH") {
-		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want external runtime pair diagnostic", err)
+		t.Fatalf("ValidateInstalledRuntime error = %v, want external runtime pair diagnostic", err)
 	}
 }
 
-func TestValidateInstalledMSBRuntimeRejectsUntrustedManagedRuntime(t *testing.T) {
+func TestValidateInstalledRuntimeRejectsUntrustedManagedRuntime(t *testing.T) {
 	artifact, err := msbRuntimeArtifactFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Skipf("unsupported test platform: %v", err)
@@ -308,16 +308,16 @@ func TestValidateInstalledMSBRuntimeRejectsUntrustedManagedRuntime(t *testing.T)
 	t.Setenv("MSB_PATH", "")
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 
-	err = ValidateInstalledMSBRuntime(context.Background())
+	err = ValidateInstalledRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "contrôles d'intégrité") {
-		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want untrusted managed runtime diagnostic", err)
+		t.Fatalf("ValidateInstalledRuntime error = %v, want untrusted managed runtime diagnostic", err)
 	}
 	if _, err := os.Stat(msbRuntimeMarker(home)); !os.IsNotExist(err) {
-		t.Fatalf("ValidateInstalledMSBRuntime wrote a trust marker: stat error = %v", err)
+		t.Fatalf("ValidateInstalledRuntime wrote a trust marker: stat error = %v", err)
 	}
 }
 
-func TestValidateInstalledMSBRuntimeRejectsExternalRuntimeVersionMismatch(t *testing.T) {
+func TestValidateInstalledRuntimeRejectsExternalRuntimeVersionMismatch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture is Unix-only")
 	}
@@ -333,9 +333,9 @@ func TestValidateInstalledMSBRuntimeRejectsExternalRuntimeVersionMismatch(t *tes
 	t.Setenv("MSB_PATH", msbPath)
 	t.Setenv("MSB_LIBKRUNFW_PATH", libPath)
 
-	err := ValidateInstalledMSBRuntime(context.Background())
+	err := ValidateInstalledRuntime(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "requiert msb "+msbRuntimeVersion) {
-		t.Fatalf("ValidateInstalledMSBRuntime error = %v, want external runtime version diagnostic", err)
+		t.Fatalf("ValidateInstalledRuntime error = %v, want external runtime version diagnostic", err)
 	}
 }
 
@@ -383,4 +383,25 @@ func assertFileContents(t *testing.T, path, want string) {
 	if string(contents) != want {
 		t.Fatalf("%s = %q, want %q", path, contents, want)
 	}
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = old }()
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	return string(out)
 }

@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"os"
@@ -12,7 +13,6 @@ import (
 
 	opencodeplugin "github.com/etalab-ia/codebox/plugins/agent/opencode"
 	piplugin "github.com/etalab-ia/codebox/plugins/agent/pi"
-	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 )
 
 // TestInternalCodeboxRetiresLegacyEnginesAndSDKImports is an AST-level
@@ -61,8 +61,8 @@ func TestInternalCodeboxRetiresLegacyEnginesAndSDKImports(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unquote import in %s: %v", name, err)
 			}
-			if importPath == "github.com/superradcompany/microsandbox/sdk/go" && name != "msb_runtime_install.go" {
-				t.Errorf("%s imports microsandbox SDK directly; SDK lifecycle belongs exclusively in plugins/runtime/microsandbox (only msb_runtime_install.go may read msb.SDKVersion)", name)
+			if importPath == "github.com/superradcompany/microsandbox/sdk/go" || strings.HasPrefix(importPath, "github.com/superradcompany/microsandbox/") {
+				t.Errorf("%s imports microsandbox SDK directly (%q); all Microsandbox SDK usage belongs exclusively in plugins/runtime/microsandbox", name, importPath)
 			}
 		}
 		for _, decl := range file.Decls {
@@ -96,6 +96,7 @@ func TestInternalCodeboxRetiresLegacyEnginesAndSDKImports(t *testing.T) {
 		"revoke.go",
 		"reconcile.go",
 		"microsandbox_sdk.go",
+		"msb_runtime_install.go",
 	} {
 		if _, err := os.Stat(filepath.Join(".", retired)); err == nil {
 			t.Errorf("retired legacy engine file %s still exists", retired)
@@ -103,22 +104,12 @@ func TestInternalCodeboxRetiresLegacyEnginesAndSDKImports(t *testing.T) {
 	}
 }
 
-// TestSharedPinsMatchPluginConstants keeps the guest image and agent release
-// pins exported for CI/build scripts in internal/codebox strictly synchronized
-// with their owning runtime and agent plugins.
+// TestSharedPinsMatchPluginConstants keeps the agent release pins exported for
+// CI/build scripts in internal/codebox strictly synchronized with their owning
+// agent plugins. Microsandbox guest image pins are checked in
+// architecture_guard_microsandbox_test.go so pure-Go -tags no_microsandbox
+// test runs stay decoupled from the CGO plugin.
 func TestSharedPinsMatchPluginConstants(t *testing.T) {
-	if msbImage != msbplugin.DefaultGuestImage {
-		t.Errorf("msbImage = %q, want microsandbox plugin DefaultGuestImage %q", msbImage, msbplugin.DefaultGuestImage)
-	}
-	if msbBrowserImage != msbplugin.DefaultBrowserImage {
-		t.Errorf("msbBrowserImage = %q, want microsandbox plugin DefaultBrowserImage %q", msbBrowserImage, msbplugin.DefaultBrowserImage)
-	}
-	if msbBaseImage != msbplugin.UpstreamBaseImage {
-		t.Errorf("msbBaseImage = %q, want microsandbox plugin UpstreamBaseImage %q", msbBaseImage, msbplugin.UpstreamBaseImage)
-	}
-	if msbBrowserBaseImage != msbplugin.UpstreamBrowserBaseImage {
-		t.Errorf("msbBrowserBaseImage = %q, want microsandbox plugin UpstreamBrowserBaseImage %q", msbBrowserBaseImage, msbplugin.UpstreamBrowserBaseImage)
-	}
 	if OpenCodeVersion != opencodeplugin.Version {
 		t.Errorf("OpenCodeVersion = %q, want opencode plugin Version %q", OpenCodeVersion, opencodeplugin.Version)
 	}
@@ -313,4 +304,124 @@ func TestMonorepoPluginBoundaries(t *testing.T) {
 	if parsedCount == 0 {
 		t.Fatal("parsed zero plugin Go files")
 	}
+}
+
+// TestMicrosandboxSDKConfinedToRuntimePlugin enforces Layer 4 CGO isolation:
+//   - outside plugins/runtime/microsandbox (and the standalone out-of-workspace
+//     project-secrets native qualification fixtures), no Go source or test file
+//     in apps/, packages/, or plugins/ may import the Microsandbox Go SDK;
+//   - outside plugins/runtime/microsandbox, any Go file importing
+//     plugins/runtime/microsandbox MUST carry a //go:build constraint that
+//     excludes -tags no_microsandbox so pure-Go CGO_ENABLED=0 builds stay clean.
+func TestMicrosandboxSDKConfinedToRuntimePlugin(t *testing.T) {
+	const (
+		sdkPrefix    = "github.com/superradcompany/microsandbox/"
+		sdkExact     = "github.com/superradcompany/microsandbox/sdk/go"
+		pluginExact  = "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
+		pluginPrefix = pluginExact + "/"
+	)
+
+	repoRoot := filepath.Join("..", "..", "..", "..")
+	skipPrefixes := []string{
+		"plugins/runtime/microsandbox/",
+		"apps/codebox/tests/integration/project-secrets/native/",
+		"apps/codebox/tests/integration/project-secrets/native-phase3/",
+		"apps/codebox/tests/integration/project-secrets/native-phase4/",
+	}
+
+	fset := token.NewFileSet()
+	parsedCount := 0
+	for _, root := range []string{"apps", "packages", "plugins"} {
+		rootDir := filepath.Join(repoRoot, root)
+		err := filepath.Walk(rootDir, func(path string, info os.FileInfo, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			rel, err := filepath.Rel(repoRoot, path)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if info.IsDir() {
+				dirSlash := relSlash + "/"
+				for _, skip := range skipPrefixes {
+					if dirSlash == skip || strings.HasPrefix(dirSlash, skip) {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") {
+				return nil
+			}
+			parsedCount++
+			file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly|parser.ParseComments)
+			if err != nil {
+				t.Fatalf("parse %s: %v", relSlash, err)
+			}
+			importsMSBPlugin := false
+			for _, imp := range file.Imports {
+				importPath, err := strconv.Unquote(imp.Path.Value)
+				if err != nil {
+					t.Fatalf("unquote import in %s: %v", relSlash, err)
+				}
+				if importPath == sdkExact || strings.HasPrefix(importPath, sdkPrefix) {
+					t.Errorf("%s imports Microsandbox SDK %q; all Microsandbox SDK imports must remain confined to plugins/runtime/microsandbox", relSlash, importPath)
+				}
+				if importPath == pluginExact || strings.HasPrefix(importPath, pluginPrefix) {
+					importsMSBPlugin = true
+				}
+			}
+			if importsMSBPlugin && !fileExcludesNoMicrosandbox(file) {
+				t.Errorf("%s imports %s without a //go:build constraint excluding no_microsandbox", relSlash, pluginExact)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", rootDir, err)
+		}
+	}
+	if parsedCount == 0 {
+		t.Fatal("parsed zero Go files across apps/, packages/, plugins/")
+	}
+}
+
+func fileExcludesNoMicrosandbox(file *ast.File) bool {
+	var expr constraint.Expr
+	for _, cg := range file.Comments {
+		if cg.Pos() >= file.Package {
+			break
+		}
+		for _, c := range cg.List {
+			if constraint.IsGoBuild(c.Text) {
+				parsed, err := constraint.Parse(c.Text)
+				if err != nil {
+					return false
+				}
+				expr = parsed
+			}
+		}
+	}
+	if expr == nil {
+		return false
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		for _, cgo := range []bool{false, true} {
+			if expr.Eval(func(tag string) bool {
+				switch tag {
+				case "no_microsandbox":
+					return true
+				case goos:
+					return true
+				case "cgo":
+					return cgo
+				default:
+					return false
+				}
+			}) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -41,7 +41,11 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	// Hidden flag for CI (msb-runtime-watch workflow): prints the Microsandbox
 	// SDK version the binary embeds, without touching config or runtimes.
 	if len(args) == 1 && args[0] == "-print-msb-sdk-version" {
-		fmt.Println(codebox.MSBSDKVersion())
+		v := codebox.MSBSDKVersion()
+		if v == "" {
+			return 1, codebox.ErrMicrosandboxNotCompiled
+		}
+		fmt.Println(v)
 		return 0, nil
 	}
 

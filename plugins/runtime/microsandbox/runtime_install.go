@@ -1,4 +1,4 @@
-package codebox
+package microsandbox
 
 import (
 	"archive/tar"
@@ -34,6 +34,10 @@ const (
 	msbRuntimeHTTPTimeout = 5 * time.Minute
 	msbRuntimeMaxArchive  = 128 << 20
 	msbRuntimeMaxFile     = 64 << 20
+
+	// RuntimeVersion is the pinned upstream Microsandbox hosted runtime version
+	// expected to match the embedded Go SDK.
+	RuntimeVersion = msbRuntimeVersion
 )
 
 type msbRuntimeArtifact struct {
@@ -103,16 +107,16 @@ func msbRuntimeArtifactFor(goos, goarch string) (msbRuntimeArtifact, error) {
 	return artifact, nil
 }
 
-// MSBSDKVersion returns the Microsandbox SDK version this build embeds. It
-// backs the hidden -print-msb-sdk-version CLI flag used by CI to compare the
+// SDKVersion returns the Microsandbox SDK version this build embeds. It backs
+// the hidden -print-msb-sdk-version CLI flag used by CI to compare the
 // embedded SDK against the latest upstream release.
-func MSBSDKVersion() string {
+func SDKVersion() string {
 	return msb.SDKVersion()
 }
 
-// EnsureMSBRuntime verifies or installs the pinned managed Microsandbox
-// runtime (or validates explicit MSB_PATH/MSB_LIBKRUNFW_PATH overrides).
-func EnsureMSBRuntime(ctx context.Context) error {
+// EnsureRuntime verifies or installs the pinned managed Microsandbox runtime
+// (or validates explicit MSB_PATH/MSB_LIBKRUNFW_PATH overrides).
+func EnsureRuntime(ctx context.Context) error {
 	return ensureMSBRuntime(ctx, nil)
 }
 
@@ -184,10 +188,10 @@ func validateExternalMSBRuntime(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// ValidateInstalledMSBRuntime performs read-only integrity, provenance, and
+// ValidateInstalledRuntime performs read-only integrity, provenance, and
 // version validation of the managed or external Microsandbox runtime without
 // downloading or mutating trust markers.
-func ValidateInstalledMSBRuntime(ctx context.Context) error {
+func ValidateInstalledRuntime(ctx context.Context) error {
 	return validateInstalledMSBRuntime(ctx)
 }
 
@@ -492,4 +496,68 @@ func msbRuntimeBinary() (string, error) {
 		name += ".exe"
 	}
 	return filepath.Join(home, "bin", name), nil
+}
+
+// RuntimeHome returns the managed Microsandbox home directory ($MSB_HOME or
+// ~/.microsandbox).
+func RuntimeHome() (string, error) {
+	return msbRuntimeHome()
+}
+
+// ManagedRuntimeTrusted reports whether home contains the integrity-verified
+// managed Microsandbox runtime for goos/goarch.
+func ManagedRuntimeTrusted(home, goos, goarch string) bool {
+	artifact, err := msbRuntimeArtifactFor(goos, goarch)
+	if err != nil {
+		return false
+	}
+	return managedMSBRuntimeTrusted(home, artifact)
+}
+
+// RuntimeBinary returns the path to the managed (or MSB_PATH-overridden) msb
+// CLI binary.
+func RuntimeBinary() (string, error) {
+	return msbRuntimeBinary()
+}
+
+// InstalledVersion executes `binary --version` and parses its `msb <ver>` line.
+func InstalledVersion(ctx context.Context, binary string) (string, error) {
+	return installedMSBVersion(ctx, binary)
+}
+
+// IsSandboxNotFound reports whether err represents a Microsandbox SDK
+// sandbox-not-found error.
+func IsSandboxNotFound(err error) bool {
+	return msb.IsKind(err, msb.ErrSandboxNotFound)
+}
+
+// DiagnosticSandboxLogs fetches the current status and recent log lines for a
+// named Microsandbox instance for hardware-qualification diagnostics.
+func DiagnosticSandboxLogs(ctx context.Context, name string) (string, []string, error) {
+	h, err := msb.GetSandbox(ctx, name)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = h.Close() }()
+	statusStr := ""
+	if status, serr := h.Status(ctx); serr == nil {
+		statusStr = fmt.Sprint(status)
+	}
+	entries, lerr := h.Logs(ctx, msb.LogOptions{
+		Tail: 100,
+		Sources: []msb.LogSource{
+			msb.LogSourceSystem,
+			msb.LogSourceStderr,
+			msb.LogSourceStdout,
+			msb.LogSourceOutput,
+		},
+	})
+	if lerr != nil {
+		return statusStr, nil, lerr
+	}
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		lines = append(lines, fmt.Sprintf("[%s]: %s", e.Source, strings.TrimSpace(e.Text())))
+	}
+	return statusStr, lines, nil
 }

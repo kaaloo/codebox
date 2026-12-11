@@ -1,3 +1,5 @@
+//go:build !no_microsandbox
+
 package codebox
 
 import (

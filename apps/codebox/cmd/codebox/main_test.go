@@ -1347,3 +1347,15 @@ func TestConfigureGatewayProjectSecretsHonorsEnvOverride(t *testing.T) {
 		t.Fatalf("unknown CODEBOX_SECRET_SOURCE error = %v, want plugin.ErrSecretSourceUnconfigured", err)
 	}
 }
+
+func TestPrintMSBSDKVersionFailsClosedWhenHooksUnset(t *testing.T) {
+	prev := codebox.RegisterMSBRuntimeHooks(codebox.MSBRuntimeHooks{})
+	t.Cleanup(func() {
+		codebox.RegisterMSBRuntimeHooks(prev)
+	})
+
+	exitCode, err := runWithInvocation(InvocationContext{}, []string{"-print-msb-sdk-version"})
+	if exitCode != 1 || !errors.Is(err, codebox.ErrMicrosandboxNotCompiled) {
+		t.Fatalf("runWithInvocation(-print-msb-sdk-version) with unset hooks = (%d, %v), want (1, ErrMicrosandboxNotCompiled)", exitCode, err)
+	}
+}

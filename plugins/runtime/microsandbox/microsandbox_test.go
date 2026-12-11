@@ -1576,21 +1576,36 @@ func TestWithRuntimeValidatorGatesDoctorFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MSB_PATH", script)
+	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 
-	bare := microsandbox.New(microsandbox.WithOutput(io.Discard, io.Discard))
-	bareInst, err := bare.Open(plugins.RuntimeOpenSpec{
-		InstanceName: "proj-unvalidated",
-		StateDir:     t.TempDir(),
-		Isolation:    plugins.IsolationFull,
-	})
-	if err != nil {
-		t.Fatalf("Open(bare): %v", err)
-	}
-	if err := bareInst.Doctor(ctx); err == nil {
-		t.Fatal("Doctor() without ValidateInstalledFn must fail closed")
-	}
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Fatalf("Doctor() executed msb binary without validator: marker stat err=%v", statErr)
+	for _, tc := range []struct {
+		name string
+		opts []microsandbox.Option
+	}{
+		{
+			name: "nil-validator",
+			opts: []microsandbox.Option{microsandbox.WithRuntimeValidator(nil), microsandbox.WithOutput(io.Discard, io.Discard)},
+		},
+		{
+			name: "default-managed-validator",
+			opts: []microsandbox.Option{microsandbox.WithOutput(io.Discard, io.Discard)},
+		},
+	} {
+		bare := microsandbox.New(tc.opts...)
+		bareInst, err := bare.Open(plugins.RuntimeOpenSpec{
+			InstanceName: "proj-unvalidated",
+			StateDir:     t.TempDir(),
+			Isolation:    plugins.IsolationFull,
+		})
+		if err != nil {
+			t.Fatalf("Open(%s): %v", tc.name, err)
+		}
+		if err := bareInst.Doctor(ctx); err == nil {
+			t.Fatalf("Doctor(%s) must fail closed", tc.name)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatalf("Doctor(%s) executed msb binary without validation: marker stat err=%v", tc.name, statErr)
+		}
 	}
 
 	// 2. WithRuntimeValidator is wired regardless of option order with WithClient(SDKClient{}),

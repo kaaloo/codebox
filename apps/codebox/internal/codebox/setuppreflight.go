@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -38,13 +39,15 @@ func (p SetupPreflighter) RunPreflight(ctx context.Context) SetupPreflight {
 	if home == "" {
 		if h, err := msbRuntimeHome(); err == nil {
 			home = h
+		} else if errors.Is(err, ErrMicrosandboxNotCompiled) {
+			if userHome, herr := os.UserHomeDir(); herr == nil {
+				home = userHome
+			}
 		}
 	}
 	installed := false
 	if home != "" {
-		if artifact, err := msbRuntimeArtifactFor(runtime.GOOS, runtime.GOARCH); err == nil {
-			installed = managedMSBRuntimeTrusted(home, artifact)
-		}
+		installed = managedMSBRuntimeTrustedAt(home, runtime.GOOS, runtime.GOARCH)
 	}
 	out.RuntimeInstalled = installed
 

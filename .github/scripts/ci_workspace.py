@@ -325,6 +325,54 @@ def test_upstream_update(
             run_checked([pi_bin, "--help"], cwd=repo_root, run_cmd=run_cmd, env=env_root, capture_output=True)
 
 
+PURE_GO_TEST_PATTERN = (
+    "^(TestMSBRuntimeHooks.*|TestInternalCodeboxRetiresLegacyEnginesAndSDKImports|"
+    "TestMicrosandboxSDKConfinedToRuntimePlugin|TestMonorepoPluginBoundaries)$"
+)
+
+
+def verify_pure_go(
+    repo_root: Path,
+    *,
+    run_cmd: CommandRunner = default_run,
+    base_env: Mapping[str, str] | None = None,
+) -> None:
+    pure_env = dict(os.environ if base_env is None else base_env)
+    pure_env["CGO_ENABLED"] = "0"
+
+    with tempfile.TemporaryDirectory(prefix="codebox-purego-") as tmp_dir:
+        bin_name = "codebox-purego.exe" if os.name == "nt" else "codebox-purego"
+        bin_path = str(Path(tmp_dir) / bin_name)
+        run_checked(
+            ["go", "-C", "apps/codebox", "build", "-tags", "no_microsandbox", "-o", bin_path, "./cmd/codebox"],
+            cwd=repo_root,
+            run_cmd=run_cmd,
+            env=pure_env,
+        )
+        plugins_res = run_checked([bin_path, "plugins", "--json"], cwd=repo_root, run_cmd=run_cmd, env=pure_env, capture_output=True)
+        try:
+            payload = json.loads(plugins_res.stdout)
+        except json.JSONDecodeError as exc:
+            raise WorkspaceError(f"invalid JSON from 'codebox plugins --json': {exc}") from exc
+        runtimes = payload.get("runtimes")
+        if not isinstance(runtimes, list):
+            raise WorkspaceError("'codebox plugins --json' did not return a 'runtimes' list")
+        runtime_ids = [entry.get("id") for entry in runtimes if isinstance(entry, dict)]
+        if "microsandbox" in runtime_ids:
+            raise WorkspaceError(f"pure-Go build unexpectedly registered microsandbox runtime: {runtime_ids}")
+
+        sdk_res = run_cmd([bin_path, "-print-msb-sdk-version"], cwd=repo_root, env=pure_env, capture_output=True)
+        if sdk_res.returncode == 0:
+            raise WorkspaceError("expected -print-msb-sdk-version to fail when built with -tags no_microsandbox")
+
+    run_checked(
+        ["go", "-C", "apps/codebox", "test", "-tags", "no_microsandbox", "./internal/codebox", "-run", PURE_GO_TEST_PATTERN],
+        cwd=repo_root,
+        run_cmd=run_cmd,
+        env=pure_env,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -355,6 +403,8 @@ def build_parser() -> argparse.ArgumentParser:
     upstream.add_argument("--target", required=True, help="Update target: microsandbox, opencode, or pi.")
     upstream.add_argument("--candidate-version", default="", help="Candidate version (required for pi).")
     upstream.add_argument("--npm-package", default="", help="npm package name (required for pi).")
+
+    sub.add_parser("verify-pure-go", help="Verify CGO_ENABLED=0 -tags no_microsandbox build, CLI behavior, and guard tests.")
     return parser
 
 
@@ -382,6 +432,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 candidate_version=args.candidate_version,
                 npm_package=args.npm_package,
             )
+        elif args.command == "verify-pure-go":
+            verify_pure_go(repo_root)
         else:
             raise WorkspaceError(f"unknown subcommand: {args.command}")
     except WorkspaceError as exc:

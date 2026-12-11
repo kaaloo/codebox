@@ -7,6 +7,7 @@ toolchain go1.26.10
 require (
 	github.com/etalab-ia/codebox/packages/plugins v0.0.0
 	github.com/superradcompany/microsandbox/sdk/go v0.8.4
+	golang.org/x/term v0.48.0
 )
 
 require (

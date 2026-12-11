@@ -141,7 +141,7 @@ func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
 
 func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
 	// Not parallel: exercises process-wide MSB_PATH/MSB_LIBKRUNFW_PATH handling
-	// inside codebox.EnsureMSBRuntime without performing network I/O.
+	// inside microsandbox.EnsureRuntime without performing network I/O.
 	t.Setenv("MSB_PATH", filepath.Join(t.TempDir(), "msb"))
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 

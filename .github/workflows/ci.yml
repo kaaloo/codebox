@@ -125,6 +125,9 @@ jobs:
       - name: Test workspace library, plugin, and CLI modules with -race
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: python3 .github/scripts/ci_workspace.py test-workspace --race --exclude apps/codebox-server --exclude packages/secrets --workspace-module apps/codebox
+      - name: Verify pure-Go build without Microsandbox plugin
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        run: python3 .github/scripts/ci_workspace.py verify-pure-go
       - name: Test POSIX installer
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
