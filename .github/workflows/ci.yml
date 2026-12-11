@@ -103,7 +103,7 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
       - if: needs.platform-scope.outputs.run_check == 'true'
         uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
         with:
@@ -112,37 +112,79 @@ jobs:
           auto-install: false
       - name: Validate Moon workspace and toolchain pins
         if: needs.platform-scope.outputs.run_check == 'true'
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           proto_go="$(sed -n 's/^go = "\(.*\)"$/\1/p' .prototools)"
           work_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' go.work)"
           if [ -z "$work_toolchain" ]; then
             work_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' go.work)"
           fi
-          for mod in apps/codebox/go.mod apps/codebox-server/go.mod packages/secrets/go.mod; do
+          test -n "$proto_go" && test "$proto_go" = "$work_toolchain"
+          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
+          test -n "$work_dirs_raw"
+          mapfile -t work_dirs <<<"$work_dirs_raw"
+          test "${#work_dirs[@]}" -gt 0
+          for dir in "${work_dirs[@]}"; do
+            mod="$dir/go.mod"
+            test -f "$mod"
             mod_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' "$mod")"
             if [ -z "$mod_toolchain" ]; then
               mod_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' "$mod")"
             fi
             test "$proto_go" = "$mod_toolchain"
+            test -f "$dir/moon.yml"
           done
-          test -n "$proto_go" && test "$proto_go" = "$work_toolchain"
           proto status
           moon sync config-schemas
-          test "$(moon query projects | jq -r '.projects | map(.id) | sort | join(",")')" = "codebox,codebox-server,codebox-server-e2e,secrets"
+          expected_projects="$(find . -name moon.yml -not -path './.git/*' -not -path './.moon/*' -not -path '*/node_modules/*' | sed 's|^\./||; s|/moon\.yml$||' | sort)"
+          actual_projects="$(moon query projects | jq -r '.projects[].source' | sort)"
+          test -n "$expected_projects"
+          if [ "$expected_projects" != "$actual_projects" ]; then
+            printf 'Moon project mismatch:\n--- expected (on-disk moon.yml)\n%s\n--- actual (moon query projects)\n%s\n' "$expected_projects" "$actual_projects" >&2
+            exit 1
+          fi
           moon query tasks >/dev/null
       - name: Check formatting and vet via Moon
         if: needs.platform-scope.outputs.run_check == 'true'
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           moon run :fmt-check :vet
-          git diff --exit-code .protolock go.work apps/codebox/go.mod apps/codebox/go.sum apps/codebox-server/go.mod packages/secrets/go.mod
+          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
+          test -n "$work_dirs_raw"
+          tracked_files=(.protolock go.work)
+          while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            tracked_files+=("$dir/go.mod")
+            if [ -f "$dir/go.sum" ]; then
+              tracked_files+=("$dir/go.sum")
+            fi
+          done <<<"$work_dirs_raw"
+          git diff --exit-code "${tracked_files[@]}"
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C packages/secrets test -race ./...
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C apps/codebox-server test -race ./...
-      - if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test -race ./...
+      - name: Test workspace library, plugin, and CLI modules with -race
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
+          test -n "$work_dirs_raw"
+          while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            case "$dir" in
+              apps/codebox | apps/codebox-server | packages/secrets) continue ;;
+            esac
+            echo "::group::GOWORK=off go -C $dir test -race ./..."
+            GOWORK=off go -C "$dir" test -race ./...
+            echo "::endgroup::"
+          done <<<"$work_dirs_raw"
+          echo "::group::go -C apps/codebox test -race ./..."
+          go -C apps/codebox test -race ./...
+          echo "::endgroup::"
       - name: Test POSIX installer
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
@@ -334,14 +376,32 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
       - name: Verify native target
         if: needs.platform-scope.outputs.run_platforms == 'true'
         run: |
           test "$(go env GOOS)" = "linux"
           test "$(go env GOARCH)" = "${{ matrix.arch }}"
-      - if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test ./...
+      - name: Test workspace library, plugin, and CLI modules
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mod_dirs_raw="$(go list -m -f '{{.Dir}}')"
+          test -n "$mod_dirs_raw"
+          tested=0
+          while IFS= read -r mod_dir; do
+            mod_dir="${mod_dir%$'\r'}"
+            [ -n "$mod_dir" ] || continue
+            case "$mod_dir" in
+              */apps/codebox-server | *\\apps\\codebox-server) continue ;;
+            esac
+            echo "::group::go -C $mod_dir test ./..."
+            go -C "$mod_dir" test ./...
+            echo "::endgroup::"
+            tested=$((tested + 1))
+          done <<<"$mod_dirs_raw"
+          test "$tested" -gt 0
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox build ./cmd/codebox
 
@@ -422,7 +482,7 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
       - name: Verify native target
         if: needs.platform-scope.outputs.run_platforms == 'true'
         shell: bash
@@ -435,8 +495,26 @@ jobs:
       - name: Test macOS pre-release smoke runner (macOS)
         if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
         run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
-      - if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test ./...
+      - name: Test workspace library, plugin, and CLI modules
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mod_dirs_raw="$(go list -m -f '{{.Dir}}')"
+          test -n "$mod_dirs_raw"
+          tested=0
+          while IFS= read -r mod_dir; do
+            mod_dir="${mod_dir%$'\r'}"
+            [ -n "$mod_dir" ] || continue
+            case "$mod_dir" in
+              */apps/codebox-server | *\\apps\\codebox-server) continue ;;
+            esac
+            echo "::group::go -C $mod_dir test ./..."
+            go -C "$mod_dir" test ./...
+            echo "::endgroup::"
+            tested=$((tested + 1))
+          done <<<"$mod_dirs_raw"
+          test "$tested" -gt 0
       - name: Test real-binary PTY user journeys (macOS)
         if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
         run: go -C apps/codebox test -v -count=1 ./tests/e2e

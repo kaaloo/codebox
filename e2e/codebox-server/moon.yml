@@ -3,6 +3,8 @@ $schema: "https://moonrepo.dev/schemas/v2/project.json"
 id: "codebox-server-e2e"
 language: "bash"
 layer: "automation"
+tags:
+  - "e2e"
 
 project:
   title: "codebox-server e2e"

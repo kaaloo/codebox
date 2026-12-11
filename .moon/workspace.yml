@@ -6,6 +6,45 @@ projects:
     - "packages/*"
     - "e2e/*"
 
+constraints:
+  enforceLayerRelationships: true
+  tagRelationships:
+    sdk: []
+    shared-lib:
+      - "sdk"
+    plugin-runtime:
+      - "sdk"
+      - "shared-lib"
+    plugin-agent:
+      - "sdk"
+      - "shared-lib"
+    plugin-provider:
+      - "sdk"
+      - "shared-lib"
+    plugin-credential-store:
+      - "sdk"
+      - "shared-lib"
+    plugin-secret-source:
+      - "sdk"
+      - "shared-lib"
+    app:
+      - "sdk"
+      - "shared-lib"
+      - "plugin-runtime"
+      - "plugin-agent"
+      - "plugin-provider"
+      - "plugin-credential-store"
+      - "plugin-secret-source"
+    e2e:
+      - "app"
+      - "sdk"
+      - "shared-lib"
+      - "plugin-runtime"
+      - "plugin-agent"
+      - "plugin-provider"
+      - "plugin-credential-store"
+      - "plugin-secret-source"
+
 vcs:
   client: "git"
   provider: "github"

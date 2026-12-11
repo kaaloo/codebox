@@ -4,6 +4,8 @@ id: "codebox"
 language: "go"
 layer: "application"
 stack: "systems"
+tags:
+  - "app"
 
 project:
   title: "codebox CLI"
