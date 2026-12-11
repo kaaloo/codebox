@@ -140,17 +140,17 @@ cmp -s "$home/.local/bin/codebox" "$fake_binary" || { printf 'new binary was not
 [ ! -e "$temp_root/setup-called" ] || { printf 'non-interactive install unexpectedly launched interactive codebox\n' >&2; exit 1; }
 grep -F "$release_tag" "$temp_root/urls" >/dev/null || { printf 'downloads were not pinned to one release\n' >&2; exit 1; }
 
-# The install result must be announced before the next-step guidance, in French,
+# The install result must be announced before the next-step guidance, in English,
 # with the resolved version and platform.
 success_out="$temp_root/success.out"
-grep -F 'Installation de codebox' "$success_out" >/dev/null || { printf 'installer header is not in French\n' >&2; exit 1; }
-grep -F '✓ Version 9.8.7 téléchargée (Linux x64)' "$success_out" >/dev/null || { printf 'version/platform line missing or wrong\n' >&2; exit 1; }
-grep -F '✓ Intégrité vérifiée' "$success_out" >/dev/null || { printf 'integrity line missing\n' >&2; exit 1; }
-grep -F '✓ Installé dans ~/.local/bin/codebox' "$success_out" >/dev/null || { printf 'installed-path line missing\n' >&2; exit 1; }
-grep -F "Ouvrez un terminal dans le dossier d'un projet puis lancez :" "$success_out" >/dev/null || { printf 'non-interactive next-step guidance missing\n' >&2; exit 1; }
+grep -F 'Installing codebox' "$success_out" >/dev/null || { printf 'installer header is not in English\n' >&2; exit 1; }
+grep -F '✓ Downloaded version 9.8.7 (Linux x64)' "$success_out" >/dev/null || { printf 'version/platform line missing or wrong\n' >&2; exit 1; }
+grep -F '✓ Integrity verified' "$success_out" >/dev/null || { printf 'integrity line missing\n' >&2; exit 1; }
+grep -F '✓ Installed to ~/.local/bin/codebox' "$success_out" >/dev/null || { printf 'installed-path line missing\n' >&2; exit 1; }
+grep -F 'Open a terminal in a project directory and run:' "$success_out" >/dev/null || { printf 'non-interactive next-step guidance missing\n' >&2; exit 1; }
 grep -F '~/.local/bin/codebox' "$success_out" >/dev/null || { printf 'non-interactive launch command missing\n' >&2; exit 1; }
-install_line=$(grep -n 'Installé dans ~/.local/bin/codebox' "$success_out" | cut -d: -f1)
-guidance_line=$(grep -n 'Ouvrez un terminal dans le dossier' "$success_out" | cut -d: -f1)
+install_line=$(grep -n 'Installed to ~/.local/bin/codebox' "$success_out" | cut -d: -f1)
+guidance_line=$(grep -n 'Open a terminal in a project directory' "$success_out" | cut -d: -f1)
 [ "$install_line" -lt "$guidance_line" ] || { printf 'install result did not appear before next-step guidance\n' >&2; exit 1; }
 
 # Interactive terminal (including curl | sh where stdin is a pipe while stdout
@@ -256,9 +256,9 @@ PY
 [ -f "$pipe_tty_home/launch-called" ] || { printf 'curl|sh interactive install did not invoke bare codebox with a real PTY device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
 [ -s "$pipe_tty_home/stdin-tty" ] || { printf 'curl|sh did not record stdin tty device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
 [ "$(cat "$pipe_tty_home/stdin-tty")" != '/dev/tty' ] || { printf 'curl|sh passed /dev/tty instead of the real PTY device\n' >&2; exit 1; }
-grep -F 'Lancement de la configuration' "$temp_root/pipe-tty.out" >/dev/null || { printf 'interactive launch banner missing\n' >&2; exit 1; }
-install_line=$(grep -n 'Installé dans ~/.local/bin/codebox' "$temp_root/pipe-tty.out" | cut -d: -f1)
-launch_line=$(grep -n 'Lancement de la configuration' "$temp_root/pipe-tty.out" | cut -d: -f1)
+grep -F 'Starting setup' "$temp_root/pipe-tty.out" >/dev/null || { printf 'interactive launch banner missing\n' >&2; exit 1; }
+install_line=$(grep -n 'Installed to ~/.local/bin/codebox' "$temp_root/pipe-tty.out" | cut -d: -f1)
+launch_line=$(grep -n 'Starting setup' "$temp_root/pipe-tty.out" | cut -d: -f1)
 [ "$install_line" -lt "$launch_line" ] || { printf 'install result did not appear before interactive launch\n' >&2; exit 1; }
 
 # A completed installation upgrading to a new binary reports the transition and
@@ -271,9 +271,9 @@ chmod +x "$completed_home/.local/bin/codebox"
 rm -f "$temp_root/setup-called"
 ( export FAKE_SETUP_COMPLETE=0; run_installer "$completed_home" "$good_sums" 0 0 0 ) > "$temp_root/completed.out"
 [ ! -e "$temp_root/setup-called" ] || { printf 'completed upgrade unexpectedly invoked setup\n' >&2; exit 1; }
-grep -F 'Mise à niveau de codebox 9.8.6 vers 9.8.7' "$temp_root/completed.out" >/dev/null || { printf 'upgrade transition missing\n' >&2; cat "$temp_root/completed.out" >&2; exit 1; }
-grep -F 'Configuration existante conservée.' "$temp_root/completed.out" >/dev/null || { printf 'completed configuration notice missing\n' >&2; exit 1; }
-if grep -F 'Lancement de la configuration' "$temp_root/completed.out" >/dev/null; then
+grep -F 'Upgraded codebox from 9.8.6 to 9.8.7' "$temp_root/completed.out" >/dev/null || { printf 'upgrade transition missing\n' >&2; cat "$temp_root/completed.out" >&2; exit 1; }
+grep -F 'Existing configuration kept.' "$temp_root/completed.out" >/dev/null || { printf 'completed configuration notice missing\n' >&2; exit 1; }
+if grep -F 'Starting setup' "$temp_root/completed.out" >/dev/null; then
 	printf 'completed upgrade announced first-run setup\n' >&2
 	exit 1
 fi
@@ -296,8 +296,8 @@ exit 0
 EOF
 chmod +x "$reinstall_home/.local/bin/codebox"
 ( export FAKE_SETUP_COMPLETE=0; run_installer "$reinstall_home" "$good_sums" 0 0 0 ) > "$temp_root/reinstall.out"
-grep -F 'Installation existante remplacée par codebox 9.8.7' "$temp_root/reinstall.out" >/dev/null || { printf 'same-version reinstall notice missing\n' >&2; cat "$temp_root/reinstall.out" >&2; exit 1; }
-if grep -F 'Mise à niveau' "$temp_root/reinstall.out" >/dev/null; then
+grep -F 'Replaced existing installation with codebox 9.8.7' "$temp_root/reinstall.out" >/dev/null || { printf 'same-version reinstall notice missing\n' >&2; cat "$temp_root/reinstall.out" >&2; exit 1; }
+if grep -F 'Upgraded' "$temp_root/reinstall.out" >/dev/null; then
 	printf 'same-version reinstall falsely reported an upgrade\n' >&2
 	cat "$temp_root/reinstall.out" >&2
 	exit 1
@@ -392,7 +392,7 @@ if ( export FAKE_MISSING_ASSET=1; run_installer "$missing_home" "$good_sums" 0 0
 fi
 [ "$(cat "$missing_home/.local/bin/codebox")" = 'keep installed' ] || { printf 'missing-asset failure changed the installed binary\n' >&2; exit 1; }
 grep -F "$release_tag" "$temp_root/missing-asset.out" >/dev/null || { printf 'missing-asset error did not name the release\n' >&2; exit 1; }
-grep -F 'réessayez dans quelques minutes' "$temp_root/missing-asset.out" >/dev/null || { printf 'missing-asset error did not suggest a retry\n' >&2; exit 1; }
+grep -F 'try again in a few minutes' "$temp_root/missing-asset.out" >/dev/null || { printf 'missing-asset error did not suggest a retry\n' >&2; exit 1; }
 grep -F "releases/tag/$release_tag" "$temp_root/missing-asset.out" >/dev/null || { printf 'missing-asset error did not link the release page\n' >&2; exit 1; }
 [ ! -e "$temp_root/setup-called" ] || { printf 'setup ran after a missing-asset failure\n' >&2; exit 1; }
 
@@ -447,7 +447,7 @@ cmp -s "$target" "$fake_binary" || { printf 'setup failure rolled back the new b
 [ "$(cat "$home/.local/bin/codebox.previous")" = 'keep me' ] || { printf 'setup failure did not retain the previous binary\n' >&2; exit 1; }
 # Tilde expansion does not split on spaces or re-expand shell metacharacters in
 # HOME (this test's $home has a space), so ~/.local/bin/... is both safe and readable.
-grep -F 'Pour revenir à la version précédente : mv ~/.local/bin/codebox.previous ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a usable rollback command\n' >&2; exit 1; }
+grep -F 'To roll back to the previous version: mv ~/.local/bin/codebox.previous ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a usable rollback command\n' >&2; exit 1; }
 
 # Post-setup launch failure: if the 6-step wizard completed setup before the
 # agent launch exited non-zero, the installer must NOT claim that setup is
@@ -515,9 +515,9 @@ sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 set -e
 [ "$(cat "$temp_root/post-setup.exit")" -eq 1 ] || { printf 'post-setup launch failure returned unexpected exit code %s\n' "$(cat "$temp_root/post-setup.exit")" >&2; exit 1; }
-grep -F "codebox est installé et configuré, mais le démarrage a échoué." "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure did not report completed setup\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
-grep -F 'Relancez-le quand vous voulez : ~/.local/bin/codebox' "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure omitted relaunch command\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
-if grep -F "la configuration n'est pas terminée" "$temp_root/post-setup.out" >/dev/null; then
+grep -F 'codebox is installed and configured, but startup failed.' "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure did not report completed setup\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
+grep -F 'Relaunch it anytime: ~/.local/bin/codebox' "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure omitted relaunch command\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
+if grep -F 'setup is not complete' "$temp_root/post-setup.out" >/dev/null; then
 	printf 'post-setup launch failure falsely claimed setup was unfinished\n' >&2
 	exit 1
 fi
@@ -544,9 +544,9 @@ if command -v setsid >/dev/null 2>&1; then
 	for profile in .zshenv .bash_profile .profile .zprofile .bashrc; do
 		[ ! -e "$detached_home/$profile" ] || { printf 'headless install edited ~/%s without asking\n' "$profile" >&2; exit 1; }
 	done
-	grep -F 'ne serait pas trouvée dans un nouveau terminal' "$temp_root/detached.out" >/dev/null || { printf 'headless install did not warn about PATH\n' >&2; exit 1; }
+	grep -F 'will not be found in a new terminal' "$temp_root/detached.out" >/dev/null || { printf 'headless install did not warn about PATH\n' >&2; exit 1; }
 	grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$temp_root/detached.out" >/dev/null || { printf 'headless install did not print the PATH line\n' >&2; exit 1; }
-	grep -F "Ouvrez un terminal dans le dossier d'un projet puis lancez :" "$temp_root/detached.out" >/dev/null || { printf 'headless install did not print project launch guidance\n' >&2; exit 1; }
+	grep -F 'Open a terminal in a project directory and run:' "$temp_root/detached.out" >/dev/null || { printf 'headless install did not print project launch guidance\n' >&2; exit 1; }
 fi
 
 	# Linux never targets a login file: a new terminal there is a non-login
@@ -581,10 +581,10 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-	grep -F 'Ajouter la ligne suivante à ~/.bashrc ?' "$temp_root/bash-profile.out" >/dev/null || { printf 'linux bash must target ~/.bashrc even when ~/.profile exists\n' >&2; exit 1; }
+	grep -F 'Add the following line to ~/.bashrc?' "$temp_root/bash-profile.out" >/dev/null || { printf 'linux bash must target ~/.bashrc even when ~/.profile exists\n' >&2; exit 1; }
 	[ ! -e "$bash_home/.bash_profile" ] || { printf 'installer created a shadowing ~/.bash_profile\n' >&2; exit 1; }
 	grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$bash_home/.bashrc" >/dev/null || { printf 'PATH line not written to ~/.bashrc\n' >&2; exit 1; }
 	grep -F 'export EDITOR=vi' "$bash_home/.profile" >/dev/null || { printf 'existing ~/.profile content was destroyed\n' >&2; exit 1; }
@@ -616,14 +616,14 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	# An unknown shell gets the line to run, not a profile edit: there is no
 	# startup file we can be sure it reads, and claiming one was edited would be
 	# false for fish/nushell and for anything unrecognized.
-	grep -F 'Pour ce terminal, lancez :' "$temp_root/empty-shell.out" >/dev/null || { printf 'an unknown SHELL must get the line to run\n' >&2; exit 1; }
-	grep -F 'Ajouter la ligne suivante à' "$temp_root/empty-shell.out" >/dev/null && { printf 'an unknown SHELL must not be offered a profile edit\n' >&2; exit 1; }
+	grep -F 'For this terminal, run:' "$temp_root/empty-shell.out" >/dev/null || { printf 'an unknown SHELL must get the line to run\n' >&2; exit 1; }
+	grep -F 'Add the following line to' "$temp_root/empty-shell.out" >/dev/null && { printf 'an unknown SHELL must not be offered a profile edit\n' >&2; exit 1; }
 	[ ! -e "$empty_home/.zshenv" ] || { printf 'empty SHELL must not be treated as zsh\n' >&2; exit 1; }
 	[ ! -e "$empty_home/.profile" ] || { printf 'an unknown SHELL must not have a profile edited\n' >&2; exit 1; }
 
@@ -655,10 +655,10 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-	grep -F 'Ajouter la ligne suivante à' "$temp_root/fish.out" >/dev/null && { printf 'fish must not be offered a POSIX profile edit\n' >&2; exit 1; }
+	grep -F 'Add the following line to' "$temp_root/fish.out" >/dev/null && { printf 'fish must not be offered a POSIX profile edit\n' >&2; exit 1; }
 	[ ! -e "$fish_home/.profile" ] || { printf 'fish must not have ~/.profile edited\n' >&2; exit 1; }
 
 	# A HOME containing shell metacharacters must not break the printed
@@ -692,7 +692,7 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"Reprenez" in out: break
+    if b"Resume" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	if grep -qF "$meta_home" "$temp_root/meta.out"; then
@@ -750,8 +750,8 @@ sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	# The banner is still worth asserting: it is what the user sees. It just
 	# cannot double as a completion signal, since it precedes setup.
-	grep -F 'Lancement de la configuration' "$temp_root/readonly.out" >/dev/null || { printf 'setup launch line missing\n' >&2; exit 1; }
-	grep -F "Le profil ~/.zshenv n'a pas pu être modifié." "$temp_root/readonly.out" >/dev/null || { printf 'an unwritable profile must be reported, not fatal\n' >&2; exit 1; }
+	grep -F 'Starting setup' "$temp_root/readonly.out" >/dev/null || { printf 'setup launch line missing\n' >&2; exit 1; }
+	grep -F 'Could not update ~/.zshenv.' "$temp_root/readonly.out" >/dev/null || { printf 'an unwritable profile must be reported, not fatal\n' >&2; exit 1; }
 	[ -e "$ro_home/setup-called" ] || { printf 'an unwritable profile must not prevent the wizard from running\n' >&2; exit 1; }
 
 	# A `codebox.previous` directory would swallow the backup silently.
@@ -763,7 +763,7 @@ PY
 		FAKE_TARGET="$prev_home/.local/bin/codebox" REAL_MV="$real_mv" \
 		HOME="$prev_home" PATH="$fake_bin:$PATH" \
 		"$installer" > "$temp_root/prev.out" 2>&1 || true
-	grep -F "n'est pas un fichier ordinaire" "$temp_root/prev.out" >/dev/null || { printf 'a non-regular backup path must be refused\n' >&2; exit 1; }
+	grep -F 'is not a regular file' "$temp_root/prev.out" >/dev/null || { printf 'a non-regular backup path must be refused\n' >&2; exit 1; }
 	[ ! -e "$prev_home/.local/bin/codebox.previous/codebox.previous" ] || { printf 'the backup was moved inside a directory\n' >&2; exit 1; }
 
 	# Ctrl-C during setup: the signal must reach the wizard AND the wrapper must
@@ -780,7 +780,7 @@ if [ "${1:-}" = setup ] && [ "${2:-}" = --check-complete ]; then
 fi
 [ "$#" -eq 0 ] || exit 7
 printf called > "$FAKE_SETUP_LOG"
-printf 'assistant demarre\n'
+printf 'wizard started\n'
 sleep 20
 EOS
 	chmod +x "$temp_root/sig-setup"
@@ -833,9 +833,9 @@ while time.time() < deadline:
         out += chunk
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-	grep -F 'assistant demarre' "$temp_root/sig.out" >/dev/null || { printf 'the wizard never started\n' >&2; exit 1; }
-	grep -F 'La configuration a été interrompue.' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must reach the recovery block\n' >&2; exit 1; }
-	grep -F 'Reprenez-la quand vous voulez : ~/.local/bin/codebox' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must print the resume command\n' >&2; exit 1; }
+	grep -F 'wizard started' "$temp_root/sig.out" >/dev/null || { printf 'the wizard never started\n' >&2; exit 1; }
+	grep -F 'Setup was interrupted.' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must reach the recovery block\n' >&2; exit 1; }
+	grep -F 'Resume anytime: ~/.local/bin/codebox' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must print the resume command\n' >&2; exit 1; }
 	if grep -F 'codebox setup' "$temp_root/sig.out" >/dev/null; then
 		printf 'an interrupted setup must not point back to legacy setup\n' >&2
 		exit 1
@@ -872,10 +872,10 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-	grep -F 'Ajouter la ligne suivante à ~/.bashrc ?' "$temp_root/bashrc.out" >/dev/null || { printf 'linux bash must target ~/.bashrc\n' >&2; exit 1; }
+	grep -F 'Add the following line to ~/.bashrc?' "$temp_root/bashrc.out" >/dev/null || { printf 'linux bash must target ~/.bashrc\n' >&2; exit 1; }
 	[ ! -e "$rc_home/.bash_profile" ] || { printf 'installer created a shadowing ~/.bash_profile on linux\n' >&2; exit 1; }
 	grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$rc_home/.bashrc" >/dev/null || { printf 'PATH line not written to ~/.bashrc\n' >&2; exit 1; }
 	grep -F 'export EDITOR=vi' "$rc_home/.bashrc" >/dev/null || { printf 'existing ~/.bashrc content was destroyed\n' >&2; exit 1; }
@@ -912,10 +912,10 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-	grep -F 'Ajouter la ligne suivante à ~/.profile ?' "$temp_root/mac-bash.out" >/dev/null || { printf 'macos bash must extend an existing ~/.profile\n' >&2; exit 1; }
+	grep -F 'Add the following line to ~/.profile?' "$temp_root/mac-bash.out" >/dev/null || { printf 'macos bash must extend an existing ~/.profile\n' >&2; exit 1; }
 	[ ! -e "$mac_home/.bash_profile" ] || { printf 'installer shadowed ~/.profile with a new ~/.bash_profile\n' >&2; exit 1; }
 	grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$mac_home/.profile" >/dev/null || { printf 'PATH line not written to ~/.profile on macos\n' >&2; exit 1; }
 
@@ -949,11 +949,11 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	[ ! -e "$ctrl_home/.zshenv" ] || { printf 'a failed prompt read must not edit the profile\n' >&2; exit 1; }
-	grep -F "Réponse non lue" "$temp_root/ctrl-d.out" >/dev/null || { printf 'a failed prompt read must be reported as a refusal\n' >&2; exit 1; }
+	grep -F 'Could not read response' "$temp_root/ctrl-d.out" >/dev/null || { printf 'a failed prompt read must be reported as a refusal\n' >&2; exit 1; }
 
 	# Re-running the installer from the same terminal (where PATH is still
 	# unchanged) must not append the stanza a second time: every new shell
@@ -985,12 +985,12 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	count=$(grep -c 'local/bin' "$dup_home/.zshenv" || true)
 	[ "$count" -eq 1 ] || { printf 'installer appended the PATH line again (count=%s)\n' "$count" >&2; exit 1; }
-	grep -F 'La ligne est déjà présente dans ~/.zshenv.' "$temp_root/dup.out" >/dev/null || { printf 'installer did not report the already-present line\n' >&2; exit 1; }
+	grep -F 'The line is already present in ~/.zshenv.' "$temp_root/dup.out" >/dev/null || { printf 'installer did not report the already-present line\n' >&2; exit 1; }
 
 	# A profile that merely MENTIONS codebox (an alias, a comment) must not be
 	# mistaken for one that already exports the PATH: the exact line decides.
@@ -1021,11 +1021,11 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' "$mention_home/.zshenv" || { printf 'a mere mention of codebox must not suppress the PATH line\n' >&2; exit 1; }
-	grep -F 'La ligne a été ajoutée à ~/.zshenv.' "$temp_root/mention.out" >/dev/null || { printf 'installer did not report adding the line\n' >&2; exit 1; }
+	grep -F 'Added the line to ~/.zshenv.' "$temp_root/mention.out" >/dev/null || { printf 'installer did not report adding the line\n' >&2; exit 1; }
 
 	# Conversely, the exact export present WITHOUT the marker must not be
 	# duplicated either.
@@ -1056,7 +1056,7 @@ while time.time() < deadline:
         except OSError: break
         if not chunk: break
         out += chunk
-    if b"configuration" in out: break
+    if b"Starting setup" in out: break
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	exact_count=$(grep -cxF 'export PATH="$HOME/.local/bin:$PATH"' "$exact_home/.zshenv" || true)
@@ -1068,12 +1068,12 @@ PY
 # one); a bare absolute path would split at the space when pasted.
 # Tilde expansion (~/.local/bin/codebox) is immune to spaces and shell
 # metacharacters in HOME while staying readable when printed for the user.
-grep -F 'Reprenez-la quand vous voulez : ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a resolvable resume command\n' >&2; exit 1; }
+grep -F 'Resume anytime: ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a resolvable resume command\n' >&2; exit 1; }
 if grep -F 'codebox setup' "$temp_root/setup-failure.out" >/dev/null; then
 	printf 'setup failure must not point back to legacy setup\n' >&2
 	exit 1
 fi
-grep -F "codebox est installé, mais la configuration n'est pas terminée." "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure message is not in French\n' >&2; exit 1; }
+grep -F 'codebox is installed, but setup is not complete.' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure message is not in English\n' >&2; exit 1; }
 
 unsupported_home="$temp_root/unsupported"
 mkdir -p "$unsupported_home"
@@ -1104,11 +1104,10 @@ if env FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_ASSET=$asset FAKE_BINARY="$fake_binar
 fi
 [ ! -s "$temp_root/blocked-urls" ] || { printf 'permission failure performed network requests\n' >&2; exit 1; }
 
-# install.ps1 is French and carries accents, and it declares
-# `#Requires -Version 5.1`: Windows PowerShell 5.1 decodes a BOM-less file with
-# the ANSI code page and would mangle every accented character, so the file
-# must stay UTF-8 WITH a BOM. This check runs on every POSIX host, unlike the
-# PowerShell suite, which needs pwsh.
+# install.ps1 declares `#Requires -Version 5.1`: Windows PowerShell 5.1 decodes
+# a BOM-less file with the ANSI code page, so the file must stay UTF-8 WITH a
+# BOM. This check runs on every POSIX host, unlike the PowerShell suite, which
+# needs pwsh.
 installer_ps1="$repo_root/scripts/install.ps1"
 bom=$(od -An -tx1 -N 3 "$installer_ps1" | tr -d ' \n')
 [ "$bom" = 'efbbbf' ] || { printf 'install.ps1 must be saved as UTF-8 with a BOM (found %s)\n' "$bom" >&2; exit 1; }
@@ -1117,9 +1116,11 @@ bom=$(od -An -tx1 -N 3 "$installer_ps1" | tr -d ' \n')
 requires_hex=$(printf '%s' '#Requires -Version 5.1' | od -An -tx1 | tr -d ' \n')
 first_directive=$(od -An -tx1 -j 3 -N 22 "$installer_ps1" | tr -d ' \n')
 [ "$first_directive" = "$requires_hex" ] || { printf 'install.ps1 must start with the BOM then #Requires -Version 5.1\n' >&2; exit 1; }
-# Accents must be real characters, not an unaccented workaround.
-LC_ALL=C grep -q 'é' "$installer_ps1" || { printf 'install.ps1 must keep accented French, not an unaccented workaround\n' >&2; exit 1; }
-grep -q 'réessayez dans quelques minutes' "$installer_ps1" || { printf 'install.ps1 missing-asset retry hint is not in French\n' >&2; exit 1; }
-grep -q 'installateur codebox :' "$installer_ps1" || { printf 'install.ps1 error prefix is not in French\n' >&2; exit 1; }
+grep -q 'try again in a few minutes' "$installer_ps1" || { printf 'install.ps1 missing-asset retry hint is not in English\n' >&2; exit 1; }
+grep -q 'codebox installer:' "$installer_ps1" || { printf 'install.ps1 error prefix is not in English\n' >&2; exit 1; }
+if grep -Eq 'installateur codebox :|réessayez dans quelques minutes' "$installer_ps1"; then
+	printf 'install.ps1 still contains French user-facing strings\n' >&2
+	exit 1
+fi
 
 printf 'POSIX installer checks passed\n'

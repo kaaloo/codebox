@@ -63,7 +63,7 @@ func ParseStrictModelRef(raw string) (ModelRef, error) {
 	trimmed := strings.TrimSpace(raw)
 	inst, modelID, ok := strings.Cut(trimmed, "/")
 	if !ok || inst == "" || modelID == "" {
-		return ModelRef{}, fmt.Errorf("référence de modèle invalide %q : format attendu <fournisseur>/<modèle>", trimmed)
+		return ModelRef{}, fmt.Errorf("invalid model reference %q: expected <provider>/<model>", trimmed)
 	}
 	return ModelRef{
 		InstanceID: inst,

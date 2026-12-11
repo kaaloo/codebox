@@ -62,13 +62,13 @@ func NewAttemptStore(ttl time.Duration, maxItems int, now func() time.Time) *Att
 // refusing to grow without bound.
 func (a *AttemptStore) Put(attempt *LoginAttempt) error {
 	if attempt == nil || attempt.State == "" {
-		return errors.New("une tentative de connexion exige une valeur state")
+		return errors.New("a login attempt requires a state value")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.evictExpiredLocked()
 	if len(a.attempts) >= a.maxItems {
-		return errors.New("trop de connexions en cours ; réessayez bientôt")
+		return errors.New("too many logins in progress; try again soon")
 	}
 	attempt.CreatedAt = a.now().UTC()
 	a.attempts[attempt.State] = attempt

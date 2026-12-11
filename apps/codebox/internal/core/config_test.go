@@ -162,7 +162,7 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugins.Registry {
 				Validate: func(v any) error {
 					n, ok := v.(int)
 					if !ok || n < 1 || n > 16 {
-						return errors.New("cpus doit être entre 1 et 16")
+						return errors.New("cpus must be between 1 and 16")
 					}
 					return nil
 				},
@@ -321,18 +321,18 @@ func TestUserSettingsV3RoundTripAndCleanBreakRejections(t *testing.T) {
 		payload string
 		wantErr string
 	}{
-		{"legacy-v1", `{"schemaVersion":1,"defaultRuntime":"microsandbox"}`, "n'est plus pris en charge"},
-		{"legacy-v2", `{"schemaVersion":2,"providers":[]}`, "n'est plus pris en charge"},
-		{"future-v4", `{"schemaVersion":4}`, "plus récent"},
-		{"missing-version", `{"git":{"name":"Alice"}}`, "schemaVersion manquant"},
+		{"legacy-v1", `{"schemaVersion":1,"defaultRuntime":"microsandbox"}`, "no longer supported"},
+		{"legacy-v2", `{"schemaVersion":2,"providers":[]}`, "no longer supported"},
+		{"future-v4", `{"schemaVersion":4}`, "newer than supported"},
+		{"missing-version", `{"git":{"name":"Alice"}}`, "missing or invalid schemaVersion"},
 		{"unknown-legacy-field", `{"schemaVersion":3,"defaultRuntime":"microsandbox"}`, "defaultRuntime"},
 		{"top-level-secret", `{"schemaVersion":3,"apiKey":"sk-leak"}`, "apiKey"},
 		{"nested-secret-in-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":{"token":"ghp-leak"}}}}`, "token"},
 		{"nested-secret-in-provider-config", `{"schemaVersion":3,"providers":[{"id":"p1","kind":"prov-oai","config":{"password":"pw"}}]}`, "password"},
 		{"secrets-block-in-user-settings", `{"schemaVersion":3,"secrets":{"source":"local"}}`, "secrets"},
-		{"non-object-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":[1,2]}}}`, "objet JSON"},
-		{"whitespace-plugin-id", `{"schemaVersion":3,"defaults":{"runtime":{"id":" rt-alpha "}}}`, "identifiant de plugin invalide"},
-		{"trailing-json", `{"schemaVersion":3}{"extra":1}`, "supplémentaire"},
+		{"non-object-plugin-config", `{"schemaVersion":3,"defaults":{"runtime":{"id":"rt-alpha","config":[1,2]}}}`, "JSON object"},
+		{"whitespace-plugin-id", `{"schemaVersion":3,"defaults":{"runtime":{"id":" rt-alpha "}}}`, "invalid plugin ID"},
+		{"trailing-json", `{"schemaVersion":3}{"extra":1}`, "trailing JSON"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,15 +400,15 @@ func TestProjectManifestV9RoundTripAndCleanBreakRejections(t *testing.T) {
 		payload string
 		wantErr string
 	}{
-		{"legacy-v8", `{"schemaVersion":8,"runtime":"microsandbox","harness":"pi"}`, "n'est plus pris en charge"},
-		{"future-v10", `{"schemaVersion":10}`, "plus récent"},
+		{"legacy-v8", `{"schemaVersion":8,"runtime":"microsandbox","harness":"pi"}`, "no longer supported"},
+		{"future-v10", `{"schemaVersion":10}`, "newer than supported"},
 		{"unknown-legacy-harness", `{"schemaVersion":9,"harness":"pi"}`, "harness"},
 		{"unknown-legacy-cpus", `{"schemaVersion":9,"cpus":4}`, "cpus"},
 		{"secret-in-secrets-config", `{"schemaVersion":9,"secrets":{"source":"src-gw","config":{"token":"leak"}}}`, "token"},
-		{"guest-binding-with-destinations", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":".env","name":"FOO","delivery":"guest","destinations":["example.com"]}]}}`, "ni destinations ni guestEnv"},
-		{"parent-traversal-component", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":"../.env","name":"FOO"}]}}`, "composant dotenv invalide"},
-		{"duplicate-mcp", `{"schemaVersion":9,"mcp":["a","a"]}`, "en double"},
-		{"bad-model-ref", `{"schemaVersion":9,"model":"no-slash"}`, "référence de modèle invalide"},
+		{"guest-binding-with-destinations", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":".env","name":"FOO","delivery":"guest","destinations":["example.com"]}]}}`, "destinations or guestEnv"},
+		{"parent-traversal-component", `{"schemaVersion":9,"secrets":{"source":"src-gw","bindings":[{"component":"../.env","name":"FOO"}]}}`, "invalid dotenv component path"},
+		{"duplicate-mcp", `{"schemaVersion":9,"mcp":["a","a"]}`, "duplicate"},
+		{"bad-model-ref", `{"schemaVersion":9,"model":"no-slash"}`, "invalid model reference"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -595,7 +595,7 @@ func TestConfigResolverFailsClosedOnUnknownPluginsBadFieldsAndWrongOS(t *testing
 			}
 			return "", false
 		},
-	}); err == nil || !strings.Contains(err.Error(), "1 et 16") {
+	}); err == nil || !strings.Contains(err.Error(), "1 and 16") {
 		t.Fatalf("expected FieldSpec validation error on TEST_ALPHA_CPUS=99, got %v", err)
 	}
 
@@ -694,7 +694,7 @@ func TestReadProjectManifestRefusesSymlinkAndNonStringNetworkMode(t *testing.T) 
 	}
 	linkPath := filepath.Join(dir, "project.json")
 	if err := os.Symlink(realFile, linkPath); err == nil {
-		if _, err := core.ReadProjectManifest(linkPath); err == nil || !strings.Contains(err.Error(), "lien symbolique") {
+		if _, err := core.ReadProjectManifest(linkPath); err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Fatalf("ReadProjectManifest(symlink) = %v, want symlink refusal", err)
 		}
 	}

@@ -313,8 +313,8 @@ type ErrRevocationBlocked struct {
 }
 
 func (e *ErrRevocationBlocked) Error() string {
-	return fmt.Sprintf("l'identifiant %q est détenu en clair par des instances en cours d'exécution %v ; "+
-		"arrêtez-les d'abord (codebox stop) — supprimer l'identifiant stocké ne peut pas révoquer la copie que la sandbox détient déjà",
+	return fmt.Sprintf("credential %q is held in plaintext by running instances %v; "+
+		"stop them first (codebox stop) — removing the stored credential cannot revoke the copy the sandbox already holds",
 		e.Kind, e.Instances)
 }
 
@@ -332,16 +332,16 @@ func (e *ErrRecreateNeeded) Error() string {
 	if e.RuntimeID != "" {
 		cmd = fmt.Sprintf("codebox recreate --runtime %s", e.RuntimeID)
 	}
-	return fmt.Sprintf("%s ne peut pas appliquer ce changement sur place : %s. "+
-		"La recréation est destructive et fait perdre les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox. "+
-		"Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'. "+
-		"Lancez ensuite '%s' si cela est acceptable",
+	return fmt.Sprintf("%s cannot apply this change in place: %s. "+
+		"Recreating is destructive and loses sandbox sessions, tools installed in the sandbox, and sandbox-local files. "+
+		"To recover the agent's work first: 'codebox workspace recover' then 'codebox workspace apply'. "+
+		"Then run '%s' if that is acceptable",
 		e.Instance, e.Reason, cmd)
 }
 
 // ErrRuntimeLookupFailed marks a single-instance lookup failure when a runtime
 // control plane cannot verify whether the target instance exists.
-var ErrRuntimeLookupFailed = errors.New("échec de la recherche de l'instance du runtime")
+var ErrRuntimeLookupFailed = errors.New("failed to look up runtime instance")
 
 // RevokeRequest describes a host credential removal that every registered
 // runtime must evaluate against its active and stopped instances (or against a

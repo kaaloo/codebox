@@ -36,7 +36,7 @@ func ValidateCredentialRef(ep plugins.InferenceEndpoint, ref string) error {
 	trimmed := strings.TrimSpace(ref)
 	if !ep.RequiresKey {
 		if trimmed != "" {
-			return fmt.Errorf("le fournisseur %q n'utilise pas de clé d'API ; supprimez credentialRef %q", ep.InstanceID, trimmed)
+			return fmt.Errorf("provider %q does not use an API key; remove credentialRef %q", ep.InstanceID, trimmed)
 		}
 		return nil
 	}
@@ -45,10 +45,10 @@ func ValidateCredentialRef(ep plugins.InferenceEndpoint, ref string) error {
 	}
 	expected := CanonicalCredentialRef(ep)
 	if expected == "" {
-		return fmt.Errorf("le fournisseur %q n'a pas d'hôte canonique pour valider credentialRef %q", ep.InstanceID, trimmed)
+		return fmt.Errorf("provider %q has no canonical host to validate credentialRef %q", ep.InstanceID, trimmed)
 	}
 	if trimmed != expected {
-		return fmt.Errorf("credentialRef %q n'appartient pas au fournisseur %s et à l'hôte %s ; référence attendue : %s",
+		return fmt.Errorf("credentialRef %q does not belong to provider %s and host %s; expected: %s",
 			trimmed, ep.Kind, ep.AllowHosts[0], expected)
 	}
 	return nil
@@ -88,10 +88,10 @@ func IsProviderCredentialRef(reg *plugins.Registry, ref string) bool {
 // rt when a runtime is provided.
 func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, configs []plugins.ProviderInstanceConfig) ([]plugins.InferenceEndpoint, error) {
 	if reg == nil {
-		return nil, fmt.Errorf("registre de plugins manquant")
+		return nil, fmt.Errorf("missing plugin registry")
 	}
 	if len(configs) == 0 {
-		return nil, fmt.Errorf("au moins un fournisseur d'inférence est requis")
+		return nil, fmt.Errorf("at least one inference provider is required")
 	}
 
 	seenSingleKind := make(map[string]bool)
@@ -109,7 +109,7 @@ func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, c
 		caps := p.Capabilities()
 		if !caps.MultiInstance {
 			if seenSingleKind[cfg.Kind] {
-				return nil, fmt.Errorf("le fournisseur %q est configuré plusieurs fois", cfg.Kind)
+				return nil, fmt.Errorf("provider %q is configured multiple times", cfg.Kind)
 			}
 			seenSingleKind[cfg.Kind] = true
 		}
@@ -122,15 +122,15 @@ func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, c
 			ep.Kind = cfg.Kind
 		}
 		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
-			return nil, fmt.Errorf("identifiant d'instance du fournisseur %q invalide : %w", cfg.Kind, err)
+			return nil, fmt.Errorf("invalid instance ID for provider %q: %w", cfg.Kind, err)
 		}
 		if seenInstances[ep.InstanceID] {
-			return nil, fmt.Errorf("l'instance de fournisseur %q est configurée plusieurs fois", ep.InstanceID)
+			return nil, fmt.Errorf("provider instance %q is configured multiple times", ep.InstanceID)
 		}
 		seenInstances[ep.InstanceID] = true
 
 		if !ep.Protocol.Valid() {
-			return nil, fmt.Errorf("le fournisseur %q déclare un protocole d'inférence inconnu %q", ep.InstanceID, ep.Protocol)
+			return nil, fmt.Errorf("provider %q declares unknown inference protocol %q", ep.InstanceID, ep.Protocol)
 		}
 		if err := ValidateCredentialRef(ep, ep.CredentialRef); err != nil {
 			return nil, err
@@ -138,23 +138,23 @@ func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, c
 
 		if caps.RequiresHostLoop || ep.LocalPort > 0 {
 			if ep.LocalPort < 1 || ep.LocalPort > 65535 {
-				return nil, fmt.Errorf("le fournisseur local %q n'indique pas de port loopback valide", ep.InstanceID)
+				return nil, fmt.Errorf("local provider %q does not specify a valid loopback port", ep.InstanceID)
 			}
 			if prev, dup := seenLocalPorts[ep.LocalPort]; dup {
-				return nil, fmt.Errorf("les fournisseurs locaux %q et %q utilisent le même port %d", prev, ep.InstanceID, ep.LocalPort)
+				return nil, fmt.Errorf("local providers %q and %q use the same port %d", prev, ep.InstanceID, ep.LocalPort)
 			}
 			seenLocalPorts[ep.LocalPort] = ep.InstanceID
 
 			if rt != nil {
 				if !rt.Capabilities().SupportsHostLoopback {
-					return nil, fmt.Errorf("le fournisseur %q nécessite un accès loopback hôte non pris en charge par le runtime %s", ep.InstanceID, rt.Meta().DisplayName)
+					return nil, fmt.Errorf("provider %q requires host loopback access not supported by runtime %s", ep.InstanceID, rt.Meta().DisplayName)
 				}
 				guestURL, err := rt.GuestLoopbackURL(ep.LocalPort)
 				if err != nil {
-					return nil, fmt.Errorf("traduction de l'URL locale pour %q : %w", ep.InstanceID, err)
+					return nil, fmt.Errorf("translating local URL for %q: %w", ep.InstanceID, err)
 				}
 				if strings.TrimSpace(guestURL) == "" {
-					return nil, fmt.Errorf("le runtime %s a renvoyé une URL loopback invitée vide pour le port %d", rt.Meta().DisplayName, ep.LocalPort)
+					return nil, fmt.Errorf("runtime %s returned an empty guest loopback URL for port %d", rt.Meta().DisplayName, ep.LocalPort)
 				}
 				ep.GuestBaseURL = guestURL
 				if len(ep.AllowHosts) == 0 {
@@ -167,16 +167,16 @@ func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, c
 
 		if ep.RequiresKey {
 			if len(ep.AllowHosts) == 0 {
-				return nil, fmt.Errorf("le fournisseur %q requiert au moins un hôte autorisé", ep.InstanceID)
+				return nil, fmt.Errorf("provider %q requires at least one allowed host", ep.InstanceID)
 			}
 			normalizedHosts := make([]string, 0, len(ep.AllowHosts))
 			for _, rawHost := range ep.AllowHosts {
 				host := strings.ToLower(strings.TrimSpace(rawHost))
 				if !plugins.IsDNSName(host) {
-					return nil, fmt.Errorf("le fournisseur %q déclare un hôte autorisé invalide %q", ep.InstanceID, rawHost)
+					return nil, fmt.Errorf("provider %q declares invalid allowed host %q", ep.InstanceID, rawHost)
 				}
 				if prev, dup := seenKeyedHosts[host]; dup {
-					return nil, fmt.Errorf("les fournisseurs %q et %q partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, ep.InstanceID, host)
+					return nil, fmt.Errorf("providers %q and %q share host %s: a credential must have a single destination", prev, ep.InstanceID, host)
 				}
 				seenKeyedHosts[host] = ep.InstanceID
 				normalizedHosts = append(normalizedHosts, host)
@@ -185,10 +185,10 @@ func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, c
 
 			envName := strings.TrimSpace(ep.GuestAPIKeyEnv)
 			if envName == "" {
-				return nil, fmt.Errorf("le fournisseur %q n'indique pas de variable d'environnement invitée pour sa clé API", ep.InstanceID)
+				return nil, fmt.Errorf("provider %q does not specify a guest environment variable for its API key", ep.InstanceID)
 			}
 			if prev, dup := seenGuestEnvs[envName]; dup {
-				return nil, fmt.Errorf("les fournisseurs %q et %q partagent la variable invitée %s", prev, ep.InstanceID, envName)
+				return nil, fmt.Errorf("providers %q and %q share guest variable %s", prev, ep.InstanceID, envName)
 			}
 			seenGuestEnvs[envName] = ep.InstanceID
 			ep.GuestAPIKeyEnv = envName
@@ -251,7 +251,7 @@ func ValidateProjectProviders(reg *plugins.Registry, projectConfigs, userConfigs
 		if caps.RequiresHostLoop || ep.LocalPort > 0 {
 			if !approvedLocalPorts[ep.LocalPort] {
 				return fmt.Errorf(
-					"le serveur local du projet (%q, port %d) n'est pas approuvé dans vos réglages locaux ; un dépôt ne peut pas ouvrir un port loopback du poste sans approbation locale",
+					"project local server (%q, port %d) is not approved in your local settings; a repository cannot open a host loopback port without local approval",
 					ep.InstanceID, ep.LocalPort,
 				)
 			}
@@ -265,7 +265,7 @@ func ValidateProjectProviders(reg *plugins.Registry, projectConfigs, userConfigs
 			if !approvedUnpinnedCreds[unpinnedApprovalKey(credKind, ep.InstanceID, ep.GuestAPIKeyEnv, host)] {
 				ref := CanonicalCredentialRef(ep)
 				return fmt.Errorf(
-					"le fournisseur du projet %q (%s) n'indique pas de credentialRef et son hôte n'est pas approuvé dans vos réglages locaux ; ajoutez credentialRef %q dans le manifeste du projet et enregistrez la clé avec 'codebox auth add %s'",
+					"project provider %q (%s) does not specify credentialRef and its host is not approved in your local settings; add credentialRef %q to the project manifest and save the key with 'codebox auth add %s'",
 					ep.InstanceID, host, ref, ref,
 				)
 			}
@@ -294,13 +294,13 @@ func BuildProviderSecretBindings(endpoints []plugins.InferenceEndpoint, optional
 			continue
 		}
 		if len(ep.AllowHosts) == 0 {
-			return nil, fmt.Errorf("le fournisseur %q n'a aucun hôte autorisé pour sa liaison de secret", ep.InstanceID)
+			return nil, fmt.Errorf("provider %q has no allowed host for its secret binding", ep.InstanceID)
 		}
 		if strings.TrimSpace(ep.GuestAPIKeyEnv) == "" {
-			return nil, fmt.Errorf("le fournisseur %q n'a pas de variable invitée pour sa liaison de secret", ep.InstanceID)
+			return nil, fmt.Errorf("provider %q has no guest variable for its secret binding", ep.InstanceID)
 		}
 		if seenEnvs[ep.GuestAPIKeyEnv] {
-			return nil, fmt.Errorf("variable d'environnement invitée dupliquée : %s", ep.GuestAPIKeyEnv)
+			return nil, fmt.Errorf("duplicate guest environment variable: %s", ep.GuestAPIKeyEnv)
 		}
 		seenEnvs[ep.GuestAPIKeyEnv] = true
 
@@ -308,10 +308,10 @@ func BuildProviderSecretBindings(endpoints []plugins.InferenceEndpoint, optional
 		for _, rawHost := range ep.AllowHosts {
 			host := strings.ToLower(strings.TrimSpace(rawHost))
 			if !plugins.IsDNSName(host) {
-				return nil, fmt.Errorf("hôte autorisé invalide %q pour %q", rawHost, ep.InstanceID)
+				return nil, fmt.Errorf("invalid allowed host %q for %q", rawHost, ep.InstanceID)
 			}
 			if prev, dup := seenHosts[host]; dup {
-				return nil, fmt.Errorf("conflit d'hôte de liaison de secret %q entre %s et %s", host, prev, ep.GuestAPIKeyEnv)
+				return nil, fmt.Errorf("secret binding host conflict %q between %s and %s", host, prev, ep.GuestAPIKeyEnv)
 			}
 			seenHosts[host] = ep.GuestAPIKeyEnv
 			providerHostSet[host] = true
@@ -330,10 +330,10 @@ func BuildProviderSecretBindings(endpoints []plugins.InferenceEndpoint, optional
 
 	for _, opt := range optionalBindings {
 		if strings.TrimSpace(opt.GuestEnv) == "" {
-			return nil, fmt.Errorf("liaison de secret optionnelle sans variable invitée")
+			return nil, fmt.Errorf("optional secret binding missing guest variable")
 		}
 		if seenEnvs[opt.GuestEnv] {
-			return nil, fmt.Errorf("variable d'environnement invitée dupliquée : %s", opt.GuestEnv)
+			return nil, fmt.Errorf("duplicate guest environment variable: %s", opt.GuestEnv)
 		}
 		seenEnvs[opt.GuestEnv] = true
 
@@ -342,10 +342,10 @@ func BuildProviderSecretBindings(endpoints []plugins.InferenceEndpoint, optional
 		for _, rawHost := range opt.AllowHosts {
 			host := strings.ToLower(strings.TrimSpace(rawHost))
 			if !plugins.IsDNSName(host) {
-				return nil, fmt.Errorf("hôte autorisé invalide %q pour %s", rawHost, opt.GuestEnv)
+				return nil, fmt.Errorf("invalid allowed host %q for %s", rawHost, opt.GuestEnv)
 			}
 			if prev, dup := seenHosts[host]; dup {
-				return nil, fmt.Errorf("conflit d'hôte de liaison de secret %q entre %s et %s", host, prev, opt.GuestEnv)
+				return nil, fmt.Errorf("secret binding host conflict %q between %s and %s", host, prev, opt.GuestEnv)
 			}
 			seenHosts[host] = opt.GuestEnv
 			ownHosts[host] = true

@@ -1,6 +1,6 @@
 /**
- * Barre d'état générique pour Pi (remplace le footer), alignée avec le plugin
- * TUI OpenCode de codebox (#318).
+ * Generic status bar for Pi (replaces the footer), aligned with codebox's
+ * OpenCode TUI plugin (#318).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";

@@ -35,7 +35,7 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("codebox-server", flag.ContinueOnError)
-	printSeed := fs.Bool("print-token-seed", false, "affiche une nouvelle graine de signature de tokens puis quitte")
+	printSeed := fs.Bool("print-token-seed", false, "print a new token signing seed and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func run(args []string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("codebox-server à l'écoute", slog.String("addr", cfg.ListenAddr), slog.String("store", store.Kind()))
+		logger.Info("codebox-server listening", slog.String("addr", cfg.ListenAddr), slog.String("store", store.Kind()))
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -120,7 +120,7 @@ func run(args []string) error {
 func configFromEnv(logger *slog.Logger) (gateway.Config, error) {
 	publicURL := os.Getenv("GATEWAY_PUBLIC_URL")
 	if publicURL == "" {
-		return gateway.Config{}, errors.New("GATEWAY_PUBLIC_URL est requis")
+		return gateway.Config{}, errors.New("GATEWAY_PUBLIC_URL is required")
 	}
 	oidcCfg := gateway.OIDCConfig{
 		Issuer:        envOr("PROCONNECT_ISSUER", gateway.ProConnectSandboxIssuer),
@@ -131,7 +131,7 @@ func configFromEnv(logger *slog.Logger) (gateway.Config, error) {
 		AllowedSIRETs: splitNonEmpty(os.Getenv("GATEWAY_ALLOWED_SIRETS")),
 	}
 	if oidcCfg.Issuer == gateway.ProConnectSandboxIssuer {
-		logger.Warn("utilisation de l'émetteur bac à sable ProConnect ; définissez PROCONNECT_ISSUER sur l'émetteur de production une fois l'autorisation DataPass accordée")
+		logger.Warn("using ProConnect sandbox issuer; set PROCONNECT_ISSUER to the production issuer once DataPass authorization is granted")
 	}
 	trustedProxyHops, err := nonNegativeIntEnv("TRUSTED_PROXY_HOPS", 0)
 	if err != nil {
@@ -161,7 +161,7 @@ func nonNegativeIntEnv(name string, fallback int) (int, error) {
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%s doit être un entier positif ou nul", name)
+		return 0, fmt.Errorf("%s must be a non-negative integer", name)
 	}
 	return n, nil
 }
@@ -176,7 +176,7 @@ func parseCIDRListEnv(name string) ([]netip.Prefix, error) {
 		if strings.Contains(raw, "/") {
 			p, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return nil, fmt.Errorf("%s contient un préfixe CIDR invalide %q", name, raw)
+				return nil, fmt.Errorf("%s contains invalid CIDR prefix %q", name, raw)
 			}
 			if p.Addr().Is4In6() && p.Bits() >= 96 {
 				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
@@ -188,7 +188,7 @@ func parseCIDRListEnv(name string) ([]netip.Prefix, error) {
 		}
 		addr, err := netip.ParseAddr(raw)
 		if err != nil {
-			return nil, fmt.Errorf("%s contient une adresse IP invalide %q", name, raw)
+			return nil, fmt.Errorf("%s contains invalid IP address %q", name, raw)
 		}
 		addr = addr.WithZone("").Unmap()
 		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))

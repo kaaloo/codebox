@@ -49,7 +49,7 @@ const GUEST_WORKSPACE_ROOTS = new Set(["/workspace", "/Volumes/My Shared Files/w
 
 export function shortModelName(modelID?: string): string {
   const raw = (modelID ?? "").trim();
-  if (!raw) return "aucun modèle";
+  if (!raw) return "no model";
   const slash = raw.lastIndexOf("/");
   if (slash >= 0 && slash < raw.length - 1) {
     return raw.slice(slash + 1);
@@ -73,7 +73,7 @@ export function resolveProviderDisplayName(
   }
   if (lower === "openai-compatible") return "OpenAI Compatible";
   if (lower === "mistral") return "Mistral AI";
-  if (lower === "local") return "Serveur local";
+  if (lower === "local") return "Local server";
   return id || "Provider";
 }
 
@@ -172,7 +172,7 @@ export function summarizePiBranch(entries: readonly unknown[]): SessionTokenSumm
 export function formatTokens(n: number): string {
   const safe = Math.max(0, Math.round(n));
   if (safe >= 1_000_000) {
-    return `${(safe / 1_000_000).toFixed(1).replace(".", ",")}M`;
+    return `${(safe / 1_000_000).toFixed(1)}M`;
   }
   if (safe >= 1_000) {
     return `${Math.round(safe / 1_000)}k`;
@@ -184,14 +184,14 @@ export function formatCompactCount(n: number): string {
   const safe = Math.max(0, Math.round(n));
   if (safe >= 999_500) {
     const millions = (safe / 1_000_000).toFixed(1);
-    return `${millions.endsWith(".0") ? millions.slice(0, -2) : millions.replace(".", ",")}M`;
+    return `${millions.endsWith(".0") ? millions.slice(0, -2) : millions}M`;
   }
   if (safe >= 10_000) {
     return `${Math.round(safe / 1_000)}k`;
   }
   if (safe >= 1_000) {
     const thousands = (safe / 1_000).toFixed(1);
-    return `${thousands.endsWith(".0") ? thousands.slice(0, -2) : thousands.replace(".", ",")}k`;
+    return `${thousands.endsWith(".0") ? thousands.slice(0, -2) : thousands}k`;
   }
   return String(safe);
 }
@@ -280,7 +280,7 @@ export function buildStatusLines(input: StatusRenderInput): StatusLine[] {
   const contextPart: StatusSegment[] =
     input.contextWindow > 0
       ? gaugeSegments(
-          "Contexte",
+          "Context",
           input.lastContextTokens,
           input.contextWindow,
           "success",

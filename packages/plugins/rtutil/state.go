@@ -193,11 +193,11 @@ func ReadInstanceState(path string) (*InstanceState, error) {
 	}
 	var st InstanceState
 	if err := json.Unmarshal(data, &st); err != nil {
-		return nil, fmt.Errorf("état d'instance %s : %w", path, err)
+		return nil, fmt.Errorf("instance state %s: %w", path, err)
 	}
 	if st.SchemaVersion > MaxSupportedInstanceStateSchema {
-		return nil, fmt.Errorf("état d'instance %s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; "+
-			"refus de toucher à l'instance plutôt que de deviner un état inconnu", path, st.SchemaVersion, MaxSupportedInstanceStateSchema)
+		return nil, fmt.Errorf("instance state %s: schemaVersion %d is newer than this version supports (%d); "+
+			"refusing to touch the instance rather than guessing unknown state", path, st.SchemaVersion, MaxSupportedInstanceStateSchema)
 	}
 	return &st, nil
 }

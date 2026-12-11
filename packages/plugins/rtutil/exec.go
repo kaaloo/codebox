@@ -95,7 +95,7 @@ func (OSCommandStarter) Start(stdin io.Reader, logPath, name string, args ...str
 			return err
 		}
 		if len(payload) > maxStdinPayload {
-			return fmt.Errorf("la charge utile sur stdin dépasse %d octets", maxStdinPayload)
+			return fmt.Errorf("stdin payload exceeds %d bytes", maxStdinPayload)
 		}
 		pr, pw, err := os.Pipe()
 		if err != nil {
@@ -166,7 +166,7 @@ func RunOK(r CommandRunner, ctx context.Context, name string, args ...string) er
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("%s %s a échoué (code %d) : %s", name, strings.Join(args, " "), res.ExitCode, CommandDiagnostic(res))
+		return fmt.Errorf("%s %s failed (exit code %d): %s", name, strings.Join(args, " "), res.ExitCode, CommandDiagnostic(res))
 	}
 	return nil
 }
@@ -178,7 +178,7 @@ func RunStdinOK(r CommandRunner, ctx context.Context, stdin io.Reader, name stri
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("%s %s a échoué (code %d) : %s", name, strings.Join(args, " "), res.ExitCode, CommandDiagnostic(res))
+		return fmt.Errorf("%s %s failed (exit code %d): %s", name, strings.Join(args, " "), res.ExitCode, CommandDiagnostic(res))
 	}
 	return nil
 }
@@ -189,14 +189,14 @@ func CommandNotFound(err error) bool {
 }
 
 // CommandDiagnostic returns the most helpful diagnostic text from a failed
-// command result, or a neutral French fallback when both streams are empty.
+// command result, or a neutral fallback when both streams are empty.
 func CommandDiagnostic(res plugins.ExecResult) string {
 	for _, candidate := range []string{res.Stderr, res.Stdout} {
 		if detail := strings.TrimSpace(candidate); detail != "" {
 			return detail
 		}
 	}
-	return fmt.Sprintf("aucune sortie de diagnostic (code de sortie %d)", res.ExitCode)
+	return fmt.Sprintf("no diagnostic output (exit code %d)", res.ExitCode)
 }
 
 // WithEnv returns base with KEY=VALUE pairs applied, replacing existing keys.

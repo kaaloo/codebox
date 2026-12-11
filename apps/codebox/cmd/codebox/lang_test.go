@@ -207,8 +207,8 @@ func TestStartupFailsClosedOnInvalidSavedLanguage(t *testing.T) {
 	// Without a higher-priority --lang or CODEBOX_LANG override, startup must
 	// fail closed on an invalid explicit saved language rather than falling back.
 	code, err, _ := captureRunOutput(t, "version")
-	if code != 2 || err == nil || !strings.Contains(err.Error(), "langue non prise en charge") {
-		t.Fatalf("run(version) with invalid saved language = (%d, %v), want exit 2 with French language error", code, err)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "unsupported language") {
+		t.Fatalf("run(version) with invalid saved language = (%d, %v), want exit 2 with unsupported language error", code, err)
 	}
 
 	// An explicit higher-priority --lang override still wins over settings.json.

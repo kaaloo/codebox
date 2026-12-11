@@ -55,7 +55,7 @@ case_g1_pi_guest_prep() {
 			export CODEBOX_PI_CONFIG_FINGERPRINT="$(cat /fixtures/pi-fingerprint.txt)"
 
 			first_out="$(sh /fixtures/pi-guest-prep.sh)"
-			if printf "%s" "$first_out" | grep -E "installation des paquets|installation de Pi" >/dev/null; then
+			if printf "%s" "$first_out" | grep -E "installing system packages|installing Pi" >/dev/null; then
 				printf "prebaked pi-guest-prep unexpectedly ran package installs:\n%s\n" "$first_out" >&2
 				exit 1
 			fi
@@ -87,7 +87,7 @@ case_g1_pi_guest_prep() {
 			# Idempotency: a second execution must skip apk/npm installs and keep
 			# permissions and markers intact.
 			second_out="$(sh /fixtures/pi-guest-prep.sh)"
-			if printf "%s" "$second_out" | grep -E "installation des paquets|installation de Pi" >/dev/null; then
+			if printf "%s" "$second_out" | grep -E "installing system packages|installing Pi" >/dev/null; then
 				printf "second pi-guest-prep run unexpectedly reinstalled packages:\n%s\n" "$second_out" >&2
 				exit 1
 			fi
@@ -149,7 +149,7 @@ EOF
 				printf "expected failure when CODEBOX_PI_*_JSON are missing\n" >&2
 				exit 1
 			fi
-			printf "%s" "$out" | grep -F "pi-guest-prep : la configuration Pi gérée est absente" >/dev/null
+			printf "%s" "$out" | grep -F "pi-guest-prep: managed Pi configuration is missing" >/dev/null
 			test ! -e /var/lib/codebox/pi-config-ready
 
 			# 2. Missing fingerprint must fail closed without writing marker.
@@ -157,7 +157,7 @@ EOF
 				printf "expected failure when CODEBOX_PI_CONFIG_FINGERPRINT is missing\n" >&2
 				exit 1
 			fi
-			printf "%s" "$out" | grep -F "pi-guest-prep : le hash de la configuration Pi gérée est absent" >/dev/null
+			printf "%s" "$out" | grep -F "pi-guest-prep: managed Pi configuration fingerprint is missing" >/dev/null
 			test ! -e /var/lib/codebox/pi-config-ready
 
 			# 3. Empty HOME must fail closed without writing marker.
@@ -165,7 +165,7 @@ EOF
 				printf "expected failure when HOME is empty\n" >&2
 				exit 1
 			fi
-			printf "%s" "$out" | grep -F "pi-guest-prep : la variable HOME n'\''est pas définie" >/dev/null
+			printf "%s" "$out" | grep -F "pi-guest-prep: HOME is not set" >/dev/null
 			test ! -e /var/lib/codebox/pi-config-ready
 		'
 }
@@ -180,7 +180,7 @@ case_g3_opencode_guest_prep() {
 		"$CODEBOX_GUEST_IMAGE" \
 		-eu -c '
 			first_out="$(sh /fixtures/guest-prep.sh)"
-			if printf "%s" "$first_out" | grep -E "installation des paquets|installation d'\''OpenCode" >/dev/null; then
+			if printf "%s" "$first_out" | grep -E "installing system packages|installing OpenCode" >/dev/null; then
 				printf "prebaked guest-prep unexpectedly ran package installs:\n%s\n" "$first_out" >&2
 				exit 1
 			fi
@@ -197,7 +197,7 @@ case_g3_opencode_guest_prep() {
 
 			# Idempotency: second run must not reinstall apk packages or npm CLI.
 			second_out="$(sh /fixtures/guest-prep.sh)"
-			if printf "%s" "$second_out" | grep -E "installation des paquets|installation d'\''OpenCode" >/dev/null; then
+			if printf "%s" "$second_out" | grep -E "installing system packages|installing OpenCode" >/dev/null; then
 				printf "second guest-prep run unexpectedly reinstalled packages:\n%s\n" "$second_out" >&2
 				exit 1
 			fi
@@ -293,7 +293,7 @@ case_g6_browser_guest_prep_offline() {
 		"$CODEBOX_BROWSER_IMAGE" \
 		-eu -c '
 			first_out="$(sh /fixtures/browser-guest-prep.sh)"
-			if printf "%s" "$first_out" | grep -E "mise à jour des index apt|installation des paquets|téléchargement de Node|installation d'\''OpenCode|installation des MCP navigateur" >/dev/null; then
+			if printf "%s" "$first_out" | grep -E "updating apt indexes|installing system packages|downloading Node|installing OpenCode|installing browser MCPs" >/dev/null; then
 				printf "prebaked browser-guest-prep unexpectedly ran network installs:\n%s\n" "$first_out" >&2
 				exit 1
 			fi

@@ -124,11 +124,11 @@ type oidcDiscovery struct {
 // runs on first use so the process can start without ProConnect reachable.
 func NewOIDCClient(cfg OIDCConfig, httpClient *http.Client, now func() time.Time) (*OIDCClient, error) {
 	if strings.TrimSpace(cfg.Issuer) == "" || strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.ClientSecret) == "" {
-		return nil, errors.New("l'émetteur, l'identifiant client et le secret client ProConnect sont requis")
+		return nil, errors.New("ProConnect issuer, client ID, and client secret are required")
 	}
 	redirect, err := url.Parse(cfg.RedirectURL)
 	if err != nil || redirect.Scheme != "https" || redirect.Host == "" {
-		return nil, errors.New("l'URL de redirection ProConnect doit être une URL https absolue")
+		return nil, errors.New("ProConnect redirect URL must be an absolute https URL")
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -176,21 +176,21 @@ func (c *OIDCClient) AuthorizeURL(ctx context.Context, state, nonce, codeChallen
 // exactly as `<GATEWAY_PUBLIC_URL>/auth/logout/callback`.
 func (c *OIDCClient) LogoutURL(ctx context.Context, state, idToken string) (string, error) {
 	if len(state) < 32 {
-		return "", errors.New("l'état de déconnexion doit contenir au moins 32 caractères")
+		return "", errors.New("logout state must be at least 32 characters")
 	}
 	if strings.TrimSpace(idToken) == "" {
-		return "", errors.New("le token d'identité ProConnect est requis pour la déconnexion")
+		return "", errors.New("ProConnect ID token is required for logout")
 	}
 	disc, err := c.discover(ctx)
 	if err != nil {
 		return "", err
 	}
 	if disc.EndSessionURL == "" {
-		return "", fmt.Errorf("%w : discovery omet end_session_endpoint", ErrUpstream)
+		return "", fmt.Errorf("%w: discovery omits end_session_endpoint", ErrUpstream)
 	}
 	postLogout := strings.TrimSuffix(c.cfg.RedirectURL, "/auth/callback")
 	if postLogout == c.cfg.RedirectURL {
-		return "", errors.New("l'URL de rappel ProConnect doit se terminer par /auth/callback")
+		return "", errors.New("ProConnect callback URL must end with /auth/callback")
 	}
 	q := url.Values{}
 	q.Set("id_token_hint", idToken)
@@ -222,24 +222,24 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w : endpoint de token : %w", ErrUpstream, err)
+		return Identity{}, fmt.Errorf("%w: token endpoint: %w", ErrUpstream, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w : réponse de l'endpoint de token illisible", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w: token endpoint response is unreadable", ErrUpstream)
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Never echo the response body: it can contain an error description
 		// carrying request fragments.
-		return Identity{}, fmt.Errorf("%w : l'endpoint de token a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
+		return Identity{}, fmt.Errorf("%w: token endpoint returned HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 	var token struct {
 		IDToken     string `json:"id_token"`
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(body, &token); err != nil || token.IDToken == "" {
-		return Identity{}, fmt.Errorf("%w : la réponse de l'endpoint de token n'est pas une charge OIDC valide", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w: token endpoint response is not a valid OIDC payload", ErrUpstream)
 	}
 
 	claims, err := c.verifyIDToken(ctx, disc, token.IDToken, expectedNonce)
@@ -259,10 +259,10 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 			return Identity{}, profileErr
 		}
 		if profile.Subject == "" {
-			return Identity{}, fmt.Errorf("%w : la réponse UserInfo ne porte aucun sujet à lier au token d'identité", ErrUpstream)
+			return Identity{}, fmt.Errorf("%w: UserInfo response carries no subject to bind to ID token", ErrUpstream)
 		}
 		if profile.Subject != claims.Subject {
-			return Identity{}, fmt.Errorf("%w : le sujet UserInfo ne correspond pas au sujet du token d'identité", ErrUpstream)
+			return Identity{}, fmt.Errorf("%w: UserInfo subject does not match ID token subject", ErrUpstream)
 		}
 		if claims.Email == "" {
 			claims.Email = profile.Email
@@ -275,7 +275,7 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 		}
 	}
 	if claims.Email == "" {
-		return Identity{}, fmt.Errorf("%w : l'identité ProConnect ne porte aucune adresse e-mail", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w: ProConnect identity carries no email address", ErrUpstream)
 	}
 	if !ACRSatisfiesMFA(claims.ACR) {
 		return Identity{}, ErrMFARequired
@@ -285,11 +285,11 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 }
 
 // ErrUpstream marks failures of the ProConnect side, mapped to 503.
-var ErrUpstream = errors.New("provider d'identité indisponible")
+var ErrUpstream = errors.New("identity provider unavailable")
 
 // ErrMFARequired is returned when the identity provider returned a
 // single-factor assertion.
-var ErrMFARequired = errors.New("l'authentification à deux facteurs est requise pour utiliser le serveur codebox")
+var ErrMFARequired = errors.New("two-factor authentication is required to use codebox-server")
 
 func (c *OIDCClient) discover(ctx context.Context) (*oidcDiscovery, error) {
 	c.mu.Lock()
@@ -306,22 +306,22 @@ func (c *OIDCClient) discover(ctx context.Context) (*oidcDiscovery, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w : discovery : %w", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: discovery: %w", ErrUpstream, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w : discovery a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
+		return nil, fmt.Errorf("%w: discovery returned HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 	var disc oidcDiscovery
 	if err := json.Unmarshal(body, &disc); err != nil {
-		return nil, fmt.Errorf("%w : la charge discovery n'est pas du JSON valide", ErrUpstream)
+		return nil, fmt.Errorf("%w: discovery payload is not valid JSON", ErrUpstream)
 	}
 	if disc.AuthorizationURL == "" || disc.TokenURL == "" || disc.JWKSURL == "" {
-		return nil, fmt.Errorf("%w : la charge discovery omet des endpoints requis", ErrUpstream)
+		return nil, fmt.Errorf("%w: discovery payload omits required endpoints", ErrUpstream)
 	}
 	if disc.Issuer != "" && disc.Issuer != c.cfg.Issuer {
-		return nil, fmt.Errorf("%w : l'émetteur discovery %q ne correspond pas à l'émetteur configuré", ErrUpstream, disc.Issuer)
+		return nil, fmt.Errorf("%w: discovery issuer %q does not match configured issuer", ErrUpstream, disc.Issuer)
 	}
 	c.mu.Lock()
 	c.discovery = &disc
@@ -335,7 +335,7 @@ func (c *OIDCClient) verifyIDToken(ctx context.Context, disc *oidcDiscovery, idT
 		return Identity{}, err
 	}
 	if expectedNonce != "" && verified.Nonce != expectedNonce {
-		return Identity{}, fmt.Errorf("%w : le nonce du token d'identité est incohérent", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w: ID token nonce mismatch", ErrUpstream)
 	}
 	return Identity{
 		Subject:   verified.Subject,
@@ -364,12 +364,12 @@ func (c *OIDCClient) userInfo(ctx context.Context, disc *oidcDiscovery, accessTo
 	req.Header.Set("Accept", "application/json, application/jwt")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w : UserInfo : %w", ErrUpstream, err)
+		return Identity{}, fmt.Errorf("%w: UserInfo: %w", ErrUpstream, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return Identity{}, fmt.Errorf("%w : UserInfo a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
+		return Identity{}, fmt.Errorf("%w: UserInfo returned HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -391,7 +391,7 @@ func (c *OIDCClient) userInfo(ctx context.Context, disc *oidcDiscovery, accessTo
 		}
 	} else {
 		if err := json.Unmarshal(body, &profile); err != nil {
-			return Identity{}, fmt.Errorf("%w : la charge UserInfo n'est ni du JSON ni un JWT signé", ErrUpstream)
+			return Identity{}, fmt.Errorf("%w: UserInfo payload is neither JSON nor a signed JWT", ErrUpstream)
 		}
 	}
 	return Identity{
@@ -449,7 +449,7 @@ func (c *OIDCClient) ValidateProjectCreation(id Identity) error {
 				}
 			}
 		}
-		return errors.New("la création de projet est réservée aux organisations présentes dans la liste d'autorisation ; demandez à un propriétaire existant de vous ajouter à l'ACL du projet")
+		return errors.New("project creation is restricted to allowlisted organizations; ask an existing owner to add you to the project ACL")
 	}
 
 	domain := ""
@@ -465,5 +465,5 @@ func (c *OIDCClient) ValidateProjectCreation(id Identity) error {
 	if err := secrets.ValidateSIRET(id.SIRET); err == nil {
 		return nil
 	}
-	return errors.New("la création de projet est réservée aux organisations du secteur public reconnues ; demandez à un propriétaire existant de vous ajouter à l'ACL du projet")
+	return errors.New("project creation is restricted to recognized public-sector organizations; ask an existing owner to add you to the project ACL")
 }

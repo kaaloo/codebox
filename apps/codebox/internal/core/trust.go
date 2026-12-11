@@ -45,7 +45,7 @@ func TrustRecordPath(stateDir, canonicalProjectRoot string) string {
 
 func canonicalProjectDir(projectRoot string) (string, error) {
 	if strings.TrimSpace(projectRoot) == "" {
-		return "", errors.New("racine de projet vide pour la vérification de confiance")
+		return "", errors.New("empty project root for trust verification")
 	}
 	abs, err := filepath.Abs(projectRoot)
 	if err != nil {
@@ -53,11 +53,11 @@ func canonicalProjectDir(projectRoot string) (string, error) {
 	}
 	canonical, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("résolution de la racine du projet : %w", err)
+		return "", fmt.Errorf("resolving project root: %w", err)
 	}
 	info, err := os.Stat(canonical)
 	if err != nil || !info.IsDir() {
-		return "", errors.New("la racine du projet doit être un dossier existant")
+		return "", errors.New("project root must be an existing directory")
 	}
 	return canonical, nil
 }
@@ -83,10 +83,10 @@ func ReadTrustRecord(stateDir, projectRoot string) (TrustRecord, error) {
 	}
 	var rec TrustRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return TrustRecord{}, fmt.Errorf("enregistrement de confiance %s : %w", p, err)
+		return TrustRecord{}, fmt.Errorf("trust record %s: %w", p, err)
 	}
 	if rec.SchemaVersion < 1 || rec.SchemaVersion > trustRecordSchemaVersion {
-		return TrustRecord{}, fmt.Errorf("enregistrement de confiance %s : version de schéma %d non prise en charge (%d attendue)", p, rec.SchemaVersion, trustRecordSchemaVersion)
+		return TrustRecord{}, fmt.Errorf("trust record %s: unsupported schema version %d (expected %d)", p, rec.SchemaVersion, trustRecordSchemaVersion)
 	}
 	return rec, nil
 }
@@ -148,13 +148,13 @@ func checkTrustRecordPaths(stateDir, recordPath string) error {
 			return err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s est un lien symbolique ; refus d'utiliser cet enregistrement de confiance", p)
+			return fmt.Errorf("%s is a symlink; refusing to use this trust record", p)
 		}
 		if p != recordPath && !fi.IsDir() {
-			return fmt.Errorf("%s n'est pas un dossier", p)
+			return fmt.Errorf("%s is not a directory", p)
 		}
 		if p == recordPath && !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s n'est pas un fichier régulier", p)
+			return fmt.Errorf("%s is not a regular file", p)
 		}
 	}
 	return nil
@@ -175,12 +175,12 @@ func DiscoverAllTrustInputs(projectRoot string, agents []plugins.AgentPlugin) ([
 		}
 		inputs, err := ag.DiscoverTrustInputs(canonical)
 		if err != nil {
-			return nil, fmt.Errorf("inspection des entrées de confiance (%s) : %w", ag.Meta().ID, err)
+			return nil, fmt.Errorf("inspecting trust inputs (%s): %w", ag.Meta().ID, err)
 		}
 		for _, in := range inputs {
 			norm := filepath.ToSlash(filepath.Clean(in.RelPath))
 			if norm == "" || norm == "." {
-				return nil, fmt.Errorf("le plugin d'agent %q a renvoyé un chemin de confiance invalide %q", ag.Meta().ID, in.RelPath)
+				return nil, fmt.Errorf("agent plugin %q returned invalid trust path %q", ag.Meta().ID, in.RelPath)
 			}
 			if _, exists := byPath[norm]; !exists {
 				in.RelPath = norm
@@ -227,7 +227,7 @@ func DiscoverUnapprovedTrustInputs(stateDir, projectRoot string, agents []plugin
 			out = append(out, UnapprovedTrustInput{
 				RelPath: in.RelPath,
 				Kind:    in.Kind,
-				Reason:  "illisible : " + err.Error(),
+				Reason:  "unreadable: " + err.Error(),
 			})
 			continue
 		}
@@ -237,14 +237,14 @@ func DiscoverUnapprovedTrustInputs(stateDir, projectRoot string, agents []plugin
 			out = append(out, UnapprovedTrustInput{
 				RelPath: in.RelPath,
 				Kind:    in.Kind,
-				Reason:  "non approuvé",
+				Reason:  "unapproved",
 				Hash:    hash,
 			})
 		case prior != hash:
 			out = append(out, UnapprovedTrustInput{
 				RelPath: in.RelPath,
 				Kind:    in.Kind,
-				Reason:  "modifié depuis l'approbation",
+				Reason:  "modified since approval",
 				Hash:    hash,
 			})
 		}
@@ -270,7 +270,7 @@ func ApproveReviewedTrustInputs(stateDir, projectRoot string, agents []plugins.A
 		rel := filepath.ToSlash(filepath.Clean(item.RelPath))
 		hash, err := hashConfinedRegularFile(canonical, rel)
 		if err != nil || item.Hash == "" || hash != item.Hash {
-			return fmt.Errorf("%s a changé ou ne peut pas être lu ; relancez la vérification", rel)
+			return fmt.Errorf("%s changed or cannot be read; re-run verification", rel)
 		}
 		item.RelPath = rel
 		normalized = append(normalized, item)
@@ -293,7 +293,7 @@ func ApproveReviewedTrustInputs(stateDir, projectRoot string, agents []plugins.A
 		return err
 	}
 	if len(remaining) > 0 {
-		return errors.New("les entrées du projet ont changé ; relancez la vérification")
+		return errors.New("project inputs changed; re-run verification")
 	}
 	return nil
 }
@@ -314,7 +314,7 @@ func ApproveAllTrustInputs(stateDir, projectRoot string, agents []plugins.AgentP
 	for _, in := range inputs {
 		hash, err := hashConfinedRegularFile(canonical, in.RelPath)
 		if err != nil {
-			return fmt.Errorf("approbation de %s : %w", in.RelPath, err)
+			return fmt.Errorf("approving %s: %w", in.RelPath, err)
 		}
 		entries = append(entries, in.RelPath+":"+hash)
 	}
@@ -331,7 +331,7 @@ func confinedProjectPath(root, rel string) (string, error) {
 		return root, nil
 	}
 	if filepath.IsAbs(cleaned) {
-		return "", fmt.Errorf("le chemin de projet %s doit être relatif à la racine du projet", cleaned)
+		return "", fmt.Errorf("project path %s must be relative to the project root", cleaned)
 	}
 	cur := root
 	for _, part := range strings.Split(cleaned, string(filepath.Separator)) {
@@ -339,7 +339,7 @@ func confinedProjectPath(root, rel string) (string, error) {
 			continue
 		}
 		if part == ".." {
-			return "", fmt.Errorf("le chemin de projet %s sort de la racine du projet", cleaned)
+			return "", fmt.Errorf("project path %s escapes the project root", cleaned)
 		}
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
@@ -347,7 +347,7 @@ func confinedProjectPath(root, rel string) (string, error) {
 			return "", err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("%s est un lien symbolique ; refus d'approuver un chemin réorientable", cur)
+			return "", fmt.Errorf("%s is a symlink; refusing to approve a redirectable path", cur)
 		}
 	}
 	return cur, nil
@@ -363,10 +363,10 @@ func hashConfinedRegularFile(root, rel string) (string, error) {
 		return "", err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("%s est un lien symbolique ; refus d'approuver un chemin réorientable", p)
+		return "", fmt.Errorf("%s is a symlink; refusing to approve a redirectable path", p)
 	}
 	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s n'est pas un fichier ordinaire ; refus de le hacher", p)
+		return "", fmt.Errorf("%s is not a regular file; refusing to hash", p)
 	}
 	f, err := os.Open(p)
 	if err != nil {
@@ -379,7 +379,7 @@ func hashConfinedRegularFile(root, rel string) (string, error) {
 		return "", err
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(fi, opened) {
-		return "", fmt.Errorf("%s a changé pendant l'ouverture ; refus de le hacher", p)
+		return "", fmt.Errorf("%s changed while opening; refusing to hash", p)
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {

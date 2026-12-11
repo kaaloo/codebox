@@ -79,12 +79,12 @@ func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
 		t.Fatalf("expected non-zero exit when aborting in $HOME, got 0:\n%s", fullOut)
 	}
 	for _, want := range []string{
-		"Installation de codebox",
-		"Lancement de la configuration",
+		"Installing codebox",
+		"Starting setup...",
 		"[1/6] Bienvenue dans codebox",
 		"configuration annulée",
-		"codebox est installé, mais la configuration n'est pas terminée.",
-		"Reprenez-la quand vous voulez : ~/.local/bin/codebox",
+		"codebox is installed, but setup is not complete.",
+		"Resume anytime: ~/.local/bin/codebox",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("piped install in $HOME missing %q:\n%s", want, fullOut)
@@ -111,15 +111,15 @@ func TestE2EPipedInstallAlreadyConfiguredPreservesSetup(t *testing.T) {
 		t.Fatalf("piped install on already-configured machine exited %d:\n%s", exitCode, fullOut)
 	}
 	for _, want := range []string{
-		"Installation de codebox",
-		"Installé dans ~/.local/bin/codebox",
-		"Configuration existante conservée.",
+		"Installing codebox",
+		"Installed to ~/.local/bin/codebox",
+		"Existing configuration kept.",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("already-configured install output missing %q:\n%s", want, fullOut)
 		}
 	}
-	if strings.Contains(fullOut, "Lancement de la configuration") {
+	if strings.Contains(fullOut, "Starting setup...") {
 		t.Errorf("already-configured install unexpectedly launched first-run setup:\n%s", fullOut)
 	}
 }
@@ -172,14 +172,14 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 		t.Fatalf("installed binary setup --check-complete failed after completed wizard: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"codebox est installé et configuré, mais le démarrage a échoué.",
-		"Relancez-le quand vous voulez : ~/.local/bin/codebox",
+		"codebox is installed and configured, but startup failed.",
+		"Relaunch it anytime: ~/.local/bin/codebox",
 	} {
 		if !strings.Contains(fullOut, want) {
 			t.Errorf("post-setup launch failure missing %q:\n%s", want, fullOut)
 		}
 	}
-	if strings.Contains(fullOut, "la configuration n'est pas terminée") {
+	if strings.Contains(fullOut, "setup is not complete") {
 		t.Errorf("post-setup launch failure falsely claimed setup is unfinished:\n%s", fullOut)
 	}
 }

@@ -49,40 +49,51 @@ func TestReadRejectsUnknownAsset(t *testing.T) {
 	}
 }
 
-// TestGuestPrepMessagesAreFrench pins the user-facing prose of the guest
+// TestGuestPrepMessagesAreEnglish pins the user-facing prose of the guest
 // provisioning scripts. Their output surfaces in provisioning logs, so it must
-// stay French like the rest of the CLI; identifiers, commands, paths and
-// environment variable names are deliberately preserved verbatim.
-func TestGuestPrepMessagesAreFrench(t *testing.T) {
+// stay English; identifiers, commands, paths and environment variable names are
+// deliberately preserved verbatim.
+func TestGuestPrepMessagesAreEnglish(t *testing.T) {
 	want := map[string][]string{
+		"guest-prep.sh": {
+			`codebox: installing system packages with apk...`,
+			`codebox: installing OpenCode ${CODEBOX_OPENCODE_VERSION} with npm...`,
+		},
 		"agentvm-base-prep.sh": {
-			`codebox : installation des paquets de base…`,
-			`codebox : installation de Node.js ${NODE_MAJOR}…`,
-			`codebox : installation d'OpenCode…`,
-			`codebox : OpenCode n'a pas été installé dans \$HOME/.opencode/bin/opencode`,
-			`codebox : opencode est introuvable dans le PATH système après l'installation`,
-			`codebox : provisioning du template de base terminé.`,
+			`codebox: installing base packages...`,
+			`codebox: installing Node.js ${NODE_MAJOR}...`,
+			`codebox: installing OpenCode...`,
+			`codebox: OpenCode did not install to \$HOME/.opencode/bin/opencode`,
+			`codebox: opencode is not resolvable on the system PATH after install`,
+			`codebox: base template provisioning complete.`,
 		},
 		"pi-guest-prep.sh": {
-			`pi-guest-prep : la variable HOME n'est pas définie dans la sandbox`,
-			`pi-guest-prep : la configuration Pi gérée est absente de l'environnement de la sandbox`,
-			`pi-guest-prep : le hash de la configuration Pi gérée est absent de l'environnement de la sandbox`,
+			`pi-guest-prep: HOME is not set in the guest`,
+			`pi-guest-prep: managed Pi configuration is missing from the guest environment`,
+			`pi-guest-prep: managed Pi configuration fingerprint is missing from the guest environment`,
 		},
 		"browser-guest-prep.sh": {
-			`Chromium n'est pas qualifié pour $(uname -m)`,
-			`Node.js ${CODEBOX_NODE_VERSION} n'est pas qualifié pour $(uname -m)`,
+			`Chromium is not qualified for $(uname -m)`,
+			`Node.js ${CODEBOX_NODE_VERSION} is not qualified for $(uname -m)`,
 		},
 	}
-	// The English wording these messages replaced must not come back.
-	english := []string{
-		"installing base packages",
-		"installing OpenCode",
-		"did not install to",
-		"is not resolvable on the system PATH",
-		"provisioning complete",
-		"HOME is not set in the guest",
-		"is missing from the guest environment",
-		"is not qualified for",
+	// The French wording these messages replaced must not come back.
+	french := []string{
+		"codebox :",
+		"pi-guest-prep :",
+		"installation des paquets",
+		"installation d'OpenCode",
+		"n'a pas été installé dans",
+		"est introuvable dans le PATH",
+		"provisioning du template de base terminé",
+		"la variable HOME n'est pas définie",
+		"est absente de l'environnement",
+		"est absent de l'environnement",
+		"n'est pas qualifié pour",
+		"mise à jour des index apt",
+		"téléchargement de Node.js",
+		"installation des MCP navigateur",
+		"écriture de la configuration Pi",
 	}
 
 	for name, snippets := range want {
@@ -93,12 +104,12 @@ func TestGuestPrepMessagesAreFrench(t *testing.T) {
 		script := string(data)
 		for _, snippet := range snippets {
 			if !strings.Contains(script, snippet) {
-				t.Errorf("%s missing French user-facing message: %s", name, snippet)
+				t.Errorf("%s missing English user-facing message: %s", name, snippet)
 			}
 		}
-		for _, snippet := range english {
+		for _, snippet := range french {
 			if strings.Contains(script, snippet) {
-				t.Errorf("%s still contains English user-facing prose: %s", name, snippet)
+				t.Errorf("%s still contains French user-facing prose: %s", name, snippet)
 			}
 		}
 	}

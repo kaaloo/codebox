@@ -8,20 +8,20 @@ import (
 func TestGuestPrepReportsInstallationStagesAndDownloads(t *testing.T) {
 	cases := map[string][]string{
 		"guest-prep.sh": {
-			"codebox : installation des paquets système avec apk",
-			"codebox : installation d'OpenCode ${CODEBOX_OPENCODE_VERSION} avec npm",
+			"codebox: installing system packages with apk",
+			"codebox: installing OpenCode ${CODEBOX_OPENCODE_VERSION} with npm",
 		},
 		"pi-guest-prep.sh": {
-			"codebox : installation des paquets système avec apk",
-			"codebox : installation de Pi ${CODEBOX_PI_VERSION} avec npm",
-			"codebox : écriture de la configuration Pi",
+			"codebox: installing system packages with apk",
+			"codebox: installing Pi ${CODEBOX_PI_VERSION} with npm",
+			"codebox: writing Pi configuration",
 		},
 		"browser-guest-prep.sh": {
-			"codebox : mise à jour des index apt",
-			"codebox : installation des paquets système et de Chromium avec apt",
-			"codebox : téléchargement de Node.js ${CODEBOX_NODE_VERSION}",
-			"codebox : installation d'OpenCode ${CODEBOX_OPENCODE_VERSION} avec npm",
-			"codebox : installation des MCP navigateur avec npm",
+			"codebox: updating apt indexes",
+			"codebox: installing system packages and Chromium with apt",
+			"codebox: downloading Node.js ${CODEBOX_NODE_VERSION}",
+			"codebox: installing OpenCode ${CODEBOX_OPENCODE_VERSION} with npm",
+			"codebox: installing browser MCPs with npm",
 		},
 	}
 	for name, snippets := range cases {

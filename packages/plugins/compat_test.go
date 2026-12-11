@@ -121,7 +121,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				APIModelID: "org/flaky-stream",
 				Capabilities: ModelCapabilities{
 					StreamingToolCallsUnreliable: true,
-					StreamingToolCallsNote:       "instable en streaming sur cet endpoint",
+					StreamingToolCallsNote:       "streaming is unreliable on this endpoint",
 				},
 			},
 		},
@@ -135,22 +135,22 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name:    "nil runtime",
 			req:     CompatibilityRequest{Agent: fullFeaturedAgent()},
-			wantSub: "aucun runtime",
+			wantSub: "no runtime",
 		},
 		{
 			name:    "nil agent",
 			req:     CompatibilityRequest{Runtime: fullFeaturedRuntime()},
-			wantSub: "aucun agent",
+			wantSub: "no agent",
 		},
 		{
 			name:    "invalid isolation",
 			req:     CompatibilityRequest{Runtime: fullFeaturedRuntime(), Agent: fullFeaturedAgent(), Isolation: "hybrid"},
-			wantSub: "niveau d'isolation invalide",
+			wantSub: "invalid isolation level",
 		},
 		{
 			name:    "invalid network mode",
 			req:     CompatibilityRequest{Runtime: fullFeaturedRuntime(), Agent: fullFeaturedAgent(), NetworkMode: "wild"},
-			wantSub: "mode réseau invalide",
+			wantSub: "invalid network mode",
 		},
 		{
 			name: "agent requires full isolation",
@@ -159,7 +159,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:     fullOnlyAgent(),
 				Isolation: IsolationBackend,
 			},
-			wantSub: "isolation full",
+			wantSub: "full isolation",
 		},
 		{
 			name: "runtime lacks backend mode",
@@ -171,7 +171,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:     fullFeaturedAgent(),
 				Isolation: IsolationBackend,
 			},
-			wantSub: "ne prend pas en charge l'isolation backend",
+			wantSub: "does not support backend isolation",
 		},
 		{
 			name: "ACP requires full isolation",
@@ -181,7 +181,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Isolation: IsolationBackend,
 				UseACP:    true,
 			},
-			wantSub: "ACP nécessite l'isolation full",
+			wantSub: "ACP requires full isolation",
 		},
 		{
 			name: "ACP rejected when runtime lacks NonTTY stream",
@@ -190,7 +190,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:   fullFeaturedAgent(),
 				UseACP:  true,
 			},
-			wantSub: "flux ACP non-TTY",
+			wantSub: "non-TTY ACP streams",
 		},
 		{
 			name: "ACP rejected when agent lacks ACP",
@@ -199,7 +199,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:   fullOnlyAgent(),
 				UseACP:  true,
 			},
-			wantSub: "ne prend pas en charge ACP",
+			wantSub: "does not support ACP",
 		},
 		{
 			name: "remote MCP rejected when agent lacks it",
@@ -211,7 +211,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				},
 				UseRemoteMCP: true,
 			},
-			wantSub: "connecteurs MCP distants",
+			wantSub: "remote MCP connectors",
 		},
 		{
 			name: "browser MCP rejected when agent lacks it",
@@ -220,7 +220,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:         fullOnlyAgent(),
 				UseBrowserMCP: true,
 			},
-			wantSub: "profil navigateur MCP",
+			wantSub: "browser MCP profile",
 		},
 		{
 			name: "browser MCP rejected when runtime lacks browser image",
@@ -229,7 +229,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:         fullFeaturedAgent(),
 				UseBrowserMCP: true,
 			},
-			wantSub: "image ou de profil navigateur MCP",
+			wantSub: "browser MCP image or profile",
 		},
 		{
 			name: "ports rejected when runtime lacks port forwarding",
@@ -238,7 +238,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:    fullFeaturedAgent(),
 				HasPorts: true,
 			},
-			wantSub: "redirection de ports",
+			wantSub: "port forwarding",
 		},
 		{
 			name: "egress policy rejected when runtime lacks support",
@@ -247,7 +247,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Agent:       fullFeaturedAgent(),
 				NetworkMode: NetworkModeRegistries,
 			},
-			wantSub: "politique réseau",
+			wantSub: "network policy",
 		},
 		{
 			name: "host loopback rejected via LocalPort",
@@ -258,7 +258,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "ollama", Kind: "local", Protocol: ProtocolOpenAICompletions, LocalPort: 11434},
 				},
 			},
-			wantSub: "loopback hôte",
+			wantSub: "host loopback",
 		},
 		{
 			name: "host loopback rejected via ProviderCaps",
@@ -270,7 +270,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "ollama", Kind: "local", Protocol: ProtocolOpenAICompletions},
 				},
 			},
-			wantSub: "loopback hôte",
+			wantSub: "host loopback",
 		},
 		{
 			name: "unsupported wire protocol",
@@ -281,7 +281,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "anthropic", Kind: "anthropic", Protocol: ProtocolAnthropicMessages, RequiresKey: true},
 				},
 			},
-			wantSub: "protocole \"anthropic-messages\"",
+			wantSub: "protocol \"anthropic-messages\"",
 		},
 		{
 			name: "plaintext runtime requires acknowledgement when provider uses API key",
@@ -301,7 +301,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Endpoints:     []InferenceEndpoint{openAIEndpoint},
 				SelectedModel: "reliable-model",
 			},
-			wantSub: "<fournisseur>/<modèle>",
+			wantSub: "<provider>/<model>",
 		},
 		{
 			name: "selected model targets unconfigured provider instance",
@@ -311,7 +311,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Endpoints:     []InferenceEndpoint{openAIEndpoint},
 				SelectedModel: "mistral/mistral-large",
 			},
-			wantSub: "fournisseur non configuré",
+			wantSub: "unconfigured provider",
 		},
 		{
 			name: "empty provider instance id",
@@ -322,7 +322,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions},
 				},
 			},
-			wantSub: "identifiant d'instance de fournisseur invalide",
+			wantSub: "invalid provider instance ID",
 		},
 		{
 			name: "slash in provider instance id",
@@ -333,7 +333,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "org/sub", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions},
 				},
 			},
-			wantSub: "identifiant d'instance de fournisseur invalide",
+			wantSub: "invalid provider instance ID",
 		},
 		{
 			name: "duplicate provider instance id",
@@ -345,7 +345,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "openrouter", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions, AllowHosts: []string{"api.example.com"}, RequiresKey: true},
 				},
 			},
-			wantSub: "configuré plusieurs fois",
+			wantSub: "configured more than once",
 		},
 		{
 			name: "shared allow host across keyed providers",
@@ -357,7 +357,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 					{InstanceID: "p2", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions, AllowHosts: []string{"API.EXAMPLE.COM"}, RequiresKey: true},
 				},
 			},
-			wantSub: "partagent l'hôte autorisé",
+			wantSub: "share allowed host",
 		},
 		{
 			name: "unreliable streaming model rejected by agent requiring reliable tool streaming",
@@ -367,7 +367,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 				Endpoints:     []InferenceEndpoint{openAIEndpoint},
 				SelectedModel: "openai-compatible/flaky-stream",
 			},
-			wantSub: "instable en streaming sur cet endpoint",
+			wantSub: "streaming is unreliable on this endpoint",
 		},
 	}
 

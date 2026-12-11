@@ -73,14 +73,14 @@ var (
 	// ErrProductionScopeForbidden is returned whenever a caller attempts to
 	// target a production scope or profile. Shared secrets in codebox are
 	// strictly scoped to development workflows.
-	ErrProductionScopeForbidden = errors.New("les secrets de production sont hors périmètre ; les secrets partagés codebox ne prennent en charge que les flux de développement")
+	ErrProductionScopeForbidden = errors.New("production secrets are out of scope; shared codebox secrets only support development workflows")
 
 	// ErrBundleTooLarge is returned when a serialized bundle exceeds MaxBundleBytes.
-	ErrBundleTooLarge = fmt.Errorf("le lot de secrets dépasse la taille maximale (%d octets)", MaxBundleBytes)
+	ErrBundleTooLarge = fmt.Errorf("secret bundle exceeds maximum size (%d bytes)", MaxBundleBytes)
 
 	// ErrInvalidProjectID is returned when a project identifier is not a
 	// canonical lowercase RFC 4122 UUIDv4.
-	ErrInvalidProjectID = errors.New("l'identifiant de projet doit être un UUIDv4 canonique en minuscules")
+	ErrInvalidProjectID = errors.New("project ID must be a canonical lowercase UUIDv4")
 )
 
 // Bundle is the versioned per-project secret payload stored under
@@ -221,7 +221,7 @@ func (e APIError) Error() string {
 func NewProjectID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("génération de l'identifiant de projet : %w", err)
+		return "", fmt.Errorf("generate project ID: %w", err)
 	}
 	b[6] = (b[6] & 0x0f) | 0x40 // version 4
 	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
@@ -293,19 +293,19 @@ func RejectProductionScope(scope string) error {
 // codebox's validSecretComponent contract.
 func ValidateComponentPath(p string) error {
 	if !utf8.ValidString(p) {
-		return fmt.Errorf("le chemin du composant contient de l'UTF-8 invalide")
+		return fmt.Errorf("component path contains invalid UTF-8")
 	}
 	if p == "" || len(p) > 256 || p == "." || path.IsAbs(p) || path.Clean(p) != p || strings.ContainsAny(p, "\\:") {
-		return fmt.Errorf("chemin de composant dotenv invalide %q", p)
+		return fmt.Errorf("invalid dotenv component path %q", p)
 	}
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("chemin de composant dotenv invalide %q", p)
+			return fmt.Errorf("invalid dotenv component path %q", p)
 		}
 	}
 	for _, r := range p {
 		if r < 32 || r == 127 {
-			return fmt.Errorf("caractère de contrôle invalide dans le chemin du composant")
+			return fmt.Errorf("invalid control character in component path")
 		}
 	}
 	return nil
@@ -315,11 +315,11 @@ func ValidateComponentPath(p string) error {
 // variable identifier ([A-Za-z_][A-Za-z0-9_]*).
 func ValidateVariableName(name string) error {
 	if name == "" || len(name) > 128 {
-		return fmt.Errorf("nom de variable de secret invalide")
+		return fmt.Errorf("invalid secret variable name")
 	}
 	for i, r := range name {
 		if r != '_' && !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(i > 0 && r >= '0' && r <= '9') {
-			return fmt.Errorf("nom de variable de secret invalide %q", name)
+			return fmt.Errorf("invalid secret variable name %q", name)
 		}
 	}
 	return nil
@@ -331,7 +331,7 @@ func ValidateVariableName(name string) error {
 // MaxBundleBytes.
 func ValidateVariableValue(name, value string) error {
 	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
-		return fmt.Errorf("la variable de secret %s doit être de l'UTF-8 valide sans octet NUL", name)
+		return fmt.Errorf("secret variable %s must be valid UTF-8 without NUL bytes", name)
 	}
 	return nil
 }
@@ -341,18 +341,18 @@ func ValidateVariableValue(name, value string) error {
 // wildcard, or bare IPv4 literal).
 func ValidateDestinationHost(host string) error {
 	if len(host) == 0 || len(host) > 253 || !strings.Contains(host, ".") {
-		return fmt.Errorf("la destination %q n'est pas un nom d'hôte DNS valide en minuscules", host)
+		return fmt.Errorf("destination %q is not a valid lowercase DNS hostname", host)
 	}
 	labels := strings.Split(host, ".")
 	allNumericLabels := true
 	for _, label := range labels {
 		if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return fmt.Errorf("la destination %q n'est pas un nom d'hôte DNS valide en minuscules", host)
+			return fmt.Errorf("destination %q is not a valid lowercase DNS hostname", host)
 		}
 		labelDigitsOnly := true
 		for _, r := range label {
 			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
-				return fmt.Errorf("la destination %q n'est pas un nom d'hôte DNS valide en minuscules", host)
+				return fmt.Errorf("destination %q is not a valid lowercase DNS hostname", host)
 			}
 			if r < '0' || r > '9' {
 				labelDigitsOnly = false
@@ -363,7 +363,7 @@ func ValidateDestinationHost(host string) error {
 		}
 	}
 	if allNumericLabels {
-		return fmt.Errorf("la destination %q doit être un nom d'hôte DNS, pas une adresse IPv4", host)
+		return fmt.Errorf("destination %q must be a DNS hostname, not an IPv4 address", host)
 	}
 	return nil
 }
@@ -435,17 +435,17 @@ func ValidateBindingHints(hints []BindingHint) error {
 		}
 		id := h.Component + "\x00" + h.Name
 		if seenIdentity[id] {
-			return fmt.Errorf("liaison déclarée en double pour %s dans %s", h.Name, h.Component)
+			return fmt.Errorf("duplicate binding declared for %s in %s", h.Name, h.Component)
 		}
 		seenIdentity[id] = true
 
 		switch h.NormalizedDelivery() {
 		case DeliveryGuest:
 			if len(h.Destinations) > 0 {
-				return fmt.Errorf("la liaison lisible par la sandbox %s (%s) ne doit pas déclarer de destinations", h.Name, h.Component)
+				return fmt.Errorf("guest-readable binding %s (%s) must not declare destinations", h.Name, h.Component)
 			}
 			if h.GuestEnv != "" {
-				return fmt.Errorf("la liaison lisible par la sandbox %s (%s) ne doit pas déclarer de guestEnv", h.Name, h.Component)
+				return fmt.Errorf("guest-readable binding %s (%s) must not declare guestEnv", h.Name, h.Component)
 			}
 		case DeliveryProxy:
 			effectiveEnv := h.GuestEnv
@@ -453,30 +453,30 @@ func ValidateBindingHints(hints []BindingHint) error {
 				effectiveEnv = DeriveGuestEnv(h.Component, h.Name)
 			}
 			if err := ValidateVariableName(effectiveEnv); err != nil {
-				return fmt.Errorf("la liaison %s (%s) a un guestEnv invalide %q", h.Name, h.Component, effectiveEnv)
+				return fmt.Errorf("binding %s (%s) has invalid guestEnv %q", h.Name, h.Component, effectiveEnv)
 			}
 			if prev, dup := seenGuestEnv[effectiveEnv]; dup {
-				return fmt.Errorf("les liaisons %s et %s:%s partagent le guestEnv %s", prev, h.Component, h.Name, effectiveEnv)
+				return fmt.Errorf("bindings %s and %s:%s share guestEnv %s", prev, h.Component, h.Name, effectiveEnv)
 			}
 			seenGuestEnv[effectiveEnv] = h.Component + ":" + h.Name
 			if len(h.Destinations) == 0 {
-				return fmt.Errorf("la liaison proxy %s (%s) exige au moins un hôte de destination", h.Name, h.Component)
+				return fmt.Errorf("proxy binding %s (%s) requires at least one destination host", h.Name, h.Component)
 			}
 			if len(h.Destinations) > MaxDestinationsPerBinding {
-				return fmt.Errorf("la liaison proxy %s (%s) dépasse %d destinations", h.Name, h.Component, MaxDestinationsPerBinding)
+				return fmt.Errorf("proxy binding %s (%s) exceeds %d destinations", h.Name, h.Component, MaxDestinationsPerBinding)
 			}
 			seenHost := make(map[string]bool, len(h.Destinations))
 			for _, host := range h.Destinations {
 				if err := ValidateDestinationHost(host); err != nil {
-					return fmt.Errorf("liaison %s (%s) : %w", h.Name, h.Component, err)
+					return fmt.Errorf("binding %s (%s): %w", h.Name, h.Component, err)
 				}
 				if seenHost[host] {
-					return fmt.Errorf("la liaison %s (%s) liste deux fois la destination %s", h.Name, h.Component, host)
+					return fmt.Errorf("binding %s (%s) lists destination %s twice", h.Name, h.Component, host)
 				}
 				seenHost[host] = true
 			}
 		default:
-			return fmt.Errorf("la liaison %s (%s) a un mode de livraison non pris en charge %q", h.Name, h.Component, h.Delivery)
+			return fmt.Errorf("binding %s (%s) has unsupported delivery mode %q", h.Name, h.Component, h.Delivery)
 		}
 	}
 	return nil
@@ -485,21 +485,21 @@ func ValidateBindingHints(hints []BindingHint) error {
 // ValidateComponents validates a map of component -> variable -> value.
 func ValidateComponents(components map[string]map[string]string) error {
 	if len(components) > MaxComponentsPerBundle {
-		return fmt.Errorf("le lot de secrets dépasse le nombre maximal de composants (%d)", MaxComponentsPerBundle)
+		return fmt.Errorf("secret bundle exceeds maximum number of components (%d)", MaxComponentsPerBundle)
 	}
 	for comp, vars := range components {
 		if err := ValidateComponentPath(comp); err != nil {
 			return err
 		}
 		if len(vars) > MaxVariablesPerComponent {
-			return fmt.Errorf("le composant %s dépasse le nombre maximal de variables (%d)", comp, MaxVariablesPerComponent)
+			return fmt.Errorf("component %s exceeds maximum number of variables (%d)", comp, MaxVariablesPerComponent)
 		}
 		for name, val := range vars {
 			if err := ValidateVariableName(name); err != nil {
-				return fmt.Errorf("composant %s : %w", comp, err)
+				return fmt.Errorf("component %s: %w", comp, err)
 			}
 			if err := ValidateVariableValue(name, val); err != nil {
-				return fmt.Errorf("composant %s : %w", comp, err)
+				return fmt.Errorf("component %s: %w", comp, err)
 			}
 		}
 	}
@@ -509,7 +509,7 @@ func ValidateComponents(components map[string]map[string]string) error {
 // ValidateBundle checks schema version and component map invariants.
 func ValidateBundle(b Bundle) error {
 	if b.SchemaVersion != BundleSchemaVersion {
-		return fmt.Errorf("lot de secrets : schemaVersion %d non prise en charge", b.SchemaVersion)
+		return fmt.Errorf("secret bundle: unsupported schemaVersion %d", b.SchemaVersion)
 	}
 	return ValidateComponents(b.Components)
 }
@@ -540,7 +540,7 @@ func MarshalBundle(components map[string]map[string]string) ([]byte, error) {
 	}
 	data, err := json.Marshal(b)
 	if err != nil {
-		return nil, fmt.Errorf("sérialisation du lot de secrets : %w", err)
+		return nil, fmt.Errorf("serialize secret bundle: %w", err)
 	}
 	if len(data) > MaxBundleBytes {
 		return nil, ErrBundleTooLarge
@@ -557,12 +557,12 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 		return Bundle{}, ErrBundleTooLarge
 	}
 	if !utf8.Valid(data) || hasUnpairedUTF16Surrogate(data) {
-		return Bundle{}, errors.New("lecture du lot de secrets : la charge contient de l'UTF-8 invalide")
+		return Bundle{}, errors.New("decode secret bundle: payload contains invalid UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 
-	if err := expectJSONDelim(dec, '{', "racine du lot"); err != nil {
+	if err := expectJSONDelim(dec, '{', "bundle root"); err != nil {
 		return Bundle{}, err
 	}
 
@@ -571,17 +571,17 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return Bundle{}, fmt.Errorf("lecture du lot de secrets : %w", err)
+			return Bundle{}, fmt.Errorf("decode secret bundle: %w", err)
 		}
 		if d, ok := tok.(json.Delim); ok && d == '}' {
 			break
 		}
 		key, ok := tok.(string)
 		if !ok {
-			return Bundle{}, errors.New("lecture du lot de secrets : clé d'objet attendue")
+			return Bundle{}, errors.New("decode secret bundle: expected object key")
 		}
 		if seenTop[key] {
-			return Bundle{}, fmt.Errorf("lecture du lot de secrets : clé de premier niveau en double %q", key)
+			return Bundle{}, fmt.Errorf("decode secret bundle: duplicate top-level key %q", key)
 		}
 		seenTop[key] = true
 
@@ -589,15 +589,15 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 		case "schemaVersion":
 			vTok, err := dec.Token()
 			if err != nil {
-				return Bundle{}, fmt.Errorf("lecture du lot de secrets (schemaVersion) : %w", err)
+				return Bundle{}, fmt.Errorf("decode secret bundle (schemaVersion): %w", err)
 			}
 			num, ok := vTok.(json.Number)
 			if !ok {
-				return Bundle{}, errors.New("lecture du lot de secrets : schemaVersion doit être un entier")
+				return Bundle{}, errors.New("decode secret bundle: schemaVersion must be an integer")
 			}
 			ver, err := strconv.Atoi(num.String())
 			if err != nil {
-				return Bundle{}, errors.New("lecture du lot de secrets : schemaVersion doit être un entier")
+				return Bundle{}, errors.New("decode secret bundle: schemaVersion must be an integer")
 			}
 			b.SchemaVersion = ver
 		case "components":
@@ -607,15 +607,15 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 			}
 			b.Components = comps
 		default:
-			return Bundle{}, fmt.Errorf("lecture du lot de secrets : champ inconnu %q", key)
+			return Bundle{}, fmt.Errorf("decode secret bundle: unknown field %q", key)
 		}
 	}
 
 	if !seenTop["schemaVersion"] || !seenTop["components"] {
-		return Bundle{}, errors.New("lecture du lot de secrets : schemaVersion et components sont requis")
+		return Bundle{}, errors.New("decode secret bundle: schemaVersion and components are required")
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Bundle{}, errors.New("lecture du lot de secrets : données en trop")
+		return Bundle{}, errors.New("decode secret bundle: trailing data")
 	}
 	if err := ValidateBundle(b); err != nil {
 		return Bundle{}, err
@@ -629,7 +629,7 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 }
 
 func decodeBundleComponents(dec *json.Decoder) (map[string]map[string]string, error) {
-	if err := expectJSONDelim(dec, '{', "composants"); err != nil {
+	if err := expectJSONDelim(dec, '{', "components"); err != nil {
 		return nil, err
 	}
 	out := make(map[string]map[string]string)
@@ -637,21 +637,21 @@ func decodeBundleComponents(dec *json.Decoder) (map[string]map[string]string, er
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, fmt.Errorf("lecture des composants du lot de secrets : %w", err)
+			return nil, fmt.Errorf("decode secret bundle components: %w", err)
 		}
 		if d, ok := tok.(json.Delim); ok && d == '}' {
 			return out, nil
 		}
 		comp, ok := tok.(string)
 		if !ok {
-			return nil, errors.New("lecture du lot de secrets : chemin de composant attendu sous forme de chaîne")
+			return nil, errors.New("decode secret bundle: expected component path string")
 		}
 		if seenComp[comp] {
-			return nil, fmt.Errorf("lecture du lot de secrets : composant en double %q", comp)
+			return nil, fmt.Errorf("decode secret bundle: duplicate component %q", comp)
 		}
 		seenComp[comp] = true
 
-		if err := expectJSONDelim(dec, '{', "composant "+comp); err != nil {
+		if err := expectJSONDelim(dec, '{', "component "+comp); err != nil {
 			return nil, err
 		}
 		vars := make(map[string]string)
@@ -659,27 +659,27 @@ func decodeBundleComponents(dec *json.Decoder) (map[string]map[string]string, er
 		for {
 			kTok, err := dec.Token()
 			if err != nil {
-				return nil, fmt.Errorf("lecture du composant %s du lot de secrets : %w", comp, err)
+				return nil, fmt.Errorf("decode secret bundle component %s: %w", comp, err)
 			}
 			if d, ok := kTok.(json.Delim); ok && d == '}' {
 				break
 			}
 			name, ok := kTok.(string)
 			if !ok {
-				return nil, fmt.Errorf("lecture du composant %s du lot de secrets : nom de variable attendu", comp)
+				return nil, fmt.Errorf("decode secret bundle component %s: expected variable name", comp)
 			}
 			if seenVar[name] {
-				return nil, fmt.Errorf("lecture du composant %s du lot de secrets : variable en double %q", comp, name)
+				return nil, fmt.Errorf("decode secret bundle component %s: duplicate variable %q", comp, name)
 			}
 			seenVar[name] = true
 
 			vTok, err := dec.Token()
 			if err != nil {
-				return nil, fmt.Errorf("lecture de la variable %s du lot de secrets : %w", name, err)
+				return nil, fmt.Errorf("decode secret bundle variable %s: %w", name, err)
 			}
 			val, ok := vTok.(string)
 			if !ok {
-				return nil, fmt.Errorf("lecture du lot de secrets : la variable %s dans %s doit être une chaîne JSON", name, comp)
+				return nil, fmt.Errorf("decode secret bundle: variable %s in %s must be a JSON string", name, comp)
 			}
 			vars[name] = val
 		}
@@ -690,11 +690,11 @@ func decodeBundleComponents(dec *json.Decoder) (map[string]map[string]string, er
 func expectJSONDelim(dec *json.Decoder, want rune, where string) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return fmt.Errorf("lecture du lot de secrets (%s) : %w", where, err)
+		return fmt.Errorf("decode secret bundle (%s): %w", where, err)
 	}
 	d, ok := tok.(json.Delim)
 	if !ok || d != json.Delim(want) {
-		return fmt.Errorf("lecture du lot de secrets : %s doit être un objet JSON", where)
+		return fmt.Errorf("decode secret bundle: %s must be a JSON object", where)
 	}
 	return nil
 }

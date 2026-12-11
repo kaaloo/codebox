@@ -37,15 +37,15 @@ type SecretStore interface {
 // Storage error classes the HTTP layer maps to status codes.
 var (
 	// ErrStoreNotFound means the requested secret does not exist.
-	ErrStoreNotFound = errors.New("secret introuvable")
+	ErrStoreNotFound = errors.New("secret not found")
 
 	// ErrStoreConflict means the caller's base revision is stale.
-	ErrStoreConflict = errors.New("le secret a été modifié depuis la révision de base fournie")
+	ErrStoreConflict = errors.New("secret changed since the provided base revision")
 
 	// ErrStoreUnavailable means the backing service could not be reached or
 	// rejected the gateway's own credential; it is never the caller's fault.
-	ErrStoreUnavailable = errors.New("magasin de secrets indisponible")
+	ErrStoreUnavailable = errors.New("secret store unavailable")
 
 	// ErrStoreInvalid means the stored payload could not be interpreted.
-	ErrStoreInvalid = errors.New("le magasin de secrets a renvoyé une charge inutilisable")
+	ErrStoreInvalid = errors.New("secret store returned an unusable payload")
 )

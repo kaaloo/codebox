@@ -196,7 +196,7 @@ type Dispatcher struct {
 // NewDispatcher constructs a runtime-agnostic Dispatcher over reg and launch.
 func NewDispatcher(reg *plugins.Registry, launch ProjectLaunchContext, opts ...DispatcherOption) (*Dispatcher, error) {
 	if reg == nil {
-		return nil, errors.New("registre de plugins manquant")
+		return nil, errors.New("missing plugin registry")
 	}
 	d := &Dispatcher{
 		reg:             reg,
@@ -311,7 +311,7 @@ func (d *Dispatcher) validateCompatibility(runtimeID string, useACP bool) error 
 // the RuntimeOpenSpec handed to rt.Open.
 func (d *Dispatcher) BuildOpenSpec(rt plugins.RuntimePlugin, agent plugins.AgentPlugin) (plugins.RuntimeOpenSpec, plugins.AgentGuestSpec, plugins.AgentRenderInput, error) {
 	if rt == nil {
-		return plugins.RuntimeOpenSpec{}, plugins.AgentGuestSpec{}, plugins.AgentRenderInput{}, errors.New("aucun runtime sélectionné")
+		return plugins.RuntimeOpenSpec{}, plugins.AgentGuestSpec{}, plugins.AgentRenderInput{}, errors.New("no runtime selected")
 	}
 	renderInput := d.buildRenderInput()
 	var agentSpec plugins.AgentGuestSpec
@@ -420,7 +420,7 @@ func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string)
 	}
 	if rt.Capabilities().WorkspaceMode == plugins.WorkspaceMounted {
 		if d.workspaceGate == nil {
-			return nil, fmt.Errorf("démarrage refusé pour le runtime %s : aucune barrière d'analyse de secrets du workspace n'est configurée pour un montage direct du dossier projet", rt.Meta().ID)
+			return nil, fmt.Errorf("refusing to start runtime %s: no workspace secret-scan gate is configured for direct project directory mounts", rt.Meta().ID)
 		}
 		if err := d.workspaceGate(ctx, d.launch.ProjectRoot); err != nil {
 			return nil, err
@@ -537,7 +537,7 @@ func (d *Dispatcher) Recover(ctx context.Context, runtimeID string) (plugins.Run
 	}
 	rec, ok := inst.(plugins.RecoverableInstance)
 	if !ok {
-		return nil, fmt.Errorf("le runtime %s ne prend pas en charge la récupération de workspace isolé", rt.Meta().ID)
+		return nil, fmt.Errorf("runtime %s does not support sealed workspace recovery", rt.Meta().ID)
 	}
 	if err := rec.Recover(ctx); err != nil {
 		return nil, err
@@ -588,7 +588,7 @@ func (d *Dispatcher) Running(ctx context.Context) ([]string, error) {
 	for _, rt := range d.reg.Runtimes() {
 		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
-			return nil, fmt.Errorf("inspection du runtime %s : %w", rt.Meta().ID, err)
+			return nil, fmt.Errorf("inspecting runtime %s: %w", rt.Meta().ID, err)
 		}
 		running, err := inst.IsRunning(ctx)
 		if err != nil {
@@ -602,7 +602,7 @@ func (d *Dispatcher) Running(ctx context.Context) ([]string, error) {
 }
 
 // SingleRunning returns the sole running runtime ID and handle for this
-// project, or an actionable French error when zero or multiple runtimes run.
+// project, or an actionable error when zero or multiple runtimes run.
 func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugins.RuntimeInstance, error) {
 	running, err := d.Running(ctx)
 	if err != nil {
@@ -610,7 +610,7 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugins.Runtime
 	}
 	switch len(running) {
 	case 0:
-		return "", nil, errors.New("aucune sandbox codebox n'est en cours d'exécution")
+		return "", nil, errors.New("no codebox sandbox is currently running")
 	case 1:
 		rt, err := d.reg.Runtime(running[0])
 		if err != nil {
@@ -622,7 +622,7 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugins.Runtime
 		}
 		return running[0], inst, nil
 	default:
-		return "", nil, errors.New("plusieurs runtimes codebox sont en cours d'exécution ; lancez d'abord `codebox stop`")
+		return "", nil, errors.New("multiple codebox runtimes are running; run `codebox stop` first")
 	}
 }
 
@@ -692,7 +692,7 @@ func (d *Dispatcher) Stop(ctx context.Context) ([]string, error) {
 		inst, err := d.openLifecycleInspectionInstance(rt)
 		if err != nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("inspection du runtime %s : %w", rt.Meta().ID, err)
+				firstErr = fmt.Errorf("inspecting runtime %s: %w", rt.Meta().ID, err)
 			}
 			continue
 		}
@@ -797,23 +797,23 @@ func (d *Dispatcher) prepare(ctx context.Context, runtimeID string, recreating b
 		for p := range portSet {
 			ports = append(ports, p)
 		}
-		portSuffix = fmt.Sprintf(" (ports du poste en conflit : %s)", formatPortList(ports))
+		portSuffix = fmt.Sprintf(" (conflicting host ports: %s)", formatPortList(ports))
 	}
 
-	verbRunning := "est déjà en cours d'exécution"
-	verbRemain := "reste en cours d'exécution"
+	verbRunning := "is already running"
+	verbRemain := "remains running"
 	if len(conflicts) > 1 {
-		verbRunning = "sont déjà en cours d'exécution"
-		verbRemain = "restent en cours d'exécution"
+		verbRunning = "are already running"
+		verbRemain = "remain running"
 	}
 	description := fmt.Sprintf("%s %s%s.", names, verbRunning, portSuffix)
-	title := fmt.Sprintf("Arrêter %s pour démarrer %s ?", names, target)
+	title := fmt.Sprintf("Stop %s to start %s?", names, target)
 
 	if d.confirmStopConflict == nil {
 		if len(portSet) > 0 {
-			return fmt.Errorf("%s Configurez des ports distincts avec 'codebox ports' ou lancez `codebox stop` avant de démarrer %s.", description, target)
+			return fmt.Errorf("%s Configure distinct ports with 'codebox ports' or run `codebox stop` before starting %s.", description, target)
 		}
-		return fmt.Errorf("%s Lancez `codebox stop` avant de démarrer %s.", description, target)
+		return fmt.Errorf("%s Run `codebox stop` before starting %s.", description, target)
 	}
 	confirmed, err := d.confirmStopConflict(title, description)
 	if err != nil {
@@ -1301,7 +1301,7 @@ func (d *Dispatcher) probePortMappings(ctx context.Context, mappings []plugins.P
 func defaultHealthCheck(ctx context.Context, endpoint, username, password string) error {
 	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if base == "" {
-		return errors.New("endpoint backend vide")
+		return errors.New("empty backend endpoint")
 	}
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -1326,7 +1326,7 @@ func defaultHealthCheck(ctx context.Context, endpoint, username, password string
 			return nil
 		}
 	}
-	return fmt.Errorf("le backend %s n'est pas joignable", endpoint)
+	return fmt.Errorf("backend %s is unreachable", endpoint)
 }
 
 func localModelPortsFromEndpoints(endpoints []plugins.InferenceEndpoint) []int {

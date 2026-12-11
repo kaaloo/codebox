@@ -265,7 +265,7 @@ func CheckNoSecretFields(label string, doc any, allowTopLevelSecretsBlock bool) 
 		return nil
 	}
 	sort.Strings(offenders)
-	return fmt.Errorf("%s : %s ne doit pas apparaître dans un fichier géré ; utilisez credentialRef pour nommer un identifiant stocké", label, strings.Join(offenders, ", "))
+	return fmt.Errorf("%s: %s must not appear in a managed file; use credentialRef to reference a stored credential", label, strings.Join(offenders, ", "))
 }
 
 func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
@@ -277,7 +277,7 @@ func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
 			return nil, err
 		}
 		if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s est un lien symbolique ou un fichier non régulier ; refus de lecture", path)
+			return nil, fmt.Errorf("%s is a symlink or non-regular file; refusing to read", path)
 		}
 	}
 	f, err := os.Open(path)
@@ -290,20 +290,20 @@ func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s n'est pas un fichier régulier", path)
+		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	if refuseSymlink && !os.SameFile(linfo, info) {
-		return nil, fmt.Errorf("%s a changé pendant son ouverture ; refus de lecture", path)
+		return nil, fmt.Errorf("%s changed while opening; refusing to read", path)
 	}
 	if info.Size() > maxConfigFileBytes {
-		return nil, fmt.Errorf("%s dépasse la taille maximale autorisée (%d octets)", path, maxConfigFileBytes)
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", path, maxConfigFileBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxConfigFileBytes {
-		return nil, fmt.Errorf("%s dépasse la taille maximale autorisée (%d octets)", path, maxConfigFileBytes)
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", path, maxConfigFileBytes)
 	}
 	return data, nil
 }
@@ -313,12 +313,12 @@ func readBoundedConfigFile(path string, refuseSymlink bool) ([]byte, error) {
 // Normal launches fail closed on it; only explicit regeneration commands
 // (`codebox setup` and `codebox init --replace`) may overwrite it with a fresh
 // v3/v9 document.
-var ErrLegacySchema = errors.New("version de schéma obsolète")
+var ErrLegacySchema = errors.New("legacy schema version")
 
 // ErrInvalidLanguage marks an unsupported or malformed explicit "language"
 // value in ~/.config/codebox/settings.json so startup locale resolution fails
 // closed instead of silently falling back to OS/default locales.
-var ErrInvalidLanguage = errors.New("langue non prise en charge")
+var ErrInvalidLanguage = errors.New("unsupported language")
 
 type legacySchemaError struct {
 	msg string
@@ -329,15 +329,15 @@ func (e legacySchemaError) Unwrap() error { return ErrLegacySchema }
 
 func checkExactSchemaVersion(label string, got, want int, regenerateHint string) error {
 	if got < 1 {
-		return fmt.Errorf("%s : schemaVersion manquant ou invalide (%d)", label, got)
+		return fmt.Errorf("%s: missing or invalid schemaVersion (%d)", label, got)
 	}
 	if got < want {
 		return legacySchemaError{
-			msg: fmt.Sprintf("%s : schemaVersion %d n'est plus pris en charge (version attendue : %d) ; relancez '%s' pour regénérer la configuration", label, got, want, regenerateHint),
+			msg: fmt.Sprintf("%s: schemaVersion %d is no longer supported (expected: %d); run '%s' to regenerate the configuration", label, got, want, regenerateHint),
 		}
 	}
 	if got > want {
-		return fmt.Errorf("%s : schemaVersion %d est plus récent que ce que cette version prend en charge (%d) ; mettez à jour codebox pour le lire", label, got, want)
+		return fmt.Errorf("%s: schemaVersion %d is newer than supported by this version (%d); update codebox to read it", label, got, want)
 	}
 	return nil
 }
@@ -350,7 +350,7 @@ func decodeStrictObject(data []byte, dst any) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("contenu JSON supplémentaire après l'objet principal")
+		return errors.New("unexpected trailing JSON after top-level object")
 	}
 	return nil
 }
@@ -363,15 +363,15 @@ func validateJSONObjectNoSecrets(label string, raw json.RawMessage) (map[string]
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	var parsed any
 	if err := dec.Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("%s : JSON invalide : %w", label, err)
+		return nil, fmt.Errorf("%s: invalid JSON: %w", label, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("%s : contenu JSON supplémentaire inattendu", label)
+		return nil, fmt.Errorf("%s: unexpected trailing JSON content", label)
 	}
 	obj, ok := parsed.(map[string]any)
 	if !ok || obj == nil {
-		return nil, fmt.Errorf("%s : un objet JSON est attendu", label)
+		return nil, fmt.Errorf("%s: expected a JSON object", label)
 	}
 	if err := CheckNoSecretFields(label, obj, false); err != nil {
 		return nil, err
@@ -386,7 +386,7 @@ func ValidatePluginRef(label string, ref *PluginRef) error {
 		return nil
 	}
 	if err := plugins.ValidatePluginID(ref.ID); err != nil {
-		return fmt.Errorf("%s : %w", label, err)
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	if _, err := validateJSONObjectNoSecrets(label+".config", ref.Config); err != nil {
 		return err
@@ -396,14 +396,14 @@ func ValidatePluginRef(label string, ref *PluginRef) error {
 
 func validateModelRef(label, ref string) error {
 	if ref == "" || strings.TrimSpace(ref) != ref {
-		return fmt.Errorf("%s : référence de modèle invalide %q (format attendu <fournisseur>/<modèle>)", label, ref)
+		return fmt.Errorf("%s: invalid model reference %q (expected <provider>/<model>)", label, ref)
 	}
 	inst, modelID, ok := strings.Cut(ref, "/")
 	if !ok || inst == "" || strings.TrimSpace(modelID) == "" {
-		return fmt.Errorf("%s : référence de modèle invalide %q (format attendu <fournisseur>/<modèle>)", label, ref)
+		return fmt.Errorf("%s: invalid model reference %q (expected <provider>/<model>)", label, ref)
 	}
 	if err := plugins.ValidatePluginID(inst); err != nil {
-		return fmt.Errorf("%s : fournisseur invalide dans %q : %w", label, ref, err)
+		return fmt.Errorf("%s: invalid provider in %q: %w", label, ref, err)
 	}
 	return nil
 }
@@ -417,14 +417,14 @@ func validateProviderList(label string, providers []plugins.ProviderInstanceConf
 			id = p.Kind
 		}
 		if err := plugins.ValidatePluginID(id); err != nil {
-			return fmt.Errorf("%s : identifiant d'instance invalide : %w", itemLabel, err)
+			return fmt.Errorf("%s: invalid instance ID: %w", itemLabel, err)
 		}
 		if seen[id] {
-			return fmt.Errorf("%s : identifiant de fournisseur %q en double", label, id)
+			return fmt.Errorf("%s: duplicate provider ID %q", label, id)
 		}
 		seen[id] = true
 		if err := plugins.ValidatePluginID(p.Kind); err != nil {
-			return fmt.Errorf("%s : type de fournisseur invalide : %w", itemLabel, err)
+			return fmt.Errorf("%s: invalid provider kind: %w", itemLabel, err)
 		}
 		if _, err := validateJSONObjectNoSecrets(itemLabel+".config", p.Config); err != nil {
 			return err
@@ -437,10 +437,10 @@ func validateUniqueIDList(label string, items []string) error {
 	seen := make(map[string]bool, len(items))
 	for _, item := range items {
 		if item == "" || strings.TrimSpace(item) != item {
-			return fmt.Errorf("%s : entrée invalide %q", label, item)
+			return fmt.Errorf("%s: invalid entry %q", label, item)
 		}
 		if seen[item] {
-			return fmt.Errorf("%s : entrée %q en double", label, item)
+			return fmt.Errorf("%s: duplicate entry %q", label, item)
 		}
 		seen[item] = true
 	}
@@ -450,50 +450,50 @@ func validateUniqueIDList(label string, items []string) error {
 // ValidateUserSettings validates structural and security invariants of a v3
 // UserSettings document without requiring a live plugin registry.
 func ValidateUserSettings(us UserSettings) error {
-	if err := checkExactSchemaVersion("paramètres utilisateur", us.SchemaVersion, UserSettingsSchemaVersion, "codebox setup"); err != nil {
+	if err := checkExactSchemaVersion("user settings", us.SchemaVersion, UserSettingsSchemaVersion, "codebox setup"); err != nil {
 		return err
 	}
 	if err := ValidatePluginRef("credentialStore", us.CredentialStore); err != nil {
-		return fmt.Errorf("paramètres utilisateur : %w", err)
+		return fmt.Errorf("user settings: %w", err)
 	}
 	if err := ValidatePluginRef("defaults.runtime", us.Defaults.Runtime); err != nil {
-		return fmt.Errorf("paramètres utilisateur : %w", err)
+		return fmt.Errorf("user settings: %w", err)
 	}
 	if err := ValidatePluginRef("defaults.agent", us.Defaults.Agent); err != nil {
-		return fmt.Errorf("paramètres utilisateur : %w", err)
+		return fmt.Errorf("user settings: %w", err)
 	}
 	if us.Defaults.Isolation != "" && !us.Defaults.Isolation.Valid() {
-		return fmt.Errorf("paramètres utilisateur : niveau d'isolation invalide %q (attendu : full ou backend)", us.Defaults.Isolation)
+		return fmt.Errorf("user settings: invalid isolation level %q (expected: full or backend)", us.Defaults.Isolation)
 	}
 	if us.Defaults.Model != "" {
-		if err := validateModelRef("paramètres utilisateur.defaults.model", us.Defaults.Model); err != nil {
+		if err := validateModelRef("user settings.defaults.model", us.Defaults.Model); err != nil {
 			return err
 		}
 	}
-	if err := validateProviderList("paramètres utilisateur", us.Providers); err != nil {
+	if err := validateProviderList("user settings", us.Providers); err != nil {
 		return err
 	}
 	seenModels := make(map[string]bool, len(us.Models))
 	for _, m := range us.Models {
-		if err := validateModelRef("paramètres utilisateur.models", m); err != nil {
+		if err := validateModelRef("user settings.models", m); err != nil {
 			return err
 		}
 		if seenModels[m] {
-			return fmt.Errorf("paramètres utilisateur.models : modèle %q en double", m)
+			return fmt.Errorf("user settings.models: duplicate model %q", m)
 		}
 		seenModels[m] = true
 	}
 	for ref, apiID := range us.ProviderModelIDs {
-		if err := validateModelRef("paramètres utilisateur.providerModelIDs", ref); err != nil {
+		if err := validateModelRef("user settings.providerModelIDs", ref); err != nil {
 			return err
 		}
 		if strings.TrimSpace(apiID) == "" {
-			return fmt.Errorf("paramètres utilisateur.providerModelIDs : identifiant API vide pour %q", ref)
+			return fmt.Errorf("user settings.providerModelIDs: empty API model ID for %q", ref)
 		}
 	}
 	if strings.TrimSpace(us.Language) != "" {
 		if _, _, err := i18n.ParseSupported(us.Language); err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : %w %q (attendu : en ou fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
+			return fmt.Errorf("user settings.language: %w %q (expected: en or fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
 		}
 	}
 	return nil
@@ -506,35 +506,35 @@ func ValidateProjectSecretsConfig(s *ProjectSecretsConfig) error {
 		return nil
 	}
 	if err := plugins.ValidatePluginID(s.Source); err != nil {
-		return fmt.Errorf("secrets de projet : source invalide : %w", err)
+		return fmt.Errorf("project secrets: invalid source: %w", err)
 	}
 	if _, err := validateJSONObjectNoSecrets("secrets.config", s.Config); err != nil {
-		return fmt.Errorf("secrets de projet : %w", err)
+		return fmt.Errorf("project secrets: %w", err)
 	}
 	seen := make(map[string]bool, len(s.Bindings))
 	for _, hint := range s.Bindings {
 		if err := ValidateComponentPath(hint.Component); err != nil {
-			return fmt.Errorf("liaison de secrets de projet : %w", err)
+			return fmt.Errorf("project secret binding: %w", err)
 		}
 		if !validEnvIdentifier(hint.Name) {
-			return fmt.Errorf("liaison de secrets de projet : nom de variable invalide %q", hint.Name)
+			return fmt.Errorf("project secret binding: invalid variable name %q", hint.Name)
 		}
 		key := hint.Component + "\x00" + hint.Name
 		if seen[key] {
-			return fmt.Errorf("liaison de secrets de projet : %s en double dans %s", hint.Name, hint.Component)
+			return fmt.Errorf("project secret binding: duplicate %s in %s", hint.Name, hint.Component)
 		}
 		seen[key] = true
 		switch hint.Delivery {
 		case "", "proxy":
 			if hint.GuestEnv != "" && !validEnvIdentifier(hint.GuestEnv) {
-				return fmt.Errorf("liaison de secrets de projet %s (%s) : guestEnv invalide %q", hint.Name, hint.Component, hint.GuestEnv)
+				return fmt.Errorf("project secret binding %s (%s): invalid guestEnv %q", hint.Name, hint.Component, hint.GuestEnv)
 			}
 		case "guest":
 			if len(hint.Destinations) > 0 || hint.GuestEnv != "" {
-				return fmt.Errorf("liaison de secrets de projet %s (%s) : la livraison vers la sandbox ne doit déclarer ni destinations ni guestEnv", hint.Name, hint.Component)
+				return fmt.Errorf("project secret binding %s (%s): guest delivery must not specify destinations or guestEnv", hint.Name, hint.Component)
 			}
 		default:
-			return fmt.Errorf("liaison de secrets de projet %s (%s) : livraison non prise en charge %q", hint.Name, hint.Component, hint.Delivery)
+			return fmt.Errorf("project secret binding %s (%s): unsupported delivery %q", hint.Name, hint.Component, hint.Delivery)
 		}
 	}
 	return nil
@@ -543,16 +543,16 @@ func ValidateProjectSecretsConfig(s *ProjectSecretsConfig) error {
 // ValidateComponentPath checks a canonical relative dotenv component path.
 func ValidateComponentPath(p string) error {
 	if p == "" || len(p) > 256 || p == "." || path.IsAbs(p) || path.Clean(p) != p || strings.ContainsAny(p, "\\:") {
-		return fmt.Errorf("chemin de composant dotenv invalide %q", p)
+		return fmt.Errorf("invalid dotenv component path %q", p)
 	}
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("chemin de composant dotenv invalide %q", p)
+			return fmt.Errorf("invalid dotenv component path %q", p)
 		}
 	}
 	for _, r := range p {
 		if r < 32 || r == 127 {
-			return fmt.Errorf("caractère de contrôle invalide dans le chemin du composant")
+			return fmt.Errorf("invalid control character in component path")
 		}
 	}
 	return nil
@@ -579,44 +579,44 @@ func validEnvIdentifier(name string) bool {
 // ValidateProjectManifest validates structural and security invariants of a v9
 // ProjectManifest document without requiring a live plugin registry.
 func ValidateProjectManifest(pm ProjectManifest) error {
-	if err := checkExactSchemaVersion("manifeste de projet", pm.SchemaVersion, ProjectManifestSchemaVersion, "codebox init --replace"); err != nil {
+	if err := checkExactSchemaVersion("project manifest", pm.SchemaVersion, ProjectManifestSchemaVersion, "codebox init --replace"); err != nil {
 		return err
 	}
 	if err := ValidatePluginRef("runtime", pm.Runtime); err != nil {
-		return fmt.Errorf("manifeste de projet : %w", err)
+		return fmt.Errorf("project manifest: %w", err)
 	}
 	if err := ValidatePluginRef("agent", pm.Agent); err != nil {
-		return fmt.Errorf("manifeste de projet : %w", err)
+		return fmt.Errorf("project manifest: %w", err)
 	}
 	if pm.Isolation != "" && !pm.Isolation.Valid() {
-		return fmt.Errorf("manifeste de projet : niveau d'isolation invalide %q (attendu : full ou backend)", pm.Isolation)
+		return fmt.Errorf("project manifest: invalid isolation level %q (expected: full or backend)", pm.Isolation)
 	}
 	if pm.Model != "" {
-		if err := validateModelRef("manifeste de projet.model", pm.Model); err != nil {
+		if err := validateModelRef("project manifest.model", pm.Model); err != nil {
 			return err
 		}
 	}
-	if err := validateProviderList("manifeste de projet", pm.Providers); err != nil {
+	if err := validateProviderList("project manifest", pm.Providers); err != nil {
 		return err
 	}
 	seenModels := make(map[string]bool, len(pm.Models))
 	for _, m := range pm.Models {
-		if err := validateModelRef("manifeste de projet.models", m); err != nil {
+		if err := validateModelRef("project manifest.models", m); err != nil {
 			return err
 		}
 		if seenModels[m] {
-			return fmt.Errorf("manifeste de projet.models : modèle %q en double", m)
+			return fmt.Errorf("project manifest.models: duplicate model %q", m)
 		}
 		seenModels[m] = true
 	}
-	if err := validateUniqueIDList("manifeste de projet.mcp", pm.MCP); err != nil {
+	if err := validateUniqueIDList("project manifest.mcp", pm.MCP); err != nil {
 		return err
 	}
-	if err := validateUniqueIDList("manifeste de projet.skills", pm.Skills); err != nil {
+	if err := validateUniqueIDList("project manifest.skills", pm.Skills); err != nil {
 		return err
 	}
 	if err := ValidateProjectSecretsConfig(pm.Secrets); err != nil {
-		return fmt.Errorf("manifeste de projet : %w", err)
+		return fmt.Errorf("project manifest: %w", err)
 	}
 	return nil
 }
@@ -630,30 +630,30 @@ func ReadUserSettings(path string) (UserSettings, error) {
 		if os.IsNotExist(err) {
 			return UserSettings{SchemaVersion: UserSettingsSchemaVersion}, nil
 		}
-		return UserSettings{}, fmt.Errorf("lecture des paramètres utilisateur : %w", err)
+		return UserSettings{}, fmt.Errorf("reading user settings: %w", err)
 	}
 	var raw any
 	if err := decodeStrictRaw(data, &raw); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : JSON invalide : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: invalid JSON: %w", path, err)
 	}
 	if _, ok := raw.(map[string]any); !ok {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : un objet JSON est attendu", path)
+		return UserSettings{}, fmt.Errorf("user settings %s: expected a JSON object", path)
 	}
-	if err := CheckNoSecretFields("paramètres utilisateur", raw, false); err != nil {
+	if err := CheckNoSecretFields("user settings", raw, false); err != nil {
 		return UserSettings{}, err
 	}
 	var header struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: %w", path, err)
 	}
-	if err := checkExactSchemaVersion("paramètres utilisateur", header.SchemaVersion, UserSettingsSchemaVersion, "codebox setup"); err != nil {
+	if err := checkExactSchemaVersion("user settings", header.SchemaVersion, UserSettingsSchemaVersion, "codebox setup"); err != nil {
 		return UserSettings{}, err
 	}
 	var us UserSettings
 	if err := decodeStrictObject(data, &us); err != nil {
-		return UserSettings{}, fmt.Errorf("paramètres utilisateur %s : %w", path, err)
+		return UserSettings{}, fmt.Errorf("user settings %s: %w", path, err)
 	}
 	if err := ValidateUserSettings(us); err != nil {
 		return UserSettings{}, err
@@ -672,26 +672,26 @@ func ReadProjectManifest(path string) (ProjectManifest, error) {
 	}
 	var raw any
 	if err := decodeStrictRaw(data, &raw); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : JSON invalide : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: invalid JSON: %w", path, err)
 	}
 	if _, ok := raw.(map[string]any); !ok {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : un objet JSON est attendu", path)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: expected a JSON object", path)
 	}
-	if err := CheckNoSecretFields("manifeste de projet", raw, true); err != nil {
+	if err := CheckNoSecretFields("project manifest", raw, true); err != nil {
 		return ProjectManifest{}, err
 	}
 	var header struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
-	if err := checkExactSchemaVersion("manifeste de projet", header.SchemaVersion, ProjectManifestSchemaVersion, "codebox init --replace"); err != nil {
+	if err := checkExactSchemaVersion("project manifest", header.SchemaVersion, ProjectManifestSchemaVersion, "codebox init --replace"); err != nil {
 		return ProjectManifest{}, err
 	}
 	var pm ProjectManifest
 	if err := decodeStrictObject(data, &pm); err != nil {
-		return ProjectManifest{}, fmt.Errorf("manifeste de projet %s : %w", path, err)
+		return ProjectManifest{}, fmt.Errorf("project manifest %s: %w", path, err)
 	}
 	if err := ValidateProjectManifest(pm); err != nil {
 		return ProjectManifest{}, err
@@ -706,7 +706,7 @@ func decodeStrictRaw(data []byte, dst *any) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("contenu JSON supplémentaire après l'objet principal")
+		return errors.New("unexpected trailing JSON after top-level object")
 	}
 	return nil
 }
@@ -717,7 +717,7 @@ func WriteUserSettings(path string, us UserSettings) error {
 	if strings.TrimSpace(us.Language) != "" {
 		_, code, err := i18n.ParseSupported(us.Language)
 		if err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : %w %q (attendu : en ou fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
+			return fmt.Errorf("user settings.language: %w %q (expected: en or fr)", ErrInvalidLanguage, strings.TrimSpace(us.Language))
 		}
 		us.Language = code
 	} else {
@@ -749,31 +749,31 @@ func WriteProjectManifest(path string, pm ProjectManifest) error {
 func atomicWriteConfigFile(target string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("création de %s : %w", dir, err)
+		return fmt.Errorf("creating %s: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("écriture de %s : %w", target, err)
+		return fmt.Errorf("writing %s: %w", target, err)
 	}
 	tmpName := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpName) }
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		cleanup()
-		return fmt.Errorf("écriture de %s : %w", target, err)
+		return fmt.Errorf("writing %s: %w", target, err)
 	}
 	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
 		cleanup()
-		return fmt.Errorf("écriture de %s : %w", target, err)
+		return fmt.Errorf("writing %s: %w", target, err)
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
-		return fmt.Errorf("écriture de %s : %w", target, err)
+		return fmt.Errorf("writing %s: %w", target, err)
 	}
 	if err := os.Rename(tmpName, target); err != nil {
 		cleanup()
-		return fmt.Errorf("écriture de %s : %w", target, err)
+		return fmt.Errorf("writing %s: %w", target, err)
 	}
 	return nil
 }
@@ -907,7 +907,7 @@ type ConfigResolver struct {
 // NewConfigResolver constructs a ConfigResolver bound to reg.
 func NewConfigResolver(reg *plugins.Registry) (*ConfigResolver, error) {
 	if reg == nil {
-		return nil, errors.New("registre de plugins requis pour résoudre la configuration")
+		return nil, errors.New("plugin registry is required to resolve configuration")
 	}
 	return &ConfigResolver{reg: reg}, nil
 }
@@ -1096,7 +1096,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	isoVal, isoSource := resolveScalar(input.Flags.Isolation, envNonEmpty(lookup, EnvIsolation), projIso, userIso, string(plugins.IsolationFull))
 	iso := plugins.Isolation(strings.TrimSpace(isoVal))
 	if !iso.Valid() {
-		return nil, fmt.Errorf("niveau d'isolation invalide %q (attendu : full ou backend)", isoVal)
+		return nil, fmt.Errorf("invalid isolation level %q (expected: full or backend)", isoVal)
 	}
 	out.Isolation = iso
 	out.IsolationSource = isoSource
@@ -1112,7 +1112,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	if rawVal, hasNet := rtRawMap["networkMode"]; hasNet && rawVal != nil {
 		rawNet, ok := rawVal.(string)
 		if !ok {
-			return nil, fmt.Errorf("runtime.%s.networkMode : chaîne de caractères attendue", rtWinningID)
+			return nil, fmt.Errorf("runtime.%s.networkMode: expected string", rtWinningID)
 		}
 		if strings.TrimSpace(rawNet) != "" {
 			if projRT != nil && strings.TrimSpace(projRT.ID) == rtWinningID && jsonHasKey(projRT.Config, "networkMode") {
@@ -1125,7 +1125,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	netVal, netSource := resolveScalar(input.Flags.NetworkMode, envNonEmpty(lookup, EnvNetwork), projNet, userNet, string(plugins.NetworkModeStrict))
 	netMode := plugins.NetworkMode(strings.TrimSpace(netVal))
 	if !netMode.Valid() {
-		return nil, fmt.Errorf("mode réseau invalide %q (attendu : strict, registries ou open)", netVal)
+		return nil, fmt.Errorf("invalid network mode %q (expected: strict, registries, or open)", netVal)
 	}
 	out.NetworkMode = netMode
 	out.NetworkSource = netSource
@@ -1167,7 +1167,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	if input.Project != nil && len(input.Project.Providers) > 0 {
 		for _, p := range input.Project.Providers {
 			if _, err := r.reg.Provider(p.Kind); err != nil {
-				return nil, fmt.Errorf("manifeste de projet : %w", err)
+				return nil, fmt.Errorf("project manifest: %w", err)
 			}
 		}
 		if err := ValidateProjectProviders(r.reg, input.Project.Providers, userProviders); err != nil {
@@ -1178,7 +1178,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	} else if len(userProviders) > 0 {
 		for _, p := range userProviders {
 			if _, err := r.reg.Provider(p.Kind); err != nil {
-				return nil, fmt.Errorf("paramètres utilisateur : %w", err)
+				return nil, fmt.Errorf("user settings: %w", err)
 			}
 		}
 		out.Providers = cloneProviderConfigs(userProviders)
@@ -1247,15 +1247,15 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 
 func formatLanguageResolveError(flagVal, envVal, userVal string) error {
 	if v := strings.TrimSpace(flagVal); v != "" {
-		return fmt.Errorf("--lang : langue non prise en charge %q (attendu : en ou fr)", v)
+		return fmt.Errorf("--lang: unsupported language %q (expected: en or fr)", v)
 	}
 	if v := strings.TrimSpace(envVal); v != "" {
-		return fmt.Errorf("%s : langue non prise en charge %q (attendu : en ou fr)", EnvLang, v)
+		return fmt.Errorf("%s: unsupported language %q (expected: en or fr)", EnvLang, v)
 	}
 	if v := strings.TrimSpace(userVal); v != "" {
-		return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", v)
+		return fmt.Errorf("user settings.language: unsupported language %q (expected: en or fr)", v)
 	}
-	return fmt.Errorf("langue non prise en charge (attendu : en ou fr)")
+	return fmt.Errorf("unsupported language (expected: en or fr)")
 }
 
 func mapI18nSource(s i18n.Source) ConfigSource {
@@ -1371,7 +1371,7 @@ func mergePluginConfig(
 	for _, f := range fields {
 		if f.Kind == plugins.FieldSecret {
 			if _, leaked := merged[f.Key]; leaked {
-				return nil, nil, nil, fmt.Errorf("%s.%s : le champ secret %q ne doit pas figurer dans la configuration JSON", axis, winningID, f.Key)
+				return nil, nil, nil, fmt.Errorf("%s.%s: secret field %q must not appear in JSON configuration", axis, winningID, f.Key)
 			}
 			continue
 		}
@@ -1379,7 +1379,7 @@ func mergePluginConfig(
 			if rawEnv, ok := lookup(f.EnvVar); ok && strings.TrimSpace(rawEnv) != "" {
 				parsed, err := parseFieldEnvValue(f, rawEnv)
 				if err != nil {
-					return nil, nil, nil, fmt.Errorf("%s (%s.%s) : %w", f.EnvVar, axis, winningID, err)
+					return nil, nil, nil, fmt.Errorf("%s (%s.%s): %w", f.EnvVar, axis, winningID, err)
 				}
 				merged[f.Key] = parsed
 				sources[f.Key] = SourceEnv
@@ -1389,7 +1389,7 @@ func mergePluginConfig(
 		val, exists := merged[f.Key]
 		if !exists {
 			if enforceRequired && f.Required && f.Default == nil {
-				return nil, nil, nil, fmt.Errorf("%s.%s : champ requis manquant %q", axis, winningID, f.Key)
+				return nil, nil, nil, fmt.Errorf("%s.%s: missing required field %q", axis, winningID, f.Key)
 			}
 			if f.Default != nil {
 				rows = append(rows, ExplainEntry{
@@ -1404,7 +1404,7 @@ func mergePluginConfig(
 
 		normalized, err := normalizeAndValidateFieldValue(f, val)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%s.%s.%s : %w", axis, winningID, f.Key, err)
+			return nil, nil, nil, fmt.Errorf("%s.%s.%s: %w", axis, winningID, f.Key, err)
 		}
 		merged[f.Key] = normalized
 		rows = append(rows, ExplainEntry{
@@ -1434,7 +1434,7 @@ func parseFieldEnvValue(f plugins.FieldSpec, raw string) (any, error) {
 	case plugins.FieldInt:
 		n, err := strconv.Atoi(trimmed)
 		if err != nil {
-			return nil, fmt.Errorf("entier attendu pour %q, reçu %q", f.Key, raw)
+			return nil, fmt.Errorf("expected integer for %q, got %q", f.Key, raw)
 		}
 		return n, nil
 	case plugins.FieldBool:
@@ -1444,7 +1444,7 @@ func parseFieldEnvValue(f plugins.FieldSpec, raw string) (any, error) {
 		case "0", "false", "non", "n", "no":
 			return false, nil
 		default:
-			return nil, fmt.Errorf("booléen attendu pour %q, reçu %q", f.Key, raw)
+			return nil, fmt.Errorf("expected boolean for %q, got %q", f.Key, raw)
 		}
 	default:
 		return trimmed, nil
@@ -1462,25 +1462,25 @@ func normalizeAndValidateFieldValue(f plugins.FieldSpec, val any) (any, error) {
 			normalized = int(n)
 		case float64:
 			if math.Trunc(n) != n || math.IsNaN(n) || math.IsInf(n, 0) || n < float64(math.MinInt32) || n > float64(math.MaxInt32) {
-				return nil, fmt.Errorf("nombre entier valide attendu, reçu %v", n)
+				return nil, fmt.Errorf("expected valid integer, got %v", n)
 			}
 			normalized = int(n)
 		default:
-			return nil, fmt.Errorf("nombre entier attendu")
+			return nil, fmt.Errorf("expected integer")
 		}
 	case plugins.FieldBool:
 		b, ok := val.(bool)
 		if !ok {
-			return nil, fmt.Errorf("booléen attendu")
+			return nil, fmt.Errorf("expected boolean")
 		}
 		normalized = b
 	case plugins.FieldString, plugins.FieldURL, plugins.FieldSelect:
 		s, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf("chaîne de caractères attendue")
+			return nil, fmt.Errorf("expected string")
 		}
 		if f.Required && strings.TrimSpace(s) == "" {
-			return nil, fmt.Errorf("champ requis vide")
+			return nil, fmt.Errorf("required field is empty")
 		}
 		if f.Kind == plugins.FieldSelect && len(f.Options) > 0 && f.Discover == nil && strings.TrimSpace(s) != "" {
 			matched := false
@@ -1492,12 +1492,12 @@ func normalizeAndValidateFieldValue(f plugins.FieldSpec, val any) (any, error) {
 				}
 			}
 			if !matched {
-				return nil, fmt.Errorf("option non prise en charge %q (autorisées : %s)", s, strings.Join(allowed, ", "))
+				return nil, fmt.Errorf("unsupported option %q (allowed: %s)", s, strings.Join(allowed, ", "))
 			}
 		}
 		normalized = s
 	default:
-		return nil, fmt.Errorf("type de champ non pris en charge %q", f.Kind)
+		return nil, fmt.Errorf("unsupported field kind %q", f.Kind)
 	}
 	if f.Validate != nil {
 		if err := f.Validate(normalized); err != nil {

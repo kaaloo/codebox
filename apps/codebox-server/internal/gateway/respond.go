@@ -22,7 +22,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"code":"internal_error","message":"échec de l'encodage de la réponse"}`))
+		_, _ = w.Write([]byte(`{"code":"internal_error","message":"failed to encode response"}`))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

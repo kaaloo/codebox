@@ -46,7 +46,7 @@ func (e *ProbeError) Error() string {
 	if e.Err != nil {
 		return e.Err.Error()
 	}
-	return fmt.Sprintf("échec de vérification du fournisseur (%s)", e.Kind)
+	return fmt.Sprintf("provider verification failed (%s)", e.Kind)
 }
 
 func (e *ProbeError) Unwrap() error { return e.Err }
@@ -86,7 +86,7 @@ func VerifyModelsEndpoint(ctx context.Context, client *http.Client, endpoint, ap
 	resp, err := c.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return &ProbeError{Kind: ProbeUnreachable, Detail: "délai dépassé : l'endpoint n'a pas répondu à temps", Err: err}
+			return &ProbeError{Kind: ProbeUnreachable, Detail: "timed out: endpoint did not respond in time", Err: err}
 		}
 		return &ProbeError{Kind: ProbeUnreachable, Detail: err.Error(), Err: err}
 	}
@@ -103,41 +103,41 @@ func VerifyModelsEndpoint(ctx context.Context, client *http.Client, endpoint, ap
 			Data []json.RawMessage `json:"data"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, maxCatalogBodyBytes)).Decode(&raw); err != nil {
-			return &ProbeError{Kind: incompatKind, StatusCode: resp.StatusCode, Detail: "HTTP 200 avec un corps qui n'est pas une liste de modèles", Err: err}
+			return &ProbeError{Kind: incompatKind, StatusCode: resp.StatusCode, Detail: "HTTP 200 with a body that is not a model list", Err: err}
 		}
 		if raw.Data == nil {
-			return &ProbeError{Kind: incompatKind, StatusCode: resp.StatusCode, Detail: "HTTP 200 sans tableau de données de modèles"}
+			return &ProbeError{Kind: incompatKind, StatusCode: resp.StatusCode, Detail: "HTTP 200 without a model data array"}
 		}
 		return nil
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return &ProbeError{
 			Kind:       incompatKind,
 			StatusCode: resp.StatusCode,
-			Detail:     fmt.Sprintf("HTTP %d (redirection non suivie : l'en-tête Authorization n'est jamais renvoyé vers un autre hôte)", resp.StatusCode),
+			Detail:     fmt.Sprintf("HTTP %d (redirect not followed: Authorization header is never forwarded to another host)", resp.StatusCode),
 		}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return &ProbeError{
 			Kind:       ProbeRejected,
 			StatusCode: resp.StatusCode,
-			Detail:     fmt.Sprintf("HTTP %d : la clé n'a pas été acceptée", resp.StatusCode),
+			Detail:     fmt.Sprintf("HTTP %d: key was not accepted", resp.StatusCode),
 		}
 	case resp.StatusCode == http.StatusNotFound:
 		return &ProbeError{
 			Kind:       incompatKind,
 			StatusCode: resp.StatusCode,
-			Detail:     "HTTP 404 : aucune route de modèles à cette URL de base (vérifiez la racine de l'API, par exemple https://host/v1)",
+			Detail:     "HTTP 404: no models route at this base URL (check the API root, for example https://host/v1)",
 		}
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return &ProbeError{
 			Kind:       ProbeUnreachable,
 			StatusCode: resp.StatusCode,
-			Detail:     "HTTP 429 : débit limité (temporaire ; réessayez plus tard)",
+			Detail:     "HTTP 429: rate limited (temporary; retry later)",
 		}
 	case resp.StatusCode >= 500:
 		return &ProbeError{
 			Kind:       ProbeUnreachable,
 			StatusCode: resp.StatusCode,
-			Detail:     fmt.Sprintf("HTTP %d : erreur serveur (temporaire ; réessayez plus tard)", resp.StatusCode),
+			Detail:     fmt.Sprintf("HTTP %d: server error (temporary; retry later)", resp.StatusCode),
 		}
 	default:
 		return &ProbeError{
@@ -202,7 +202,7 @@ func fetchModelsBody(ctx context.Context, client *http.Client, endpoint, apiKey 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("échec de la requête au catalogue de modèles : HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("model catalog request failed: HTTP %d", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxCatalogBodyBytes))
 }
@@ -210,10 +210,10 @@ func fetchModelsBody(ctx context.Context, client *http.Client, endpoint, apiKey 
 func parseModelsBody(data []byte) ([]plugins.ModelSpec, error) {
 	var raw wireModelsResponse
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("analyse du catalogue de modèles : %w", err)
+		return nil, fmt.Errorf("parse model catalog: %w", err)
 	}
 	if raw.Data == nil {
-		return nil, fmt.Errorf("réponse du catalogue sans tableau de modèles")
+		return nil, fmt.Errorf("catalog response missing models array")
 	}
 	seen := make(map[string]bool, len(raw.Data))
 	out := make([]plugins.ModelSpec, 0, len(raw.Data))

@@ -221,7 +221,7 @@ func TestMemberUpdateCannotRemoveTheLastOwner(t *testing.T) {
 
 func TestCreateProjectRequiresEligibility(t *testing.T) {
 	ts := newTestServer(t, Identity{})
-	ts.provider.createErr = errors.New("la création de projet est réservée aux organisations du secteur public reconnues")
+	ts.provider.createErr = errors.New("project creation is restricted to recognized public-sector organizations")
 	claims := TokenClaims{Subject: "s1", Email: "outsider@example.com", ACR: "eidas2"}
 	rec := httptest.NewRecorder()
 	req := newJSONRequest(http.MethodPost, "/v1/projects", secrets.CreateProjectRequest{})
@@ -285,17 +285,17 @@ func TestLoginStartFailureAuditsErrorClass(t *testing.T) {
 	}{
 		{
 			name:  "discovery connect timeout",
-			err:   fmt.Errorf("%w : discovery : %w", ErrUpstream, &url.Error{Op: "Get", URL: "https://issuer.example/.well-known/openid-configuration", Err: timeoutErr}),
+			err:   fmt.Errorf("%w: discovery: %w", ErrUpstream, &url.Error{Op: "Get", URL: "https://issuer.example/.well-known/openid-configuration", Err: timeoutErr}),
 			class: "discovery_timeout",
 		},
 		{
 			name:  "discovery dns failure",
-			err:   fmt.Errorf("%w : discovery : %w", ErrUpstream, &net.DNSError{Err: "no such host", Name: "issuer.example"}),
+			err:   fmt.Errorf("%w: discovery: %w", ErrUpstream, &net.DNSError{Err: "no such host", Name: "issuer.example"}),
 			class: "discovery_dns",
 		},
 		{
 			name:  "discovery http status",
-			err:   fmt.Errorf("%w : discovery a renvoyé HTTP 502", ErrUpstream),
+			err:   fmt.Errorf("%w: discovery returned HTTP 502", ErrUpstream),
 			class: "discovery_http_status",
 		},
 		{
@@ -353,26 +353,26 @@ func TestUpstreamErrorClassNamesEveryLeg(t *testing.T) {
 		err   error
 		class string
 	}{
-		{fmt.Errorf("%w : discovery : %w", ErrUpstream, dialTimeout), "discovery_timeout"},
-		{fmt.Errorf("%w : discovery : %w", ErrUpstream, dnsFailure), "discovery_dns"},
-		{fmt.Errorf("%w : discovery a renvoyé HTTP 404", ErrUpstream), "discovery_http_status"},
-		{fmt.Errorf("%w : la charge discovery n'est pas du JSON valide", ErrUpstream), "discovery_bad_payload"},
-		{fmt.Errorf("%w : la charge discovery omet des endpoints requis", ErrUpstream), "discovery_invalid_discovery"},
-		{fmt.Errorf("%w : l'émetteur discovery %q ne correspond pas à l'émetteur configuré", ErrUpstream, "https://other"), "discovery_invalid_discovery"},
-		{fmt.Errorf("%w : endpoint de token : %w", ErrUpstream, dialTimeout), "token_timeout"},
-		{fmt.Errorf("%w : réponse de l'endpoint de token illisible", ErrUpstream), "token_bad_payload"},
-		{fmt.Errorf("%w : l'endpoint de token a renvoyé HTTP 500", ErrUpstream), "token_http_status"},
-		{fmt.Errorf("%w : la réponse de l'endpoint de token n'est pas une charge OIDC valide", ErrUpstream), "token_bad_payload"},
-		{fmt.Errorf("%w : jwks : %w", ErrUpstream, dialTimeout), "jwks_timeout"},
-		{fmt.Errorf("%w : jwks a renvoyé HTTP 503", ErrUpstream), "jwks_http_status"},
-		{fmt.Errorf("%w : la charge jwks n'est pas du JSON valide", ErrUpstream), "jwks_bad_payload"},
-		{fmt.Errorf("%w : la charge jwks ne contient aucune clé", ErrUpstream), "jwks_other"},
-		{fmt.Errorf("%w : le nonce du token d'identité est incohérent", ErrUpstream), "id_token_other"},
-		{fmt.Errorf("%w : UserInfo : %w", ErrUpstream, dialTimeout), "userinfo_timeout"},
-		{fmt.Errorf("%w : UserInfo a renvoyé HTTP 401", ErrUpstream), "userinfo_http_status"},
-		{fmt.Errorf("%w : la charge UserInfo n'est ni du JSON ni un JWT signé", ErrUpstream), "userinfo_bad_payload"},
-		{fmt.Errorf("%w : le sujet UserInfo ne correspond pas au sujet du token d'identité", ErrUpstream), "userinfo_invalid_discovery"},
-		{fmt.Errorf("%w : l'identité ProConnect ne porte aucune adresse e-mail", ErrUpstream), "provider_other"},
+		{fmt.Errorf("%w: discovery: %w", ErrUpstream, dialTimeout), "discovery_timeout"},
+		{fmt.Errorf("%w: discovery: %w", ErrUpstream, dnsFailure), "discovery_dns"},
+		{fmt.Errorf("%w: discovery returned HTTP 404", ErrUpstream), "discovery_http_status"},
+		{fmt.Errorf("%w: discovery payload is not valid JSON", ErrUpstream), "discovery_bad_payload"},
+		{fmt.Errorf("%w: discovery payload omits required endpoints", ErrUpstream), "discovery_invalid_discovery"},
+		{fmt.Errorf("%w: discovery issuer %q does not match configured issuer", ErrUpstream, "https://other"), "discovery_invalid_discovery"},
+		{fmt.Errorf("%w: token endpoint: %w", ErrUpstream, dialTimeout), "token_timeout"},
+		{fmt.Errorf("%w: token endpoint response is unreadable", ErrUpstream), "token_bad_payload"},
+		{fmt.Errorf("%w: token endpoint returned HTTP 500", ErrUpstream), "token_http_status"},
+		{fmt.Errorf("%w: token endpoint response is not a valid OIDC payload", ErrUpstream), "token_bad_payload"},
+		{fmt.Errorf("%w: jwks: %w", ErrUpstream, dialTimeout), "jwks_timeout"},
+		{fmt.Errorf("%w: jwks returned HTTP 503", ErrUpstream), "jwks_http_status"},
+		{fmt.Errorf("%w: jwks payload is not valid JSON", ErrUpstream), "jwks_bad_payload"},
+		{fmt.Errorf("%w: jwks payload contains no keys", ErrUpstream), "jwks_other"},
+		{fmt.Errorf("%w: ID token nonce mismatch", ErrUpstream), "id_token_other"},
+		{fmt.Errorf("%w: UserInfo: %w", ErrUpstream, dialTimeout), "userinfo_timeout"},
+		{fmt.Errorf("%w: UserInfo returned HTTP 401", ErrUpstream), "userinfo_http_status"},
+		{fmt.Errorf("%w: UserInfo payload is neither JSON nor a signed JWT", ErrUpstream), "userinfo_bad_payload"},
+		{fmt.Errorf("%w: UserInfo subject does not match ID token subject", ErrUpstream), "userinfo_invalid_discovery"},
+		{fmt.Errorf("%w: ProConnect identity carries no email address", ErrUpstream), "provider_other"},
 		{errors.New("not an upstream failure"), "internal"},
 	}
 	for _, tc := range cases {
@@ -382,11 +382,10 @@ func TestUpstreamErrorClassNamesEveryLeg(t *testing.T) {
 	}
 }
 
-// TestAPIMessagesAreFrench pins the prose the CLI surfaces verbatim: every
-// codebox-owned API message must be French, while error codes, JSON fields and
-// protocol values stay unchanged. Text appended by the standard library (a
-// JSON decoding detail, for example) is not codebox-owned and is left as is.
-func TestAPIMessagesAreFrench(t *testing.T) {
+// TestAPIMessagesAreEnglish pins the prose the CLI surfaces verbatim: every
+// codebox-owned API message must be English, while error codes, JSON fields and
+// protocol values stay unchanged.
+func TestAPIMessagesAreEnglish(t *testing.T) {
 	ts := newTestServer(t, Identity{})
 	owner := TokenClaims{Subject: "s1", Email: "owner@beta.gouv.fr", ACR: "eidas2"}
 	projectID := createProjectFor(t, ts, owner)
@@ -411,7 +410,7 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			req:    httptest.NewRequest(http.MethodGet, "/v1/whoami", nil),
 			status: http.StatusUnauthorized,
 			code:   secrets.ErrCodeUnauthorized,
-			want:   "un token de session Bearer est requis",
+			want:   "a Bearer session token is required",
 		},
 		{
 			name:   "unknown project",
@@ -419,7 +418,7 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			token:  ts.sessionToken(t, owner),
 			status: http.StatusNotFound,
 			code:   secrets.ErrCodeNotFound,
-			want:   "projet introuvable",
+			want:   "no such project",
 		},
 		{
 			name:   "identity outside the project",
@@ -427,7 +426,7 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			token:  ts.sessionToken(t, TokenClaims{Subject: "s2", Email: "stranger@example.com", ACR: "eidas2"}),
 			status: http.StatusForbidden,
 			code:   secrets.ErrCodeForbidden,
-			want:   "cette identité n'est pas autorisée sur le projet",
+			want:   "this identity is not allowed on the project",
 		},
 		{
 			name:   "malformed request body",
@@ -435,7 +434,7 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			token:  ts.sessionToken(t, owner),
 			status: http.StatusBadRequest,
 			code:   secrets.ErrCodeInvalidRequest,
-			want:   "le corps de la requête ne correspond pas à la forme attendue",
+			want:   "request body does not match the expected shape",
 		},
 		{
 			name: "production scope refused",
@@ -447,7 +446,7 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			token:  ts.sessionToken(t, owner),
 			status: http.StatusBadRequest,
 			code:   secrets.ErrCodeProductionForbidden,
-			want:   "les secrets de production sont hors périmètre",
+			want:   "production secrets are out of scope",
 		},
 		{
 			name: "stale member revision",
@@ -458,22 +457,23 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			token:  ts.sessionToken(t, owner),
 			status: http.StatusConflict,
 			code:   secrets.ErrCodeConflict,
-			want:   "l'ACL du projet a changé",
+			want:   "project ACL changed",
 		},
 	}
 
-	// The English wording these messages replaced must not come back.
-	english := []string{
-		"is required",
-		"is not allowed",
-		"no such project",
-		"too many",
-		"could not",
-		"only a project owner",
-		"is unavailable",
-		"is unreadable",
-		"does not match the expected shape",
-		"missing authorization code",
+	// The French wording these messages replaced must not come back.
+	french := []string{
+		"est requis",
+		"n'est pas autorisée",
+		"projet introuvable",
+		"trop de",
+		"impossible de",
+		"seul un propriétaire",
+		"est indisponible",
+		"est illisible",
+		"ne correspond pas à la forme attendue",
+		"code d'autorisation manquant",
+		"hors périmètre",
 	}
 
 	for _, tc := range cases {
@@ -494,9 +494,9 @@ func TestAPIMessagesAreFrench(t *testing.T) {
 			if !strings.Contains(apiErr.Message, tc.want) {
 				t.Fatalf("message = %q, want it to contain %q", apiErr.Message, tc.want)
 			}
-			for _, forbidden := range english {
+			for _, forbidden := range french {
 				if strings.Contains(apiErr.Message, forbidden) {
-					t.Fatalf("message %q still contains the English wording %q", apiErr.Message, forbidden)
+					t.Fatalf("message %q still contains the French wording %q", apiErr.Message, forbidden)
 				}
 			}
 		})

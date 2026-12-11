@@ -27,10 +27,10 @@ type CompatibilityRequest struct {
 // across wizards and launch paths.
 func ValidateCompatibility(req CompatibilityRequest) error {
 	if req.Runtime == nil {
-		return fmt.Errorf("aucun runtime sélectionné pour vérifier la compatibilité")
+		return fmt.Errorf("no runtime selected for compatibility check")
 	}
 	if req.Agent == nil {
-		return fmt.Errorf("aucun agent sélectionné pour vérifier la compatibilité")
+		return fmt.Errorf("no agent selected for compatibility check")
 	}
 
 	rtMeta := req.Runtime.Meta()
@@ -43,7 +43,7 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 		iso = IsolationFull
 	}
 	if !iso.Valid() {
-		return fmt.Errorf("niveau d'isolation invalide %q (attendu : full ou backend)", iso)
+		return fmt.Errorf("invalid isolation level %q (expected full or backend)", iso)
 	}
 
 	netMode := req.NetworkMode
@@ -51,48 +51,48 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 		netMode = NetworkModeStrict
 	}
 	if !netMode.Valid() {
-		return fmt.Errorf("mode réseau invalide %q (attendu : strict, registries ou open)", netMode)
+		return fmt.Errorf("invalid network mode %q (expected strict, registries, or open)", netMode)
 	}
 
 	if iso == IsolationBackend {
 		if agCaps.RequiresFullIsolation {
-			return fmt.Errorf("l'agent %s nécessite l'isolation full : il ne prend pas en charge le mode backend ; utilisez --isolation full", agMeta.DisplayName)
+			return fmt.Errorf("agent %s requires full isolation: it does not support backend mode; use --isolation full", agMeta.DisplayName)
 		}
 		if !rtCaps.SupportsBackendMode {
-			return fmt.Errorf("le runtime %s ne prend pas en charge l'isolation backend ; utilisez --isolation full", rtMeta.DisplayName)
+			return fmt.Errorf("runtime %s does not support backend isolation; use --isolation full", rtMeta.DisplayName)
 		}
 	}
 
 	if req.UseACP {
 		if iso != IsolationFull {
-			return fmt.Errorf("ACP nécessite l'isolation full")
+			return fmt.Errorf("ACP requires full isolation")
 		}
 		if !rtCaps.SupportsNonTTYStream {
-			return fmt.Errorf("le runtime %s ne prend pas en charge les flux ACP non-TTY", rtMeta.DisplayName)
+			return fmt.Errorf("runtime %s does not support non-TTY ACP streams", rtMeta.DisplayName)
 		}
 		if !agCaps.SupportsACP {
-			return fmt.Errorf("l'agent %s ne prend pas en charge ACP", agMeta.DisplayName)
+			return fmt.Errorf("agent %s does not support ACP", agMeta.DisplayName)
 		}
 	}
 
 	if req.UseRemoteMCP && !agCaps.SupportsRemoteMCP {
-		return fmt.Errorf("l'agent %s ne prend pas en charge les connecteurs MCP distants", agMeta.DisplayName)
+		return fmt.Errorf("agent %s does not support remote MCP connectors", agMeta.DisplayName)
 	}
 	if req.UseBrowserMCP {
 		if !agCaps.SupportsBrowserMCP {
-			return fmt.Errorf("l'agent %s ne prend pas en charge le profil navigateur MCP", agMeta.DisplayName)
+			return fmt.Errorf("agent %s does not support the browser MCP profile", agMeta.DisplayName)
 		}
 		if !rtCaps.SupportsBrowserImage {
-			return fmt.Errorf("le runtime %s ne fournit pas d'image ou de profil navigateur MCP", rtMeta.DisplayName)
+			return fmt.Errorf("runtime %s does not provide a browser MCP image or profile", rtMeta.DisplayName)
 		}
 	}
 
 	if req.HasPorts && !rtCaps.SupportsPortForward {
-		return fmt.Errorf("le runtime %s ne prend pas en charge la redirection de ports", rtMeta.DisplayName)
+		return fmt.Errorf("runtime %s does not support port forwarding", rtMeta.DisplayName)
 	}
 
 	if netMode != NetworkModeStrict && !rtCaps.SupportsEgressPolicy {
-		return fmt.Errorf("le runtime %s ne prend pas en charge la politique réseau --network %s", rtMeta.DisplayName, netMode)
+		return fmt.Errorf("runtime %s does not support network policy --network %s", rtMeta.DisplayName, netMode)
 	}
 
 	anyRequiresKey := false
@@ -100,10 +100,10 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 	keyedHosts := make(map[string]string, len(req.Endpoints))
 	for _, ep := range req.Endpoints {
 		if err := ValidatePluginID(ep.InstanceID); err != nil {
-			return fmt.Errorf("identifiant d'instance de fournisseur invalide : %w", err)
+			return fmt.Errorf("invalid provider instance ID: %w", err)
 		}
 		if seenInstances[ep.InstanceID] {
-			return fmt.Errorf("le fournisseur %q est configuré plusieurs fois", ep.InstanceID)
+			return fmt.Errorf("provider %q is configured more than once", ep.InstanceID)
 		}
 		seenInstances[ep.InstanceID] = true
 		if ep.RequiresKey {
@@ -114,7 +114,7 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 					continue
 				}
 				if prev, dup := keyedHosts[host]; dup && prev != ep.InstanceID {
-					return fmt.Errorf("les fournisseurs %q et %q partagent l'hôte autorisé %q : un identifiant ne doit avoir qu'une seule destination", prev, ep.InstanceID, host)
+					return fmt.Errorf("providers %q and %q share allowed host %q: each credential must have a single destination", prev, ep.InstanceID, host)
 				}
 				keyedHosts[host] = ep.InstanceID
 			}
@@ -124,18 +124,18 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 			needsLoopback = req.ProviderCaps[ep.Kind].RequiresHostLoop
 		}
 		if needsLoopback && !rtCaps.SupportsHostLoopback {
-			return fmt.Errorf("le fournisseur %q nécessite un accès loopback hôte non pris en charge par le runtime %s", ep.InstanceID, rtMeta.DisplayName)
+			return fmt.Errorf("provider %q requires host loopback access, which is not supported by runtime %s", ep.InstanceID, rtMeta.DisplayName)
 		}
 		if !ep.Protocol.Valid() {
-			return fmt.Errorf("le fournisseur %q déclare un protocole d'inférence inconnu %q", ep.InstanceID, ep.Protocol)
+			return fmt.Errorf("provider %q declares unknown inference protocol %q", ep.InstanceID, ep.Protocol)
 		}
 		if !agCaps.SupportsProtocol(ep.Protocol) {
-			return fmt.Errorf("l'agent %s ne prend pas en charge le protocole %q requis par le fournisseur %q", agMeta.DisplayName, ep.Protocol, ep.InstanceID)
+			return fmt.Errorf("agent %s does not support protocol %q required by provider %q", agMeta.DisplayName, ep.Protocol, ep.InstanceID)
 		}
 	}
 
 	if rtCaps.SecretTransport == SecretTransportPlaintext && anyRequiresKey && !req.GuestCredentialsAcknowledged {
-		return fmt.Errorf("le runtime %s transmet les identifiants en clair dans l'invité ; confirmez explicitement avec --acknowledge-guest-credentials", rtMeta.DisplayName)
+		return fmt.Errorf("runtime %s passes credentials in plaintext into the guest; confirm explicitly with --acknowledge-guest-credentials", rtMeta.DisplayName)
 	}
 
 	if sel := strings.TrimSpace(req.SelectedModel); sel != "" {
@@ -154,15 +154,15 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 				}
 			}
 			if matched == nil {
-				return fmt.Errorf("le modèle %q référence un fournisseur non configuré %q (fournisseurs configurés : %s)", sel, instanceID, strings.Join(configured, ", "))
+				return fmt.Errorf("model %q references unconfigured provider %q (configured providers: %s)", sel, instanceID, strings.Join(configured, ", "))
 			}
 			if agCaps.RequiresReliableToolStream {
 				if model, found := matched.FindModel(modelID); found && !model.Capabilities.SupportsStreamingToolCalls() {
 					note := strings.TrimSpace(model.Capabilities.StreamingToolCallsNote)
 					if note == "" {
-						note = "les appels d'outils en streaming sont instables pour ce modèle"
+						note = "streaming tool calls are unreliable for this model"
 					}
-					return fmt.Errorf("le modèle %q est incompatible avec l'agent %s : %s", sel, agMeta.DisplayName, note)
+					return fmt.Errorf("model %q is incompatible with agent %s: %s", sel, agMeta.DisplayName, note)
 				}
 			}
 		}

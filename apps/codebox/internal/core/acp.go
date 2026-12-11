@@ -97,16 +97,16 @@ func RunACP(
 	stdout, stderr io.Writer,
 ) error {
 	if rt == nil {
-		return errors.New("aucun runtime sélectionné pour ACP")
+		return errors.New("no runtime selected for ACP")
 	}
 	if agent == nil {
-		return errors.New("aucun agent sélectionné pour ACP")
+		return errors.New("no agent selected for ACP")
 	}
 	if sess == nil {
-		return errors.New("session invitée manquante pour ACP")
+		return errors.New("missing guest session for ACP")
 	}
 	if stdin == nil || stdout == nil || stderr == nil {
-		return errors.New("flux d'entrée/sortie ACP incomplets")
+		return errors.New("incomplete ACP stdio streams")
 	}
 
 	iso := input.Isolation
@@ -114,18 +114,18 @@ func RunACP(
 		iso = plugins.IsolationFull
 	}
 	if iso != plugins.IsolationFull {
-		return errors.New("ACP nécessite l'isolation full")
+		return errors.New("ACP requires full isolation")
 	}
 	if !rt.Capabilities().SupportsNonTTYStream {
-		return fmt.Errorf("le runtime %s ne prend pas en charge les flux ACP non-TTY", rt.Meta().DisplayName)
+		return fmt.Errorf("runtime %s does not support non-TTY ACP streams", rt.Meta().DisplayName)
 	}
 	if !agent.Capabilities().SupportsACP {
-		return fmt.Errorf("l'agent %s ne prend pas en charge ACP", agent.Meta().DisplayName)
+		return fmt.Errorf("agent %s does not support ACP", agent.Meta().DisplayName)
 	}
 
 	streamExec, ok := sess.(plugins.StreamExecutor)
 	if !ok {
-		return fmt.Errorf("la session du runtime %s ne fournit pas l'exécution ACP en flux", rt.Meta().DisplayName)
+		return fmt.Errorf("runtime %s session does not support streaming ACP execution", rt.Meta().DisplayName)
 	}
 
 	cmd, args, err := agent.ACPCommand(input)
@@ -139,7 +139,7 @@ func RunACP(
 
 	stream, err := streamExec.ExecStream(ctx, ws, cmd, args...)
 	if err != nil {
-		return fmt.Errorf("démarrage du serveur ACP (%s) : %w", agent.Meta().DisplayName, err)
+		return fmt.Errorf("starting ACP server (%s): %w", agent.Meta().DisplayName, err)
 	}
 	return relayACPStream(ctx, agent.Meta().DisplayName, ws, stream, stdin, stdout, stderr)
 }
@@ -155,7 +155,7 @@ func relayACPStream(
 
 	sink := stream.Stdin()
 	if sink == nil {
-		return errors.New("le flux ACP de la sandbox n'a pas d'entrée standard")
+		return errors.New("sandbox ACP stream has no standard input")
 	}
 	mediated := NewACPPolicyReader(stdin, guestWorkspace)
 
@@ -190,7 +190,7 @@ func relayACPStream(
 			if n > 0 {
 				chunk := append([]byte(nil), buf[:n]...)
 				if writeErr := writeACPChunkContext(relayCtx, dst, chunk); writeErr != nil {
-					wrapped := fmt.Errorf("%s : %w", label, writeErr)
+					wrapped := fmt.Errorf("%s: %w", label, writeErr)
 					cancelRelay(wrapped)
 					_ = killACPStream(stream)
 					_ = stream.Close()
@@ -203,7 +203,7 @@ func relayACPStream(
 					outErrCh <- nil
 					return
 				}
-				wrapped := fmt.Errorf("%s : %w", label, readErr)
+				wrapped := fmt.Errorf("%s: %w", label, readErr)
 				cancelRelay(wrapped)
 				_ = killACPStream(stream)
 				_ = stream.Close()
@@ -213,8 +213,8 @@ func relayACPStream(
 		}
 	}
 	wg.Add(2)
-	go copyOut(stream.Stdout(), stdout, "écriture de la sortie ACP")
-	go copyOut(stream.Stderr(), stderr, "écriture des diagnostics ACP")
+	go copyOut(stream.Stdout(), stdout, "writing ACP output")
+	go copyOut(stream.Stderr(), stderr, "writing ACP diagnostics")
 
 	type waitResult struct {
 		code int
@@ -272,10 +272,10 @@ func relayACPStream(
 		return ioErr
 	}
 	if waitRes.err != nil {
-		return fmt.Errorf("exécution ACP (%s) : %w", agentName, waitRes.err)
+		return fmt.Errorf("ACP execution (%s): %w", agentName, waitRes.err)
 	}
 	if waitRes.code != 0 {
-		return fmt.Errorf("le processus ACP %s s'est terminé avec le code %d", agentName, waitRes.code)
+		return fmt.Errorf("ACP process %s exited with code %d", agentName, waitRes.code)
 	}
 	return nil
 }
@@ -309,7 +309,7 @@ func killACPStream(stream plugins.BidirectionalStream) error {
 func mediateACPClientMessage(line []byte, guestWorkspace string) ([]byte, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(line, &envelope); err != nil {
-		return nil, errors.New("message ACP client mal formé")
+		return nil, errors.New("malformed ACP client message")
 	}
 	methodRaw, ok := envelope["method"]
 	if !ok {
@@ -317,7 +317,7 @@ func mediateACPClientMessage(line []byte, guestWorkspace string) ([]byte, error)
 	}
 	var method string
 	if err := json.Unmarshal(methodRaw, &method); err != nil {
-		return nil, errors.New("méthode ACP client invalide")
+		return nil, errors.New("invalid ACP client method")
 	}
 
 	var err error
@@ -336,7 +336,7 @@ func mediateACPClientMessage(line []byte, guestWorkspace string) ([]byte, error)
 	}
 	out, err := json.Marshal(envelope)
 	if err != nil {
-		return nil, fmt.Errorf("sérialisation du message ACP médiateur : %w", err)
+		return nil, fmt.Errorf("serializing mediated ACP message: %w", err)
 	}
 	return append(out, '\n'), nil
 }
@@ -352,12 +352,12 @@ func mediateACPInitialize(envelope map[string]json.RawMessage) error {
 	}
 	var capabilities map[string]json.RawMessage
 	if err := json.Unmarshal(capabilitiesRaw, &capabilities); err != nil {
-		return errors.New("clientCapabilities ACP invalide")
+		return errors.New("invalid ACP clientCapabilities")
 	}
 	if fsRaw, ok := capabilities["fs"]; ok && !bytes.Equal(bytes.TrimSpace(fsRaw), []byte("null")) {
 		var fsObj map[string]json.RawMessage
 		if err := json.Unmarshal(fsRaw, &fsObj); err != nil {
-			return errors.New("capacités de fichiers du poste ACP invalides")
+			return errors.New("invalid ACP host filesystem capabilities")
 		}
 		fsObj["readTextFile"] = json.RawMessage("false")
 		fsObj["writeTextFile"] = json.RawMessage("false")
@@ -369,7 +369,7 @@ func mediateACPInitialize(envelope map[string]json.RawMessage) error {
 	if authRaw, ok := capabilities["auth"]; ok && !bytes.Equal(bytes.TrimSpace(authRaw), []byte("null")) {
 		var authObj map[string]json.RawMessage
 		if err := json.Unmarshal(authRaw, &authObj); err != nil {
-			return errors.New("capacités d'authentification ACP invalides")
+			return errors.New("invalid ACP authentication capabilities")
 		}
 		authObj["terminal"] = json.RawMessage("false")
 		capabilities["auth"] = acpMarshalRaw(authObj)
@@ -377,7 +377,7 @@ func mediateACPInitialize(envelope map[string]json.RawMessage) error {
 	if metaRaw, ok := capabilities["_meta"]; ok && !bytes.Equal(bytes.TrimSpace(metaRaw), []byte("null")) {
 		var metaObj map[string]json.RawMessage
 		if err := json.Unmarshal(metaRaw, &metaObj); err != nil {
-			return errors.New("métadonnées de capacités ACP invalides")
+			return errors.New("invalid ACP capability metadata")
 		}
 		if _, ok := metaObj["terminal-auth"]; ok {
 			metaObj["terminal-auth"] = json.RawMessage("false")
@@ -393,13 +393,13 @@ func mediateACPSession(envelope map[string]json.RawMessage, guestWorkspace strin
 	paramsRaw, ok := envelope["params"]
 	if !ok || bytes.Equal(bytes.TrimSpace(paramsRaw), []byte("null")) {
 		if cwdRequired {
-			return errors.New("paramètres de session ACP manquants")
+			return errors.New("missing ACP session params")
 		}
 		return nil
 	}
 	var params map[string]json.RawMessage
 	if err := json.Unmarshal(paramsRaw, &params); err != nil {
-		return errors.New("paramètres de session ACP invalides")
+		return errors.New("invalid ACP session params")
 	}
 	if err := acpSanitizeArray(params, "additionalDirectories"); err != nil {
 		return err
@@ -410,16 +410,16 @@ func mediateACPSession(envelope map[string]json.RawMessage, guestWorkspace strin
 	cwdRaw, ok := params["cwd"]
 	if !ok {
 		if cwdRequired {
-			return errors.New("le répertoire de travail ACP est requis")
+			return errors.New("ACP working directory is required")
 		}
 	} else if !bytes.Equal(bytes.TrimSpace(cwdRaw), []byte("null")) {
 		var cwd string
 		if err := json.Unmarshal(cwdRaw, &cwd); err != nil || (cwdRequired && cwd == "") {
-			return errors.New("répertoire de travail ACP invalide")
+			return errors.New("invalid ACP working directory")
 		}
 		params["cwd"] = acpMarshalRaw(guestWorkspace)
 	} else if cwdRequired {
-		return errors.New("le répertoire de travail ACP est requis")
+		return errors.New("ACP working directory is required")
 	}
 	envelope["params"] = acpMarshalRaw(params)
 	return nil
@@ -428,14 +428,14 @@ func mediateACPSession(envelope map[string]json.RawMessage, guestWorkspace strin
 func acpRequiredObject(envelope map[string]json.RawMessage, name string) (map[string]json.RawMessage, error) {
 	raw, ok := envelope[name]
 	if !ok {
-		return nil, fmt.Errorf("%s ACP manquant", name)
+		return nil, fmt.Errorf("missing ACP %s", name)
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, fmt.Errorf("%s ACP invalide", name)
+		return nil, fmt.Errorf("invalid ACP %s", name)
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, fmt.Errorf("%s ACP invalide", name)
+		return nil, fmt.Errorf("invalid ACP %s", name)
 	}
 	return obj, nil
 }
@@ -447,11 +447,11 @@ func acpSanitizeArray(params map[string]json.RawMessage, name string) error {
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '[' {
-		return fmt.Errorf("%s doit être un tableau dans le périmètre codebox", name)
+		return fmt.Errorf("%s must be an array within codebox scope", name)
 	}
 	var values []json.RawMessage
 	if err := json.Unmarshal(raw, &values); err != nil {
-		return fmt.Errorf("%s ACP invalide", name)
+		return fmt.Errorf("invalid ACP %s", name)
 	}
 	params[name] = json.RawMessage("[]")
 	return nil

@@ -17,6 +17,7 @@ Explicit maintainer instructions and repository rules take precedence over an ag
 - `go.work`, `.prototools`, `.protolock`, and `.moon/`: Go workspace and pinned Moon/proto orchestration.
 - `apps/codebox/`: the main Go CLI, embedded assets, private implementation, installers, and integration tests.
 - `apps/codebox-server/`: the stateless secrets gateway service and its deployment surface.
+- `packages/i18n/`: shared internationalization module (`go-i18n/v2` + embedded TOML catalogs) and test-only parity/AST guards (`i18ntest`).
 - `packages/plugins/`: shared plugin contracts, deterministic registry, compatibility matrix, and axis-scoped helper subpackages (`agentutil`, `openaihttp`, `rtutil`, `storeutil`).
 - `packages/secrets/`: the shared secrets contract module.
 - `plugins/{runtime,agent,provider,credential-store,secret-source}/*`: standalone compiled-in Go plugin modules wired into `apps/codebox`.
@@ -34,7 +35,7 @@ Respect Go module boundaries. Some integration fixtures are separate modules exc
 - Do not add speculative features, unrelated refactors, dependency upgrades, formatting churn, or per-feature specification scaffolding.
 - Preserve user and concurrent contributor work. Never overwrite or revert changes merely to simplify your own task.
 - Add or update tests and documentation with the behavior they cover.
-- Keep user-facing CLI, wizard, installer, usage, warning, and error text in French, including test expectations. GitHub issues, PRs, and review comments remain English; code identifiers and content-agnostic fixtures follow existing conventions.
+- Separate user-facing CLI, wizard, interactive UI, and plugin metadata strings into embedded TOML catalogs (`locales/active.en.toml` and `locales/active.fr.toml`) via `packages/i18n`, with English (`en`) as the default and full French (`fr`) parity verified by `packages/i18n/i18ntest`. Keep lower-level internal/package/server errors, logs, installers, guest provisioning scripts, default test expectations, GitHub issues, PRs, and review comments in English; code identifiers and content-agnostic fixtures follow existing conventions.
 - Never weaken a test, skip a hook, hide a failure, or expand scope to obtain a green result.
 
 ## Security invariants

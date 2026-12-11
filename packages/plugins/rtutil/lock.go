@@ -80,7 +80,7 @@ func (l *InstanceLock) Acquire(ctx context.Context) (release func(), err error) 
 		}
 		if !os.IsExist(err) {
 			if isTransientFilesystemError(err) {
-				lastReadErr = fmt.Errorf("création du verrou d'instance %s : %w", l.Path, err)
+				lastReadErr = fmt.Errorf("create instance lock %s: %w", l.Path, err)
 				if err := sleepContext(ctx, pollInterval); err != nil {
 					return nil, err
 				}
@@ -94,7 +94,7 @@ func (l *InstanceLock) Acquire(ctx context.Context) (release func(), err error) 
 			if os.IsNotExist(rerr) {
 				continue
 			}
-			lastReadErr = fmt.Errorf("lecture du verrou d'instance %s : %w", l.Path, rerr)
+			lastReadErr = fmt.Errorf("read instance lock %s: %w", l.Path, rerr)
 			if time.Since(started) < waitTimeout {
 				if err := sleepContext(ctx, pollInterval); err != nil {
 					return nil, err
@@ -192,15 +192,15 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 func instanceLockWaitError(lockPath, stealPath string, waited time.Duration) error {
 	if data, err := os.ReadFile(lockPath); err == nil {
 		if pid, ok := instanceLockPID(data); ok && processAlive(pid) {
-			return fmt.Errorf("délai dépassé après %s en attente du verrou d'instance %s détenu par le PID %d", waited, lockPath, pid)
+			return fmt.Errorf("timed out after %s waiting for instance lock %s held by PID %d", waited, lockPath, pid)
 		}
 	}
 	if data, err := os.ReadFile(stealPath); err == nil {
 		if pid, ok := instanceLockPID(data); ok {
-			return fmt.Errorf("délai dépassé après %s en attente du verrou d'instance %s ; le marqueur de reprise %s est détenu par le PID %d", waited, lockPath, stealPath, pid)
+			return fmt.Errorf("timed out after %s waiting for instance lock %s; takeover marker %s is held by PID %d", waited, lockPath, stealPath, pid)
 		}
 	}
-	return fmt.Errorf("délai dépassé après %s en attente du verrou d'instance %s", waited, lockPath)
+	return fmt.Errorf("timed out after %s waiting for instance lock %s", waited, lockPath)
 }
 
 func instanceLockToken() []byte {

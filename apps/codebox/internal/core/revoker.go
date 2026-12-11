@@ -49,11 +49,11 @@ type Revoker struct {
 // OS-compatible runtimes registered in r.Registry.
 func (r Revoker) Revoke(ctx context.Context, req plugins.RevokeRequest) (RevokeReport, error) {
 	if r.Registry == nil {
-		return RevokeReport{}, errors.New("registre de plugins manquant")
+		return RevokeReport{}, errors.New("missing plugin registry")
 	}
 	entry := strings.TrimSpace(req.EffectiveEntry())
 	if entry == "" {
-		return RevokeReport{}, errors.New("nom d'entrée d'identifiant requis pour la révocation")
+		return RevokeReport{}, errors.New("credential entry name is required for revocation")
 	}
 
 	req.Entry = entry
@@ -156,12 +156,12 @@ func (r Revoker) Revoke(ctx context.Context, req plugins.RevokeRequest) (RevokeR
 // stopped). It returns (false, false, nil) when no runtime holds the instance.
 func RevokeInstanceBinding(ctx context.Context, reg *plugins.Registry, instance string, kind plugins.CredentialKind, guestEnv string) (revoked bool, live bool, err error) {
 	if reg == nil {
-		return false, false, errors.New("registre de plugins manquant pour la révocation d'instance")
+		return false, false, errors.New("missing plugin registry for instance revocation")
 	}
 	inst := strings.TrimSpace(instance)
 	env := strings.TrimSpace(guestEnv)
 	if inst == "" || env == "" {
-		return false, false, fmt.Errorf("type d'identifiant ou instance invalide (%q / %q)", kind, instance)
+		return false, false, fmt.Errorf("invalid credential kind or instance (%q / %q)", kind, instance)
 	}
 	for _, rt := range reg.Runtimes() {
 		if rt.Capabilities().SecretTransport != plugins.SecretTransportProxy {
@@ -333,20 +333,20 @@ func mergeUniqueSorted(dst, src []string) []string {
 	return out
 }
 
-// FormatRevokeSummary formats a concise French user-facing summary of rep.
+// FormatRevokeSummary formats a concise user-facing summary of rep.
 func FormatRevokeSummary(entry string, rep RevokeReport) string {
 	var parts []string
 	if len(rep.LiveRevoked) > 0 {
-		parts = append(parts, fmt.Sprintf("révoqué à chaud sur %s", strings.Join(rep.LiveRevoked, ", ")))
+		parts = append(parts, fmt.Sprintf("live-revoked on %s", strings.Join(rep.LiveRevoked, ", ")))
 	}
 	if len(rep.StoppedCleared) > 0 {
-		parts = append(parts, fmt.Sprintf("effacé pour le prochain démarrage sur %s", strings.Join(rep.StoppedCleared, ", ")))
+		parts = append(parts, fmt.Sprintf("cleared for next start on %s", strings.Join(rep.StoppedCleared, ", ")))
 	}
 	if len(rep.Pending) > 0 {
-		parts = append(parts, fmt.Sprintf("révocation prudente (source non confirmée) sur %s", strings.Join(rep.Pending, ", ")))
+		parts = append(parts, fmt.Sprintf("precautionary revocation (unconfirmed source) on %s", strings.Join(rep.Pending, ", ")))
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf("aucune sandbox active n'était associée à %q", entry)
+		return fmt.Sprintf("no active sandbox was associated with %q", entry)
 	}
-	return strings.Join(parts, " ; ")
+	return strings.Join(parts, "; ")
 }

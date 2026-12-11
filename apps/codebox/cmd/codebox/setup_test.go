@@ -2268,7 +2268,7 @@ func TestSetupPlatformStageRejectsACorrectedEndpointSharingAHost(t *testing.T) {
 	}
 	input := "mistral-key\nk1\nOther\nhttps://api.mistral.ai/v1\nk2\n"
 	_, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader(input)), true, &j, fs, stateDir)
-	if err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
+	if err == nil || !strings.Contains(err.Error(), "share host") {
 		t.Fatalf("a corrected endpoint sharing a host must be refused: %v", err)
 	}
 }
