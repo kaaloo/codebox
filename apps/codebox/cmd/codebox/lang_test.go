@@ -25,10 +25,17 @@ func captureRunOutput(t *testing.T, args ...string) (int, error, string) {
 	os.Stdout = w
 	defer func() { os.Stdout = origStdout }()
 
-	code, runErr := run(args)
-	_ = w.Close()
 	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&buf, r)
+		close(done)
+	}()
+
+	code, runErr := run(args)
+	os.Stdout = origStdout
+	_ = w.Close()
+	<-done
 	_ = r.Close()
 	return code, runErr, buf.String()
 }
