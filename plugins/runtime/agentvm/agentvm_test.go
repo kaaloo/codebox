@@ -147,7 +147,7 @@ func TestStartEnforcesPlaintextAcknowledgementAndWorkspaceGate(t *testing.T) {
 			if root != projectDir {
 				t.Errorf("gate root = %q, want %q", root, projectDir)
 			}
-			return errors.New("secret détecté dans le dossier projet")
+			return errors.New("secret detected in project directory")
 		}),
 	)
 
@@ -193,7 +193,7 @@ func TestStartEnforcesPlaintextAcknowledgementAndWorkspaceGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
 	}
-	if err := inst2.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "secret détecté") {
+	if err := inst2.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "secret detected") {
 		t.Fatalf("expected workspace gate failure, got %v", err)
 	}
 	if !gateCalled || len(runner.calls) != 0 {
@@ -552,7 +552,7 @@ func TestValidateBaseTemplateImageWitnessAndBuildRollback(t *testing.T) {
 		},
 	}
 	err = agentvm.ValidateBaseTemplateImage(context.Background(), brokenLimaRunner, agentvm.DefaultImage)
-	if err == nil || !strings.Contains(err.Error(), "propre diagnostic") {
+	if err == nil || !strings.Contains(err.Error(), "own diagnostic") {
 		t.Fatalf("expected witness diagnostic, got %v", err)
 	}
 
@@ -858,7 +858,7 @@ func TestStartRefusesWithoutConfiguredWorkspaceGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
 	}
-	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "barrière") {
+	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "secret-scan gate") {
 		t.Fatalf("expected fail-closed refusal without WorkspaceGate, got %v", err)
 	}
 	if len(runner.calls) != 0 {

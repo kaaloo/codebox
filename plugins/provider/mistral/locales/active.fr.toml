@@ -1,0 +1,5 @@
+"meta.display_name" = "Mistral AI"
+"meta.description" = "API hébergée Mistral AI (api.mistral.ai)"
+"meta.trust_notice" = "Mistral AI est une plateforme externe ; vérifiez que votre projet autorise l'envoi de code vers api.mistral.ai."
+
+"field.apiKey.label" = "Clé API Mistral AI"

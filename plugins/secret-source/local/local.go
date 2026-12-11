@@ -60,8 +60,8 @@ func New() *Plugin { return &Plugin{} }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Secrets de projet locaux",
-		Description: "Résout les secrets de projet importés localement dans le trousseau du poste pour la racine du projet.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 	}
 }
 
@@ -75,15 +75,15 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:         "projectRoot",
-			Label:       "Racine du projet",
-			Description: "Dossier racine canonique du projet pour dériver son périmètre d'isolation.",
+			Label:       catalog.T("field.projectRoot.label"),
+			Description: catalog.T("field.projectRoot.description"),
 			Kind:        plugins.FieldString,
 			Required:    true,
 		},
 		{
 			Key:         "stateDir",
-			Label:       "Dossier d'état hôte",
-			Description: "Dossier contenant l'index des secrets de projet sur le poste hôte.",
+			Label:       catalog.T("field.stateDir.label"),
+			Description: catalog.T("field.stateDir.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
@@ -97,15 +97,15 @@ func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plu
 		return nil, err
 	}
 	if hostStore == nil {
-		return nil, errors.New("un trousseau d'identifiants hôte est requis pour la source de secrets locale")
+		return nil, errors.New("host credential store is required for the local secret source")
 	}
 	var cfg Config
 	if err := storeutil.DecodeStrictJSON(rawCfg, &cfg); err != nil {
-		return nil, fmt.Errorf("configuration de la source de secrets locale invalide : %w", err)
+		return nil, fmt.Errorf("invalid local secret source configuration: %w", err)
 	}
 	projectRoot := strings.TrimSpace(cfg.ProjectRoot)
 	if projectRoot == "" {
-		return nil, errors.New("la source de secrets locale exige une racine de projet")
+		return nil, errors.New("local secret source requires a project root")
 	}
 	stateDir := strings.TrimSpace(cfg.StateDir)
 	if stateDir == "" {
@@ -133,11 +133,11 @@ func ProjectScope(projectRoot string) (canonical, namespace string, err error) {
 	}
 	canonical, err = filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", "", fmt.Errorf("résolution du périmètre des secrets de projet : %w", err)
+		return "", "", fmt.Errorf("resolving project secret scope: %w", err)
 	}
 	info, err := os.Stat(canonical)
 	if err != nil || !info.IsDir() {
-		return "", "", errors.New("la racine des secrets de projet doit être un dossier existant")
+		return "", "", errors.New("project secret root must be an existing directory")
 	}
 	digest := sha256.Sum256([]byte(filepath.ToSlash(canonical)))
 	return canonical, hex.EncodeToString(digest[:]), nil
@@ -151,15 +151,15 @@ func EncodeValue(value string) string {
 // DecodeValue decodes a stored cb-env-v1: project secret envelope.
 func DecodeValue(encoded string) (string, error) {
 	if !strings.HasPrefix(encoded, valueEnvelope) {
-		return "", errors.New("encodage invalide du secret de projet stocké")
+		return "", errors.New("invalid stored project secret encoding")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(encoded, valueEnvelope))
 	if err != nil {
-		return "", errors.New("encodage invalide du secret de projet stocké")
+		return "", errors.New("invalid stored project secret encoding")
 	}
 	decoded := string(raw)
 	if !utf8.ValidString(decoded) || strings.IndexByte(decoded, 0) >= 0 {
-		return "", errors.New("le secret de projet stocké n'est pas du texte UTF-8 valide")
+		return "", errors.New("stored project secret is not valid UTF-8 text")
 	}
 	return decoded, nil
 }
@@ -212,7 +212,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 	}
 	for _, req := range requests {
 		if !validProfile(req.Identity.Profile) || !validComponent(req.Identity.Component) || !validIdentifier(req.Identity.Name) {
-			return nil, fmt.Errorf("identité de secret de projet invalide : %s", req.Identity.String())
+			return nil, fmt.Errorf("invalid project secret identity: %s", req.Identity.String())
 		}
 	}
 	if err := s.checkPaths(); err != nil {
@@ -258,7 +258,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 		}
 		decoded, err := DecodeValue(stored)
 		if err != nil {
-			return nil, fmt.Errorf("secret de projet %s : %w", req.Identity.String(), err)
+			return nil, fmt.Errorf("project secret %s: %w", req.Identity.String(), err)
 		}
 		out[req.Identity] = plugins.ProjectSecretValue{
 			Value:     decoded,
@@ -279,10 +279,10 @@ func (s *Source) checkPaths() error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("l'état des secrets de projet ne doit pas utiliser de liens symboliques")
+			return errors.New("project secret state must not use symlinks")
 		}
 		if (p == s.stateDir || p == filepath.Dir(s.dir) || p == s.dir) && !info.IsDir() {
-			return errors.New("le dossier d'état des secrets de projet n'est pas un dossier")
+			return errors.New("project secret state directory is not a directory")
 		}
 	}
 	return nil
@@ -301,26 +301,26 @@ func (s *Source) readIndex() (secretIndex, error) {
 		return idx, err
 	}
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return idx, fmt.Errorf("l'index des secrets de projet %s est corrompu (%w) : supprimez-le et réimportez le composant", s.indexPath(), err)
+		return idx, fmt.Errorf("project secret index %s is corrupt (%w): delete it and re-import the component", s.indexPath(), err)
 	}
 	if idx.SchemaVersion != indexSchemaVersion {
-		return idx, fmt.Errorf("l'index des secrets de projet %s a la version de schéma %d, cette version du binaire comprend la version %d", s.indexPath(), idx.SchemaVersion, indexSchemaVersion)
+		return idx, fmt.Errorf("project secret index %s has schema version %d, while this binary supports version %d", s.indexPath(), idx.SchemaVersion, indexSchemaVersion)
 	}
 	if idx.Namespace != s.namespace {
-		return idx, fmt.Errorf("l'index des secrets de projet %s appartient à un autre périmètre de projet", s.indexPath())
+		return idx, fmt.Errorf("project secret index %s belongs to another project scope", s.indexPath())
 	}
 	if idx.Store != s.store.Kind() {
-		return idx, fmt.Errorf("les secrets de projet ont été importés dans le trousseau %q, mais cette commande a ouvert le magasin %q", idx.Store, s.store.Kind())
+		return idx, fmt.Errorf("project secrets were imported into credential store %q, but this command opened store %q", idx.Store, s.store.Kind())
 	}
 	if !validSecretID(idx.Generation) {
-		return idx, fmt.Errorf("l'index des secrets de projet %s a un marqueur de génération invalide", s.indexPath())
+		return idx, fmt.Errorf("project secret index %s has an invalid generation marker", s.indexPath())
 	}
 	seenIDs := make(map[plugins.ProjectSecretIdentity]bool, len(idx.Entries))
 	seenRefs := make(map[string]bool, len(idx.Entries))
 	for _, e := range idx.Entries {
 		id := plugins.ProjectSecretIdentity{Profile: e.Profile, Component: e.Component, Name: e.Name}
 		if !validProfile(e.Profile) || !validComponent(e.Component) || !validIdentifier(e.Name) || !s.validReference(e.Reference) || seenIDs[id] || seenRefs[e.Reference] {
-			return idx, errors.New("l'index des secrets de projet contient des entrées invalides ou en double")
+			return idx, errors.New("project secret index contains invalid or duplicate entries")
 		}
 		seenIDs[id] = true
 		seenRefs[e.Reference] = true
@@ -340,7 +340,7 @@ func (s *Source) sanitizeStoreError(op string, err error) error {
 		Op:    op,
 		Kind:  s.store.Kind(),
 		State: state,
-		Err:   errors.New("l'opération sur les secrets de projet a échoué ; vérifiez le trousseau"),
+		Err:   errors.New("project secret store operation failed; check the credential store"),
 	}
 }
 

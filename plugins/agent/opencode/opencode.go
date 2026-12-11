@@ -66,7 +66,7 @@ var (
 func mustAsset(name string) []byte {
 	data, err := embeddedAssets.ReadFile(name)
 	if err != nil {
-		panic(fmt.Sprintf("plugin opencode : ressource embarquée %s manquante : %v", name, err))
+		panic(fmt.Sprintf("opencode plugin: missing embedded asset %s: %v", name, err))
 	}
 	return data
 }
@@ -89,8 +89,8 @@ func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "OpenCode",
-		Description: "Agent de code OpenCode v2 (modes full et backend, ACP, MCP distants et navigateur).",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 	}
 }
 
@@ -113,44 +113,44 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 	var empty struct{}
 	if err := agentutil.DecodeStrictJSON(input.AgentConfig, &empty); err != nil {
-		return fmt.Errorf("configuration de l'agent OpenCode invalide : %w", err)
+		return fmt.Errorf("invalid OpenCode agent configuration: %w", err)
 	}
 	iso := input.Isolation
 	if iso == "" {
 		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
-		return fmt.Errorf("niveau d'isolation invalide %q pour OpenCode", iso)
+		return fmt.Errorf("invalid isolation level %q for OpenCode", iso)
 	}
 	if input.BackendPort < 0 || input.BackendPort > 65535 {
-		return fmt.Errorf("port serveur backend OpenCode invalide %d (attendu entre 1 et 65535)", input.BackendPort)
+		return fmt.Errorf("invalid OpenCode backend server port %d (expected between 1 and 65535)", input.BackendPort)
 	}
 
 	caps := p.Capabilities()
 	seenInstances := make(map[string]bool, len(input.Endpoints))
 	for _, ep := range input.Endpoints {
 		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
-			return fmt.Errorf("identifiant d'instance de fournisseur invalide : %w", err)
+			return fmt.Errorf("invalid provider instance ID: %w", err)
 		}
 		if seenInstances[ep.InstanceID] {
-			return fmt.Errorf("le fournisseur %q est configuré plusieurs fois", ep.InstanceID)
+			return fmt.Errorf("provider %q is configured more than once", ep.InstanceID)
 		}
 		seenInstances[ep.InstanceID] = true
 		if !caps.SupportsProtocol(ep.Protocol) {
-			return fmt.Errorf("OpenCode ne prend pas en charge le protocole %q du fournisseur %q", ep.Protocol, ep.InstanceID)
+			return fmt.Errorf("OpenCode does not support protocol %q for provider %q", ep.Protocol, ep.InstanceID)
 		}
 		if agentutil.EffectiveGuestBaseURL(ep) == "" {
-			return fmt.Errorf("le fournisseur %q n'indique aucune URL de base exploitable", ep.InstanceID)
+			return fmt.Errorf("provider %q does not specify a usable base URL", ep.InstanceID)
 		}
 		if ep.RequiresKey && strings.TrimSpace(ep.GuestAPIKeyEnv) == "" {
-			return fmt.Errorf("le fournisseur %q n'indique pas de variable d'environnement invitée pour sa clé API", ep.InstanceID)
+			return fmt.Errorf("provider %q does not specify a guest environment variable for its API key", ep.InstanceID)
 		}
 	}
 
 	if sel := strings.TrimSpace(input.SelectedModel); sel != "" {
 		inst, modelID, ok := strings.Cut(sel, "/")
 		if !ok || inst == "" || modelID == "" {
-			return fmt.Errorf("référence de modèle invalide %q : format attendu <fournisseur>/<modèle>", sel)
+			return fmt.Errorf("invalid model reference %q: expected <provider>/<model>", sel)
 		}
 		if len(input.Endpoints) > 0 && !seenInstances[inst] {
 			configured := make([]string, 0, len(seenInstances))
@@ -158,18 +158,18 @@ func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 				configured = append(configured, id)
 			}
 			sort.Strings(configured)
-			return fmt.Errorf("le modèle %q référence un fournisseur non configuré %q (fournisseurs configurés : %s)", sel, inst, strings.Join(configured, ", "))
+			return fmt.Errorf("model %q references unconfigured provider %q (configured providers: %s)", sel, inst, strings.Join(configured, ", "))
 		}
 	}
 
 	for _, c := range input.MCPConnectors {
 		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Endpoint) == "" {
-			return errors.New("un connecteur MCP distant OpenCode exige un nom et une URL")
+			return errors.New("an OpenCode remote MCP connector requires a name and URL")
 		}
 	}
 	for _, b := range input.BrowserMCPs {
 		if strings.TrimSpace(b.ID) == "" || strings.TrimSpace(b.Name) == "" || strings.TrimSpace(b.Package) == "" || strings.TrimSpace(b.Version) == "" || strings.TrimSpace(b.Command) == "" {
-			return errors.New("un connecteur MCP navigateur OpenCode exige un identifiant, un nom, un paquet, une version et une commande")
+			return errors.New("an OpenCode browser MCP connector requires an ID, name, package, version, and command")
 		}
 	}
 	return nil
@@ -275,7 +275,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSessio
 		return err
 	}
 	if sess == nil {
-		return errors.New("session invitée requise pour lancer OpenCode")
+		return errors.New("guest session is required to launch OpenCode")
 	}
 	if err := p.ValidateSelection(input); err != nil {
 		return err
@@ -287,7 +287,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSessio
 
 	listRes, listErr := sess.ExecShell(ctx, fmt.Sprintf("cd %s && opencode session list --standalone --format json", agentutil.ShellQuote(ws)))
 	if listErr == nil && listRes.ExitCode != 0 {
-		listErr = fmt.Errorf("la liste des sessions OpenCode s'est terminée avec le code %d", listRes.ExitCode)
+		listErr = fmt.Errorf("OpenCode session list exited with code %d", listRes.ExitCode)
 	}
 	hasSessions := false
 	if listErr == nil {
@@ -300,7 +300,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSessio
 		helpRes, err := sess.Exec(ctx, "opencode", "--help")
 		helpErr = err
 		if helpErr == nil && helpRes.ExitCode != 0 {
-			helpErr = fmt.Errorf("l'aide OpenCode s'est terminée avec le code %d", helpRes.ExitCode)
+			helpErr = fmt.Errorf("OpenCode help exited with code %d", helpRes.ExitCode)
 		}
 		helpOut = helpRes.Stdout + "\n" + helpRes.Stderr
 	}
@@ -318,7 +318,7 @@ func (p *Plugin) ACPCommand(input plugins.AgentRenderInput) (string, []string, e
 		iso = plugins.IsolationFull
 	}
 	if iso != plugins.IsolationFull {
-		return "", nil, errors.New("ACP avec OpenCode nécessite l'isolation full")
+		return "", nil, errors.New("ACP with OpenCode requires full isolation")
 	}
 	return "opencode", []string{"acp"}, nil
 }
@@ -348,7 +348,7 @@ version=%s
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64; digest=%s ;;
   aarch64|arm64) arch=arm64; digest=%s ;;
-  *) echo "GitHub CLI %s indisponible pour l'architecture de la sandbox $(uname -m)" >&2; exit 1 ;;
+  *) echo "GitHub CLI %s is unavailable for sandbox architecture $(uname -m)" >&2; exit 1 ;;
 esac
 binary=/usr/local/bin/gh
 if [ -x "$binary" ] && "$binary" --version 2>/dev/null | grep -q "^gh version $version"; then
@@ -388,7 +388,7 @@ func browserDevToolsStartScript() string {
 		"    attempt=0\n" +
 		"    until curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1; do\n" +
 		"      attempt=$((attempt + 1))\n" +
-		"      if [ \"$attempt\" -ge 30 ]; then echo \"l'endpoint DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
+		"      if [ \"$attempt\" -ge 30 ]; then echo \"Chromium DevTools endpoint in the sandbox did not become ready\" >&2; exit 1; fi\n" +
 		"      sleep 1\n" +
 		"    done\n" +
 		"    ;;\n" +

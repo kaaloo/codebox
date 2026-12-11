@@ -64,7 +64,7 @@ var (
 func mustAsset(name string) string {
 	data, err := embeddedAssets.ReadFile(name)
 	if err != nil {
-		panic(fmt.Sprintf("plugin agent-vm : ressource embarquée %s manquante : %v", name, err))
+		panic(fmt.Sprintf("agent-vm plugin: missing embedded asset %s: %v", name, err))
 	}
 	return string(data)
 }
@@ -105,27 +105,27 @@ func decodeConfig(raw json.RawMessage) (Config, error) {
 		CPUs:     DefaultCPUs,
 	}
 	if err := rtutil.DecodeStrictJSON(raw, &cfg); err != nil {
-		return Config{}, fmt.Errorf("configuration agent-vm invalide : %w", err)
+		return Config{}, fmt.Errorf("invalid agent-vm config: %w", err)
 	}
 	if strings.TrimSpace(cfg.Template) == "" {
-		return Config{}, errors.New("configuration agent-vm invalide : le nom du template de base ne peut pas être vide")
+		return Config{}, errors.New("invalid agent-vm config: base template name cannot be empty")
 	}
 	if strings.TrimSpace(cfg.Image) == "" {
-		return Config{}, errors.New("configuration agent-vm invalide : l'image Lima ne peut pas être vide")
+		return Config{}, errors.New("invalid agent-vm config: Lima image cannot be empty")
 	}
 	if cfg.CPUs < 1 {
-		return Config{}, fmt.Errorf("configuration agent-vm invalide : cpus doit être au moins 1 (reçu %d)", cfg.CPUs)
+		return Config{}, fmt.Errorf("invalid agent-vm config: cpus must be at least 1 (got %d)", cfg.CPUs)
 	}
 	if cfg.MemoryGB < 1 {
-		return Config{}, fmt.Errorf("configuration agent-vm invalide : memoryGB doit être au moins 1 (reçu %d)", cfg.MemoryGB)
+		return Config{}, fmt.Errorf("invalid agent-vm config: memoryGB must be at least 1 (got %d)", cfg.MemoryGB)
 	}
 	if cfg.DiskGB < 1 {
-		return Config{}, fmt.Errorf("configuration agent-vm invalide : diskGB doit être au moins 1 (reçu %d)", cfg.DiskGB)
+		return Config{}, fmt.Errorf("invalid agent-vm config: diskGB must be at least 1 (got %d)", cfg.DiskGB)
 	}
 	cfg.VMName = strings.TrimSpace(cfg.VMName)
 	if cfg.VMName != "" {
 		if err := validateManagedVMName(cfg.VMName); err != nil {
-			return Config{}, fmt.Errorf("configuration agent-vm invalide (vmName) : %w", err)
+			return Config{}, fmt.Errorf("invalid agent-vm config (vmName): %w", err)
 		}
 	}
 	return cfg, nil
@@ -133,11 +133,11 @@ func decodeConfig(raw json.RawMessage) (Config, error) {
 
 func validateManagedVMName(vmName string) error {
 	if !IsManagedVM(vmName) {
-		return fmt.Errorf("le nom de VM %q doit commencer par le préfixe géré %q afin de rester détectable lors de la révocation", vmName, ManagedVMPrefix)
+		return fmt.Errorf("VM name %q must start with managed prefix %q so revocation can discover it", vmName, ManagedVMPrefix)
 	}
 	suffix := strings.TrimPrefix(vmName, ManagedVMPrefix)
 	if suffix == "" || suffix == "." || suffix == ".." || strings.ContainsAny(suffix, "/\\ \t\r\n") {
-		return fmt.Errorf("nom de VM géré invalide %q", vmName)
+		return fmt.Errorf("invalid managed VM name %q", vmName)
 	}
 	return nil
 }
@@ -270,9 +270,9 @@ func New(opts ...Option) *Plugin {
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "agent-vm (Lima)",
-		Description: "Machine virtuelle Linux via Lima avec montage direct du workspace (macOS et Linux).",
-		TrustNotice: "agent-vm transmet les identifiants en clair à la sandbox et monte le dossier du projet directement.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
+		TrustNotice: catalog.T("meta.trust_notice"),
 		Platforms:   []string{"darwin", "linux"},
 	}
 }
@@ -295,8 +295,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:         "template",
-			Label:       "Template de base Lima",
-			Description: "Nom du template Lima cloné pour chaque projet.",
+			Label:       catalog.T("field.template.label"),
+			Description: catalog.T("field.template.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultTemplate,
@@ -304,8 +304,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "image",
-			Label:       "Image Lima de base",
-			Description: "Référence d'image Lima utilisée pour construire le template géré.",
+			Label:       catalog.T("field.image.label"),
+			Description: catalog.T("field.image.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultImage,
@@ -313,8 +313,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "cpus",
-			Label:       "CPU alloués",
-			Description: "Nombre de vCPU du template de base Lima.",
+			Label:       catalog.T("field.cpus.label"),
+			Description: catalog.T("field.cpus.description"),
 			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultCPUs,
@@ -322,8 +322,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "memoryGB",
-			Label:       "Mémoire (Gio)",
-			Description: "Mémoire vive en Gio allouée au template de base Lima.",
+			Label:       catalog.T("field.memoryGB.label"),
+			Description: catalog.T("field.memoryGB.description"),
 			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultMemoryGB,
@@ -331,8 +331,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "diskGB",
-			Label:       "Disque (Gio)",
-			Description: "Taille du disque en Gio du template de base Lima.",
+			Label:       catalog.T("field.diskGB.label"),
+			Description: catalog.T("field.diskGB.description"),
 			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultDiskGB,
@@ -350,7 +350,7 @@ func (p *Plugin) CheckInstalled(_ context.Context) (bool, string) {
 // GuestLoopbackURL always fails closed because agent-vm does not expose a host
 // loopback alias to guests.
 func (p *Plugin) GuestLoopbackURL(_ int) (string, error) {
-	return "", errors.New("le runtime agent-vm ne prend pas en charge l'accès loopback hôte")
+	return "", errors.New("agent-vm runtime does not support host loopback access")
 }
 
 // ParseLimaList parses `limactl list --format '{{.Name}}|{{.Status}}'` output.
@@ -376,7 +376,7 @@ func (p *Plugin) limaList(ctx context.Context) (map[string]bool, error) {
 		return nil, err
 	}
 	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("échec de limactl list (code de sortie %d) : %s", res.ExitCode, res.Stderr)
+		return nil, fmt.Errorf("limactl list failed (exit code %d): %s", res.ExitCode, res.Stderr)
 	}
 	return ParseLimaList(res.Stdout), nil
 }
@@ -408,16 +408,16 @@ func (p *Plugin) StopInstance(ctx context.Context, name string) error {
 		return err
 	}
 	if !vms[name] {
-		_, _ = fmt.Fprintf(p.stdout, "%s n'est pas en cours d'exécution.\n", name)
+		_, _ = fmt.Fprintln(p.stdout, catalog.Tf("status.not_running", map[string]any{"Name": name}))
 		return nil
 	}
-	_, _ = fmt.Fprintf(p.stdout, "Arrêt de %s...\n", name)
+	_, _ = fmt.Fprintln(p.stdout, catalog.Tf("progress.stopping", map[string]any{"Name": name}))
 	res, err := p.runner.Run(ctx, "limactl", "stop", name)
 	if err != nil {
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("échec de limactl stop (code de sortie %d) : %s", res.ExitCode, res.Stderr)
+		return fmt.Errorf("limactl stop failed (exit code %d): %s", res.ExitCode, res.Stderr)
 	}
 	return nil
 }
@@ -431,7 +431,7 @@ func (p *Plugin) InstancePortMappings(ctx context.Context, name string) ([]plugi
 		return nil, err
 	}
 	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("limactl shell %s : code %d", name, res.ExitCode)
+		return nil, fmt.Errorf("limactl shell %s: exit code %d", name, res.ExitCode)
 	}
 	seen := make(map[uint16]bool)
 	var ports []plugins.PortMapping
@@ -522,17 +522,17 @@ func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, er
 		return nil, err
 	}
 	if strings.TrimSpace(spec.InstanceName) == "" && strings.TrimSpace(cfg.VMName) == "" {
-		return nil, errors.New("agent-vm : le nom d'instance du projet est requis")
+		return nil, errors.New("agent-vm: project instance name is required")
 	}
 	if strings.TrimSpace(spec.ProjectRoot) == "" {
-		return nil, errors.New("agent-vm : le dossier racine du projet est requis")
+		return nil, errors.New("agent-vm: project root directory is required")
 	}
 	iso := spec.Isolation
 	if iso == "" {
 		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
-		return nil, fmt.Errorf("agent-vm : niveau d'isolation invalide %q", iso)
+		return nil, fmt.Errorf("agent-vm: invalid isolation level %q", iso)
 	}
 	spec.Isolation = iso
 	if strings.TrimSpace(spec.StateDir) == "" {
@@ -543,7 +543,7 @@ func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, er
 		vmName = ManagedVMName(strings.TrimSpace(spec.InstanceName))
 	}
 	if err := validateManagedVMName(vmName); err != nil {
-		return nil, fmt.Errorf("agent-vm : %w", err)
+		return nil, fmt.Errorf("agent-vm: %w", err)
 	}
 	return &Instance{
 		plugin: p,
@@ -616,13 +616,11 @@ func (i *Instance) PortMappings(ctx context.Context) ([]plugins.PortMapping, err
 
 func (i *Instance) validateStartConfig() error {
 	if len(i.spec.ResolvedBindings) > 0 && !i.spec.GuestCredentialsAcknowledged {
-		return errors.New("agent-vm transmet les identifiants à la sandbox en clair, où n'importe quel processus (l'agent compris) peut les lire ; " +
-			"passez --acknowledge-guest-credentials pour l'accepter, ou utilisez --runtime microsandbox, qui garde les identifiants derrière le proxy de secrets")
+		return errors.New("agent-vm passes credentials to the sandbox in plaintext, where any process (including the agent) can read them; " +
+			"pass --acknowledge-guest-credentials to accept this, or use --runtime microsandbox, which keeps credentials behind the secret proxy")
 	}
 	if len(i.spec.ResolvedBindings) > 0 {
-		_, _ = fmt.Fprintln(i.plugin.stderr,
-			"Avertissement : agent-vm n'a pas de proxy de secrets ; les vrais identifiants sont lisibles dans la sandbox. "+
-				"Préférez --runtime microsandbox pour du code non fiable.")
+		_, _ = fmt.Fprintln(i.plugin.stderr, catalog.T("status.plaintext_warning"))
 	}
 	return nil
 }
@@ -638,7 +636,7 @@ func (i *Instance) runPreflights(ctx context.Context) error {
 		return err
 	}
 	if i.plugin.workspaceGate == nil {
-		return errors.New("agent-vm : aucune barrière d'analyse de secrets du workspace n'est configurée ; démarrage refusé pour un workspace monté")
+		return errors.New("agent-vm: no workspace secret-scan gate configured; refusing to start with a mounted workspace")
 	}
 	if err := i.plugin.workspaceGate(ctx, i.spec.ProjectRoot); err != nil {
 		return err
@@ -657,7 +655,7 @@ func (i *Instance) vmStatus(ctx context.Context) (exists, running bool, err erro
 
 func (i *Instance) ensureBaseTemplate(ctx context.Context) error {
 	if !i.ownsBaseTemplate() {
-		return fmt.Errorf("template de base %s introuvable ; construisez-le avec 'agent-vm setup' ou pointez AGENT_VM_TEMPLATE vers un template existant", i.cfg.Template)
+		return fmt.Errorf("base template %s not found; build it with 'agent-vm setup' or point AGENT_VM_TEMPLATE to an existing template", i.cfg.Template)
 	}
 	if err := ValidateBaseTemplateImage(ctx, i.plugin.runner, i.cfg.Image); err != nil {
 		return err
@@ -682,13 +680,16 @@ func mountsJSON(workspaceDir string) string {
 }
 
 func (i *Instance) createVM(ctx context.Context) error {
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Clonage de %s vers %s...\n", i.cfg.Template, i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.cloning", map[string]any{
+		"Template": i.cfg.Template,
+		"Name":     i.vmName,
+	}))
 	res, err := i.plugin.runner.Run(ctx, "limactl", "clone", i.cfg.Template, i.vmName, "--tty=false")
 	if err != nil {
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("échec de limactl clone (code de sortie %d) : %s", res.ExitCode, res.Stderr)
+		return fmt.Errorf("limactl clone failed (exit code %d): %s", res.ExitCode, res.Stderr)
 	}
 	res, err = i.plugin.runner.Run(ctx, "limactl", "edit", i.vmName, "--tty=false",
 		"--set", ".mounts = "+mountsJSON(i.spec.ProjectRoot))
@@ -696,12 +697,12 @@ func (i *Instance) createVM(ctx context.Context) error {
 		return err
 	}
 	if res.ExitCode != 0 {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression du clone incomplet %s...\n", i.vmName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.removing_incomplete_clone", map[string]any{"Name": i.vmName}))
 		if _, delErr := i.plugin.runner.Run(ctx, "limactl", "delete", i.vmName, "--force"); delErr != nil {
-			return fmt.Errorf("échec de limactl edit (montages) (code de sortie %d) : %s ; le nettoyage a aussi échoué : %v (lancez 'limactl delete %s --force' manuellement)",
+			return fmt.Errorf("limactl edit (mounts) failed (exit code %d): %s; cleanup also failed: %v (run 'limactl delete %s --force' manually)",
 				res.ExitCode, res.Stderr, delErr, i.vmName)
 		}
-		return fmt.Errorf("échec de limactl edit (montages) (code de sortie %d) : %s (le clone incomplet a été supprimé ; relancez le démarrage)",
+		return fmt.Errorf("limactl edit (mounts) failed (exit code %d): %s (incomplete clone was removed; retry starting)",
 			res.ExitCode, res.Stderr)
 	}
 	return nil
@@ -728,7 +729,7 @@ func (i *Instance) waitForAgent(ctx context.Context) error {
 			}
 		}
 	}
-	return fmt.Errorf("délai dépassé en attendant l'agent de la sandbox de %s", i.vmName)
+	return fmt.Errorf("timed out waiting for sandbox agent in %s", i.vmName)
 }
 
 // writeGuestEnv stages a 0600 POSIX shell env file containing AgentSpec.BootEnv,
@@ -950,7 +951,7 @@ func (i *Instance) stopBackendProcess(ctx context.Context) error {
 			break
 		}
 		if poll+1 >= maxPolls {
-			_, _ = fmt.Fprintf(i.plugin.stderr, "%s a ignoré SIGTERM ; arrêt forcé...\n", procName)
+			_, _ = fmt.Fprintln(i.plugin.stderr, catalog.Tf("progress.force_stopping_process", map[string]any{"Process": procName}))
 			_, _ = i.plugin.runner.Run(ctx, "limactl", "shell", i.vmName, "pkill", "-9", "-x", procName)
 			break
 		}
@@ -967,16 +968,16 @@ func (i *Instance) stopBackendProcess(ctx context.Context) error {
 		return err
 	}
 	if res.ExitCode == 0 {
-		return fmt.Errorf("impossible d'arrêter le processus %s précédent ; relance refusée", procName)
+		return fmt.Errorf("failed to stop previous %s process; refusing to relaunch", procName)
 	}
 	return nil
 }
 
 func (i *Instance) launchBackend(ctx context.Context) error {
 	if len(i.spec.AgentSpec.ServerEntrypoint) == 0 {
-		return errors.New("agent-vm : aucun point d'entrée serveur déclaré pour le mode backend")
+		return errors.New("agent-vm: no server entrypoint declared for backend mode")
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Lancement du serveur dans %s...\n", i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.launching_server", map[string]any{"Name": i.vmName}))
 	launch := fmt.Sprintf("set -a; . %s; set +a; cd %s; exec %s",
 		guestSecretsEnvPath,
 		rtutil.ShellQuote(i.spec.ProjectRoot),
@@ -991,7 +992,7 @@ func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
 	}
 	release, err := lock.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("une autre opération codebox est en cours pour %s : %w", i.vmName, err)
+		return nil, fmt.Errorf("another codebox operation is in progress for %s: %w", i.vmName, err)
 	}
 	return release, nil
 }
@@ -1036,7 +1037,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 				return err
 			}
 		}
-		_, _ = fmt.Fprintf(i.plugin.stdout, "Démarrage de %s avec Lima...\n", i.vmName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.starting_with_lima", map[string]any{"Name": i.vmName}))
 		if err := i.plugin.starter.Start(nil, i.logPath(), "limactl", "start", i.vmName); err != nil {
 			return err
 		}
@@ -1062,7 +1063,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 	}
 
 	if i.spec.Isolation == plugins.IsolationFull {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "%s est en cours d'exécution (isolation full ; le TUI tourne dans la VM).\n", i.vmName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.running_full", map[string]any{"Name": i.vmName}))
 		return nil
 	}
 
@@ -1071,7 +1072,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 		return err
 	}
 	if running && i.plugin.healthProbe(ctx, endpoint, i.spec.BackendUsername, i.spec.BackendPassword) {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "%s est en cours d'exécution avec un backend sain.\n", i.vmName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.running_backend_healthy", map[string]any{"Name": i.vmName}))
 		return nil
 	}
 	if running {
@@ -1102,7 +1103,7 @@ func (i *Instance) Restart(ctx context.Context) error {
 }
 
 func (i *Instance) Recreate(ctx context.Context) error {
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.recreating", map[string]any{"Name": i.vmName}))
 	if err := i.runPreflights(ctx); err != nil {
 		return err
 	}
@@ -1117,7 +1118,7 @@ func (i *Instance) Recreate(ctx context.Context) error {
 	if err := i.startLocked(ctx); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréé.\n", i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.recreated", map[string]any{"Name": i.vmName}))
 	return nil
 }
 
@@ -1141,20 +1142,20 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 		}
 	}
 	if !exists {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.vmName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.does_not_exist", map[string]any{"Name": i.vmName}))
 		i.cleanupLocalState()
 		return nil
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (VM et état local)...\n", i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.deleting", map[string]any{"Name": i.vmName}))
 	res, err := i.plugin.runner.Run(ctx, "limactl", "delete", i.vmName, "--force")
 	if err != nil {
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("échec de limactl delete (code de sortie %d) : %s", res.ExitCode, res.Stderr)
+		return fmt.Errorf("limactl delete failed (exit code %d): %s", res.ExitCode, res.Stderr)
 	}
 	i.cleanupLocalState()
-	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimé.\n", i.vmName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.deleted", map[string]any{"Name": i.vmName}))
 	return nil
 }
 
@@ -1175,12 +1176,12 @@ func (i *Instance) Doctor(ctx context.Context) error {
 	res, err := i.plugin.runner.Run(ctx, "limactl", "--version")
 	if err != nil {
 		if rtutil.CommandNotFound(err) {
-			return errors.New("limactl n'est pas installé ; installez Lima depuis https://lima-vm.io et construisez le template de base avec 'agent-vm setup'")
+			return errors.New("limactl is not installed; install Lima from https://lima-vm.io and build the base template with 'agent-vm setup'")
 		}
 		return err
 	}
 	if res.ExitCode != 0 {
-		return errors.New("limactl n'est pas installé")
+		return errors.New("limactl is not installed")
 	}
 	_, _ = fmt.Fprint(i.plugin.stdout, res.Stdout)
 	vms, err := i.plugin.limaList(ctx)
@@ -1193,12 +1194,15 @@ func (i *Instance) Doctor(ctx context.Context) error {
 			if err := ValidateBaseTemplateImage(ctx, i.plugin.runner, i.cfg.Image); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(i.plugin.stdout, "le template de base %s n'est pas prêt ; il sera construit au prochain démarrage à partir de %s.\n", i.cfg.Template, i.cfg.Image)
+			_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.template_not_ready", map[string]any{
+				"Template": i.cfg.Template,
+				"Image":    i.cfg.Image,
+			}))
 			return nil
 		}
-		return fmt.Errorf("template de base %s introuvable ; construisez-le avec 'agent-vm setup' ou pointez AGENT_VM_TEMPLATE vers un template existant", i.cfg.Template)
+		return fmt.Errorf("base template %s not found; build it with 'agent-vm setup' or point AGENT_VM_TEMPLATE to an existing template", i.cfg.Template)
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Runtime agent-vm prêt (template %s).\n", i.cfg.Template)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.runtime_ready", map[string]any{"Template": i.cfg.Template}))
 	return nil
 }
 
@@ -1254,12 +1258,12 @@ func (i *Instance) Status(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if running {
-		return fmt.Sprintf("%s est en cours d'exécution", i.vmName), nil
+		return catalog.Tf("status.instance_running", map[string]any{"Name": i.vmName}), nil
 	}
 	if exists {
-		return fmt.Sprintf("%s est arrêté", i.vmName), nil
+		return catalog.Tf("status.instance_stopped", map[string]any{"Name": i.vmName}), nil
 	}
-	return fmt.Sprintf("%s n'existe pas", i.vmName), nil
+	return catalog.Tf("status.instance_not_found", map[string]any{"Name": i.vmName}), nil
 }
 
 func (i *Instance) WaitReady(ctx context.Context) error {
@@ -1283,7 +1287,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 			return err
 		}
 		if res.ExitCode != 0 {
-			return fmt.Errorf("la préparation de l'agent dans %s n'est pas prête (code %d) : %s", i.vmName, res.ExitCode, rtutil.CommandDiagnostic(res))
+			return fmt.Errorf("agent preparation in %s is not ready (exit code %d): %s", i.vmName, res.ExitCode, rtutil.CommandDiagnostic(res))
 		}
 		return nil
 	}
@@ -1297,7 +1301,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 			return nil
 		}
 		if wctx.Err() != nil {
-			return fmt.Errorf("le backend dans %s n'est pas devenu sain dans le délai imparti (%s) : %w", i.vmName, timeout, wctx.Err())
+			return fmt.Errorf("backend in %s did not become healthy within %s: %w", i.vmName, timeout, wctx.Err())
 		}
 		delay := i.plugin.agentReadyInterval
 		if delay <= 0 {
@@ -1306,7 +1310,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 		select {
 		case <-time.After(delay):
 		case <-wctx.Done():
-			return fmt.Errorf("le backend dans %s n'est pas devenu sain dans le délai imparti (%s) : %w", i.vmName, timeout, wctx.Err())
+			return fmt.Errorf("backend in %s did not become healthy within %s: %w", i.vmName, timeout, wctx.Err())
 		}
 	}
 }
@@ -1319,7 +1323,7 @@ func (i *Instance) Session(ctx context.Context) (plugins.GuestSession, error) {
 		return nil, err
 	}
 	if !running {
-		return nil, fmt.Errorf("la sandbox %s n'est pas en cours d'exécution", i.vmName)
+		return nil, fmt.Errorf("sandbox %s is not running", i.vmName)
 	}
 	return &limaSession{inst: i}, nil
 }

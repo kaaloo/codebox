@@ -1,0 +1,37 @@
+"meta.display_name" = "Microsandbox"
+"meta.description" = "MicroVM isolée avec workspace scellé, proxy de secrets réseau et contrôle des flux sortants."
+
+"field.cpus.label" = "CPU alloués"
+"field.cpus.description" = "Nombre de vCPU alloués à la microVM Microsandbox."
+
+"field.memoryMB.label" = "Mémoire (Mio)"
+"field.memoryMB.description" = "Mémoire vive en Mio allouée à la microVM Microsandbox."
+
+"field.guestImage.label" = "Image invitée standard"
+"field.guestImage.description" = "Référence OCI épinglée par empreinte @sha256 utilisée pour la microVM."
+
+"field.browserImage.label" = "Image invitée navigateur"
+"field.browserImage.description" = "Référence OCI épinglée par empreinte @sha256 utilisée avec le profil navigateur MCP."
+
+"progress.creating_microvm" = "Création de la microVM {{.Name}}..."
+"progress.deleting" = "Suppression de {{.Name}} (sandbox et état local)..."
+"progress.downloading_bar" = "Téléchargement {{.Bar}} {{.Downloaded}} / {{.Total}}"
+"progress.downloading_sandbox" = "Téléchargement de la sandbox v{{.Version}}…"
+"progress.downloading_unknown_total" = "Téléchargement {{.Downloaded}}"
+"progress.megabytes" = "{{.Value}} Mo"
+"progress.preparing" = "Préparation"
+"progress.recover_starting" = "Démarrage de {{.Name}} avec son script de démarrage enregistré..."
+"progress.recreating" = "Recréation de {{.Name}}. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox."
+"progress.resuming_reconcile" = "Reprise de l'application interrompue de {{.Name}} à l'étape : {{.Steps}}"
+"progress.stopping" = "Arrêt de {{.Name}}..."
+"progress.verifying_integrity" = "Vérification de l'intégrité"
+"progress.waiting_shell" = "En attente d'un shell utilisable dans la sandbox {{.Name}}..."
+
+"status.deleted" = "{{.Name}} supprimée."
+"status.does_not_exist" = "{{.Name}} n'existe pas."
+"status.instance_not_found" = "{{.Name}} n'existe pas"
+"status.instance_state" = "{{.Name}} : {{.Status}}"
+"status.not_running" = "{{.Name}} n'est pas en cours d'exécution."
+"status.recovered_hint" = "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --runtime microsandbox' (qui supprime l'état propre à la sandbox)."
+"status.recreated" = "{{.Name}} recréée."
+"status.runtime_ready" = "Le runtime Microsandbox est prêt."

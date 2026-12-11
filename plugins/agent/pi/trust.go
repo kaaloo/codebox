@@ -37,31 +37,31 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 	if abs, err := agentutil.ConfinedProjectPath(projectRoot, settingsRel); err == nil {
 		info, lerr := os.Lstat(abs)
 		if lerr != nil {
-			return nil, fmt.Errorf("inspection de %s : %w", filepath.ToSlash(settingsRel), lerr)
+			return nil, fmt.Errorf("inspect %s: %w", filepath.ToSlash(settingsRel), lerr)
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s n'est pas un fichier régulier", abs)
+			return nil, fmt.Errorf("%s is not a regular file", abs)
 		}
-		add(settingsRel, "config", "paramètres Pi locaux du projet")
+		add(settingsRel, "config", "local project Pi settings")
 
 		declared, err := declaredCodeFiles(projectRoot, settingsRel, abs)
 		if err != nil {
-			return nil, fmt.Errorf("inspection de %s : %w", filepath.ToSlash(settingsRel), err)
+			return nil, fmt.Errorf("inspect %s: %w", filepath.ToSlash(settingsRel), err)
 		}
 		for _, f := range declared {
-			add(f, "extension", "extension ou paquet local déclaré dans .pi/settings.json")
+			add(f, "extension", "local extension or package declared in .pi/settings.json")
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("inspection de %s : %w", filepath.ToSlash(settingsRel), err)
+		return nil, fmt.Errorf("inspect %s: %w", filepath.ToSlash(settingsRel), err)
 	}
 
 	extDirRel := filepath.Join(".pi", "extensions")
 	if files, err := agentutil.WalkConfinedRegularFiles(projectRoot, extDirRel); err == nil {
 		for _, f := range files {
-			add(f, "extension", "extension Pi chargée automatiquement depuis .pi/extensions/")
+			add(f, "extension", "Pi extension auto-loaded from .pi/extensions/")
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("lecture de %s : %w", filepath.ToSlash(extDirRel), err)
+		return nil, fmt.Errorf("read %s: %w", filepath.ToSlash(extDirRel), err)
 	}
 
 	out := make([]plugins.TrustInput, 0, len(byPath))
@@ -75,11 +75,11 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 func declaredCodeFiles(root, settingsRel, settingsAbs string) ([]string, error) {
 	raw, err := agentutil.ReadConfinedRegularFile(root, settingsRel, agentutil.DefaultMaxConfigBytes)
 	if err != nil {
-		return nil, fmt.Errorf("lecture des paramètres Pi du projet %s : %w", filepath.ToSlash(settingsRel), err)
+		return nil, fmt.Errorf("read project Pi settings %s: %w", filepath.ToSlash(settingsRel), err)
 	}
 	parsed, err := agentutil.ParseJSONC(raw)
 	if err != nil {
-		return nil, fmt.Errorf("analyse des paramètres Pi du projet %s : %w", filepath.ToSlash(settingsRel), err)
+		return nil, fmt.Errorf("parse project Pi settings %s: %w", filepath.ToSlash(settingsRel), err)
 	}
 
 	groups := []struct {
@@ -88,7 +88,7 @@ func declaredCodeFiles(root, settingsRel, settingsAbs string) ([]string, error) 
 		remotes bool
 	}{
 		{kind: "extension", values: extensionEntries(parsed["extensions"])},
-		{kind: "paquet", values: packageSources(parsed["packages"]), remotes: true},
+		{kind: "package", values: packageSources(parsed["packages"]), remotes: true},
 	}
 	var files []string
 	for _, group := range groups {
@@ -168,9 +168,9 @@ func packageSourceIsRemote(source string) bool {
 }
 
 func declaredPathTargetFiles(root, settingsAbs, kind, entry string) ([]string, error) {
-	label := fmt.Sprintf("Pi %s %q déclaré", kind, entry)
+	label := fmt.Sprintf("declared Pi %s %q", kind, entry)
 	if entry == "~" || strings.HasPrefix(entry, "~/") || strings.HasPrefix(entry, `~\`) {
-		return nil, fmt.Errorf("%s : un chemin relatif au dossier personnel ne peut pas être épinglé par contenu ; déplacez le fichier dans le projet", label)
+		return nil, fmt.Errorf("%s: home-relative path cannot be content-pinned; move the file inside the project", label)
 	}
 	parent, isPattern := extensionPatternParent(entry)
 	target := parent
@@ -179,37 +179,37 @@ func declaredPathTargetFiles(root, settingsAbs, kind, entry string) ([]string, e
 	}
 	rel, err := filepath.Rel(root, filepath.Clean(target))
 	if err != nil {
-		return nil, fmt.Errorf("%s : %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("%s : résout hors du projet ; seuls les chemins à l'intérieur du projet peuvent être épinglés par contenu", label)
+		return nil, fmt.Errorf("%s: resolves outside the project; only paths inside the project can be content-pinned", label)
 	}
 	if isPattern && rel == "." {
-		return nil, fmt.Errorf("%s : un motif ancré à la racine du projet correspond à trop de fichiers pour être épinglé par contenu ; listez les fichiers explicitement", label)
+		return nil, fmt.Errorf("%s: pattern anchored at the project root matches too many files to be content-pinned; list files explicitly", label)
 	}
 	abs, err := agentutil.ConfinedProjectPath(root, rel)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s : %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	info, err := os.Lstat(abs)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s : %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	if info.Mode().IsRegular() {
 		return []string{filepath.ToSlash(rel)}, nil
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s : %s n'est ni un fichier ni un dossier régulier", label, abs)
+		return nil, fmt.Errorf("%s: %s is neither a regular file nor a directory", label, abs)
 	}
 	files, err := agentutil.WalkConfinedRegularFiles(root, rel)
 	if err != nil {
-		return nil, fmt.Errorf("%s : %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	return files, nil
 }

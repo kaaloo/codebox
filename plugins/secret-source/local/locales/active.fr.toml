@@ -1,0 +1,8 @@
+"meta.display_name" = "Secrets de projet locaux"
+"meta.description" = "Résout les secrets de projet importés localement dans le trousseau du poste pour la racine du projet."
+
+"field.projectRoot.label" = "Racine du projet"
+"field.projectRoot.description" = "Dossier racine canonique du projet pour dériver son périmètre d'isolation."
+
+"field.stateDir.label" = "Dossier d'état hôte"
+"field.stateDir.description" = "Dossier contenant l'index des secrets de projet sur le poste hôte."

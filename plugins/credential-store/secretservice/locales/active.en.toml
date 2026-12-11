@@ -1,0 +1,2 @@
+"meta.display_name" = "Linux Secret Service (libsecret)"
+"meta.description" = "Native encrypted storage via D-Bus Secret Service (gnome-keyring or KWallet) using `secret-tool`."

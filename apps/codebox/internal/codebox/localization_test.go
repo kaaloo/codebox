@@ -37,12 +37,11 @@ var internalCodeboxUIHelperFiles = map[string]bool{
 }
 
 // TestUserFacingStringsAvoidEnglish guards the remaining unmigrated French UI
-// packages until their respective i18n catalog layers migrate them to
-// packages/i18n.
+// packages until Layer 5 migrates them to apps/codebox/internal/ui18n.
 func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 	t.Parallel()
 
-	roots := []string{".", "../../cmd/codebox", "../../../../plugins"}
+	roots := []string{".", "../../cmd/codebox"}
 	for _, root := range roots {
 		root := root
 		t.Run(root, func(t *testing.T) {
@@ -85,8 +84,9 @@ func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 }
 
 // TestNonUIStringsAvoidFrench guards the English-only lower-level packages,
+// plugin Go source files (whose UI copy lives in embedded TOML catalogs),
 // server internals, internal/core error paths, and non-UI internal/codebox
-// files so French prose cannot creep back into non-UI code.
+// files so French prose cannot creep back into non-UI Go code.
 func TestNonUIStringsAvoidFrench(t *testing.T) {
 	t.Parallel()
 
@@ -94,6 +94,7 @@ func TestNonUIStringsAvoidFrench(t *testing.T) {
 		".",
 		"../../../../packages/plugins",
 		"../../../../packages/secrets",
+		"../../../../plugins",
 		"../../../../apps/codebox-server",
 		"../gatewayclient",
 		"../core",

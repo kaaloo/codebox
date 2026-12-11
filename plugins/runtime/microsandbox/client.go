@@ -249,23 +249,23 @@ func restoreEnv(key, val string, existed bool) {
 // @sha256 digest and carries neither whitespace nor a floating :latest tag.
 func ValidatePinnedImageRef(ref string) error {
 	if strings.ContainsAny(ref, " \t\r\n") {
-		return fmt.Errorf("ne doit pas contenir d'espaces")
+		return fmt.Errorf("must not contain whitespace")
 	}
 	idx := strings.LastIndex(ref, "@sha256:")
 	if idx <= 0 {
-		return fmt.Errorf("doit référencer une image épinglée par empreinte @sha256:... (reçu %q)", ref)
+		return fmt.Errorf("must reference an image pinned by @sha256:... digest (got %q)", ref)
 	}
 	name := ref[:idx]
 	if strings.HasSuffix(name, ":latest") {
-		return fmt.Errorf("ne doit pas utiliser le tag flottant :latest (reçu %q)", ref)
+		return fmt.Errorf("must not use the floating :latest tag (got %q)", ref)
 	}
 	digest := ref[idx+len("@sha256:"):]
 	if len(digest) != 64 {
-		return fmt.Errorf("doit contenir une empreinte sha256 de 64 caractères hexadécimaux (reçu %q)", ref)
+		return fmt.Errorf("must contain a 64-character hex sha256 digest (got %q)", ref)
 	}
 	for _, r := range digest {
 		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
-			return fmt.Errorf("doit contenir une empreinte sha256 hexadécimale en minuscules (reçu %q)", ref)
+			return fmt.Errorf("must contain a lowercase hex sha256 digest (got %q)", ref)
 		}
 	}
 	return nil

@@ -1,0 +1,37 @@
+"meta.display_name" = "Microsandbox"
+"meta.description" = "Isolated microVM with sealed workspace, network secret proxy, and egress control."
+
+"field.cpus.label" = "Allocated CPUs"
+"field.cpus.description" = "Number of vCPUs allocated to the Microsandbox microVM."
+
+"field.memoryMB.label" = "Memory (MiB)"
+"field.memoryMB.description" = "RAM in MiB allocated to the Microsandbox microVM."
+
+"field.guestImage.label" = "Standard guest image"
+"field.guestImage.description" = "OCI reference pinned by @sha256 digest used for the microVM."
+
+"field.browserImage.label" = "Browser guest image"
+"field.browserImage.description" = "OCI reference pinned by @sha256 digest used with the MCP browser profile."
+
+"progress.creating_microvm" = "Creating microVM {{.Name}}..."
+"progress.deleting" = "Removing {{.Name}} (sandbox and local state)..."
+"progress.downloading_bar" = "Downloading {{.Bar}} {{.Downloaded}} / {{.Total}}"
+"progress.downloading_sandbox" = "Downloading sandbox v{{.Version}}…"
+"progress.downloading_unknown_total" = "Downloading {{.Downloaded}}"
+"progress.megabytes" = "{{.Value}} MB"
+"progress.preparing" = "Preparing"
+"progress.recover_starting" = "Starting {{.Name}} with its persisted start script..."
+"progress.recreating" = "Recreating {{.Name}}. This DESTROYS: sandbox sessions, tools installed in the sandbox, and sandbox-local files."
+"progress.resuming_reconcile" = "Resuming interrupted update for {{.Name}} at step: {{.Steps}}"
+"progress.stopping" = "Stopping {{.Name}}..."
+"progress.verifying_integrity" = "Verifying integrity"
+"progress.waiting_shell" = "Waiting for a usable shell in sandbox {{.Name}}..."
+
+"status.deleted" = "{{.Name}} removed."
+"status.does_not_exist" = "{{.Name}} does not exist."
+"status.instance_not_found" = "{{.Name}} does not exist"
+"status.instance_state" = "{{.Name}}: {{.Status}}"
+"status.not_running" = "{{.Name}} is not running."
+"status.recovered_hint" = "Sandbox state recovered. Run 'codebox workspace apply' or 'codebox workspace export' to transfer sandbox changes back to the host copy before 'codebox recreate --runtime microsandbox' (which deletes sandbox-local state)."
+"status.recreated" = "{{.Name}} recreated."
+"status.runtime_ready" = "Microsandbox runtime is ready."

@@ -464,7 +464,7 @@ func TestCLIDoctorMicrosandboxRejectsUntrustedManagedRuntime(t *testing.T) {
 	if err == nil {
 		t.Fatal("run(doctor --runtime microsandbox) succeeded with untrusted managed binary, want error")
 	}
-	if os.PathSeparator != '\\' && !strings.Contains(err.Error(), "non prise en charge") && !strings.Contains(err.Error(), "contrôles d'intégrité") {
+	if os.PathSeparator != '\\' && !strings.Contains(err.Error(), "unsupported") && !strings.Contains(err.Error(), "integrity checks") {
 		t.Fatalf("run(doctor --runtime microsandbox) err = %v, want untrusted managed runtime rejection", err)
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {

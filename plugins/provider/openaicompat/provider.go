@@ -37,9 +37,9 @@ func New() Plugin { return Plugin{} }
 func (Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          ID,
-		DisplayName: "Plateforme compatible OpenAI",
-		Description: "Endpoint HTTPS compatible OpenAI (OpenRouter, vLLM, LiteLLM, passerelle interne…)",
-		TrustNotice: "Les requêtes d'inférence sont envoyées uniquement vers l'hôte HTTPS configuré pour cette instance.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
+		TrustNotice: catalog.T("meta.trust_notice"),
 	}
 }
 
@@ -55,27 +55,27 @@ func (Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:      "name",
-			Label:    "Nom de la plateforme",
+			Label:    catalog.T("field.name.label"),
 			Kind:     plugins.FieldString,
 			Required: true,
 			Validate: func(v any) error {
 				s, ok := v.(string)
 				if !ok || strings.TrimSpace(s) == "" {
-					return fmt.Errorf("une plateforme compatible OpenAI a besoin d'un nom")
+					return fmt.Errorf("an OpenAI-compatible platform requires a name")
 				}
 				return nil
 			},
 		},
 		{
 			Key:         "baseURL",
-			Label:       "URL de base HTTPS",
-			Description: "Racine de l'API (par exemple https://api.example.com/v1)",
+			Label:       catalog.T("field.baseURL.label"),
+			Description: catalog.T("field.baseURL.description"),
 			Kind:        plugins.FieldURL,
 			Required:    true,
 			Validate: func(v any) error {
 				s, ok := v.(string)
 				if !ok {
-					return fmt.Errorf("une URL de base HTTPS est requise")
+					return fmt.Errorf("an HTTPS base URL is required")
 				}
 				_, _, err := openaihttp.NormalizeHTTPSBaseURL(s)
 				return err
@@ -83,18 +83,18 @@ func (Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:      "protocol",
-			Label:    "Protocole API",
+			Label:    catalog.T("field.protocol.label"),
 			Kind:     plugins.FieldSelect,
 			Advanced: true,
 			Default:  string(plugins.ProtocolOpenAICompletions),
 			Options: []plugins.FieldOption{
-				{Value: string(plugins.ProtocolOpenAICompletions), Label: "OpenAI Chat Completions"},
-				{Value: string(plugins.ProtocolOpenAIResponses), Label: "OpenAI Responses"},
+				{Value: string(plugins.ProtocolOpenAICompletions), Label: catalog.T("field.protocol.option.openai_completions")},
+				{Value: string(plugins.ProtocolOpenAIResponses), Label: catalog.T("field.protocol.option.openai_responses")},
 			},
 		},
 		{
 			Key:      "apiKey",
-			Label:    "Clé API",
+			Label:    catalog.T("field.apiKey.label"),
 			Kind:     plugins.FieldSecret,
 			Required: true,
 			EnvVar:   DefaultAPIKeyEnv,
@@ -104,18 +104,18 @@ func (Plugin) ConfigFields() []plugins.FieldSpec {
 
 func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	if cfg.Kind != "" && cfg.Kind != ID {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("plugin %q cannot resolve kind %q", ID, cfg.Kind)
 	}
 	instanceID := strings.TrimSpace(cfg.ID)
 	if instanceID == "" {
 		instanceID = ID
 	}
 	if err := plugins.ValidatePluginID(instanceID); err != nil {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("identifiant d'instance compatible OpenAI invalide : %w", err)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("invalid OpenAI-compatible instance ID: %w", err)
 	}
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("une plateforme compatible OpenAI a besoin d'un nom")
+		return plugins.InferenceEndpoint{}, fmt.Errorf("an OpenAI-compatible platform requires a name")
 	}
 	baseURL, host, err := openaihttp.NormalizeHTTPSBaseURL(cfg.BaseURL)
 	if err != nil {
@@ -141,14 +141,14 @@ func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndp
 
 func (Plugin) VerifyCredential(ctx context.Context, ep plugins.InferenceEndpoint, apiKey string, httpClient *http.Client) error {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
-		return fmt.Errorf("URL de base manquante pour la vérification de %q", ep.InstanceID)
+		return fmt.Errorf("missing base URL to verify %q", ep.InstanceID)
 	}
 	return openaihttp.VerifyModelsEndpoint(ctx, httpClient, ep.HostBaseURL+"/models", apiKey, false)
 }
 
 func (Plugin) ListModels(ctx context.Context, ep plugins.InferenceEndpoint, apiKey string, cache plugins.CatalogCache, httpClient *http.Client) ([]plugins.ModelSpec, error) {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
-		return nil, fmt.Errorf("URL de base manquante pour le catalogue de %q", ep.InstanceID)
+		return nil, fmt.Errorf("missing base URL to list models for %q", ep.InstanceID)
 	}
 	return openaihttp.FetchModels(ctx, httpClient, ep.HostBaseURL+"/models", apiKey, cache, openaihttp.CatalogCacheKey(ep.InstanceID, ep.HostBaseURL))
 }
@@ -162,10 +162,10 @@ func parseOptions(raw json.RawMessage) (plugins.WireProtocol, error) {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&opts); err != nil {
-		return "", fmt.Errorf("configuration compatible OpenAI invalide : %w", err)
+		return "", fmt.Errorf("invalid OpenAI-compatible config: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return "", fmt.Errorf("configuration compatible OpenAI invalide : données supplémentaires inattendues")
+		return "", fmt.Errorf("invalid OpenAI-compatible config: unexpected trailing data")
 	}
 	if opts.Protocol == "" {
 		return plugins.ProtocolOpenAICompletions, nil
@@ -174,7 +174,7 @@ func parseOptions(raw json.RawMessage) (plugins.WireProtocol, error) {
 	case plugins.ProtocolOpenAICompletions, plugins.ProtocolOpenAIResponses:
 		return opts.Protocol, nil
 	default:
-		return "", fmt.Errorf("protocole %q non pris en charge par %s (attendu : %s ou %s)",
+		return "", fmt.Errorf("protocol %q is not supported by %s (expected %s or %s)",
 			opts.Protocol, ID, plugins.ProtocolOpenAICompletions, plugins.ProtocolOpenAIResponses)
 	}
 }

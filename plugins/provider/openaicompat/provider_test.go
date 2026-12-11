@@ -27,7 +27,7 @@ func TestOpenAICompatRegisterAndResolve(t *testing.T) {
 	// Default instance uses OPENAI_COMPATIBLE_API_KEY and openai-completions.
 	ep, err := p.Resolve(plugins.ProviderInstanceConfig{
 		Kind:          ID,
-		Name:          "Passerelle IA",
+		Name:          "AI Gateway",
 		BaseURL:       "https://api.example.org/v1/",
 		CredentialRef: "openai-compatible:api.example.org",
 	})

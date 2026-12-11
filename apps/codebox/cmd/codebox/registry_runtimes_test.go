@@ -163,7 +163,7 @@ func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
 		t.Fatalf("Open(): %v", err)
 	}
 
-	const wantManagedInstallerMsg = "MSB_PATH et MSB_LIBKRUNFW_PATH"
+	const wantManagedInstallerMsg = "MSB_PATH and MSB_LIBKRUNFW_PATH"
 	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), wantManagedInstallerMsg) {
 		t.Fatalf("compiled microsandbox Start() = %v, want managed installer error containing %q", err, wantManagedInstallerMsg)
 	}

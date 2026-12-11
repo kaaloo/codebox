@@ -1,0 +1,12 @@
+"meta.display_name" = "Passerelle codebox-server"
+"meta.description" = "Résout les secrets de développement en mémoire depuis une passerelle HTTPS codebox-server."
+"meta.trust_notice" = "Les valeurs de secrets sont récupérées en mémoire via HTTPS auprès de la passerelle configurée à l'aide de votre session hôte."
+
+"field.projectId.label" = "Identifiant de projet (UUIDv4)"
+"field.projectId.description" = "Identifiant canonique du projet déclaré auprès de la passerelle."
+
+"field.serverUrl.label" = "URL HTTPS de la passerelle"
+"field.serverUrl.description" = "Adresse HTTPS absolue de codebox-server (remplace CODEBOX_SERVER_URL)."
+
+"field.scope.label" = "Portée de résolution"
+"field.scope.description" = "Portée optionnelle transmise à l'API de résolution de la passerelle."

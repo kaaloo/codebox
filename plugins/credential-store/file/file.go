@@ -49,9 +49,9 @@ func New() *Plugin { return &Plugin{} }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Fichier d'identifiants (secours)",
-		Description: "Stockage local dans un fichier JSON réservé à votre utilisateur (permissions 0600), créé uniquement sur consentement explicite.",
-		TrustNotice: "Ce trousseau de secours stocke les identifiants en clair dans un fichier réservé à votre utilisateur (0600) ; il n'est jamais créé sans consentement explicite.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
+		TrustNotice: catalog.T("meta.trust_notice"),
 	}
 }
 
@@ -70,15 +70,15 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:         "path",
-			Label:       "Chemin du fichier d'identifiants",
-			Description: "Emplacement personnalisé du fichier JSON réservé à votre utilisateur.",
+			Label:       catalog.T("field.path.label"),
+			Description: catalog.T("field.path.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
 		{
 			Key:         "createOnConsent",
-			Label:       "Autoriser la création sur consentement",
-			Description: "Permet de créer le fichier lors d'une écriture après consentement explicite.",
+			Label:       catalog.T("field.createOnConsent.label"),
+			Description: catalog.T("field.createOnConsent.description"),
 			Kind:        plugins.FieldBool,
 			Advanced:    true,
 			Default:     false,
@@ -90,13 +90,13 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var cfg Config
 	if err := storeutil.DecodeStrictJSON(rawCfg, &cfg); err != nil {
-		return nil, fmt.Errorf("configuration du trousseau fichier invalide : %w", err)
+		return nil, fmt.Errorf("invalid file credential store configuration: %w", err)
 	}
 	path := strings.TrimSpace(cfg.Path)
 	if path == "" {
 		dir, err := storeutil.DefaultUserConfigDir()
 		if err != nil {
-			return nil, fmt.Errorf("dossier de configuration utilisateur introuvable : %w", err)
+			return nil, fmt.Errorf("user config directory not found: %w", err)
 		}
 		path = filepath.Join(dir, "credentials.json")
 	}
@@ -128,7 +128,7 @@ func (s *Store) Put(ctx context.Context, kind plugins.CredentialKind, value stri
 		return err
 	}
 	if value == "" {
-		return errors.New("la valeur de l'identifiant ne peut pas être vide")
+		return errors.New("credential value cannot be empty")
 	}
 
 	release, err := s.mutationLock(s.CreateOnConsent)
@@ -267,7 +267,7 @@ func (s *Store) readOnce() (fileStoreData, error) {
 			Op:    "get",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("%s est un lien symbolique ou n'est pas un dossier ; refus de l'utiliser", dir),
+			Err:   fmt.Errorf("%s is a symlink or not a directory; refusing to use it", dir),
 		}
 	}
 	fi, err := os.Lstat(s.Path)
@@ -282,7 +282,7 @@ func (s *Store) readOnce() (fileStoreData, error) {
 			Op:    "get",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("%s est un lien symbolique ; refus de l'utiliser", s.Path),
+			Err:   fmt.Errorf("%s is a symlink; refusing to use it", s.Path),
 		}
 	}
 	if !fi.Mode().IsRegular() {
@@ -290,7 +290,7 @@ func (s *Store) readOnce() (fileStoreData, error) {
 			Op:    "get",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("%s n'est pas un fichier régulier ; refus de l'utiliser", s.Path),
+			Err:   fmt.Errorf("%s is not a regular file; refusing to use it", s.Path),
 		}
 	}
 	raw, err := os.ReadFile(s.Path)
@@ -302,7 +302,7 @@ func (s *Store) readOnce() (fileStoreData, error) {
 			Op:    "get",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("JSON invalide dans %s : %w", s.Path, err),
+			Err:   fmt.Errorf("invalid JSON in %s: %w", s.Path, err),
 		}
 	}
 	if data.SchemaVersion < 1 || data.SchemaVersion > fileStoreSchemaVersion {
@@ -310,7 +310,7 @@ func (s *Store) readOnce() (fileStoreData, error) {
 			Op:    "get",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("version de schéma du magasin %d non prise en charge (attendue : %d) ; mettez codebox à jour", data.SchemaVersion, fileStoreSchemaVersion),
+			Err:   fmt.Errorf("unsupported store schema version %d (expected: %d); update codebox", data.SchemaVersion, fileStoreSchemaVersion),
 		}
 	}
 	if data.Credentials == nil {
@@ -337,7 +337,7 @@ func (s *Store) write(data fileStoreData) error {
 			Op:    "add",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   fmt.Errorf("%s est un lien symbolique ou n'est pas un dossier ; refus d'écrire à travers", dir),
+			Err:   fmt.Errorf("%s is a symlink or not a directory; refusing to write through it", dir),
 		}
 	}
 
@@ -347,7 +347,7 @@ func (s *Store) write(data fileStoreData) error {
 				Op:    "add",
 				Kind:  PluginID,
 				State: plugins.StoreStateCorrupt,
-				Err:   fmt.Errorf("%s est un lien symbolique ; refus d'écrire à travers", s.Path),
+				Err:   fmt.Errorf("%s is a symlink; refusing to write through it", s.Path),
 			}
 		}
 		if !fi.Mode().IsRegular() {
@@ -355,7 +355,7 @@ func (s *Store) write(data fileStoreData) error {
 				Op:    "add",
 				Kind:  PluginID,
 				State: plugins.StoreStateCorrupt,
-				Err:   fmt.Errorf("%s n'est pas un fichier régulier ; refus d'écrire dessus", s.Path),
+				Err:   fmt.Errorf("%s is not a regular file; refusing to write to it", s.Path),
 			}
 		}
 		if fi.Mode().Perm() != 0o600 {
@@ -394,7 +394,7 @@ func (s *Store) mutationLock(create bool) (func(), error) {
 			Op:    "add",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   errors.New("le dossier du fichier d'identifiants doit être un vrai dossier, sans lien symbolique"),
+			Err:   errors.New("credentials file directory must be a real directory, not a symlink"),
 		}
 	}
 
@@ -414,7 +414,7 @@ func (s *Store) mutationLock(create bool) (func(), error) {
 			Op:    "add",
 			Kind:  PluginID,
 			State: plugins.StoreStateCorrupt,
-			Err:   errors.New("le verrou du fichier d'identifiants ne doit pas être un lien symbolique"),
+			Err:   errors.New("credentials file lock must not be a symlink"),
 		}
 	} else if err != nil && !os.IsNotExist(err) {
 		return nil, &plugins.StoreError{Op: "add", Kind: PluginID, State: plugins.StoreStateUnavailable, Err: err}

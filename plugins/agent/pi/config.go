@@ -111,7 +111,7 @@ func ComposeModelsConfig(input plugins.AgentRenderInput) (string, error) {
 		}
 	}
 	if len(providers) == 0 {
-		return "", errors.New("aucune plateforme d'inférence compatible à configurer pour Pi")
+		return "", errors.New("no compatible inference platform to configure for Pi")
 	}
 
 	if sel := strings.TrimSpace(input.SelectedModel); sel != "" {
@@ -122,7 +122,7 @@ func ComposeModelsConfig(input plugins.AgentRenderInput) (string, error) {
 					names = append(names, name)
 				}
 				sort.Strings(names)
-				return "", fmt.Errorf("le modèle %q appartient à la plateforme %q, qui n'a aucun modèle compatible pour Pi (plateformes configurées : %s)", sel, parsed.InstanceID, strings.Join(names, ", "))
+				return "", fmt.Errorf("model %q belongs to platform %q, which has no Pi-compatible models (configured platforms: %s)", sel, parsed.InstanceID, strings.Join(names, ", "))
 			}
 		}
 	}

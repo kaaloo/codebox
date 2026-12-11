@@ -57,11 +57,11 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 	if cfgRel := findProjectConfigRel(projectRoot); cfgRel != "" {
 		raw, err := agentutil.ReadConfinedRegularFile(projectRoot, cfgRel, agentutil.DefaultMaxConfigBytes)
 		if err != nil {
-			return nil, fmt.Errorf("lecture de la configuration OpenCode du projet %s : %w", filepath.ToSlash(cfgRel), err)
+			return nil, fmt.Errorf("read project OpenCode configuration %s: %w", filepath.ToSlash(cfgRel), err)
 		}
 		cfg, err := agentutil.ParseJSONC(raw)
 		if err != nil {
-			return nil, fmt.Errorf("analyse de la configuration OpenCode du projet %s : %w", filepath.ToSlash(cfgRel), err)
+			return nil, fmt.Errorf("parse project OpenCode configuration %s: %w", filepath.ToSlash(cfgRel), err)
 		}
 		cfgAbs := filepath.Join(projectRoot, cfgRel)
 
@@ -82,10 +82,10 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 				hasExecDecls = true
 				files, err := declaredPluginFiles(projectRoot, cfgAbs, ref)
 				if err != nil {
-					return nil, fmt.Errorf("inspection du plugin déclaré %q : %w", ref, err)
+					return nil, fmt.Errorf("inspect declared plugin %q: %w", ref, err)
 				}
 				for _, f := range files {
-					add(f, "plugin", "plugin OpenCode local déclaré dans la configuration du projet")
+					add(f, "plugin", "local OpenCode plugin declared in project configuration")
 				}
 			}
 		}
@@ -117,7 +117,7 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 		}
 
 		if hasExecDecls {
-			add(cfgRel, "config", "configuration OpenCode du projet déclarant des plugins ou serveurs MCP")
+			add(cfgRel, "config", "project OpenCode configuration declaring plugins or MCP servers")
 		}
 	}
 
@@ -127,14 +127,14 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, fmt.Errorf("lecture de %s : %w", filepath.ToSlash(relDir), err)
+			return nil, fmt.Errorf("read %s: %w", filepath.ToSlash(relDir), err)
 		}
 		entries, err := os.ReadDir(absDir)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, fmt.Errorf("lecture de %s : %w", filepath.ToSlash(relDir), err)
+			return nil, fmt.Errorf("read %s: %w", filepath.ToSlash(relDir), err)
 		}
 		for _, entry := range entries {
 			if entry.IsDir() {
@@ -146,9 +146,9 @@ func (p *Plugin) DiscoverTrustInputs(projectRoot string) ([]plugins.TrustInput, 
 			}
 			relFile := filepath.Join(relDir, entry.Name())
 			if _, err := agentutil.ConfinedProjectPath(projectRoot, relFile); err != nil {
-				return nil, fmt.Errorf("inspection du plugin %s : %w", filepath.ToSlash(relFile), err)
+				return nil, fmt.Errorf("inspect plugin %s: %w", filepath.ToSlash(relFile), err)
 			}
-			add(relFile, "plugin", "plugin OpenCode chargé automatiquement depuis .opencode/")
+			add(relFile, "plugin", "OpenCode plugin auto-loaded from .opencode/")
 		}
 	}
 
@@ -187,7 +187,7 @@ func declaredPluginFiles(root, configPath, ref string) ([]string, error) {
 		return []string{filepath.ToSlash(rel)}, nil
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s n'est ni un fichier ni un dossier régulier", abs)
+		return nil, fmt.Errorf("%s is neither a regular file nor a directory", abs)
 	}
 	return agentutil.WalkConfinedRegularFiles(root, rel)
 }
@@ -196,13 +196,13 @@ func declaredPluginTarget(configPath, ref string) (target string, local bool, er
 	if strings.HasPrefix(ref, "file://") {
 		parsed, err := url.Parse(ref)
 		if err != nil {
-			return "", true, fmt.Errorf("analyse de l'URL de fichier : %w", err)
+			return "", true, fmt.Errorf("parse file URL: %w", err)
 		}
 		if parsed.Host != "" && parsed.Host != "localhost" {
-			return "", true, fmt.Errorf("l'hôte %q de l'URL de fichier est hors du projet local", parsed.Host)
+			return "", true, fmt.Errorf("file URL host %q is outside the local project", parsed.Host)
 		}
 		if parsed.RawQuery != "" || parsed.Fragment != "" {
-			return "", true, fmt.Errorf("l'URL de fichier ne doit pas contenir de requête ni de fragment")
+			return "", true, fmt.Errorf("file URL must not contain a query or fragment")
 		}
 		p := parsed.Path
 		if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
@@ -210,7 +210,7 @@ func declaredPluginTarget(configPath, ref string) (target string, local bool, er
 		}
 		target = filepath.FromSlash(p)
 		if !filepath.IsAbs(target) {
-			return "", true, fmt.Errorf("l'URL de fichier %q ne résout pas vers un chemin absolu", ref)
+			return "", true, fmt.Errorf("file URL %q does not resolve to an absolute path", ref)
 		}
 		return target, true, nil
 	}

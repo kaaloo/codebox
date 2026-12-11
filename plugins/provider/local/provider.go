@@ -21,8 +21,8 @@ import (
 const (
 	// ID is the registered ProviderPlugin identifier.
 	ID = "local"
-	// DefaultDisplayName is used when a local server instance has no custom name.
-	DefaultDisplayName = "Serveur local"
+	// DefaultDisplayName is the default English name used when a local server instance has no custom name.
+	DefaultDisplayName = "Local server"
 	probeTimeout       = 1500 * time.Millisecond
 )
 
@@ -61,8 +61,8 @@ func New() Plugin { return Plugin{} }
 func (Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          ID,
-		DisplayName: DefaultDisplayName,
-		Description: "Serveur OpenAI-compatible sur le poste (Ollama, LM Studio, llama.cpp), sans clé API",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 	}
 }
 
@@ -79,21 +79,21 @@ func (p Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:     "name",
-			Label:   "Nom du serveur local",
+			Label:   catalog.T("field.name.label"),
 			Kind:    plugins.FieldString,
-			Default: DefaultDisplayName,
+			Default: catalog.T("meta.display_name"),
 		},
 		{
 			Key:         "baseURL",
-			Label:       "URL du serveur local",
-			Description: "Par exemple http://localhost:11434/v1",
+			Label:       catalog.T("field.baseURL.label"),
+			Description: catalog.T("field.baseURL.description"),
 			Kind:        plugins.FieldSelect,
 			Required:    true,
 			Discover:    p.discoverOptions,
 			Validate: func(v any) error {
 				s, ok := v.(string)
 				if !ok {
-					return fmt.Errorf("une URL de base locale (http://localhost:<port>/v1) est requise")
+					return fmt.Errorf("a local base URL (http://localhost:<port>/v1) is required")
 				}
 				_, _, err := openaihttp.NormalizeLocalBaseURL(s)
 				return err
@@ -104,17 +104,17 @@ func (p Plugin) ConfigFields() []plugins.FieldSpec {
 
 func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	if cfg.Kind != "" && cfg.Kind != ID {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("le plugin %q ne peut pas résoudre le type %q", ID, cfg.Kind)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("plugin %q cannot resolve kind %q", ID, cfg.Kind)
 	}
 	instanceID := strings.TrimSpace(cfg.ID)
 	if instanceID == "" {
 		instanceID = ID
 	}
 	if err := plugins.ValidatePluginID(instanceID); err != nil {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("identifiant d'instance locale invalide : %w", err)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("invalid local instance ID: %w", err)
 	}
 	if ref := strings.TrimSpace(cfg.CredentialRef); ref != "" {
-		return plugins.InferenceEndpoint{}, fmt.Errorf("un serveur local n'utilise pas de clé d'API ; supprimez credentialRef %q", ref)
+		return plugins.InferenceEndpoint{}, fmt.Errorf("local server does not use an API key; remove credentialRef %q", ref)
 	}
 	if err := rejectExtraConfig(cfg.Config); err != nil {
 		return plugins.InferenceEndpoint{}, err
@@ -125,7 +125,7 @@ func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndp
 	}
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
-		name = DefaultDisplayName
+		name = catalog.T("meta.display_name")
 	}
 	return plugins.InferenceEndpoint{
 		InstanceID:  instanceID,
@@ -142,7 +142,7 @@ func (Plugin) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndp
 
 func (Plugin) VerifyCredential(ctx context.Context, ep plugins.InferenceEndpoint, _ string, httpClient *http.Client) error {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
-		return fmt.Errorf("URL de base locale manquante pour %q", ep.InstanceID)
+		return fmt.Errorf("missing local base URL for %q", ep.InstanceID)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -151,7 +151,7 @@ func (Plugin) VerifyCredential(ctx context.Context, ep plugins.InferenceEndpoint
 
 func (Plugin) ListModels(ctx context.Context, ep plugins.InferenceEndpoint, _ string, cache plugins.CatalogCache, httpClient *http.Client) ([]plugins.ModelSpec, error) {
 	if strings.TrimSpace(ep.HostBaseURL) == "" {
-		return nil, fmt.Errorf("URL de base locale manquante pour %q", ep.InstanceID)
+		return nil, fmt.Errorf("missing local base URL for %q", ep.InstanceID)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -203,10 +203,12 @@ func (p Plugin) discoverOptions(ctx context.Context) ([]plugins.FieldOption, err
 	candidates := p.DetectServers(ctx, p.HTTPClient)
 	opts := make([]plugins.FieldOption, 0, len(candidates))
 	for _, cand := range candidates {
-		desc := fmt.Sprintf("%s (%d modèle(s))", cand.BaseURL, len(cand.Models))
+		desc := catalog.Tp("discover.option.description", len(cand.Models), map[string]any{
+			"BaseURL": cand.BaseURL,
+		})
 		opts = append(opts, plugins.FieldOption{
 			Value:       cand.BaseURL,
-			Label:       fmt.Sprintf("%s (port %d)", cand.Name, cand.Port),
+			Label:       catalog.Tf("discover.option.label", map[string]any{"Name": cand.Name, "Port": cand.Port}),
 			Description: desc,
 		})
 	}
@@ -218,5 +220,5 @@ func rejectExtraConfig(raw json.RawMessage) error {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
 		return nil
 	}
-	return fmt.Errorf("un serveur local n'accepte pas de bloc config personnalisé")
+	return fmt.Errorf("local server does not accept a custom config block")
 }

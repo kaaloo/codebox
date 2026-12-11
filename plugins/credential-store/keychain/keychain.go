@@ -38,8 +38,8 @@ func New() *Plugin { return &Plugin{} }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Trousseau macOS (Keychain)",
-		Description: "Stockage chiffré natif dans le trousseau d'accès macOS via la commande `security`.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 		Platforms:   []string{"darwin"},
 	}
 }
@@ -60,7 +60,7 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 func (p *Plugin) Open(rawCfg json.RawMessage) (plugins.CredentialStore, error) {
 	var empty struct{}
 	if err := storeutil.DecodeStrictJSON(rawCfg, &empty); err != nil {
-		return nil, fmt.Errorf("configuration du trousseau Keychain invalide : %w", err)
+		return nil, fmt.Errorf("invalid Keychain store configuration: %w", err)
 	}
 	return &Store{Runner: p.Runner}, nil
 }
@@ -104,7 +104,7 @@ func (s *Store) Put(ctx context.Context, kind plugins.CredentialKind, value stri
 		return storeutil.ClassifyExecError("add", s.Kind(), res, err)
 	}
 	if res.ExitCode != 0 {
-		return storeutil.StoreErrorf("add", s.Kind(), keychainFailureState(res.Stderr), "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("add", s.Kind(), keychainFailureState(res.Stderr), "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }
@@ -125,11 +125,11 @@ func (s *Store) Get(ctx context.Context, kind plugins.CredentialKind) (string, e
 		if strings.Contains(res.Stderr, "could not be found") {
 			return "", plugins.ErrCredentialNotFound
 		}
-		return "", storeutil.StoreErrorf("get", s.Kind(), keychainFailureState(res.Stderr), "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return "", storeutil.StoreErrorf("get", s.Kind(), keychainFailureState(res.Stderr), "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	value := strings.TrimSuffix(res.Stdout, "\n")
 	if value == "" {
-		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "valeur vide enregistrée pour %s", kind)
+		return "", storeutil.StoreErrorf("get", s.Kind(), plugins.StoreStateCorrupt, "empty value stored for %s", kind)
 	}
 	return value, nil
 }
@@ -151,7 +151,7 @@ func (s *Store) Remove(ctx context.Context, kind plugins.CredentialKind) error {
 		if strings.Contains(res.Stderr, "could not be found") {
 			return plugins.ErrCredentialNotFound
 		}
-		return storeutil.StoreErrorf("remove", s.Kind(), keychainFailureState(res.Stderr), "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("remove", s.Kind(), keychainFailureState(res.Stderr), "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }
@@ -172,9 +172,9 @@ func (s *Store) Verify(ctx context.Context) error {
 		if strings.Contains(res.Stderr, "could not be found") {
 			return nil
 		}
-		return storeutil.StoreErrorf("verify", s.Kind(), keychainFailureState(res.Stderr), "code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		return storeutil.StoreErrorf("verify", s.Kind(), keychainFailureState(res.Stderr), "exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
-	return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateCorrupt, "sentinelle de vérification trouvée de façon inattendue dans le Keychain")
+	return storeutil.StoreErrorf("verify", s.Kind(), plugins.StoreStateCorrupt, "verification sentinel unexpectedly found in Keychain")
 }
 
 func (s *Store) Generation(ctx context.Context, kind plugins.CredentialKind) (string, error) {

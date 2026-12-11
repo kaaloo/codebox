@@ -44,14 +44,14 @@ func (c SDKClient) EnsureInstalled(ctx context.Context) error {
 		return c.EnsureInstalledFn(ctx)
 	}
 	if _, err := msb.ResolveRuntime(msb.RuntimeConfig{}); err != nil {
-		return fmt.Errorf("le runtime Microsandbox n'est pas installé ou résolvable : %w", err)
+		return fmt.Errorf("Microsandbox runtime is not installed or resolvable: %w", err)
 	}
 	return nil
 }
 
 func (c SDKClient) Doctor(ctx context.Context) (string, error) {
 	if c.ValidateInstalledFn == nil {
-		return "", errors.New("le validateur d'intégrité du runtime Microsandbox n'est pas configuré ; exécution refusée par défaut")
+		return "", errors.New("Microsandbox runtime integrity validator is not configured; refusing to execute by default")
 	}
 	if err := c.ValidateInstalledFn(ctx); err != nil {
 		return "", err
@@ -62,9 +62,9 @@ func (c SDKClient) Doctor(ctx context.Context) (string, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return "", errors.New("le runtime Microsandbox n'est pas installé ; lancez 'codebox start --runtime microsandbox' pour l'installer")
+			return "", errors.New("Microsandbox runtime is not installed; run 'codebox start --runtime microsandbox' to install it")
 		}
-		return "", fmt.Errorf("inspection du runtime Microsandbox : %w", err)
+		return "", fmt.Errorf("inspecting Microsandbox runtime: %w", err)
 	}
 	output, err := exec.CommandContext(ctx, path, "doctor").CombinedOutput()
 	if err == nil {
@@ -75,9 +75,9 @@ func (c SDKClient) Doctor(ctx context.Context) (string, error) {
 	}
 	detail := strings.TrimSpace(string(output))
 	if detail == "" {
-		return "", fmt.Errorf("microsandbox doctor : %w", err)
+		return "", fmt.Errorf("microsandbox doctor: %w", err)
 	}
-	return string(output), fmt.Errorf("microsandbox doctor : %w : %s", err, detail)
+	return string(output), fmt.Errorf("microsandbox doctor: %w: %s", err, detail)
 }
 
 func (SDKClient) Lookup(ctx context.Context, name string) (SandboxInfo, bool, error) {
@@ -384,7 +384,7 @@ func connectRunningSandbox(ctx context.Context, name string) (*msb.Sandbox, erro
 		_ = sb.Close()
 		return nil, &msb.Error{
 			Kind:    msb.ErrSandboxNotRunning,
-			Message: fmt.Sprintf("la sandbox %q n'est pas en cours d'exécution (état : %s)", name, status),
+			Message: fmt.Sprintf("sandbox %q is not running (status: %s)", name, status),
 		}
 	}
 	return sb, nil
@@ -420,14 +420,14 @@ func (SDKClient) ExecStdin(ctx context.Context, name, command string, stdin []by
 	defer func() { err = errors.Join(err, h.Close()) }()
 	sink := h.TakeStdin()
 	if sink == nil {
-		return plugins.ExecResult{}, errors.New("la session d'exécution n'a pas fourni de tube stdin")
+		return plugins.ExecResult{}, errors.New("exec session did not provide a stdin pipe")
 	}
 	if _, err := sink.Write(stdin); err != nil {
 		_ = sink.Close()
-		return plugins.ExecResult{}, fmt.Errorf("écriture sur l'entrée standard de la commande dans la sandbox : %w", err)
+		return plugins.ExecResult{}, fmt.Errorf("writing to sandbox command stdin: %w", err)
 	}
 	if err := sink.Close(); err != nil {
-		return plugins.ExecResult{}, fmt.Errorf("fermeture de l'entrée standard de la commande dans la sandbox : %w", err)
+		return plugins.ExecResult{}, fmt.Errorf("closing sandbox command stdin: %w", err)
 	}
 	out, err := h.Collect(ctx)
 	if err != nil {
@@ -460,7 +460,7 @@ func (SDKClient) Shell(ctx context.Context, name string) (err error) {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("le shell de la sandbox s'est terminé avec le code %d", code)
+		return fmt.Errorf("sandbox shell exited with code %d", code)
 	}
 	return nil
 }
@@ -554,10 +554,10 @@ func (SDKClient) StartScript(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	if cfg == nil {
-		return "", errors.New("configuration d'inspection de la sandbox absente")
+		return "", errors.New("sandbox inspection config is missing")
 	}
 	if cfg.Kind != "local" {
-		return "", fmt.Errorf("type d'inspection de configuration non pris en charge : %q", cfg.Kind)
+		return "", fmt.Errorf("unsupported config inspection kind: %q", cfg.Kind)
 	}
 	return cfg.Spec.Runtime.Scripts["start"], nil
 }
@@ -606,7 +606,7 @@ func UnwrapPersistedConfigSpec(configJSON string) (json.RawMessage, error) {
 		return nil, err
 	}
 	if envelope == nil {
-		return nil, errors.New("document JSON vide")
+		return nil, errors.New("empty JSON document")
 	}
 	kindRaw, hasKind := envelope["kind"]
 	specRaw, hasSpec := envelope["spec"]
@@ -614,18 +614,18 @@ func UnwrapPersistedConfigSpec(configJSON string) (json.RawMessage, error) {
 		return json.RawMessage(configJSON), nil
 	}
 	if !hasKind || !hasSpec {
-		return nil, errors.New("enveloppe d'inspection de configuration incomplète")
+		return nil, errors.New("incomplete config inspection envelope")
 	}
 	var kind string
 	if err := json.Unmarshal(kindRaw, &kind); err != nil {
-		return nil, fmt.Errorf("type d'inspection de configuration invalide : %w", err)
+		return nil, fmt.Errorf("invalid config inspection kind: %w", err)
 	}
 	if kind != "local" {
-		return nil, fmt.Errorf("type d'inspection de configuration non pris en charge : %q", kind)
+		return nil, fmt.Errorf("unsupported config inspection kind: %q", kind)
 	}
 	var specObj map[string]json.RawMessage
 	if err := json.Unmarshal(specRaw, &specObj); err != nil || specObj == nil {
-		return nil, errors.New("spécification d'inspection de configuration invalide")
+		return nil, errors.New("invalid config inspection spec")
 	}
 	return specRaw, nil
 }
@@ -660,13 +660,13 @@ func (m persistedMount) hasHostSource() bool {
 func ParseWorkspaceMount(configJSON, guestPath string) (string, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return "", fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return "", fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	var raw struct {
 		Mounts []persistedMount `json:"mounts"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return "", fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return "", fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	for _, m := range raw.Mounts {
 		if m.Guest == guestPath && (m.Type == "" || strings.EqualFold(m.Type, "Bind")) {
@@ -681,13 +681,13 @@ func ParseWorkspaceMount(configJSON, guestPath string) (string, error) {
 func ParseOwnedWorkspace(configJSON, guestPath string) (bool, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return false, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return false, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	var raw struct {
 		Mounts []persistedMount `json:"mounts"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return false, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return false, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	for _, m := range raw.Mounts {
 		if m.Guest != guestPath {
@@ -712,7 +712,7 @@ func ParseOwnedWorkspace(configJSON, guestPath string) (bool, error) {
 func ParseAppliedPortMappings(configJSON string) ([]plugins.PortMapping, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return nil, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	var raw struct {
 		Network *struct {
@@ -723,10 +723,10 @@ func ParseAppliedPortMappings(configJSON string) ([]plugins.PortMapping, error) 
 		} `json:"network"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return nil, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	if raw.Network == nil || raw.Network.Ports == nil {
-		return nil, errors.New("la configuration persistée de la sandbox n'a pas de liste de ports réseau lisible")
+		return nil, errors.New("persisted sandbox config has no readable network port list")
 	}
 	mappings := make([]plugins.PortMapping, 0, len(*raw.Network.Ports))
 	for _, port := range *raw.Network.Ports {
@@ -754,7 +754,7 @@ func ParseServerPortForwarded(configJSON string, backendPort uint16) (bool, erro
 func ParseGuestEnv(configJSON string) (map[string]string, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return nil, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	var raw struct {
 		Env []struct {
@@ -763,7 +763,7 @@ func ParseGuestEnv(configJSON string) (map[string]string, error) {
 		} `json:"env"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return nil, fmt.Errorf("décodage de la configuration persistée de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox config: %w", err)
 	}
 	env := make(map[string]string, len(raw.Env))
 	for _, entry := range raw.Env {
@@ -780,7 +780,7 @@ func ParseGuestEnv(configJSON string) (map[string]string, error) {
 func ParsePersistedSecretEnvs(configJSON string) ([]string, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox secrets: %w", err)
 	}
 	var raw struct {
 		Env []struct {
@@ -792,7 +792,7 @@ func ParsePersistedSecretEnvs(configJSON string) ([]string, error) {
 		} `json:"network"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox secrets: %w", err)
 	}
 	var out []string
 	for _, entry := range raw.Env {
@@ -822,7 +822,7 @@ func ParsePersistedSecretEnvs(configJSON string) ([]string, error) {
 				}
 			}
 		default:
-			return nil, errors.New("décodage des secrets persistés de la sandbox : structure network.secrets non reconnue")
+			return nil, errors.New("decoding persisted sandbox secrets: unrecognized network.secrets layout")
 		}
 	}
 	sort.Strings(out)
@@ -852,13 +852,13 @@ func (p *persistedHostPattern) UnmarshalJSON(data []byte) error {
 	}
 	var unit string
 	if err := json.Unmarshal(data, &unit); err != nil {
-		return fmt.Errorf("décodage du motif d'hôte persisté : %w", err)
+		return fmt.Errorf("decoding persisted host pattern: %w", err)
 	}
 	if unit == "any" {
 		p.Exact = persistedHostAny
 		return nil
 	}
-	return fmt.Errorf("décodage du motif d'hôte persisté : variante non reconnue %q", unit)
+	return fmt.Errorf("decoding persisted host pattern: unrecognized variant %q", unit)
 }
 
 func (p persistedHostPattern) host() string {
@@ -875,7 +875,7 @@ func (p persistedHostPattern) host() string {
 func ParsePersistedSecretRefs(configJSON string) ([]plugins.PersistedSecretRef, error) {
 	specJSON, err := UnwrapPersistedConfigSpec(configJSON)
 	if err != nil {
-		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox secrets: %w", err)
 	}
 	var raw struct {
 		Network struct {
@@ -890,7 +890,7 @@ func ParsePersistedSecretRefs(configJSON string) ([]plugins.PersistedSecretRef, 
 		} `json:"network"`
 	}
 	if err := json.Unmarshal(specJSON, &raw); err != nil {
-		return nil, fmt.Errorf("décodage des secrets persistés de la sandbox : %w", err)
+		return nil, fmt.Errorf("decoding persisted sandbox secrets: %w", err)
 	}
 	seen := make(map[string]struct{}, len(raw.Network.Secrets.Secrets))
 	var out []plugins.PersistedSecretRef
@@ -1004,12 +1004,12 @@ func (s *eventBidirectionalStream) pump() {
 			if s.pumpCtx.Err() != nil {
 				s.waitErr = s.pumpCtx.Err()
 			} else {
-				s.waitErr = fmt.Errorf("réception du flux de la sandbox : %w", err)
+				s.waitErr = fmt.Errorf("receiving sandbox stream: %w", err)
 			}
 			return
 		}
 		if event == nil {
-			s.waitErr = errors.New("réception d'un événement de flux vide")
+			s.waitErr = errors.New("received nil stream event")
 			return
 		}
 		switch event.Kind {
@@ -1018,33 +1018,33 @@ func (s *eventBidirectionalStream) pump() {
 		case msb.ExecEventStdout:
 			if _, werr := s.stdoutW.Write(event.Data); werr != nil {
 				if s.pumpCtx.Err() == nil {
-					s.waitErr = fmt.Errorf("écriture de la sortie du flux : %w", werr)
+					s.waitErr = fmt.Errorf("writing stream stdout: %w", werr)
 				}
 				return
 			}
 		case msb.ExecEventStderr:
 			if _, werr := s.stderrW.Write(event.Data); werr != nil {
 				if s.pumpCtx.Err() == nil {
-					s.waitErr = fmt.Errorf("écriture des diagnostics du flux : %w", werr)
+					s.waitErr = fmt.Errorf("writing stream stderr: %w", werr)
 				}
 				return
 			}
 		case msb.ExecEventFailed:
-			s.waitErr = fmt.Errorf("échec du démarrage du processus dans la sandbox : %s", failureMessage(event.Failure))
+			s.waitErr = fmt.Errorf("sandbox process failed to start: %s", failureMessage(event.Failure))
 			return
 		case msb.ExecEventStdinError:
-			s.waitErr = fmt.Errorf("erreur d'entrée du processus dans la sandbox : %s", failureMessage(event.Failure))
+			s.waitErr = fmt.Errorf("sandbox process stdin error: %s", failureMessage(event.Failure))
 			return
 		case msb.ExecEventExited:
 			exited = true
 			s.exitCode = event.ExitCode
 		case msb.ExecEventDone:
 			if !exited {
-				s.waitErr = errors.New("le flux de la sandbox s'est terminé sans statut de sortie")
+				s.waitErr = errors.New("sandbox stream ended without exit status")
 			}
 			return
 		default:
-			s.waitErr = fmt.Errorf("événement de flux inconnu : %v", event.Kind)
+			s.waitErr = fmt.Errorf("unknown stream event: %v", event.Kind)
 			return
 		}
 	}
@@ -1052,7 +1052,7 @@ func (s *eventBidirectionalStream) pump() {
 
 func failureMessage(f *msb.ExecFailure) string {
 	if f == nil || f.Message == "" {
-		return "erreur non détaillée"
+		return "unspecified error"
 	}
 	return f.Message
 }

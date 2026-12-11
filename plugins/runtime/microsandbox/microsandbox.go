@@ -54,7 +54,7 @@ var (
 	_ plugins.StdinExecutor          = (*msbSession)(nil)
 	_ plugins.StreamExecutor         = (*msbSession)(nil)
 
-	errLegacyRawKeySandbox = errors.New("sandbox historique contenant une clé API en clair")
+	errLegacyRawKeySandbox = errors.New("legacy sandbox containing a plaintext API key")
 )
 
 // Config holds the runtime-specific JSON configuration for Microsandbox.
@@ -76,33 +76,33 @@ func decodeConfig(raw json.RawMessage, reservedBackendPort uint16) (Config, erro
 		BrowserImage: DefaultBrowserImage,
 	}
 	if err := rtutil.DecodeStrictJSON(raw, &cfg); err != nil {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide : %w", err)
+		return Config{}, fmt.Errorf("invalid microsandbox config: %w", err)
 	}
 	if cfg.CPUs < 1 || cfg.CPUs > MaxCPUs {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide : cpus doit être compris entre 1 et %d (reçu %d)", MaxCPUs, cfg.CPUs)
+		return Config{}, fmt.Errorf("invalid microsandbox config: cpus must be between 1 and %d (got %d)", MaxCPUs, cfg.CPUs)
 	}
 	if cfg.MemoryMB < 1 || cfg.MemoryMB > MaxMemoryMB {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide : memoryMB doit être compris entre 1 et %d (reçu %d)", MaxMemoryMB, cfg.MemoryMB)
+		return Config{}, fmt.Errorf("invalid microsandbox config: memoryMB must be between 1 and %d (got %d)", MaxMemoryMB, cfg.MemoryMB)
 	}
 	if err := ValidatePinnedImageRef(cfg.GuestImage); err != nil {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide (guestImage) : %w", err)
+		return Config{}, fmt.Errorf("invalid microsandbox config (guestImage): %w", err)
 	}
 	if err := ValidatePinnedImageRef(cfg.BrowserImage); err != nil {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide (browserImage) : %w", err)
+		return Config{}, fmt.Errorf("invalid microsandbox config (browserImage): %w", err)
 	}
 	for idx, ns := range cfg.DNSNameservers {
 		trimmed := strings.TrimSpace(ns)
 		if _, err := netip.ParseAddr(trimmed); err != nil {
-			return Config{}, fmt.Errorf("configuration microsandbox invalide : adresse DNS %q invalide", ns)
+			return Config{}, fmt.Errorf("invalid microsandbox config: invalid DNS address %q", ns)
 		}
 		cfg.DNSNameservers[idx] = trimmed
 	}
 	if cfg.NetworkMode != "" && !cfg.NetworkMode.Valid() {
-		return Config{}, fmt.Errorf("configuration microsandbox invalide : mode réseau %q non pris en charge", cfg.NetworkMode)
+		return Config{}, fmt.Errorf("invalid microsandbox config: unsupported network mode %q", cfg.NetworkMode)
 	}
 	if len(cfg.Ports) > 0 {
 		if err := rtutil.ValidatePortMappings(cfg.Ports, reservedBackendPort); err != nil {
-			return Config{}, fmt.Errorf("configuration microsandbox invalide (ports) : %w", err)
+			return Config{}, fmt.Errorf("invalid microsandbox config (ports): %w", err)
 		}
 	}
 	return cfg, nil
@@ -251,8 +251,8 @@ func New(opts ...Option) *Plugin {
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Microsandbox",
-		Description: "MicroVM isolée avec workspace scellé, proxy de secrets réseau et contrôle des flux sortants.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 	}
 }
 
@@ -274,8 +274,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:         "cpus",
-			Label:       "CPU alloués",
-			Description: "Nombre de vCPU alloués à la microVM Microsandbox.",
+			Label:       catalog.T("field.cpus.label"),
+			Description: catalog.T("field.cpus.description"),
 			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultCPUs,
@@ -283,8 +283,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "memoryMB",
-			Label:       "Mémoire (Mio)",
-			Description: "Mémoire vive en Mio allouée à la microVM Microsandbox.",
+			Label:       catalog.T("field.memoryMB.label"),
+			Description: catalog.T("field.memoryMB.description"),
 			Kind:        plugins.FieldInt,
 			Advanced:    true,
 			Default:     DefaultMemoryMB,
@@ -292,8 +292,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "guestImage",
-			Label:       "Image invitée standard",
-			Description: "Référence OCI épinglée par empreinte @sha256 utilisée pour la microVM.",
+			Label:       catalog.T("field.guestImage.label"),
+			Description: catalog.T("field.guestImage.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultGuestImage,
@@ -308,8 +308,8 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 		},
 		{
 			Key:         "browserImage",
-			Label:       "Image invitée navigateur",
-			Description: "Référence OCI épinglée par empreinte @sha256 utilisée avec le profil navigateur MCP.",
+			Label:       catalog.T("field.browserImage.label"),
+			Description: catalog.T("field.browserImage.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 			Default:     DefaultBrowserImage,
@@ -333,7 +333,7 @@ func (p *Plugin) CheckInstalled(ctx context.Context) (bool, string) {
 // Microsandbox loopback gateway URL.
 func (p *Plugin) GuestLoopbackURL(port int) (string, error) {
 	if port < 1 || port > 65535 {
-		return "", fmt.Errorf("port loopback hôte invalide %d (attendu entre 1 et 65535)", port)
+		return "", fmt.Errorf("invalid host loopback port %d (expected between 1 and 65535)", port)
 	}
 	return fmt.Sprintf("http://%s:%d/v1", LocalModelHost, port), nil
 }
@@ -385,14 +385,14 @@ func (p *Plugin) StopInstance(ctx context.Context, name string) error {
 		return err
 	}
 	if !exists {
-		_, _ = fmt.Fprintf(p.stdout, "%s n'existe pas.\n", name)
+		_, _ = fmt.Fprintln(p.stdout, catalog.Tf("status.does_not_exist", map[string]any{"Name": name}))
 		return nil
 	}
 	if sb.Status != "running" {
-		_, _ = fmt.Fprintf(p.stdout, "%s n'est pas en cours d'exécution.\n", name)
+		_, _ = fmt.Fprintln(p.stdout, catalog.Tf("status.not_running", map[string]any{"Name": name}))
 		return nil
 	}
-	_, _ = fmt.Fprintf(p.stdout, "Arrêt de %s...\n", name)
+	_, _ = fmt.Fprintln(p.stdout, catalog.Tf("progress.stopping", map[string]any{"Name": name}))
 	return p.client.Stop(ctx, name)
 }
 
@@ -419,12 +419,12 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest
 			guestEnvs = rtutil.FallbackGuestEnvsForEntry(req.EffectiveEntry())
 		}
 		if len(guestEnvs) == 0 {
-			return plugins.RevokeResult{}, fmt.Errorf("type d'identifiant inconnu %q", req.EffectiveEntry())
+			return plugins.RevokeResult{}, fmt.Errorf("unknown credential kind %q", req.EffectiveEntry())
 		}
 		live := sb.Status == "running"
 		if !req.DryRun {
 			if err := p.client.RemoveSecrets(ctx, inst, guestEnvs, live); err != nil {
-				return plugins.RevokeResult{}, fmt.Errorf("révocation de %s sur %s : %w", req.EffectiveEntry(), inst, err)
+				return plugins.RevokeResult{}, fmt.Errorf("revoking %s on %s: %w", req.EffectiveEntry(), inst, err)
 			}
 		}
 		res := plugins.RevokeResult{
@@ -477,7 +477,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest
 			res.Pending = append(res.Pending, sb.Name)
 			persisted, perr := p.client.PersistedSecretEnvs(ctx, sb.Name)
 			if perr != nil {
-				return res, fmt.Errorf("révocation de %s refusée : l'état de la sandbox %s est absent ou illisible et ses secrets persistés ne peuvent pas être inspectés : %w", entry, sb.Name, perr)
+				return res, fmt.Errorf("refused to revoke %s: state for sandbox %s is missing or unreadable and its persisted secrets cannot be inspected: %w", entry, sb.Name, perr)
 			}
 			if req.AffectsInference || entryMayFeedProvider(entry) {
 				for _, env := range persisted {
@@ -488,7 +488,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest
 				sort.Strings(guestEnvs)
 			}
 			if len(guestEnvs) == 0 {
-				return res, fmt.Errorf("révocation de %s refusée : l'état de la sandbox %s est absent ou illisible et les variables d'environnement invitées affectées ne peuvent pas être déterminées", entry, sb.Name)
+				return res, fmt.Errorf("refused to revoke %s: state for sandbox %s is missing or unreadable and affected guest environment variables cannot be determined", entry, sb.Name)
 			}
 		}
 		if len(guestEnvs) == 0 {
@@ -504,7 +504,7 @@ func (p *Plugin) RevokeCredential(ctx context.Context, req plugins.RevokeRequest
 	for _, rm := range removals {
 		if !req.DryRun {
 			if err := p.client.RemoveSecrets(ctx, rm.instance, rm.guestEnvs, rm.live); err != nil {
-				return res, fmt.Errorf("révocation de %s sur %s : %w", entry, rm.instance, err)
+				return res, fmt.Errorf("revoking %s on %s: %w", entry, rm.instance, err)
 			}
 		}
 		for _, env := range rm.guestEnvs {
@@ -544,14 +544,14 @@ func entryMayFeedProvider(entry string) bool {
 // Open validates spec and returns a project-scoped Microsandbox RuntimeInstance.
 func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	if strings.TrimSpace(spec.InstanceName) == "" {
-		return nil, errors.New("microsandbox : le nom d'instance du projet est requis")
+		return nil, errors.New("microsandbox: project instance name is required")
 	}
 	iso := spec.Isolation
 	if iso == "" {
 		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
-		return nil, fmt.Errorf("microsandbox : niveau d'isolation invalide %q", iso)
+		return nil, fmt.Errorf("microsandbox: invalid isolation level %q", iso)
 	}
 	spec.Isolation = iso
 
@@ -561,12 +561,12 @@ func (p *Plugin) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, er
 		return nil, err
 	}
 	if spec.NetworkMode != "" && !spec.NetworkMode.Valid() {
-		return nil, fmt.Errorf("microsandbox : mode réseau invalide %q", spec.NetworkMode)
+		return nil, fmt.Errorf("microsandbox: invalid network mode %q", spec.NetworkMode)
 	}
 	if spec.PortsConfigured && len(spec.Ports) > 0 {
 		portsCopy := append([]plugins.PortMapping(nil), spec.Ports...)
 		if err := rtutil.ValidatePortMappings(portsCopy, bp); err != nil {
-			return nil, fmt.Errorf("microsandbox : %w", err)
+			return nil, fmt.Errorf("microsandbox: %w", err)
 		}
 		spec.Ports = portsCopy
 	}
@@ -727,17 +727,17 @@ func (i *Instance) sandboxSpec() SandboxSpec {
 func (i *Instance) requireSealedWorkspace(ctx context.Context) error {
 	mounted, err := i.plugin.client.WorkspaceMount(ctx, i.spec.InstanceName)
 	if err != nil {
-		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("cannot read /workspace provenance for %s; refusing to use an instance whose workspace isolation cannot be verified: %w", i.spec.InstanceName, err)
 	}
 	if mounted != "" {
-		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox ; recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox'", i.spec.InstanceName, mounted)
+		return fmt.Errorf("%s was created with host path %s bind-mounted onto /workspace, exposing the host copy to the sandbox; recreate it with 'codebox clean --runtime microsandbox' then 'codebox start --runtime microsandbox'", i.spec.InstanceName, mounted)
 	}
 	owned, err := i.plugin.client.WorkspaceOwned(ctx, i.spec.InstanceName)
 	if err != nil {
-		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("cannot confirm that /workspace for %s is sandbox-owned storage: %w", i.spec.InstanceName, err)
 	}
 	if !owned {
-		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox ; recréez-la avec 'codebox clean --runtime microsandbox' puis 'codebox start --runtime microsandbox'", i.spec.InstanceName)
+		return fmt.Errorf("/workspace for %s is not sandbox-owned storage; recreate it with 'codebox clean --runtime microsandbox' then 'codebox start --runtime microsandbox'", i.spec.InstanceName)
 	}
 	return nil
 }
@@ -748,7 +748,7 @@ func (i *Instance) requireSealedWorkspace(ctx context.Context) error {
 func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 	env, err := i.plugin.client.Env(ctx, i.spec.InstanceName)
 	if err != nil {
-		return fmt.Errorf("impossible de lire l'environnement de la sandbox %s pour vérifier l'absence de secrets en clair : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("cannot read sandbox %s environment to verify absence of plaintext secrets: %w", i.spec.InstanceName, err)
 	}
 	checked := make(map[string]string, len(builtinManagedSecretEnvs)+len(i.spec.ResolvedBindings))
 	for _, envName := range builtinManagedSecretEnvs {
@@ -777,7 +777,7 @@ func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 		if val == checked[name] {
 			continue
 		}
-		return fmt.Errorf("%s stocke %s en clair dans l'environnement persisté de la sandbox ; lancez 'codebox recreate --runtime microsandbox' pour la recréer derrière le proxy de secrets : %w",
+		return fmt.Errorf("%s stores %s in plaintext in the persisted sandbox environment; run 'codebox recreate --runtime microsandbox' to recreate it behind the secret proxy: %w",
 			i.spec.InstanceName, name, errLegacyRawKeySandbox)
 	}
 	return nil
@@ -791,7 +791,7 @@ func (i *Instance) rejectLegacyRawKey(ctx context.Context) error {
 func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string {
 	script, err := i.plugin.client.StartScript(ctx, i.spec.InstanceName)
 	if err != nil {
-		return []string{fmt.Sprintf("impossible de lire le script de démarrage persisté de la sandbox : %v", err)}
+		return []string{fmt.Sprintf("cannot read persisted sandbox start script: %v", err)}
 	}
 	trimmedScript := strings.TrimSpace(script)
 	if trimmedScript != "" {
@@ -806,7 +806,7 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 			if requestedMode == "" {
 				requestedMode = plugins.IsolationFull
 			}
-			return []string{fmt.Sprintf("mode d'isolation du script de démarrage persisté incompatible (%s -> %s)", createdMode, requestedMode)}
+			return []string{fmt.Sprintf("persisted start script isolation mode mismatch (%s -> %s)", createdMode, requestedMode)}
 		}
 	}
 
@@ -814,10 +814,10 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 	if i.spec.Isolation == plugins.IsolationFull {
 		forwarded, err := i.plugin.client.ServerPortForwarded(ctx, i.spec.InstanceName, bp)
 		if err != nil {
-			return []string{fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée transmet toujours le port du serveur backend : %v", err)}
+			return []string{fmt.Sprintf("cannot check whether persisted network config still forwards the backend server port: %v", err)}
 		}
 		if forwarded {
-			return []string{fmt.Sprintf("la sandbox en mode complet transmet encore le port %d réservé au mode backend ; les mappages de ports enregistrés ne peuvent pas être modifiés sur place", bp)}
+			return []string{fmt.Sprintf("full-mode sandbox still forwards port %d reserved for backend mode; persisted port mappings cannot be modified in place", bp)}
 		}
 		return nil
 	}
@@ -828,29 +828,29 @@ func (i *Instance) persistedRuntimeMismatchReasons(ctx context.Context) []string
 
 	var reasons []string
 	if trimmedScript == "" {
-		reasons = append(reasons, "script de démarrage persisté absent pour le mode backend")
+		reasons = append(reasons, "missing persisted start script for backend mode")
 	} else {
 		execArgs, hasExec := extractExecArgs(trimmedScript)
 		if len(i.spec.AgentSpec.ServerEntrypoint) > 0 {
 			if !hasExec || !stringSlicesEqual(execArgs, i.spec.AgentSpec.ServerEntrypoint) {
 				if persistedPort, ok := extractPortArg(execArgs); ok && persistedPort != strconv.Itoa(int(bp)) {
-					reasons = append(reasons, fmt.Sprintf("commande de démarrage backend persistée incompatible (port %s -> %d)", persistedPort, bp))
+					reasons = append(reasons, fmt.Sprintf("persisted backend start command mismatch (port %s -> %d)", persistedPort, bp))
 				} else {
-					reasons = append(reasons, "commande de démarrage backend persistée incompatible")
+					reasons = append(reasons, "persisted backend start command mismatch")
 				}
 			}
 		} else if hasExec {
 			if persistedPort, ok := extractPortArg(execArgs); ok && persistedPort != strconv.Itoa(int(bp)) {
-				reasons = append(reasons, fmt.Sprintf("port du script de démarrage backend persisté incompatible (%s -> %d)", persistedPort, bp))
+				reasons = append(reasons, fmt.Sprintf("persisted backend start script port mismatch (%s -> %d)", persistedPort, bp))
 			}
 		}
 	}
 
 	ports, err := i.plugin.client.AppliedPortMappings(ctx, i.spec.InstanceName)
 	if err != nil {
-		reasons = append(reasons, fmt.Sprintf("impossible de vérifier si la configuration réseau enregistrée publie le port backend %d : %v", bp, err))
+		reasons = append(reasons, fmt.Sprintf("cannot check whether persisted network config publishes backend port %d: %v", bp, err))
 	} else if !hasExactPortMapping(ports, plugins.PortMapping{Host: bp, Guest: bp}) {
-		reasons = append(reasons, fmt.Sprintf("le port backend %d n'est pas publié dans les mappages de ports persistés de la sandbox", bp))
+		reasons = append(reasons, fmt.Sprintf("backend port %d is not published in the sandbox's persisted port mappings", bp))
 	}
 	return reasons
 }
@@ -999,7 +999,7 @@ func (i *Instance) launchStartScript(ctx context.Context) error {
 		if err != nil {
 			lastErr = err
 		} else {
-			lastErr = fmt.Errorf("l'exécution dans la sandbox s'est terminée avec le code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			lastErr = fmt.Errorf("sandbox command exited with code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 		if attempt == attempts {
 			break
@@ -1012,7 +1012,7 @@ func (i *Instance) launchStartScript(ctx context.Context) error {
 			}
 		}
 	}
-	return fmt.Errorf("échec du lancement du script de démarrage dans %s : %w", i.spec.InstanceName, lastErr)
+	return fmt.Errorf("failed to launch start script in %s: %w", i.spec.InstanceName, lastErr)
 }
 
 // builtinManagedSecretEnvs lists every built-in managed secret guest env var
@@ -1037,7 +1037,7 @@ func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
 	}
 	release, err := lock.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("une autre opération codebox est en cours pour %s : %w", i.spec.InstanceName, err)
+		return nil, fmt.Errorf("another codebox operation is in progress for %s: %w", i.spec.InstanceName, err)
 	}
 	return release, nil
 }
@@ -1045,7 +1045,7 @@ func (i *Instance) acquireInstanceLock(ctx context.Context) (func(), error) {
 func (i *Instance) modifyNextStart(ctx context.Context, previouslyBoundEnvs []string) error {
 	persistedEnvs, err := i.persistedSecretEnvs(ctx)
 	if err != nil {
-		return fmt.Errorf("inspection des secrets persistés de %s avant mise à jour : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("inspecting persisted secrets for %s before update: %w", i.spec.InstanceName, err)
 	}
 	bindings := SecretBindingSpecs(i.spec.ResolvedBindings)
 	desiredSet := make(map[string]bool, len(bindings))
@@ -1101,14 +1101,14 @@ func (i *Instance) createAndBoot(ctx context.Context) error {
 		i.spec.OnFirstStart()
 	}
 	spec := i.sandboxSpec()
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Création de la microVM %s...\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.creating_microvm", map[string]any{"Name": i.spec.InstanceName}))
 	if err := i.plugin.client.Create(ctx, spec); err != nil {
 		return err
 	}
 	if len(spec.Bindings) > 0 {
 		if err := i.plugin.client.RotateSecretsLive(ctx, i.spec.InstanceName, spec.Bindings); err != nil {
 			_ = i.plugin.client.Remove(ctx, i.spec.InstanceName)
-			return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", i.spec.InstanceName, err)
+			return fmt.Errorf("failed to rotate credentials for %s to the secret proxy (%w); incomplete sandbox was removed, retry starting", i.spec.InstanceName, err)
 		}
 	}
 	if err := i.launchStartScript(ctx); err != nil {
@@ -1213,7 +1213,7 @@ func (i *Instance) startLocked(ctx context.Context) error {
 				inFlight.BoundRecords = unionBoundRecords(applied.BoundRecords, desired.BoundRecords)
 				inFlight.BoundCredentials = unionStrings(applied.BoundCredentials, desired.BoundCredentials)
 				if err := rtutil.WriteInstanceState(statePath, inFlight); err != nil {
-					return fmt.Errorf("enregistrement du journal de démarrage de %s : %w", i.spec.InstanceName, err)
+					return fmt.Errorf("writing start journal for %s: %w", i.spec.InstanceName, err)
 				}
 			}
 			if err := i.modifyNextStart(ctx, prevEnvs); err != nil {
@@ -1335,14 +1335,14 @@ func (i *Instance) Recreate(ctx context.Context) error {
 		}
 	}
 
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.recreating", map[string]any{"Name": i.spec.InstanceName}))
 	if err := i.cleanLocked(ctx); err != nil {
 		return err
 	}
 	if err := i.reconcileLockedWithOptions(ctx, true); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "%s recréée.\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.recreated", map[string]any{"Name": i.spec.InstanceName}))
 	return nil
 }
 
@@ -1361,10 +1361,10 @@ func (i *Instance) Recover(ctx context.Context) error {
 
 	sb, exists, err := i.plugin.client.Lookup(ctx, i.spec.InstanceName)
 	if err != nil {
-		return fmt.Errorf("impossible de rechercher %s pour la récupérer : %w", i.spec.InstanceName, err)
+		return fmt.Errorf("cannot look up %s for recovery: %w", i.spec.InstanceName, err)
 	}
 	if !exists {
-		return fmt.Errorf("%s n'existe pas ; il n'y a rien à récupérer. Lancez 'codebox start --runtime microsandbox' pour la créer", i.spec.InstanceName)
+		return fmt.Errorf("%s does not exist; nothing to recover. Run 'codebox start --runtime microsandbox' to create it", i.spec.InstanceName)
 	}
 	if err := i.requireSealedWorkspace(ctx); err != nil {
 		return err
@@ -1373,39 +1373,39 @@ func (i *Instance) Recover(ctx context.Context) error {
 		return err
 	}
 	if sb.Status != "running" {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "Démarrage de %s avec son script de démarrage enregistré...\n", i.spec.InstanceName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.recover_starting", map[string]any{"Name": i.spec.InstanceName}))
 		refs, err := i.plugin.client.PersistedSecretRefs(ctx, i.spec.InstanceName)
 		if err != nil {
-			return fmt.Errorf("impossible d'inspecter les identifiants enregistrés de %s pour la récupérer : %w", i.spec.InstanceName, err)
+			return fmt.Errorf("cannot inspect persisted credentials for %s for recovery: %w", i.spec.InstanceName, err)
 		}
 		var bindings []plugins.ResolvedSecretBinding
 		switch {
 		case i.spec.ResolveRecoveryBindings != nil:
 			bindings, err = i.spec.ResolveRecoveryBindings(ctx, refs)
 			if err != nil {
-				return fmt.Errorf("impossible de résoudre les identifiants pour démarrer %s en récupération : %w", i.spec.InstanceName, err)
+				return fmt.Errorf("cannot resolve credentials to start %s for recovery: %w", i.spec.InstanceName, err)
 			}
 		case len(refs) == 0:
 			bindings = i.spec.ResolvedBindings
 		case len(i.spec.ResolvedBindings) > 0:
 			bindings = i.spec.ResolvedBindings
 		default:
-			return fmt.Errorf("impossible de résoudre les identifiants persistés de %s pour la récupération : aucun résolveur configuré", i.spec.InstanceName)
+			return fmt.Errorf("cannot resolve persisted credentials for %s for recovery: no resolver configured", i.spec.InstanceName)
 		}
 		if err := WithHostSecrets(bindings, func() error {
 			if err := i.plugin.client.Start(ctx, i.spec.InstanceName); err != nil {
-				return fmt.Errorf("le démarrage de %s en récupération a échoué : %w", i.spec.InstanceName, err)
+				return fmt.Errorf("starting %s for recovery failed: %w", i.spec.InstanceName, err)
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "En attente d'un shell utilisable dans la sandbox %s...\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.waiting_shell", map[string]any{"Name": i.spec.InstanceName}))
 	if err := i.waitForGuestShell(ctx); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(i.plugin.stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --runtime microsandbox' (qui supprime l'état propre à la sandbox).")
+	_, _ = fmt.Fprintln(i.plugin.stderr, catalog.T("status.recovered_hint"))
 	return nil
 }
 
@@ -1423,7 +1423,7 @@ func (i *Instance) waitForGuestShell(ctx context.Context) error {
 		if err != nil {
 			lastErr = err
 		} else {
-			lastErr = fmt.Errorf("le shell de la sandbox s'est terminé avec le code %d : %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			lastErr = fmt.Errorf("sandbox shell exited with code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 		if attempt == attempts {
 			break
@@ -1436,7 +1436,7 @@ func (i *Instance) waitForGuestShell(ctx context.Context) error {
 			}
 		}
 	}
-	return fmt.Errorf("aucun shell utilisable dans %s : %w", i.spec.InstanceName, lastErr)
+	return fmt.Errorf("no usable shell in %s: %w", i.spec.InstanceName, lastErr)
 }
 
 func (i *Instance) Clean(ctx context.Context) error {
@@ -1454,16 +1454,16 @@ func (i *Instance) cleanLocked(ctx context.Context) error {
 		return err
 	}
 	if !exists {
-		_, _ = fmt.Fprintf(i.plugin.stdout, "%s n'existe pas.\n", i.spec.InstanceName)
+		_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.does_not_exist", map[string]any{"Name": i.spec.InstanceName}))
 		rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
 		return nil
 	}
-	_, _ = fmt.Fprintf(i.plugin.stdout, "Suppression de %s (sandbox et état local)...\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("progress.deleting", map[string]any{"Name": i.spec.InstanceName}))
 	if err := i.plugin.client.Remove(ctx, i.spec.InstanceName); err != nil {
 		return err
 	}
 	rtutil.RemoveRuntimeInstanceState(i.spec.StateDir, PluginID, i.spec.InstanceName)
-	_, _ = fmt.Fprintf(i.plugin.stdout, "%s supprimée.\n", i.spec.InstanceName)
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.Tf("status.deleted", map[string]any{"Name": i.spec.InstanceName}))
 	return nil
 }
 
@@ -1478,7 +1478,7 @@ func (i *Instance) Doctor(ctx context.Context) error {
 	if !strings.HasSuffix(output, "\n") {
 		_, _ = fmt.Fprintln(i.plugin.stdout)
 	}
-	_, _ = fmt.Fprintln(i.plugin.stdout, "Le runtime Microsandbox est prêt.")
+	_, _ = fmt.Fprintln(i.plugin.stdout, catalog.T("status.runtime_ready"))
 	return nil
 }
 
@@ -1493,7 +1493,7 @@ func (i *Instance) Logs(ctx context.Context, follow bool) error {
 			return err
 		}
 		if code != 0 && code != -1 && code != 130 {
-			return fmt.Errorf("le suivi de %s dans la sandbox s'est terminé avec le code %d", logPath, code)
+			return fmt.Errorf("following %s in sandbox exited with code %d", logPath, code)
 		}
 		return nil
 	}
@@ -1508,7 +1508,7 @@ func (i *Instance) Logs(ctx context.Context, follow bool) error {
 		return err
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("la lecture de %s dans la sandbox s'est terminée avec le code %d", logPath, res.ExitCode)
+		return fmt.Errorf("reading %s in sandbox exited with code %d", logPath, res.ExitCode)
 	}
 	return nil
 }
@@ -1535,9 +1535,12 @@ func (i *Instance) Status(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if !exists {
-		return fmt.Sprintf("%s n'existe pas", i.spec.InstanceName), nil
+		return catalog.Tf("status.instance_not_found", map[string]any{"Name": i.spec.InstanceName}), nil
 	}
-	return fmt.Sprintf("%s : %s", i.spec.InstanceName, sb.Status), nil
+	return catalog.Tf("status.instance_state", map[string]any{
+		"Name":   i.spec.InstanceName,
+		"Status": sb.Status,
+	}), nil
 }
 
 func (i *Instance) readinessProbeScript() string {
@@ -1581,7 +1584,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 			select {
 			case <-time.After(delay):
 			case <-wctx.Done():
-				return fmt.Errorf("le backend dans %s n'est pas devenu sain dans le délai imparti (%s) : %w", i.spec.InstanceName, inactivity, wctx.Err())
+				return fmt.Errorf("backend in %s did not become healthy within %s: %w", i.spec.InstanceName, inactivity, wctx.Err())
 			}
 		}
 	}
@@ -1600,7 +1603,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 
 	for {
 		if time.Since(lastProgress) >= inactivity {
-			return fmt.Errorf("la préparation de la sandbox %s est sans nouvelle activité depuis %s ; consultez 'codebox logs --runtime microsandbox' (%s) : %w",
+			return fmt.Errorf("sandbox %s preparation had no new activity for %s; check 'codebox logs --runtime microsandbox' (%s): %w",
 				i.spec.InstanceName, inactivity, i.guestLogPath(), context.DeadlineExceeded)
 		}
 		res, err := i.plugin.client.Exec(waitCtx, i.spec.InstanceName, probeScript)
@@ -1635,7 +1638,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("la préparation de la sandbox %s n'a pas abouti dans le délai maximal de %s : %w", i.spec.InstanceName, hardCap, waitCtx.Err())
+			return fmt.Errorf("sandbox %s preparation did not complete within the %s maximum timeout: %w", i.spec.InstanceName, hardCap, waitCtx.Err())
 		}
 	}
 }
@@ -1648,7 +1651,7 @@ func (i *Instance) Session(ctx context.Context) (plugins.GuestSession, error) {
 		return nil, err
 	}
 	if !running {
-		return nil, fmt.Errorf("la sandbox %s n'est pas en cours d'exécution", i.spec.InstanceName)
+		return nil, fmt.Errorf("sandbox %s is not running", i.spec.InstanceName)
 	}
 	return &msbSession{inst: i}, nil
 }
@@ -1695,7 +1698,7 @@ func (s *msbSession) ExecInteractive(ctx context.Context, cwd string, env map[st
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("la commande %s s'est terminée avec le code %d dans %s", cmd, code, s.inst.spec.InstanceName)
+		return fmt.Errorf("command %s exited with code %d in %s", cmd, code, s.inst.spec.InstanceName)
 	}
 	return nil
 }
@@ -1719,7 +1722,7 @@ func (s *msbSession) WriteBytes(ctx context.Context, data []byte, guestPath stri
 			return err
 		}
 		if res.ExitCode != 0 {
-			return fmt.Errorf("échec de chmod sur %s dans %s (code %d) : %s", guestPath, s.inst.spec.InstanceName, res.ExitCode, rtutil.CommandDiagnostic(res))
+			return fmt.Errorf("chmod failed on %s in %s (exit code %d): %s", guestPath, s.inst.spec.InstanceName, res.ExitCode, rtutil.CommandDiagnostic(res))
 		}
 	}
 	return nil

@@ -61,7 +61,7 @@ var (
 func mustAsset(name string) []byte {
 	data, err := embeddedAssets.ReadFile(name)
 	if err != nil {
-		panic(fmt.Sprintf("plugin pi : ressource embarquée %s manquante : %v", name, err))
+		panic(fmt.Sprintf("pi plugin: missing embedded asset %s: %v", name, err))
 	}
 	return data
 }
@@ -78,8 +78,8 @@ func (p *Plugin) GuestLogPath() string { return GuestLogPath }
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Pi",
-		Description: "Agent de code Pi en mode TUI autonome (isolation full uniquement, MCP distants).",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
 	}
 }
 
@@ -102,39 +102,39 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec { return nil }
 func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 	var empty struct{}
 	if err := agentutil.DecodeStrictJSON(input.AgentConfig, &empty); err != nil {
-		return fmt.Errorf("configuration de l'agent Pi invalide : %w", err)
+		return fmt.Errorf("invalid Pi agent configuration: %w", err)
 	}
 	iso := input.Isolation
 	if iso == "" {
 		iso = plugins.IsolationFull
 	}
 	if !iso.Valid() {
-		return fmt.Errorf("niveau d'isolation invalide %q pour Pi", iso)
+		return fmt.Errorf("invalid isolation level %q for Pi", iso)
 	}
 	if iso != plugins.IsolationFull {
-		return errors.New("Pi nécessite l'isolation full : il n'a pas de mode serveur ; utilisez --isolation full")
+		return errors.New("Pi requires full isolation: it has no server mode; use --isolation full")
 	}
 	if len(input.BrowserMCPs) > 0 {
-		return errors.New("Pi ne prend pas en charge les connecteurs MCP navigateur")
+		return errors.New("Pi does not support browser MCP connectors")
 	}
 
 	caps := p.Capabilities()
 	byInstance := make(map[string]plugins.InferenceEndpoint, len(input.Endpoints))
 	for _, ep := range input.Endpoints {
 		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
-			return fmt.Errorf("identifiant d'instance de fournisseur invalide : %w", err)
+			return fmt.Errorf("invalid provider instance ID: %w", err)
 		}
 		if _, dup := byInstance[ep.InstanceID]; dup {
-			return fmt.Errorf("le fournisseur %q est configuré plusieurs fois", ep.InstanceID)
+			return fmt.Errorf("provider %q is configured more than once", ep.InstanceID)
 		}
 		if !caps.SupportsProtocol(ep.Protocol) {
-			return fmt.Errorf("Pi ne prend pas en charge le protocole %q du fournisseur %q", ep.Protocol, ep.InstanceID)
+			return fmt.Errorf("Pi does not support protocol %q for provider %q", ep.Protocol, ep.InstanceID)
 		}
 		if agentutil.EffectiveGuestBaseURL(ep) == "" {
-			return fmt.Errorf("le fournisseur %q n'indique aucune URL de base exploitable", ep.InstanceID)
+			return fmt.Errorf("provider %q does not specify a usable base URL", ep.InstanceID)
 		}
 		if ep.RequiresKey && strings.TrimSpace(ep.GuestAPIKeyEnv) == "" {
-			return fmt.Errorf("le fournisseur %q n'indique pas de variable d'environnement invitée pour sa clé API", ep.InstanceID)
+			return fmt.Errorf("provider %q does not specify a guest environment variable for its API key", ep.InstanceID)
 		}
 		byInstance[ep.InstanceID] = ep
 	}
@@ -142,7 +142,7 @@ func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 	if sel := strings.TrimSpace(input.SelectedModel); sel != "" {
 		inst, modelID, ok := strings.Cut(sel, "/")
 		if !ok || inst == "" || modelID == "" {
-			return fmt.Errorf("référence de modèle invalide %q : format attendu <fournisseur>/<modèle>", sel)
+			return fmt.Errorf("invalid model reference %q: expected <provider>/<model>", sel)
 		}
 		if len(byInstance) > 0 {
 			ep, exists := byInstance[inst]
@@ -152,21 +152,21 @@ func (p *Plugin) ValidateSelection(input plugins.AgentRenderInput) error {
 					ids = append(ids, id)
 				}
 				sort.Strings(ids)
-				return fmt.Errorf("le modèle %q référence un fournisseur non configuré %q (fournisseurs configurés : %s)", sel, inst, strings.Join(ids, ", "))
+				return fmt.Errorf("model %q references unconfigured provider %q (configured providers: %s)", sel, inst, strings.Join(ids, ", "))
 			}
 			if model, found := ep.FindModel(modelID); found && !model.Capabilities.SupportsStreamingToolCalls() {
 				note := strings.TrimSpace(model.Capabilities.StreamingToolCallsNote)
 				if note == "" {
-					note = "les appels d'outils en streaming sont instables pour ce modèle"
+					note = "streaming tool calls are unreliable for this model"
 				}
-				return fmt.Errorf("%s. Ce modèle est écarté pour Pi : choisissez un autre modèle principal", note)
+				return fmt.Errorf("%s. This model is excluded for Pi: choose another primary model", note)
 			}
 		}
 	}
 
 	for _, c := range input.MCPConnectors {
 		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Endpoint) == "" {
-			return errors.New("un connecteur MCP distant Pi exige un nom et une URL")
+			return errors.New("a Pi remote MCP connector requires a name and URL")
 		}
 	}
 	return nil
@@ -240,7 +240,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSessio
 		return err
 	}
 	if sess == nil {
-		return errors.New("session invitée requise pour lancer Pi")
+		return errors.New("guest session is required to launch Pi")
 	}
 	if err := p.ValidateSelection(input); err != nil {
 		return err
@@ -267,7 +267,7 @@ func (p *Plugin) LaunchInteractive(ctx context.Context, sess plugins.GuestSessio
 
 // ACPCommand always fails closed because Pi does not implement ACP.
 func (p *Plugin) ACPCommand(plugins.AgentRenderInput) (string, []string, error) {
-	return "", nil, errors.New("Pi ne prend pas en charge le protocole ACP")
+	return "", nil, errors.New("Pi does not support the ACP protocol")
 }
 
 func computeConfigDigest(version, fingerprint, prepScript string) string {

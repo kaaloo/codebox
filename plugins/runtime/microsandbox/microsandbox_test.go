@@ -350,7 +350,7 @@ func (f *fakeMSBClient) ExecStream(_ context.Context, name, cmd string, args []s
 	if f.streamFactory != nil {
 		return f.streamFactory(name, cmd, args, cwd)
 	}
-	return nil, errors.New("stream non configuré")
+	return nil, errors.New("stream not configured")
 }
 
 func (f *fakeMSBClient) Stop(_ context.Context, name string) error {
@@ -548,7 +548,7 @@ func TestStartRotatesSecretsFromBootstrapSentinelAndCleansUpOnRotationFailure(t 
 	if err != nil {
 		t.Fatalf("Open(fail): %v", err)
 	}
-	if err := failInst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "supprimée") {
+	if err := failInst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "removed") {
 		t.Fatalf("expected cleanup refusal on RotateSecretsLive failure, got %v", err)
 	}
 	if !reflect.DeepEqual(failClient.removedNames, []string{"proj-msb"}) {
@@ -1183,7 +1183,7 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 		t.Fatalf("Open(ports): %v", err)
 	}
 	recErr = nil
-	if err := instPorts.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "modèles locaux") {
+	if err := instPorts.(plugins.Reconciler).Reconcile(ctx); !errors.As(err, &recErr) || !strings.Contains(recErr.Reason, "local model server ports") {
 		t.Fatalf("expected local ports ErrRecreateNeeded, got %v", err)
 	}
 }
@@ -2897,7 +2897,7 @@ func TestMicrosandboxVerifySealedWorkspaceAndRecover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := instRaw.(plugins.RecoverableInstance).Recover(ctx); err == nil || !strings.Contains(err.Error(), "en clair") {
+		if err := instRaw.(plugins.RecoverableInstance).Recover(ctx); err == nil || !strings.Contains(err.Error(), "plaintext") {
 			t.Fatalf("Recover(raw MISTRAL_API_KEY) = %v, want plaintext refusal", err)
 		}
 	})
@@ -3025,7 +3025,7 @@ func TestMicrosandboxBeforeCreateBindingsUnresolvedAndGitHubOriginRetention(t *t
 		// Simulate transient keychain lock on an already-running strict sandbox:
 		// Reconcile must succeed as a no-op without triggering ErrRecreateNeeded
 		// or calling ModifyNextStart / RemoveSecrets.
-		transientErr := errors.New("trousseau verrouillé")
+		transientErr := errors.New("keychain locked")
 		instTransient, err := p.Open(plugins.RuntimeOpenSpec{
 			InstanceName:            "proj-transient",
 			StateDir:                stateDir,

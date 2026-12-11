@@ -72,9 +72,9 @@ func New(defaultServerURL string) *Plugin {
 func (p *Plugin) Meta() plugins.PluginMeta {
 	return plugins.PluginMeta{
 		ID:          PluginID,
-		DisplayName: "Passerelle codebox-server",
-		Description: "Résout les secrets de développement en mémoire depuis une passerelle HTTPS codebox-server.",
-		TrustNotice: "Les valeurs de secrets sont récupérées en mémoire via HTTPS auprès de la passerelle configurée à l'aide de votre session hôte.",
+		DisplayName: catalog.T("meta.display_name"),
+		Description: catalog.T("meta.description"),
+		TrustNotice: catalog.T("meta.trust_notice"),
 	}
 }
 
@@ -88,22 +88,22 @@ func (p *Plugin) ConfigFields() []plugins.FieldSpec {
 	return []plugins.FieldSpec{
 		{
 			Key:         "projectId",
-			Label:       "Identifiant de projet (UUIDv4)",
-			Description: "Identifiant canonique du projet déclaré auprès de la passerelle.",
+			Label:       catalog.T("field.projectId.label"),
+			Description: catalog.T("field.projectId.description"),
 			Kind:        plugins.FieldString,
 			Required:    true,
 		},
 		{
 			Key:         "serverUrl",
-			Label:       "URL HTTPS de la passerelle",
-			Description: "Adresse HTTPS absolue de codebox-server (remplace CODEBOX_SERVER_URL).",
+			Label:       catalog.T("field.serverUrl.label"),
+			Description: catalog.T("field.serverUrl.description"),
 			Kind:        plugins.FieldURL,
 			EnvVar:      serverURLEnvVar,
 		},
 		{
 			Key:         "scope",
-			Label:       "Portée de résolution",
-			Description: "Portée optionnelle transmise à l'API de résolution de la passerelle.",
+			Label:       catalog.T("field.scope.label"),
+			Description: catalog.T("field.scope.description"),
 			Kind:        plugins.FieldString,
 			Advanced:    true,
 		},
@@ -118,7 +118,7 @@ func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plu
 	}
 	var cfg Config
 	if err := storeutil.DecodeStrictJSON(rawCfg, &cfg); err != nil {
-		return nil, fmt.Errorf("configuration de la passerelle de secrets invalide : %w", err)
+		return nil, fmt.Errorf("invalid secret gateway configuration: %w", err)
 	}
 	if err := secrets.ValidateProjectID(cfg.ProjectID); err != nil {
 		return nil, err
@@ -128,15 +128,15 @@ func (p *Plugin) Open(ctx context.Context, rawCfg json.RawMessage, hostStore plu
 		return nil, err
 	}
 	if hostStore == nil {
-		return nil, errors.New("un trousseau d'identifiants hôte est requis pour lire la session de passerelle")
+		return nil, errors.New("host credential store is required to read the gateway session")
 	}
 	token, err := hostStore.Get(ctx, CredentialGatewaySession)
 	if err != nil {
-		return nil, fmt.Errorf("session de passerelle absente ; lancez 'codebox secrets login' : %w", err)
+		return nil, fmt.Errorf("missing gateway session; run 'codebox secrets login': %w", err)
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, errors.New("aucune session de passerelle ; lancez 'codebox secrets login'")
+		return nil, errors.New("no gateway session; run 'codebox secrets login'")
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -163,11 +163,11 @@ func (p *Plugin) resolveServerURL(explicit string) (string, *url.URL, error) {
 		raw = strings.TrimSpace(p.DefaultServerURL)
 	}
 	if raw == "" {
-		return "", nil, fmt.Errorf("%w : URL de la passerelle absente (définissez CODEBOX_SERVER_URL)", plugins.ErrSecretSourceUnconfigured)
+		return "", nil, fmt.Errorf("%w: missing gateway URL (set CODEBOX_SERVER_URL)", plugins.ErrSecretSourceUnconfigured)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", nil, errors.New("l'URL de la passerelle doit être une URL https absolue sans identifiants, paramètres de requête ni fragment")
+		return "", nil, errors.New("gateway URL must be an absolute https URL without userinfo, query parameters, or fragment")
 	}
 	u.Scheme = "https"
 	u.Path = strings.TrimSuffix(u.Path, "/")
@@ -200,7 +200,7 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 	seenComponent := make(map[string]bool, len(requests))
 	for _, req := range requests {
 		if strings.TrimSpace(req.Identity.Component) == "" || strings.TrimSpace(req.Identity.Name) == "" {
-			return nil, fmt.Errorf("identité de secret de projet invalide : %s", req.Identity.String())
+			return nil, fmt.Errorf("invalid project secret identity: %s", req.Identity.String())
 		}
 		if !seenComponent[req.Identity.Component] {
 			seenComponent[req.Identity.Component] = true
@@ -213,17 +213,17 @@ func (s *Source) ResolveProjectSecretValues(ctx context.Context, requests []plug
 		return nil, err
 	}
 	if resolved.ProjectID != "" && resolved.ProjectID != s.projectID {
-		return nil, fmt.Errorf("la passerelle a renvoyé un lot pour le projet inattendu %q", resolved.ProjectID)
+		return nil, fmt.Errorf("gateway returned a bundle for unexpected project %q", resolved.ProjectID)
 	}
 
 	for _, req := range requests {
 		vars, ok := resolved.Components[req.Identity.Component]
 		if !ok {
-			return nil, fmt.Errorf("le lot de secrets de la passerelle ne contient pas le composant %s (révision %d)", req.Identity.Component, resolved.Revision)
+			return nil, fmt.Errorf("gateway secret bundle is missing component %s (revision %d)", req.Identity.Component, resolved.Revision)
 		}
 		value, ok := vars[req.Identity.Name]
 		if !ok {
-			return nil, fmt.Errorf("le lot de secrets de la passerelle ne contient pas la variable %s dans %s (révision %d)", req.Identity.Name, req.Identity.Component, resolved.Revision)
+			return nil, fmt.Errorf("gateway secret bundle is missing variable %s in %s (revision %d)", req.Identity.Name, req.Identity.Component, resolved.Revision)
 		}
 		out[req.Identity] = plugins.ProjectSecretValue{
 			Value:     value,
@@ -241,7 +241,7 @@ func (s *Source) resolveBundle(ctx context.Context, components []string) (secret
 		Components: components,
 	})
 	if err != nil {
-		return out, fmt.Errorf("échec de l'encodage de la requête vers la passerelle : %w", err)
+		return out, fmt.Errorf("failed to encode gateway request: %w", err)
 	}
 	endpoint := s.baseURL + "/v1/projects/" + url.PathEscape(s.projectID) + "/resolve"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -254,22 +254,22 @@ func (s *Source) resolveBundle(ctx context.Context, components []string) (secret
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("passerelle injoignable : %w", err)
+		return out, fmt.Errorf("gateway unreachable: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return out, fmt.Errorf("réponse de la passerelle illisible : %w", err)
+		return out, fmt.Errorf("could not read gateway response: %w", err)
 	}
 	if len(raw) > maxResponseBytes {
-		return out, errors.New("la réponse de la passerelle dépasse la taille maximale autorisée")
+		return out, errors.New("gateway response exceeds maximum allowed size")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return out, decodeAPIError(resp.StatusCode, raw)
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, fmt.Errorf("la réponse de la passerelle n'est pas du JSON valide : %w", err)
+		return out, fmt.Errorf("gateway response is not valid JSON: %w", err)
 	}
 	return out, nil
 }
@@ -277,9 +277,9 @@ func (s *Source) resolveBundle(ctx context.Context, components []string) (secret
 func decodeAPIError(status int, raw []byte) error {
 	var apiErr secrets.APIError
 	if err := json.Unmarshal(raw, &apiErr); err == nil && apiErr.Code != "" {
-		return fmt.Errorf("passerelle %d : %w", status, apiErr)
+		return fmt.Errorf("gateway %d: %w", status, apiErr)
 	}
-	return fmt.Errorf("la passerelle a renvoyé HTTP %d", status)
+	return fmt.Errorf("gateway returned HTTP %d", status)
 }
 
 func trustedOriginHTTPClient(trusted *url.URL, client *http.Client) *http.Client {
@@ -287,10 +287,10 @@ func trustedOriginHTTPClient(trusted *url.URL, client *http.Client) *http.Client
 	previous := cloned.CheckRedirect
 	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
-			return errors.New("arrêt après 10 redirections de la passerelle")
+			return errors.New("stopped after 10 gateway redirects")
 		}
 		if !sameOrigin(trusted, req.URL) {
-			return errors.New("redirection refusée hors de l'origine de confiance de la passerelle")
+			return errors.New("refused redirect outside trusted gateway origin")
 		}
 		if previous != nil {
 			return previous(req, via)

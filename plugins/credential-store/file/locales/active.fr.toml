@@ -1,0 +1,8 @@
+"meta.display_name" = "Fichier d'identifiants (secours)"
+"meta.description" = "Stockage local dans un fichier JSON réservé à votre utilisateur (permissions 0600), créé uniquement sur consentement explicite."
+"meta.trust_notice" = "Ce trousseau de secours stocke les identifiants en clair dans un fichier réservé à votre utilisateur (0600) ; il n'est jamais créé sans consentement explicite."
+
+"field.path.label" = "Chemin du fichier d'identifiants"
+"field.path.description" = "Emplacement personnalisé du fichier JSON réservé à votre utilisateur."
+"field.createOnConsent.label" = "Autoriser la création sur consentement"
+"field.createOnConsent.description" = "Permet de créer le fichier lors d'une écriture après consentement explicite."

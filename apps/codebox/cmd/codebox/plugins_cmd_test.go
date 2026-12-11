@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/etalab-ia/codebox/packages/i18n"
+	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -131,5 +133,64 @@ func TestPluginsCmdEndToEndAndErrors(t *testing.T) {
 	})
 	if !strings.Contains(helpOut, "codebox plugins [--json]") {
 		t.Fatalf("unexpected plugins --help output:\n%s", helpOut)
+	}
+}
+
+func TestPluginsCmdLocalizesMetadataAcrossLanguages(t *testing.T) {
+	_, _ = setupTestEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+	readReport := func(lang string) PluginsReport {
+		t.Helper()
+		out := captureStdout(t, func() {
+			code, err := run([]string{"--lang", lang, "plugins", "--json"})
+			if err != nil || code != 0 {
+				t.Fatalf("run(--lang %s plugins --json) = (%d, %v)", lang, code, err)
+			}
+		})
+		var report PluginsReport
+		if err := json.Unmarshal([]byte(out), &report); err != nil {
+			t.Fatalf("unmarshal plugins JSON (%s): %v\n%s", lang, err, out)
+		}
+		return report
+	}
+
+	en := readReport("en")
+	fr := readReport("fr")
+
+	findByID := func(entries []PluginAxisReport, id string) (PluginAxisReport, bool) {
+		for _, e := range entries {
+			if e.ID == id {
+				return e, true
+			}
+		}
+		return PluginAxisReport{}, false
+	}
+
+	enLocal, ok := findByID(en.Providers, "local")
+	if !ok {
+		t.Fatalf("missing local provider in en report: %+v", en.Providers)
+	}
+	frLocal, ok := findByID(fr.Providers, "local")
+	if !ok {
+		t.Fatalf("missing local provider in fr report: %+v", fr.Providers)
+	}
+	if enLocal.DisplayName == frLocal.DisplayName || enLocal.Description == frLocal.Description {
+		t.Fatalf("local provider metadata did not localize across en/fr: en=%+v fr=%+v", enLocal, frLocal)
+	}
+	if !strings.Contains(enLocal.DisplayName, "Local") || !strings.Contains(frLocal.DisplayName, "Serveur local") {
+		t.Fatalf("unexpected local provider display names: en=%q fr=%q", enLocal.DisplayName, frLocal.DisplayName)
+	}
+
+	enFile, ok := findByID(en.CredentialStores, "file")
+	if !ok {
+		t.Fatalf("missing file credential store in en report: %+v", en.CredentialStores)
+	}
+	frFile, ok := findByID(fr.CredentialStores, "file")
+	if !ok {
+		t.Fatalf("missing file credential store in fr report: %+v", fr.CredentialStores)
+	}
+	if enFile.DisplayName == frFile.DisplayName {
+		t.Fatalf("file store display name did not localize: en=%q fr=%q", enFile.DisplayName, frFile.DisplayName)
 	}
 }
