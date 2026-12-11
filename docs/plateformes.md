@@ -32,7 +32,7 @@ refuse donc explicitement cette combinaison plutôt que d'échouer plus tard, et
 un test le vérifie (`msbRuntimeArtifactFor`).
 
 Les cinq combinaisons prises en charge ont un hash SHA256 pinné dans
-`apps/codebox/internal/codebox/msb_runtime_install.go` : le runtime téléchargé est vérifié
+`plugins/runtime/microsandbox/runtime_install.go` : le runtime téléchargé est vérifié
 avant d'être extrait, et une version publiée différente n'est pas adoptée
 silencieusement.
 

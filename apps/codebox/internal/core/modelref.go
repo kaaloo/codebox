@@ -3,21 +3,21 @@ package core
 import (
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // ModelRef aliases plugin.ModelRef so callers importing internal/core work
 // directly with the shared typed model reference.
-type ModelRef = plugin.ModelRef
+type ModelRef = plugins.ModelRef
 
 // FormatModelRef constructs the canonical "<instanceID>/<modelID>" reference.
 func FormatModelRef(instanceID, modelID string) string {
-	return plugin.FormatModelRef(instanceID, modelID)
+	return plugins.FormatModelRef(instanceID, modelID)
 }
 
 // ParseStrictModelRef parses a canonical "<instanceID>/<modelID>" reference.
 func ParseStrictModelRef(raw string) (ModelRef, error) {
-	return plugin.ParseStrictModelRef(raw)
+	return plugins.ParseStrictModelRef(raw)
 }
 
 // Built-in provider kind identifiers retained for recognizing explicit
@@ -58,7 +58,7 @@ func IsBuiltinProviderKind(kind string) bool {
 
 // ProviderTargetsFromEndpoints builds ProviderTarget descriptors from resolved
 // plugin.InferenceEndpoints.
-func ProviderTargetsFromEndpoints(endpoints []plugin.InferenceEndpoint) []ProviderTarget {
+func ProviderTargetsFromEndpoints(endpoints []plugins.InferenceEndpoint) []ProviderTarget {
 	out := make([]ProviderTarget, 0, len(endpoints))
 	for _, ep := range endpoints {
 		inst := strings.TrimSpace(ep.InstanceID)
@@ -77,7 +77,7 @@ func ProviderTargetsFromEndpoints(endpoints []plugin.InferenceEndpoint) []Provid
 
 // ProviderTargetsFromConfigs builds ProviderTarget descriptors from configured
 // ProviderInstanceConfig entries.
-func ProviderTargetsFromConfigs(cfgs []plugin.ProviderInstanceConfig) []ProviderTarget {
+func ProviderTargetsFromConfigs(cfgs []plugins.ProviderInstanceConfig) []ProviderTarget {
 	out := make([]ProviderTarget, 0, len(cfgs))
 	for _, cfg := range cfgs {
 		kind := strings.TrimSpace(cfg.Kind)

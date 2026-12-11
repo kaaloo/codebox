@@ -4,6 +4,8 @@ id: "codebox-server"
 language: "go"
 layer: "application"
 stack: "backend"
+tags:
+  - "app"
 
 project:
   title: "codebox-server"

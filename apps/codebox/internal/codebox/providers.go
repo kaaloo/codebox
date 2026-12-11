@@ -96,7 +96,7 @@ func AllProviderAPIKeyEnvs() []string {
 // ProviderGuestAPIKeyEnv returns the deterministic guest environment variable
 // holding the API key for a provider instance. Default singletons keep their
 // standard names; custom instances derive CODEBOX_PROVIDER_<ID>_API_KEY
-// matching internal/plugins/provider/internal/openaihttp.GuestEnvForInstance.
+// matching packages/plugins/openaihttp.GuestEnvForInstance.
 func ProviderGuestAPIKeyEnv(kind ProviderKind, instanceID string) string {
 	id := strings.TrimSpace(instanceID)
 	if id == "" {

@@ -21,6 +21,8 @@ SPEC.loader.exec_module(UPDATER)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 REQUIRED_FILES = [
+    f"{UPDATER.PLUGIN_DIR}/go.mod",
+    f"{UPDATER.PLUGIN_DIR}/go.sum",
     "apps/codebox/go.mod",
     "apps/codebox/go.sum",
     UPDATER.RUNTIME_SOURCE,
@@ -126,7 +128,24 @@ class UpdateTest(unittest.TestCase):
             UPDATER.subprocess, "run", side_effect=self.fake_run
         ) as run:
             self.run_update()
-        self.assertEqual(run.call_count, 4)
+        self.assertEqual(run.call_count, 6)
+        called_modules = [Path(call.kwargs["cwd"]).relative_to(self.root).as_posix() for call in run.call_args_list]
+        self.assertEqual(
+            called_modules,
+            [
+                UPDATER.PLUGIN_DIR,
+                UPDATER.PLUGIN_DIR,
+                "apps/codebox",
+                "apps/codebox",
+                UPDATER.NATIVE_DIR,
+                UPDATER.NATIVE_DIR,
+            ],
+        )
+        for module in UPDATER.SDK_MODULES:
+            for manifest in ("go.mod", "go.sum"):
+                content = (self.root / module / manifest).read_text()
+                self.assertIn(f"v{self.version}", content, f"{module}/{manifest}")
+                self.assertNotIn(f"{UPDATER.SDK_MODULE} v{self.sdk_version}", content, f"{module}/{manifest}")
         runtime = (self.root / UPDATER.RUNTIME_SOURCE).read_text()
         runtime_test = (self.root / UPDATER.RUNTIME_TEST).read_text()
         self.assertIn(f'msbRuntimeVersion     = "{self.version}"', runtime)

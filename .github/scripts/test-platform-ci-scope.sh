@@ -45,6 +45,7 @@ check 'artifact visibility script runs artifact-handoff only' pull_request $'.gi
 
 # Self-modifying CI and release workflows always run full CI
 check 'ci.yml always runs full suite' pull_request $'.github/workflows/ci.yml\n' true true true
+check 'ci workspace helper always runs full suite' pull_request $'.github/scripts/ci_workspace.py\n.github/scripts/test_ci_workspace.py\n' true true true
 check 'release-please.yml always runs full suite' pull_request $'.github/workflows/release-please.yml\n' true true true
 check 'scope classifier itself always runs full suite' pull_request $'.github/scripts/platform-ci-scope.sh\n' true true true
 check 'scope classifier test always runs full suite' pull_request $'.github/scripts/test-platform-ci-scope.sh\n' true true true
@@ -59,6 +60,8 @@ check 'server deploy and e2e change runs check only' pull_request $'deploy/codeb
 check 'CLI change mixed with release metadata' pull_request $'.github/release-please/codebox-server.manifest.json\napps/codebox-server/CHANGELOG.md\napps/codebox/cmd/codebox/main.go\n' true true true
 check 'CLI change mixed with docs' pull_request $'docs/usage.md\napps/codebox/internal/codebox/harness.go\n' true true true
 check 'shared package change' pull_request $'packages/secrets/contract.go\n' true true true
+check 'plugin SDK package change' pull_request $'packages/plugins/registry.go\n' true true true
+check 'monorepo plugin change' pull_request $'plugins/runtime/microsandbox/microsandbox.go\n' true true true
 check 'server mixed with shared package runs full suite' pull_request $'apps/codebox-server/internal/gateway/server.go\npackages/secrets/contract.go\n' true true true
 check 'installer script runs full suite' pull_request $'scripts/install.sh\n' true true true
 check 'empty pull request diff fails closed' pull_request '' true true true

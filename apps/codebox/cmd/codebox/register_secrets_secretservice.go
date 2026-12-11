@@ -3,12 +3,12 @@
 package main
 
 import (
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/store/secretservice"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/credential-store/secretservice"
 )
 
 func init() {
-	registerPlugin(100, "secrets/store/secretservice", func(r *plugin.Registry) error {
+	registerPlugin(100, "secrets/store/secretservice", func(r *plugins.Registry) error {
 		return r.RegisterCredentialStore(secretservice.New())
 	})
 }

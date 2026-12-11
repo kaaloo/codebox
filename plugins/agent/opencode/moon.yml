@@ -1,0 +1,15 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-agent-opencode"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-agent"
+
+project:
+  title: "OpenCode Agent Plugin"
+  description: "OpenCode coding agent plugin and embedded guest assets."
+
+fileGroups:
+  sources:
+    - "assets/**/*"

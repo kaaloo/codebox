@@ -1,8 +1,9 @@
 // Package core implements codebox's runtime-, agent-, provider-, and
 // secret-source-agnostic orchestration and security policy enforcement.
 //
-// Core depends exclusively on internal/plugin and the Go standard library; it
-// never imports concrete plugins under internal/plugins/.
+// Core depends exclusively on packages/plugins (root package) and the Go
+// standard library; it never imports concrete plugins or plugin helper
+// subpackages.
 package core
 
 import (
@@ -11,13 +12,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // CanonicalCredentialRef derives the host-bound host-store reference
 // ("<kind>:<host>") for a keyed InferenceEndpoint. Keyless endpoints (such as
 // local loopback servers) have no credential reference and return "".
-func CanonicalCredentialRef(ep plugin.InferenceEndpoint) string {
+func CanonicalCredentialRef(ep plugins.InferenceEndpoint) string {
 	if !ep.RequiresKey || len(ep.AllowHosts) == 0 {
 		return ""
 	}
@@ -31,7 +32,7 @@ func CanonicalCredentialRef(ep plugin.InferenceEndpoint) string {
 // ValidateCredentialRef enforces that an explicit credentialRef matches the
 // endpoint's provider kind and canonical allow-host, preventing cross-provider
 // or cross-host credential reuse. Keyless endpoints forbid any credentialRef.
-func ValidateCredentialRef(ep plugin.InferenceEndpoint, ref string) error {
+func ValidateCredentialRef(ep plugins.InferenceEndpoint, ref string) error {
 	trimmed := strings.TrimSpace(ref)
 	if !ep.RequiresKey {
 		if trimmed != "" {
@@ -56,7 +57,7 @@ func ValidateCredentialRef(ep plugin.InferenceEndpoint, ref string) error {
 // IsProviderCredentialRef reports whether ref has the canonical "<kind>:<host>"
 // syntax for a keyed provider plugin registered in reg. For fixed-endpoint
 // providers, host must match that provider's canonical fixed host.
-func IsProviderCredentialRef(reg *plugin.Registry, ref string) bool {
+func IsProviderCredentialRef(reg *plugins.Registry, ref string) bool {
 	if reg == nil || ref == "" || ref != strings.TrimSpace(ref) {
 		return false
 	}
@@ -64,7 +65,7 @@ func IsProviderCredentialRef(reg *plugin.Registry, ref string) bool {
 	if !found || kind == "" || host == "" || host != strings.ToLower(host) {
 		return false
 	}
-	if !plugin.IsDNSName(host) {
+	if !plugins.IsDNSName(host) {
 		return false
 	}
 	p, err := reg.Provider(kind)
@@ -72,7 +73,7 @@ func IsProviderCredentialRef(reg *plugin.Registry, ref string) bool {
 		return false
 	}
 	if p.Capabilities().FixedEndpoint {
-		ep, err := p.Resolve(plugin.ProviderInstanceConfig{Kind: kind})
+		ep, err := p.Resolve(plugins.ProviderInstanceConfig{Kind: kind})
 		if err != nil || len(ep.AllowHosts) == 0 {
 			return false
 		}
@@ -85,7 +86,7 @@ func IsProviderCredentialRef(reg *plugin.Registry, ref string) bool {
 // enforces multi-instance, host-disjointness, env-uniqueness, and
 // host-bound credentialRef invariants, and translates host-loopback ports via
 // rt when a runtime is provided.
-func ResolveProviderEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, configs []plugin.ProviderInstanceConfig) ([]plugin.InferenceEndpoint, error) {
+func ResolveProviderEndpoints(reg *plugins.Registry, rt plugins.RuntimePlugin, configs []plugins.ProviderInstanceConfig) ([]plugins.InferenceEndpoint, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("registre de plugins manquant")
 	}
@@ -99,7 +100,7 @@ func ResolveProviderEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, con
 	seenGuestEnvs := make(map[string]string, len(configs))
 	seenLocalPorts := make(map[int]string, len(configs))
 
-	out := make([]plugin.InferenceEndpoint, 0, len(configs))
+	out := make([]plugins.InferenceEndpoint, 0, len(configs))
 	for _, cfg := range configs {
 		p, err := reg.Provider(cfg.Kind)
 		if err != nil {
@@ -120,7 +121,7 @@ func ResolveProviderEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, con
 		if ep.Kind == "" {
 			ep.Kind = cfg.Kind
 		}
-		if err := plugin.ValidatePluginID(ep.InstanceID); err != nil {
+		if err := plugins.ValidatePluginID(ep.InstanceID); err != nil {
 			return nil, fmt.Errorf("identifiant d'instance du fournisseur %q invalide : %w", cfg.Kind, err)
 		}
 		if seenInstances[ep.InstanceID] {
@@ -171,7 +172,7 @@ func ResolveProviderEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, con
 			normalizedHosts := make([]string, 0, len(ep.AllowHosts))
 			for _, rawHost := range ep.AllowHosts {
 				host := strings.ToLower(strings.TrimSpace(rawHost))
-				if !plugin.IsDNSName(host) {
+				if !plugins.IsDNSName(host) {
 					return nil, fmt.Errorf("le fournisseur %q déclare un hôte autorisé invalide %q", ep.InstanceID, rawHost)
 				}
 				if prev, dup := seenKeyedHosts[host]; dup {
@@ -201,7 +202,7 @@ func ResolveProviderEndpoints(reg *plugin.Registry, rt plugin.RuntimePlugin, con
 // ValidateProjectProviders prevents a repository-controlled project manifest
 // from redirecting an unpinned host credential to an arbitrary endpoint or
 // opening an unapproved host-loopback port without host-local consent.
-func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs []plugin.ProviderInstanceConfig) error {
+func ValidateProjectProviders(reg *plugins.Registry, projectConfigs, userConfigs []plugins.ProviderInstanceConfig) error {
 	if len(projectConfigs) == 0 {
 		return nil
 	}
@@ -273,7 +274,7 @@ func ValidateProjectProviders(reg *plugin.Registry, projectConfigs, userConfigs 
 	return nil
 }
 
-func unpinnedApprovalKey(credKind plugin.CredentialKind, instanceID, guestEnv, host string) string {
+func unpinnedApprovalKey(credKind plugins.CredentialKind, instanceID, guestEnv, host string) string {
 	return string(credKind) + "\x00" + strings.TrimSpace(instanceID) + "\x00" + strings.TrimSpace(guestEnv) + "\x00" + strings.ToLower(strings.TrimSpace(host))
 }
 
@@ -282,8 +283,8 @@ func unpinnedApprovalKey(credKind plugin.CredentialKind, instanceID, guestEnv, h
 // GitHub), enforcing disjoint AllowHosts and GuestEnvs across the full set and
 // propagating provider AllowHosts to optional bindings' AllowPlaceholderFor so
 // inert placeholders in agent outputs do not trigger proxy 403 errors.
-func BuildProviderSecretBindings(endpoints []plugin.InferenceEndpoint, optionalBindings []plugin.SecretBinding) ([]plugin.SecretBinding, error) {
-	bindings := make([]plugin.SecretBinding, 0, len(endpoints)+len(optionalBindings))
+func BuildProviderSecretBindings(endpoints []plugins.InferenceEndpoint, optionalBindings []plugins.SecretBinding) ([]plugins.SecretBinding, error) {
+	bindings := make([]plugins.SecretBinding, 0, len(endpoints)+len(optionalBindings))
 	seenHosts := make(map[string]string)
 	seenEnvs := make(map[string]bool)
 	providerHostSet := make(map[string]bool)
@@ -306,7 +307,7 @@ func BuildProviderSecretBindings(endpoints []plugin.InferenceEndpoint, optionalB
 		hosts := make([]string, 0, len(ep.AllowHosts))
 		for _, rawHost := range ep.AllowHosts {
 			host := strings.ToLower(strings.TrimSpace(rawHost))
-			if !plugin.IsDNSName(host) {
+			if !plugins.IsDNSName(host) {
 				return nil, fmt.Errorf("hôte autorisé invalide %q pour %q", rawHost, ep.InstanceID)
 			}
 			if prev, dup := seenHosts[host]; dup {
@@ -318,7 +319,7 @@ func BuildProviderSecretBindings(endpoints []plugin.InferenceEndpoint, optionalB
 		}
 
 		kind := effectiveCredentialKind(ep)
-		bindings = append(bindings, plugin.SecretBinding{
+		bindings = append(bindings, plugins.SecretBinding{
 			Kind:       kind,
 			GuestEnv:   ep.GuestAPIKeyEnv,
 			AllowHosts: hosts,
@@ -340,7 +341,7 @@ func BuildProviderSecretBindings(endpoints []plugin.InferenceEndpoint, optionalB
 		normalizedHosts := make([]string, 0, len(opt.AllowHosts))
 		for _, rawHost := range opt.AllowHosts {
 			host := strings.ToLower(strings.TrimSpace(rawHost))
-			if !plugin.IsDNSName(host) {
+			if !plugins.IsDNSName(host) {
 				return nil, fmt.Errorf("hôte autorisé invalide %q pour %s", rawHost, opt.GuestEnv)
 			}
 			if prev, dup := seenHosts[host]; dup {
@@ -361,16 +362,16 @@ func BuildProviderSecretBindings(endpoints []plugin.InferenceEndpoint, optionalB
 	return bindings, nil
 }
 
-func effectiveCredentialKind(ep plugin.InferenceEndpoint) plugin.CredentialKind {
+func effectiveCredentialKind(ep plugins.InferenceEndpoint) plugins.CredentialKind {
 	if ref := strings.TrimSpace(ep.CredentialRef); ref != "" {
-		return plugin.CredentialKind(ref)
+		return plugins.CredentialKind(ref)
 	}
 	if ep.InstanceID != ep.Kind {
 		if canonical := CanonicalCredentialRef(ep); canonical != "" {
-			return plugin.CredentialKind(canonical)
+			return plugins.CredentialKind(canonical)
 		}
 	}
-	return plugin.CredentialKind(ep.Kind)
+	return plugins.CredentialKind(ep.Kind)
 }
 
 func mergePlaceholderHosts(existing []string, providerHosts, ownHosts map[string]bool) []string {

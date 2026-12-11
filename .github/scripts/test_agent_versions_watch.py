@@ -716,10 +716,12 @@ class WorkflowGuardrailsTest(unittest.TestCase):
             "steps.existing-pr.outputs.pr_number == ''",
             '["microsandbox", "opencode", "pi"]',
             'cron: "0 9 * * 1"',
-            "apps/codebox/tests/integration/opencode/run.sh",
+            "python3 .github/scripts/ci_workspace.py test-upstream-update",
             "python3 .github/scripts/agent_versions_watch.py supersede",
         ):
             self.assertIn(required, workflow)
+        ci_ws = (REPO_ROOT / ".github/scripts/ci_workspace.py").read_text()
+        self.assertIn("apps/codebox/tests/integration/opencode/run.sh", ci_ws)
         # Job-level `if:` (4-space indent, evaluated before strategy.matrix)
         # cannot reference `matrix.*` without causing a GitHub Actions startup_failure.
         jobs_section = workflow.split("\njobs:\n", 1)[1]

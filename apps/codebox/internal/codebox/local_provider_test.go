@@ -369,3 +369,9 @@ func TestDetectLocalModelServersProbesConcurrently(t *testing.T) {
 		t.Fatalf("DetectLocalModelServers with stalled earlier ports = %+v, want llama.cpp on 8080", found)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}

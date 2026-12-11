@@ -12,7 +12,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // authCmd implements `codebox auth <subcommand>` (P08): global credentials
@@ -135,7 +135,7 @@ func parseAuthArgsWithInvocation(inv InvocationContext, args []string) (codebox.
 	return kind, stdin, inv, nil
 }
 
-func isKnownAuthCredentialKind(reg *plugin.Registry, raw string) bool {
+func isKnownAuthCredentialKind(reg *plugins.Registry, raw string) bool {
 	if raw == string(codebox.CredentialGithub) || raw == string(codebox.CredentialContext7) {
 		return true
 	}
@@ -145,7 +145,7 @@ func isKnownAuthCredentialKind(reg *plugin.Registry, raw string) bool {
 	return core.IsProviderCredentialRef(reg, raw)
 }
 
-func formatKnownAuthKinds(reg *plugin.Registry) string {
+func formatKnownAuthKinds(reg *plugins.Registry) string {
 	var names []string
 	for _, p := range reg.Providers() {
 		if p.Capabilities().RequiresAPIKey {
@@ -158,7 +158,7 @@ func formatKnownAuthKinds(reg *plugin.Registry) string {
 
 type pluginCredentialStoreAdapter struct {
 	id    string
-	inner plugin.CredentialStore
+	inner plugins.CredentialStore
 }
 
 func (a pluginCredentialStoreAdapter) Kind() string {
@@ -169,20 +169,20 @@ func (a pluginCredentialStoreAdapter) Kind() string {
 }
 
 func (a pluginCredentialStoreAdapter) Put(ctx context.Context, kind codebox.CredentialKind, value string) error {
-	return a.inner.Put(ctx, plugin.CredentialKind(kind), value)
+	return a.inner.Put(ctx, plugins.CredentialKind(kind), value)
 }
 
 func (a pluginCredentialStoreAdapter) Get(ctx context.Context, kind codebox.CredentialKind) (string, error) {
-	v, err := a.inner.Get(ctx, plugin.CredentialKind(kind))
-	if errors.Is(err, plugin.ErrCredentialNotFound) {
+	v, err := a.inner.Get(ctx, plugins.CredentialKind(kind))
+	if errors.Is(err, plugins.ErrCredentialNotFound) {
 		return "", codebox.ErrCredentialNotFound
 	}
 	return v, err
 }
 
 func (a pluginCredentialStoreAdapter) Remove(ctx context.Context, kind codebox.CredentialKind) error {
-	err := a.inner.Remove(ctx, plugin.CredentialKind(kind))
-	if errors.Is(err, plugin.ErrCredentialNotFound) {
+	err := a.inner.Remove(ctx, plugins.CredentialKind(kind))
+	if errors.Is(err, plugins.ErrCredentialNotFound) {
 		return codebox.ErrCredentialNotFound
 	}
 	return err
@@ -193,7 +193,7 @@ func (a pluginCredentialStoreAdapter) Verify(ctx context.Context) error {
 }
 
 func (a pluginCredentialStoreAdapter) Generation(ctx context.Context, kind codebox.CredentialKind) (string, error) {
-	return a.inner.Generation(ctx, plugin.CredentialKind(kind))
+	return a.inner.Generation(ctx, plugins.CredentialKind(kind))
 }
 
 // authStore resolves the store for an operation. Without --fallback it is
@@ -489,9 +489,9 @@ func revokeCredentialViaCore(ctx context.Context, inv InvocationContext, kind, s
 		StateDir:            codebox.DefaultStateDir(),
 		ActiveCredentialRef: activeRef,
 	}
-	return revoker.Revoke(ctx, plugin.RevokeRequest{
+	return revoker.Revoke(ctx, plugins.RevokeRequest{
 		Entry: kind,
-		Kind:  plugin.CredentialKind(kind),
+		Kind:  plugins.CredentialKind(kind),
 		Store: storeName,
 	})
 }

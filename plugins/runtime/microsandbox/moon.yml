@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-runtime-microsandbox"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-runtime"
+
+project:
+  title: "Microsandbox Runtime Plugin"
+  description: "Microsandbox libkrun microVM sandbox runtime plugin."

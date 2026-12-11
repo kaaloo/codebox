@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // PluginAxisReport is the JSON representation of one compiled-in plugin entry
@@ -64,7 +64,7 @@ func pluginsCmdWithInvocation(inv InvocationContext, args []string) (int, error)
 	return writePluginsReport(os.Stdout, inv.Registry, jsonOut)
 }
 
-func buildPluginsReport(reg *plugin.Registry) PluginsReport {
+func buildPluginsReport(reg *plugins.Registry) PluginsReport {
 	goos := reg.GOOS()
 	report := PluginsReport{
 		GOOS:             goos,
@@ -185,7 +185,7 @@ func buildPluginsReport(reg *plugin.Registry) PluginsReport {
 	return report
 }
 
-func writePluginsReport(w io.Writer, reg *plugin.Registry, jsonOut bool) (int, error) {
+func writePluginsReport(w io.Writer, reg *plugins.Registry, jsonOut bool) (int, error) {
 	report := buildPluginsReport(reg)
 	if jsonOut {
 		data, err := json.MarshalIndent(report, "", "  ")
@@ -241,7 +241,7 @@ func writePluginsReport(w io.Writer, reg *plugin.Registry, jsonOut bool) (int, e
 	return 0, nil
 }
 
-func runtimeCapabilityTags(c plugin.RuntimeCapabilities) []string {
+func runtimeCapabilityTags(c plugins.RuntimeCapabilities) []string {
 	tags := []string{
 		"workspace=" + string(c.WorkspaceMode),
 		"transport=" + string(c.SecretTransport),
@@ -270,7 +270,7 @@ func runtimeCapabilityTags(c plugin.RuntimeCapabilities) []string {
 	return tags
 }
 
-func agentCapabilityTags(c plugin.AgentCapabilities) []string {
+func agentCapabilityTags(c plugins.AgentCapabilities) []string {
 	protos := make([]string, 0, len(c.SupportedProtocols))
 	for _, p := range c.SupportedProtocols {
 		protos = append(protos, string(p))
@@ -299,7 +299,7 @@ func agentCapabilityTags(c plugin.AgentCapabilities) []string {
 	return tags
 }
 
-func providerCapabilityTags(c plugin.ProviderCapabilities) []string {
+func providerCapabilityTags(c plugins.ProviderCapabilities) []string {
 	var tags []string
 	if c.MultiInstance {
 		tags = append(tags, "multi-instance")

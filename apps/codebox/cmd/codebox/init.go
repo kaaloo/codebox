@@ -16,7 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -1039,7 +1039,7 @@ func initModelCompatibleWithProviders(model string, providerSettings []codebox.P
 	return initModelCompatibleWithProvidersWithRegistry(nil, model, providerSettings)
 }
 
-func initModelCompatibleWithProvidersWithRegistry(reg *plugin.Registry, model string, providerSettings []codebox.ProviderSettings) bool {
+func initModelCompatibleWithProvidersWithRegistry(reg *plugins.Registry, model string, providerSettings []codebox.ProviderSettings) bool {
 	if len(providerSettings) == 0 {
 		return false
 	}
@@ -2413,7 +2413,7 @@ func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
 	return gitHubRuntimeScreenWithRegistry(nil, runtime, title)
 }
 
-func gitHubRuntimeScreenWithRegistry(reg *plugin.Registry, runtime codebox.Runtime, title string) string {
+func gitHubRuntimeScreenWithRegistry(reg *plugins.Registry, runtime codebox.Runtime, title string) string {
 	name := string(runtime)
 	if name == "" {
 		name = string(wizardDefaultRuntime(reg))

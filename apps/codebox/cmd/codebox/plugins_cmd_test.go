@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func TestParseArgsPluginsSubcommand(t *testing.T) {
@@ -76,7 +76,7 @@ func TestWritePluginsReportTextAndJSON(t *testing.T) {
 
 	// 2. Simulated foreign OS: OS-restricted native stores become unsupported and
 	// the cross-platform file store becomes the fallback default.
-	foreignReg, err := newPluginRegistry(plugin.WithGOOS("plan9"))
+	foreignReg, err := newPluginRegistry(plugins.WithGOOS("plan9"))
 	if err != nil {
 		t.Fatalf("newPluginRegistry(plan9): %v", err)
 	}

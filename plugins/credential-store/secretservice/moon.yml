@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-credential-store-secretservice"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-credential-store"
+
+project:
+  title: "Linux Secret Service Credential Store Plugin"
+  description: "Linux Secret Service (secret-tool) credential store plugin."

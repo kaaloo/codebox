@@ -10,7 +10,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // exitIsTTYFn is the terminal probe for the exit screen and the apply flow.
@@ -141,7 +141,7 @@ var exitRecoveryChoiceFn = func(count int) (string, error) {
 // exitStopQuestion asks whether to stop the isolated machine, printing the
 // cost of each answer (issue #174). The default keeps it running: the resume
 // is immediate, at the price of the reserved memory.
-func exitStopQuestion(ctx context.Context, inst plugin.RuntimeInstance, cfg codebox.Config, rt codebox.Runtime, launch *codebox.LaunchUX) {
+func exitStopQuestion(ctx context.Context, inst plugins.RuntimeInstance, cfg codebox.Config, rt codebox.Runtime, launch *codebox.LaunchUX) {
 	if !exitIsTTYFn() {
 		fmt.Println("La sandbox reste démarrée ; lancez 'codebox stop' pour l'arrêter.")
 		return

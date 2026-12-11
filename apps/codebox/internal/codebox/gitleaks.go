@@ -423,3 +423,15 @@ func managedGitleaksTrusted(stateDir string, artifact gitleaksArtifact) bool {
 func archiveBaseName(name string) string {
 	return path.Base(strings.ReplaceAll(name, `\`, "/"))
 }
+
+func verifySHA256(r io.Reader, expected string) error {
+	hash := sha256.New()
+	if _, err := io.Copy(hash, r); err != nil {
+		return err
+	}
+	actual := fmt.Sprintf("%x", hash.Sum(nil))
+	if actual != strings.ToLower(expected) {
+		return fmt.Errorf("hash SHA-256 non concordant : obtenu %s, attendu %s", actual, expected)
+	}
+	return nil
+}

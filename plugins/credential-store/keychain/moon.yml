@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-credential-store-keychain"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-credential-store"
+
+project:
+  title: "macOS Keychain Credential Store Plugin"
+  description: "macOS Keychain credential store plugin."

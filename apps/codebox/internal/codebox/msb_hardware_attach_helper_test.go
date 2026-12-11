@@ -1,3 +1,5 @@
+//go:build !no_microsandbox
+
 package codebox
 
 import (
@@ -6,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 )
 
 // runMSBAttachHelper executes inside the re-exec'd test binary attached to a
@@ -17,9 +19,9 @@ import (
 func runMSBAttachHelper(sandbox string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	inst, err := msbplugin.New(msbplugin.WithClient(msbplugin.SDKClient{})).Open(plugin.RuntimeOpenSpec{
+	inst, err := msbplugin.New(msbplugin.WithClient(msbplugin.SDKClient{})).Open(plugins.RuntimeOpenSpec{
 		InstanceName: sandbox,
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "AttachInteractive helper open failed: %v\n", err)

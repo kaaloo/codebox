@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !no_microsandbox
 
 package codebox
 
@@ -19,9 +19,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
-	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
-	msb "github.com/superradcompany/microsandbox/sdk/go"
+	"github.com/etalab-ia/codebox/packages/plugins"
+	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 )
 
 const msbHardwareQualificationEnv = "CODEBOX_MSB_HARDWARE_QUALIFICATION"
@@ -30,7 +29,7 @@ const msbHardwareQualificationEnv = "CODEBOX_MSB_HARDWARE_QUALIFICATION"
 // so ordinary unit test runs never download the runtime or require a live
 // hypervisor. When opted in on a host with Linux /dev/kvm or macOS Apple
 // Silicon Hypervisor.framework, it exercises the production managed installer,
-// real libkrun microVM boot via internal/plugins/runtime/microsandbox,
+// real libkrun microVM boot via plugins/runtime/microsandbox,
 // sealed-workspace provisioning with .env canary exclusion, real
 // AttachInteractive PTY roundtrip, and stop/restart persistence.
 func TestMSBHardwareQualification(t *testing.T) {
@@ -65,19 +64,19 @@ func TestMSBHardwareQualification(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 
-	if err := ensureMSBRuntime(ctx, nil); err != nil {
+	if err := msbplugin.EnsureRuntime(ctx); err != nil {
 		t.Fatalf("managed runtime download and verification: %v", err)
 	}
-	binary, err := msbRuntimeBinary()
+	binary, err := msbplugin.RuntimeBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	version, err := installedMSBVersion(ctx, binary)
+	version, err := msbplugin.InstalledVersion(ctx, binary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != msbRuntimeVersion || msb.SDKVersion() != msbRuntimeVersion {
-		t.Fatalf("SDK/runtime/binary version mismatch: SDK=%s runtime=%s binary=%s", msb.SDKVersion(), msbRuntimeVersion, version)
+	if version != msbplugin.RuntimeVersion || msbplugin.SDKVersion() != msbplugin.RuntimeVersion {
+		t.Fatalf("SDK/runtime/binary version mismatch: SDK=%s runtime=%s binary=%s", msbplugin.SDKVersion(), msbplugin.RuntimeVersion, version)
 	}
 	t.Logf("managed SDK/runtime/binary version %s verified on %s/%s", version, runtime.GOOS, runtime.GOARCH)
 
@@ -91,7 +90,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 	defer func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cleanupCancel()
-		if err := client.Remove(cleanupCtx, name); err != nil && !msb.IsKind(err, msb.ErrSandboxNotFound) {
+		if err := client.Remove(cleanupCtx, name); err != nil && !msbplugin.IsSandboxNotFound(err) {
 			t.Errorf("remove owned qualification sandbox %s: %v", name, err)
 		}
 	}()
@@ -99,7 +98,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 	spec := msbplugin.SandboxSpec{
 		Name:            name,
 		Image:           "docker.io/library/alpine:3.22",
-		Isolation:       plugin.IsolationFull,
+		Isolation:       plugins.IsolationFull,
 		Env:             map[string]string{},
 		CPUs:            1,
 		MemoryMB:        512,
@@ -107,7 +106,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 		SealedWorkspace: true,
 		// The minimal Alpine image installs git via apk at startup; opt into
 		// the curated registries egress policy rather than strict-empty deny.
-		NetworkMode: plugin.NetworkModeRegistries,
+		NetworkMode: plugins.NetworkModeRegistries,
 		StartScript: "exec sleep 600\n",
 	}
 	if err := client.Create(ctx, spec); err != nil {
@@ -116,9 +115,9 @@ func TestMSBHardwareQualification(t *testing.T) {
 
 	// Open the production Microsandbox runtime plugin instance for the live VM.
 	stateDir := t.TempDir()
-	inst, err := msbplugin.New(msbplugin.WithClient(client)).Open(plugin.RuntimeOpenSpec{
+	inst, err := msbplugin.New(msbplugin.WithClient(client)).Open(plugins.RuntimeOpenSpec{
 		InstanceName: name,
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 		StateDir:     stateDir,
 	})
 	if err != nil {
@@ -199,29 +198,15 @@ func logMSBStartFailureDiagnostics(t *testing.T, ctx context.Context, msbHome, n
 			t.Log("/dev/kvm O_RDWR probe after Stop: OK")
 		}
 	}
-	h, err := msb.GetSandbox(ctx, name)
+	status, lines, err := msbplugin.DiagnosticSandboxLogs(ctx, name)
+	if status != "" {
+		t.Logf("sandbox status after failed Start: %s", status)
+	}
 	if err != nil {
-		t.Logf("GetSandbox(%q) for diagnostics: %v", name, err)
+		t.Logf("DiagnosticSandboxLogs(%q): %v", name, err)
 	} else {
-		defer func() { _ = h.Close() }()
-		if status, serr := h.Status(ctx); serr == nil {
-			t.Logf("sandbox status after failed Start: %s", status)
-		}
-		entries, lerr := h.Logs(ctx, msb.LogOptions{
-			Tail: 100,
-			Sources: []msb.LogSource{
-				msb.LogSourceSystem,
-				msb.LogSourceStderr,
-				msb.LogSourceStdout,
-				msb.LogSourceOutput,
-			},
-		})
-		if lerr != nil {
-			t.Logf("sandbox Logs(%q): %v", name, lerr)
-		} else {
-			for _, e := range entries {
-				t.Logf("sandbox log [%s]: %s", e.Source, strings.TrimSpace(e.Text()))
-			}
+		for _, line := range lines {
+			t.Logf("sandbox log %s", line)
 		}
 	}
 	_ = filepath.WalkDir(msbHome, func(path string, d os.DirEntry, werr error) error {

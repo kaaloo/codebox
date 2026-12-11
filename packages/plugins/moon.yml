@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugins"
+language: "go"
+layer: "library"
+tags:
+  - "sdk"
+
+project:
+  title: "Plugin Contracts and Utilities"
+  description: "Plugin contracts, deterministic registry, compatibility validation, and axis-scoped plugin helper subpackages."

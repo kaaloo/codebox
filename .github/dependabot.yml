@@ -15,10 +15,11 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     # The Microsandbox SDK is pinned to the hosted runtime: msbRuntimeVersion and
-    # the five archive digests in apps/codebox/internal/codebox/msb_runtime_install.go have to
-    # move with apps/codebox/go.mod, and TestMSBRuntimeVersionMatchesSDK fails CI whenever SDK
-    # version and runtime version drift apart, so an isolated Dependabot bump is
-    # always red. Upstream releases are detected by
+    # the five archive digests in plugins/runtime/microsandbox/runtime_install.go
+    # have to move in lockstep with plugins/runtime/microsandbox/go.mod and the
+    # indirect pin in apps/codebox/go.mod, and TestMSBRuntimeVersionMatchesSDK
+    # fails CI whenever SDK version and runtime version drift apart, so an
+    # isolated Dependabot bump is always red. Upstream releases are detected by
     # .github/workflows/upstream-versions-watch.yml, which prepares the coordinated
     # signed draft PR from verified attestation subjects (see issue #419).
     # The name is written exactly as declared in go.mod so the match is guaranteed;
@@ -37,6 +38,18 @@ updates:
         # One PR per week for all Go updates in apps/codebox.
         patterns: ["*"]
 
+  # Go: shared plugin contracts and utilities library.
+  - package-ecosystem: "gomod"
+    directory: "/packages/plugins"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go-plugins-pkg:
+        patterns: ["*"]
+
   # Go: shared secrets contract library.
   - package-ecosystem: "gomod"
     directory: "/packages/secrets"
@@ -47,6 +60,46 @@ updates:
     open-pull-requests-limit: 5
     groups:
       go-secrets-pkg:
+        patterns: ["*"]
+
+  # Go: pure-Go monorepo plugin modules.
+  - package-ecosystem: "gomod"
+    directories:
+      - "/plugins/agent/opencode"
+      - "/plugins/agent/pi"
+      - "/plugins/credential-store/file"
+      - "/plugins/credential-store/keychain"
+      - "/plugins/credential-store/secretservice"
+      - "/plugins/credential-store/wincred"
+      - "/plugins/provider/local"
+      - "/plugins/provider/mistral"
+      - "/plugins/provider/openaicompat"
+      - "/plugins/runtime/agentvm"
+      - "/plugins/secret-source/gateway"
+      - "/plugins/secret-source/local"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go-plugins:
+        group-by: "dependency-name"
+        patterns: ["*"]
+
+  # Go: Microsandbox runtime plugin module (SDK moves in lockstep with hosted
+  # runtime digests via upstream-versions-watch.yml, same rationale as /apps/codebox).
+  - package-ecosystem: "gomod"
+    directory: "/plugins/runtime/microsandbox"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "github.com/superradcompany/microsandbox/sdk/go"
+    groups:
+      go-plugin-microsandbox:
         patterns: ["*"]
 
   # Go: stateless codebox server service.

@@ -15,7 +15,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type launchTestRuntime struct {
@@ -23,7 +23,7 @@ type launchTestRuntime struct {
 	own        string
 	endpoint   string
 	running    []string
-	ports      map[string][]plugin.PortMapping
+	ports      map[string][]plugins.PortMapping
 	reconcile  func() error
 	onStart    func() error
 	onRestart  func() error
@@ -34,33 +34,33 @@ type launchTestRuntime struct {
 	agentRan   bool
 }
 
-func (r *launchTestRuntime) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: r.id, DisplayName: r.id}
+func (r *launchTestRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: r.id, DisplayName: r.id}
 }
-func (r *launchTestRuntime) Capabilities() plugin.RuntimeCapabilities {
-	return plugin.RuntimeCapabilities{
-		WorkspaceMode:       plugin.WorkspaceSealed,
-		SecretTransport:     plugin.SecretTransportProxy,
+func (r *launchTestRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:       plugins.WorkspaceSealed,
+		SecretTransport:     plugins.SecretTransportProxy,
 		SupportsBackendMode: true,
 		SupportsPortForward: true,
 		SupportsReconcile:   r.reconcile != nil,
 	}
 }
 func (r *launchTestRuntime) SupportedOS() []string                         { return nil }
-func (r *launchTestRuntime) ConfigFields() []plugin.FieldSpec              { return nil }
+func (r *launchTestRuntime) ConfigFields() []plugins.FieldSpec             { return nil }
 func (r *launchTestRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
 func (r *launchTestRuntime) RunningInstances(context.Context) ([]string, error) {
 	return append([]string(nil), r.running...), nil
 }
 func (r *launchTestRuntime) StopInstance(context.Context, string) error { return nil }
-func (r *launchTestRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (r *launchTestRuntime) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 func (r *launchTestRuntime) GuestLoopbackURL(int) (string, error) { return "", nil }
-func (r *launchTestRuntime) InstancePortMappings(_ context.Context, name string) ([]plugin.PortMapping, error) {
+func (r *launchTestRuntime) InstancePortMappings(_ context.Context, name string) ([]plugins.PortMapping, error) {
 	return r.ports[name], nil
 }
-func (r *launchTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (r *launchTestRuntime) Open(spec plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	inst := &launchTestInstance{rt: r, spec: spec}
 	if r.reconcile != nil {
 		return &launchTestReconcilerInstance{launchTestInstance: inst}, nil
@@ -70,7 +70,7 @@ func (r *launchTestRuntime) Open(spec plugin.RuntimeOpenSpec) (plugin.RuntimeIns
 
 type launchTestInstance struct {
 	rt   *launchTestRuntime
-	spec plugin.RuntimeOpenSpec
+	spec plugins.RuntimeOpenSpec
 }
 
 func (i *launchTestInstance) PluginID() string { return i.rt.id }
@@ -110,7 +110,7 @@ func (i *launchTestInstance) IsRunning(context.Context) (bool, error)  { return 
 func (i *launchTestInstance) Endpoint(context.Context) (string, error) { return i.rt.endpoint, nil }
 func (i *launchTestInstance) Status(context.Context) (string, error)   { return "running", nil }
 func (i *launchTestInstance) WaitReady(context.Context) error          { return nil }
-func (i *launchTestInstance) Session(context.Context) (plugin.GuestSession, error) {
+func (i *launchTestInstance) Session(context.Context) (plugins.GuestSession, error) {
 	return &launchTestSession{rt: i.rt}, nil
 }
 
@@ -126,11 +126,11 @@ func (i *launchTestReconcilerInstance) Reconcile(context.Context) error {
 type launchTestSession struct{ rt *launchTestRuntime }
 
 func (s *launchTestSession) WorkspacePath() string { return "/workspace" }
-func (s *launchTestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (s *launchTestSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
-func (s *launchTestSession) ExecShell(context.Context, string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (s *launchTestSession) ExecShell(context.Context, string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
 func (s *launchTestSession) ExecInteractive(context.Context, string, map[string]string, string, ...string) error {
 	s.rt.agentRan = true
@@ -144,12 +144,12 @@ func (s *launchTestSession) WriteBytes(context.Context, []byte, string, os.FileM
 	return nil
 }
 
-func newLaunchTestDispatcher(t *testing.T, cfg codebox.Config, instance string, rts ...plugin.RuntimePlugin) *core.Dispatcher {
+func newLaunchTestDispatcher(t *testing.T, cfg codebox.Config, instance string, rts ...plugins.RuntimePlugin) *core.Dispatcher {
 	t.Helper()
 	reg := buildSyntheticRegistry(t, rts...)
-	var ports []plugin.PortMapping
+	var ports []plugins.PortMapping
 	for _, pm := range cfg.Ports {
-		ports = append(ports, plugin.PortMapping{Host: pm.Host, Guest: pm.Guest})
+		ports = append(ports, plugins.PortMapping{Host: pm.Host, Guest: pm.Guest})
 	}
 	d, err := core.NewDispatcher(reg, core.ProjectLaunchContext{
 		RuntimeID:       rts[0].Meta().ID,
@@ -157,19 +157,19 @@ func newLaunchTestDispatcher(t *testing.T, cfg codebox.Config, instance string, 
 		InstanceName:    instance,
 		ProjectRoot:     t.TempDir(),
 		StateDir:        t.TempDir(),
-		Isolation:       plugin.Isolation(cfg.Isolation),
+		Isolation:       plugins.Isolation(cfg.Isolation),
 		Ports:           ports,
 		PortsConfigured: cfg.PortsConfigured,
 		StartTimeout:    cfg.StartTimeout,
-		Endpoints: []plugin.InferenceEndpoint{{
+		Endpoints: []plugins.InferenceEndpoint{{
 			InstanceID:     "openai-compatible",
 			Kind:           "openai-compatible",
 			DisplayName:    "OpenAI Compatible",
-			Protocol:       plugin.ProtocolOpenAICompletions,
+			Protocol:       plugins.ProtocolOpenAICompletions,
 			GuestBaseURL:   "https://api.example.test/v1",
 			RequiresKey:    true,
 			GuestAPIKeyEnv: "OPENAI_COMPATIBLE_API_KEY",
-			Models:         []plugin.ModelSpec{{Alias: "test-model", APIModelID: "test-model", Name: "Test"}},
+			Models:         []plugins.ModelSpec{{Alias: "test-model", APIModelID: "test-model", Name: "Test"}},
 		}},
 	})
 	if err != nil {
@@ -374,7 +374,7 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 		recoverCalled = true
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugins.RuntimeInstance, error) {
 		recreateCalled = true
 		return nil, nil
 	}
@@ -392,7 +392,7 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-test-recreate"}
 	d := newLaunchTestDispatcher(t, cfg, "cb-test-recreate", rt)
 	host := codebox.NewSealedGuestHost(cfg, "cb-test-recreate", codebox.ManagedOverlay{}, nil, true)
-	recreateErr := &plugin.ErrRecreateNeeded{
+	recreateErr := &plugins.ErrRecreateNeeded{
 		RuntimeID: string(codebox.RuntimeMicrosandbox),
 		Instance:  "cb-test-recreate",
 		Reason:    "le serveur de modèles local a été activé sur le port 11434 (élément fixé à la création)",
@@ -457,7 +457,7 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 		return true, nil
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugins.RuntimeInstance, error) {
 		recreateCalled = true
 		return nil, nil
 	}
@@ -466,7 +466,7 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 	rt := &launchTestRuntime{id: string(codebox.RuntimeMicrosandbox), own: "cb-test-trust"}
 	d := newLaunchTestDispatcher(t, cfg, "cb-test-trust", rt)
 	host := codebox.NewSealedGuestHost(cfg, "cb-test-trust", codebox.ManagedOverlay{}, nil, true)
-	recreateErr := &plugin.ErrRecreateNeeded{
+	recreateErr := &plugins.ErrRecreateNeeded{
 		RuntimeID: string(codebox.RuntimeMicrosandbox),
 		Instance:  "cb-test-trust",
 		Reason:    "la mémoire de la sandbox a changé",
@@ -531,7 +531,7 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	launchRecreateRecoverFn = func(context.Context, *core.Dispatcher, *codebox.SealedGuestHost, codebox.Config, string, string) {}
 	confirmLaunchRecreateFn = func(string) (bool, error) { return true, nil }
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugin.RuntimeInstance, error) {
+	launchRecreateRunFn = func(context.Context, *core.Dispatcher, string) (plugins.RuntimeInstance, error) {
 		recreateCalled = true
 		return nil, nil
 	}
@@ -547,7 +547,7 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 		id:      string(codebox.RuntimeMicrosandbox),
 		own:     "cb-proj-a",
 		running: []string{"cb-proj-b"},
-		ports: map[string][]plugin.PortMapping{
+		ports: map[string][]plugins.PortMapping{
 			"cb-proj-a": {{Host: 8081, Guest: 8081}}, // old persisted port
 			"cb-proj-b": {{Host: 8080, Guest: 8080}}, // collides with A's desired port
 		},
@@ -555,7 +555,7 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	avmRT := &launchTestRuntime{id: string(codebox.RuntimeAgentVM), own: "opencode-cb-proj-a"}
 	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", msbRT, avmRT)
 	host := codebox.NewSealedGuestHost(cfg, "cb-proj-a", codebox.ManagedOverlay{}, nil, true)
-	recreateErr := &plugin.ErrRecreateNeeded{
+	recreateErr := &plugins.ErrRecreateNeeded{
 		RuntimeID: string(codebox.RuntimeMicrosandbox),
 		Instance:  "cb-proj-a",
 		Reason:    "les ports publiés Microsandbox ont changé",

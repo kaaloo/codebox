@@ -1,0 +1,15 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-runtime-agentvm"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-runtime"
+
+project:
+  title: "Agent VM Runtime Plugin"
+  description: "Lima-based agent-vm sandbox runtime plugin."
+
+fileGroups:
+  sources:
+    - "assets/**/*"

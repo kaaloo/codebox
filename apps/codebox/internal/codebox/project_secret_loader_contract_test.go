@@ -99,8 +99,15 @@ func TestProjectSecretNativeKitMatchesRuntimeSDK(t *testing.T) {
 	if seen != 1 {
 		t.Fatalf("native kit go.mod must require %s exactly once, found %d", sdkModulePath, seen)
 	}
-	if pinned != "v"+msbRuntimeVersion {
-		t.Fatalf("native kit pins %s %q, but the embedded runtime is v%s; update both together", sdkModulePath, pinned, msbRuntimeVersion)
+	if !microsandboxCompiled {
+		t.Skip("microsandbox runtime excluded (-tags no_microsandbox)")
+	}
+	rtVersion := MSBRuntimeVersion()
+	if rtVersion == "" {
+		t.Fatal("MSBRuntimeVersion() is empty in a Microsandbox-enabled build")
+	}
+	if pinned != "v"+rtVersion {
+		t.Fatalf("native kit pins %s %q, but the embedded runtime is v%s; update both together", sdkModulePath, pinned, rtVersion)
 	}
 	sums, err := os.ReadFile(filepath.Join("..", "..", "tests", "integration", "project-secrets", "native", "go.sum"))
 	if err != nil {

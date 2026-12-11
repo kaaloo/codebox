@@ -37,9 +37,11 @@ ASSET_PLATFORMS = {
     "microsandbox-windows-x86_64.tar.gz": ("windows", "amd64"),
 }
 
-RUNTIME_SOURCE = "apps/codebox/internal/codebox/msb_runtime_install.go"
-RUNTIME_TEST = "apps/codebox/internal/codebox/msb_runtime_install_test.go"
+RUNTIME_SOURCE = "plugins/runtime/microsandbox/runtime_install.go"
+RUNTIME_TEST = "plugins/runtime/microsandbox/runtime_install_test.go"
+PLUGIN_DIR = "plugins/runtime/microsandbox"
 NATIVE_DIR = "apps/codebox/tests/integration/project-secrets/native"
+SDK_MODULES = (PLUGIN_DIR, "apps/codebox", NATIVE_DIR)
 
 
 class UpdateError(RuntimeError):
@@ -206,7 +208,7 @@ def write_pr_body(
         f"{cooldown_line}\n"
         f"Closes #{issue_number}\n\n"
         "<details><summary>Update details</summary>\n\n"
-        "- Main and native-kit Go module pins, including `go.sum`\n"
+        "- Microsandbox plugin, CLI, and native-kit Go module pins, including `go.sum`\n"
         "- Runtime version, release URL, five embedded digests, and digest test table\n"
         "- Runtime and native-kit documentation\n\n"
         "| Archive | Verified SHA-256 |\n|---|---|\n"
@@ -283,7 +285,7 @@ def update(
         digests["microsandbox-darwin-aarch64.tar.gz"],
     )
 
-    for module in ("apps/codebox", NATIVE_DIR):
+    for module in SDK_MODULES:
         mod_path = repo_root / module / "go.mod"
         mod_text = mod_path.read_text()
         old_pin = f"{SDK_MODULE} v{sdk_version}"
@@ -292,7 +294,7 @@ def update(
 
     for path, text in contents.items():
         path.write_text(text)
-    for module in ("apps/codebox", NATIVE_DIR):
+    for module in SDK_MODULES:
         module_dir = repo_root / module
         run_go(module_dir, "get", f"{SDK_MODULE}@v{version}")
         run_go(module_dir, "mod", "tidy")

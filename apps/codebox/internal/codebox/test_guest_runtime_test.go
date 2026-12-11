@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // fakeGuestRuntime is a runtime-faithful test double implementing
@@ -111,13 +111,13 @@ func (f *fakeGuestRuntime) VerifySealedWorkspace(context.Context) error {
 	return nil
 }
 
-func (f *fakeGuestRuntime) Session(context.Context) (plugin.GuestSession, error) {
+func (f *fakeGuestRuntime) Session(context.Context) (plugins.GuestSession, error) {
 	return f, nil
 }
 
 func (f *fakeGuestRuntime) WorkspacePath() string { return msbGuestWorkspace }
 
-func (f *fakeGuestRuntime) Exec(ctx context.Context, cmd string, args ...string) (plugin.ExecResult, error) {
+func (f *fakeGuestRuntime) Exec(ctx context.Context, cmd string, args ...string) (plugins.ExecResult, error) {
 	return f.ExecShell(ctx, strings.Join(append([]string{cmd}, args...), " "))
 }
 
@@ -154,50 +154,50 @@ func isShellMutation(command string) bool {
 	}
 }
 
-func (f *fakeGuestRuntime) ExecShell(_ context.Context, command string) (plugin.ExecResult, error) {
+func (f *fakeGuestRuntime) ExecShell(_ context.Context, command string) (plugins.ExecResult, error) {
 	if isShellMutation(command) {
 		f.record("exec " + f.instanceName() + " " + command)
 		if len(f.execResults) > 0 {
 			r := f.execResults[0]
 			f.execResults = f.execResults[1:]
-			return plugin.ExecResult{ExitCode: r.code, Stderr: r.stderr}, r.err
+			return plugins.ExecResult{ExitCode: r.code, Stderr: r.stderr}, r.err
 		}
 		if f.execDefault != nil {
-			return plugin.ExecResult{ExitCode: f.execDefault.code, Stderr: f.execDefault.stderr}, f.execDefault.err
+			return plugins.ExecResult{ExitCode: f.execDefault.code, Stderr: f.execDefault.stderr}, f.execDefault.err
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	}
 	f.record("execcapture " + f.instanceName() + " " + command)
 	if len(f.execCaptureResults) > 0 {
 		r := f.execCaptureResults[0]
 		f.execCaptureResults = f.execCaptureResults[1:]
-		return plugin.ExecResult{Stdout: r.stdout, Stderr: r.stderr, ExitCode: r.code}, r.err
+		return plugins.ExecResult{Stdout: r.stdout, Stderr: r.stderr, ExitCode: r.code}, r.err
 	}
 	if f.execCaptureDefault != nil {
-		return plugin.ExecResult{
+		return plugins.ExecResult{
 			Stdout:   f.execCaptureDefault.stdout,
 			Stderr:   f.execCaptureDefault.stderr,
 			ExitCode: f.execCaptureDefault.code,
 		}, f.execCaptureDefault.err
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 
-func (f *fakeGuestRuntime) ExecShellStdin(_ context.Context, command string, _ []byte) (plugin.ExecResult, error) {
+func (f *fakeGuestRuntime) ExecShellStdin(_ context.Context, command string, _ []byte) (plugins.ExecResult, error) {
 	f.record("execcapturestdin " + f.instanceName() + " " + command)
 	if len(f.execCaptureResults) > 0 {
 		r := f.execCaptureResults[0]
 		f.execCaptureResults = f.execCaptureResults[1:]
-		return plugin.ExecResult{Stdout: r.stdout, Stderr: r.stderr, ExitCode: r.code}, r.err
+		return plugins.ExecResult{Stdout: r.stdout, Stderr: r.stderr, ExitCode: r.code}, r.err
 	}
 	if f.execCaptureDefault != nil {
-		return plugin.ExecResult{
+		return plugins.ExecResult{
 			Stdout:   f.execCaptureDefault.stdout,
 			Stderr:   f.execCaptureDefault.stderr,
 			ExitCode: f.execCaptureDefault.code,
 		}, f.execCaptureDefault.err
 	}
-	return plugin.ExecResult{}, nil
+	return plugins.ExecResult{}, nil
 }
 
 func (f *fakeGuestRuntime) ExecInteractive(context.Context, string, map[string]string, string, ...string) error {

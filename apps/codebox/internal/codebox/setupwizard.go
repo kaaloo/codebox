@@ -488,7 +488,7 @@ func (w SetupWizard) InstallRuntime(ctx context.Context) error {
 	ensure := w.EnsureRuntime
 	if ensure == nil {
 		ensure = func(ctx context.Context) error {
-			return ensureMSBRuntime(ctx, nil)
+			return EnsureMSBRuntime(ctx)
 		}
 	}
 	if err := ensure(ctx); err != nil {

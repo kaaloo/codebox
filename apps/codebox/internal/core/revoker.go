@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // RevokeReport aggregates revocation outcomes across all OS-compatible
@@ -35,7 +35,7 @@ type RevokeReport struct {
 //  3. Phase 2 (Proxy mutation): executes live/stopped revocation across every
 //     SecretTransportProxy runtime and aggregates the sorted report.
 type Revoker struct {
-	Registry *plugin.Registry
+	Registry *plugins.Registry
 	StateDir string
 	// ActiveCredentialRef names the active project's explicit provider
 	// credentialRef when known, ensuring removing it triggers the plaintext
@@ -47,7 +47,7 @@ type Revoker struct {
 
 // Revoke performs two-phase fail-closed credential revocation across all
 // OS-compatible runtimes registered in r.Registry.
-func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeReport, error) {
+func (r Revoker) Revoke(ctx context.Context, req plugins.RevokeRequest) (RevokeReport, error) {
 	if r.Registry == nil {
 		return RevokeReport{}, errors.New("registre de plugins manquant")
 	}
@@ -58,7 +58,7 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 
 	req.Entry = entry
 	if req.Kind == "" {
-		req.Kind = plugin.CredentialKind(entry)
+		req.Kind = plugins.CredentialKind(entry)
 	}
 	if strings.TrimSpace(req.StateDir) == "" {
 		req.StateDir = r.StateDir
@@ -69,11 +69,11 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 	affectsInference := req.AffectsInference ||
 		r.entryInherentlyAffectsInference(entry)
 
-	var proxyRuntimes []plugin.RuntimePlugin
-	var plaintextRuntimes []plugin.RuntimePlugin
+	var proxyRuntimes []plugins.RuntimePlugin
+	var plaintextRuntimes []plugins.RuntimePlugin
 	for _, rt := range r.Registry.Runtimes() {
 		switch rt.Capabilities().SecretTransport {
-		case plugin.SecretTransportPlaintext:
+		case plugins.SecretTransportPlaintext:
 			plaintextRuntimes = append(plaintextRuntimes, rt)
 		default:
 			proxyRuntimes = append(proxyRuntimes, rt)
@@ -110,9 +110,9 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 		if len(res.BlockedInstances) > 0 {
 			instances := append([]string(nil), res.BlockedInstances...)
 			sort.Strings(instances)
-			return RevokeReport{}, &plugin.ErrRevocationBlocked{
+			return RevokeReport{}, &plugins.ErrRevocationBlocked{
 				RuntimeID: rt.Meta().ID,
-				Kind:      plugin.CredentialKind(entry),
+				Kind:      plugins.CredentialKind(entry),
 				Instances: instances,
 			}
 		}
@@ -132,9 +132,9 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 		if len(res.BlockedInstances) > 0 {
 			instances := append([]string(nil), res.BlockedInstances...)
 			sort.Strings(instances)
-			return report, &plugin.ErrRevocationBlocked{
+			return report, &plugins.ErrRevocationBlocked{
 				RuntimeID: rt.Meta().ID,
-				Kind:      plugin.CredentialKind(entry),
+				Kind:      plugins.CredentialKind(entry),
 				Instances: instances,
 			}
 		}
@@ -154,7 +154,7 @@ func (r Revoker) Revoke(ctx context.Context, req plugin.RevokeRequest) (RevokeRe
 // from one project-scoped sandbox instance across all registered
 // SecretTransportProxy RuntimePlugins (live when running, next-start when
 // stopped). It returns (false, false, nil) when no runtime holds the instance.
-func RevokeInstanceBinding(ctx context.Context, reg *plugin.Registry, instance string, kind plugin.CredentialKind, guestEnv string) (revoked bool, live bool, err error) {
+func RevokeInstanceBinding(ctx context.Context, reg *plugins.Registry, instance string, kind plugins.CredentialKind, guestEnv string) (revoked bool, live bool, err error) {
 	if reg == nil {
 		return false, false, errors.New("registre de plugins manquant pour la révocation d'instance")
 	}
@@ -164,10 +164,10 @@ func RevokeInstanceBinding(ctx context.Context, reg *plugin.Registry, instance s
 		return false, false, fmt.Errorf("type d'identifiant ou instance invalide (%q / %q)", kind, instance)
 	}
 	for _, rt := range reg.Runtimes() {
-		if rt.Capabilities().SecretTransport != plugin.SecretTransportProxy {
+		if rt.Capabilities().SecretTransport != plugins.SecretTransportProxy {
 			continue
 		}
-		res, rerr := rt.RevokeCredential(ctx, plugin.RevokeRequest{
+		res, rerr := rt.RevokeCredential(ctx, plugins.RevokeRequest{
 			Instance:  inst,
 			Entry:     string(kind),
 			Kind:      kind,
@@ -215,7 +215,7 @@ func (r Revoker) knownProviderGuestEnvs() map[string]bool {
 	return envs
 }
 
-func providerPluginGuestEnvs(p plugin.ProviderPlugin) []string {
+func providerPluginGuestEnvs(p plugins.ProviderPlugin) []string {
 	if p == nil {
 		return nil
 	}
@@ -225,12 +225,12 @@ func providerPluginGuestEnvs(p plugin.ProviderPlugin) []string {
 	}
 	var out []string
 	for _, field := range p.ConfigFields() {
-		if field.Kind == plugin.FieldSecret && strings.TrimSpace(field.EnvVar) != "" {
+		if field.Kind == plugins.FieldSecret && strings.TrimSpace(field.EnvVar) != "" {
 			out = append(out, strings.TrimSpace(field.EnvVar))
 		}
 	}
 	meta := p.Meta()
-	cfg := plugin.ProviderInstanceConfig{
+	cfg := plugins.ProviderInstanceConfig{
 		ID:   meta.ID,
 		Kind: meta.ID,
 		Name: meta.DisplayName,

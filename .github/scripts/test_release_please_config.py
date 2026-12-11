@@ -344,8 +344,9 @@ class ReleasePleaseConfigTest(unittest.TestCase):
         self.assertEqual(len({m for _, m in release_pairs}), 2)
 
         # Job outputs must read from the release-pass step IDs.
-        self.assertIn("steps.release_codebox.outputs['apps/codebox--release_created']", outputs["codebox_release_created"])
-        self.assertIn("steps.release_codebox.outputs['apps/codebox--tag_name']", outputs["codebox_tag_name"])
+        # Root package "." emits unprefixed outputs; subdirectory packages prefix with "<path>--".
+        self.assertIn("steps.release_codebox.outputs['release_created']", outputs["codebox_release_created"])
+        self.assertIn("steps.release_codebox.outputs['tag_name']", outputs["codebox_tag_name"])
         self.assertIn("steps.release_codebox_server.outputs['apps/codebox-server--release_created']", outputs["codebox_server_release_created"])
         self.assertIn("steps.release_codebox_server.outputs['apps/codebox-server--tag_name']", outputs["codebox_server_tag_name"])
 
@@ -355,6 +356,7 @@ class ReleasePleaseConfigTest(unittest.TestCase):
         )
         components = {}
         manifests_by_component = {}
+        configs_by_component = {}
 
         for step in rp_steps[:2]:
             cfg_rel = step["with"]["config-file"]
@@ -402,14 +404,25 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             self.assertNotIn(component, components)
             components[component] = pkg_path
             manifests_by_component[component] = man_rel
+            configs_by_component[component] = pkg_cfg
 
         self.assertEqual(
             components,
             {
-                "codebox": "apps/codebox",
+                "codebox": ".",
                 "codebox-server": "apps/codebox-server",
             },
         )
+        # Because codebox tracks root "." so plugins/ and packages/ commits
+        # feed CLI releases, its exclude-paths must isolate codebox-server paths.
+        codebox_excludes = set(configs_by_component["codebox"].get("exclude-paths", []))
+        for required_exclude in (
+            "apps/codebox-server",
+            "deploy/codebox-server",
+            "e2e/codebox-server",
+            ".github/release-please",
+        ):
+            self.assertIn(required_exclude, codebox_excludes)
 
         # Verify platform-ci-scope.sh stays aligned with the split manifests.
         server_res = subprocess.run(

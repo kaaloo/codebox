@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // This file implements the P04 typed configuration resolver: pure sources in,
@@ -139,7 +139,7 @@ const maxSupportedSettingsSchema = core.UserSettingsSchemaVersion
 func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 	c := core.UserSettings{
 		SchemaVersion:    core.UserSettingsSchemaVersion,
-		Defaults:         core.UserDefaults{Isolation: plugin.Isolation(strings.TrimSpace(us.DefaultIsolation)), Model: strings.TrimSpace(us.DefaultModel)},
+		Defaults:         core.UserDefaults{Isolation: plugins.Isolation(strings.TrimSpace(us.DefaultIsolation)), Model: strings.TrimSpace(us.DefaultModel)},
 		Models:           append([]string(nil), us.Models...),
 		ProviderModelIDs: cloneSettingsStringMap(us.ProviderModelIDs),
 		Git:              core.GitIdentity{Name: us.GitName, Email: us.GitEmail},
@@ -155,13 +155,13 @@ func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 		c.Defaults.Agent = &core.PluginRef{ID: id, Config: cloneRawJSON(us.DefaultAgentConfig)}
 	}
 	if len(us.Providers) > 0 {
-		c.Providers = make([]plugin.ProviderInstanceConfig, 0, len(us.Providers))
+		c.Providers = make([]plugins.ProviderInstanceConfig, 0, len(us.Providers))
 		for _, p := range us.Providers {
 			id := strings.TrimSpace(p.ID)
 			if id == "" {
 				id = string(p.Kind)
 			}
-			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+			c.Providers = append(c.Providers, plugins.ProviderInstanceConfig{
 				ID:            id,
 				Kind:          string(p.Kind),
 				Name:          p.Name,
@@ -183,7 +183,7 @@ func (us UserSettings) ToCoreUserSettings() core.UserSettings {
 			}
 		}
 		if !attached {
-			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+			c.Providers = append(c.Providers, plugins.ProviderInstanceConfig{
 				ID:            string(ProviderOpenAICompatible),
 				Kind:          string(ProviderOpenAICompatible),
 				Name:          DefaultOpenAICompatibleName,
@@ -318,7 +318,7 @@ const maxSupportedManifestSchema = core.ProjectManifestSchemaVersion
 func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) {
 	c := core.ProjectManifest{
 		SchemaVersion:   core.ProjectManifestSchemaVersion,
-		Isolation:       plugin.Isolation(strings.TrimSpace(pm.Isolation)),
+		Isolation:       plugins.Isolation(strings.TrimSpace(pm.Isolation)),
 		Model:           strings.TrimSpace(pm.Model),
 		Models:          append([]string(nil), pm.Models...),
 		MCP:             append([]string(nil), pm.MCPConnectors...),
@@ -372,13 +372,13 @@ func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) 
 	}
 
 	if len(pm.Providers) > 0 {
-		c.Providers = make([]plugin.ProviderInstanceConfig, 0, len(pm.Providers))
+		c.Providers = make([]plugins.ProviderInstanceConfig, 0, len(pm.Providers))
 		for _, p := range pm.Providers {
 			id := strings.TrimSpace(p.ID)
 			if id == "" {
 				id = string(p.Kind)
 			}
-			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+			c.Providers = append(c.Providers, plugins.ProviderInstanceConfig{
 				ID:            id,
 				Kind:          string(p.Kind),
 				Name:          p.Name,
@@ -400,7 +400,7 @@ func (pm ProjectManifest) ToCoreProjectManifest() (core.ProjectManifest, error) 
 			}
 		}
 		if !attached {
-			c.Providers = append(c.Providers, plugin.ProviderInstanceConfig{
+			c.Providers = append(c.Providers, plugins.ProviderInstanceConfig{
 				ID:            string(ProviderOpenAICompatible),
 				Kind:          string(ProviderOpenAICompatible),
 				Name:          DefaultOpenAICompatibleName,
@@ -578,7 +578,7 @@ func ValidateProjectSecretsManifest(s *ProjectSecretsManifest) error {
 		if !validCanonicalUUIDv4(s.ProjectID) {
 			return fmt.Errorf("secrets de projet : projectId doit être un UUIDv4 canonique en minuscules")
 		}
-	} else if err := plugin.ValidatePluginID(src); err != nil {
+	} else if err := plugins.ValidatePluginID(src); err != nil {
 		return fmt.Errorf("secrets de projet : source invalide : %w", err)
 	}
 	seen := map[string]bool{}

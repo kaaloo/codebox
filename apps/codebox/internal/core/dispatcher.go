@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const (
@@ -31,18 +31,18 @@ type ProjectLaunchContext struct {
 	ProjectName                  string
 	ProjectRoot                  string
 	StateDir                     string
-	Isolation                    plugin.Isolation
-	NetworkMode                  plugin.NetworkMode
+	Isolation                    plugins.Isolation
+	NetworkMode                  plugins.NetworkMode
 	RuntimeConfigs               map[string]json.RawMessage
 	AgentConfig                  json.RawMessage
-	Endpoints                    []plugin.InferenceEndpoint
-	ProviderCaps                 map[string]plugin.ProviderCapabilities
+	Endpoints                    []plugins.InferenceEndpoint
+	ProviderCaps                 map[string]plugins.ProviderCapabilities
 	SelectedModel                string
-	MCPConnectors                []plugin.MCPConnector
-	BrowserMCPs                  []plugin.BrowserMCP
-	ResolvedBindings             []plugin.ResolvedSecretBinding
+	MCPConnectors                []plugins.MCPConnector
+	BrowserMCPs                  []plugins.BrowserMCP
+	ResolvedBindings             []plugins.ResolvedSecretBinding
 	BindingsUnresolvedError      error
-	Ports                        []plugin.PortMapping
+	Ports                        []plugins.PortMapping
 	PortsConfigured              bool
 	BackendPort                  int
 	BackendUsername              string
@@ -89,7 +89,7 @@ func WithBeforeCreate(fn func(ctx context.Context) error) DispatcherOption {
 
 // WithBeforeBackendLaunch injects an optional hook run inside an existing
 // sandbox right before launching the backend server process.
-func WithBeforeBackendLaunch(fn func(ctx context.Context, sess plugin.GuestSession) error) DispatcherOption {
+func WithBeforeBackendLaunch(fn func(ctx context.Context, sess plugins.GuestSession) error) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.beforeBackendLaunch = fn
 	}
@@ -97,7 +97,7 @@ func WithBeforeBackendLaunch(fn func(ctx context.Context, sess plugin.GuestSessi
 
 // WithResolveRecoveryBindings injects an optional persisted-secret resolver
 // used by Recover when booting a stopped sandbox for workspace recovery.
-func WithResolveRecoveryBindings(fn func(ctx context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error)) DispatcherOption {
+func WithResolveRecoveryBindings(fn func(ctx context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error)) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.resolveRecoveryBindings = fn
 	}
@@ -113,7 +113,7 @@ func WithOnFirstStart(fn func()) DispatcherOption {
 
 // WithBeforeRestart injects an optional preflight hook executed in Restart
 // before stopping the running sandbox.
-func WithBeforeRestart(fn func(ctx context.Context, inst plugin.RuntimeInstance) error) DispatcherOption {
+func WithBeforeRestart(fn func(ctx context.Context, inst plugins.RuntimeInstance) error) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.beforeRestart = fn
 	}
@@ -123,7 +123,7 @@ func WithBeforeRestart(fn func(ctx context.Context, inst plugin.RuntimeInstance)
 // StartOrReconcile, Restart, or Recreate brings a sandbox up (for example
 // sealed-workspace provisioning, pinned skills, managed secret files, and
 // GitHub workspace setup).
-func WithAfterStart(fn func(ctx context.Context, inst plugin.RuntimeInstance) error) DispatcherOption {
+func WithAfterStart(fn func(ctx context.Context, inst plugins.RuntimeInstance) error) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.afterStart = fn
 	}
@@ -132,7 +132,7 @@ func WithAfterStart(fn func(ctx context.Context, inst plugin.RuntimeInstance) er
 // WithOnRecreateNeeded injects an optional cleanup hook invoked when
 // StartOrReconcile or Restart refuses with *plugin.ErrRecreateNeeded on an
 // existing sandbox (for example removing revoked guest secret files).
-func WithOnRecreateNeeded(fn func(ctx context.Context, inst plugin.RuntimeInstance, recreateErr *plugin.ErrRecreateNeeded) error) DispatcherOption {
+func WithOnRecreateNeeded(fn func(ctx context.Context, inst plugins.RuntimeInstance, recreateErr *plugins.ErrRecreateNeeded) error) DispatcherOption {
 	return func(d *Dispatcher) {
 		d.onRecreateNeeded = fn
 	}
@@ -174,18 +174,18 @@ func WithPortProbeClient(client *http.Client, budget time.Duration) DispatcherOp
 // through narrow plugin contracts — with zero concrete runtime/agent imports
 // and zero hardcoded plugin IDs.
 type Dispatcher struct {
-	reg                     *plugin.Registry
+	reg                     *plugins.Registry
 	launch                  ProjectLaunchContext
-	instances               map[string]plugin.RuntimeInstance
+	instances               map[string]plugins.RuntimeInstance
 	confirmStopConflict     func(title, description string) (bool, error)
 	workspaceGate           func(ctx context.Context, projectRoot string) error
 	beforeCreate            func(ctx context.Context) error
-	beforeBackendLaunch     func(ctx context.Context, sess plugin.GuestSession) error
-	resolveRecoveryBindings func(ctx context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error)
+	beforeBackendLaunch     func(ctx context.Context, sess plugins.GuestSession) error
+	resolveRecoveryBindings func(ctx context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error)
 	onFirstStart            func()
-	beforeRestart           func(ctx context.Context, inst plugin.RuntimeInstance) error
-	afterStart              func(ctx context.Context, inst plugin.RuntimeInstance) error
-	onRecreateNeeded        func(ctx context.Context, inst plugin.RuntimeInstance, recreateErr *plugin.ErrRecreateNeeded) error
+	beforeRestart           func(ctx context.Context, inst plugins.RuntimeInstance) error
+	afterStart              func(ctx context.Context, inst plugins.RuntimeInstance) error
+	onRecreateNeeded        func(ctx context.Context, inst plugins.RuntimeInstance, recreateErr *plugins.ErrRecreateNeeded) error
 	healthChecker           func(ctx context.Context, endpoint, username, password string) error
 	portProbeClient         *http.Client
 	portProbeBudget         time.Duration
@@ -194,14 +194,14 @@ type Dispatcher struct {
 }
 
 // NewDispatcher constructs a runtime-agnostic Dispatcher over reg and launch.
-func NewDispatcher(reg *plugin.Registry, launch ProjectLaunchContext, opts ...DispatcherOption) (*Dispatcher, error) {
+func NewDispatcher(reg *plugins.Registry, launch ProjectLaunchContext, opts ...DispatcherOption) (*Dispatcher, error) {
 	if reg == nil {
 		return nil, errors.New("registre de plugins manquant")
 	}
 	d := &Dispatcher{
 		reg:             reg,
 		launch:          launch,
-		instances:       make(map[string]plugin.RuntimeInstance),
+		instances:       make(map[string]plugins.RuntimeInstance),
 		portProbeBudget: defaultPortProbeBudget,
 		stdout:          os.Stdout,
 		stderr:          os.Stderr,
@@ -214,14 +214,14 @@ func NewDispatcher(reg *plugin.Registry, launch ProjectLaunchContext, opts ...Di
 	return d, nil
 }
 
-func (d *Dispatcher) effectiveIsolation() plugin.Isolation {
+func (d *Dispatcher) effectiveIsolation() plugins.Isolation {
 	if d.launch.Isolation == "" {
-		return plugin.IsolationFull
+		return plugins.IsolationFull
 	}
 	return d.launch.Isolation
 }
 
-func (d *Dispatcher) effectiveNetworkMode() plugin.NetworkMode {
+func (d *Dispatcher) effectiveNetworkMode() plugins.NetworkMode {
 	return d.launch.NetworkMode.Effective()
 }
 
@@ -232,18 +232,18 @@ func (d *Dispatcher) effectiveBackendPort() uint16 {
 	return defaultDispatcherBackendPort
 }
 
-func (d *Dispatcher) resolveRuntime(runtimeID string) (plugin.RuntimePlugin, error) {
+func (d *Dispatcher) resolveRuntime(runtimeID string) (plugins.RuntimePlugin, error) {
 	if strings.TrimSpace(runtimeID) == "" {
 		runtimeID = d.launch.RuntimeID
 	}
 	return d.reg.ResolveRuntime(runtimeID)
 }
 
-func (d *Dispatcher) resolveAgent() (plugin.AgentPlugin, error) {
+func (d *Dispatcher) resolveAgent() (plugins.AgentPlugin, error) {
 	return d.reg.ResolveAgent(d.launch.AgentID)
 }
 
-func (d *Dispatcher) providerCapsMap() map[string]plugin.ProviderCapabilities {
+func (d *Dispatcher) providerCapsMap() map[string]plugins.ProviderCapabilities {
 	if len(d.launch.ProviderCaps) > 0 {
 		return d.launch.ProviderCaps
 	}
@@ -251,21 +251,21 @@ func (d *Dispatcher) providerCapsMap() map[string]plugin.ProviderCapabilities {
 	if len(providers) == 0 {
 		return nil
 	}
-	caps := make(map[string]plugin.ProviderCapabilities, len(providers))
+	caps := make(map[string]plugins.ProviderCapabilities, len(providers))
 	for _, p := range providers {
 		caps[p.Meta().ID] = p.Capabilities()
 	}
 	return caps
 }
 
-func (d *Dispatcher) buildRenderInput() plugin.AgentRenderInput {
-	return plugin.AgentRenderInput{
+func (d *Dispatcher) buildRenderInput() plugins.AgentRenderInput {
+	return plugins.AgentRenderInput{
 		Isolation:     d.effectiveIsolation(),
 		BackendPort:   int(d.effectiveBackendPort()),
-		Endpoints:     append([]plugin.InferenceEndpoint(nil), d.launch.Endpoints...),
+		Endpoints:     append([]plugins.InferenceEndpoint(nil), d.launch.Endpoints...),
 		SelectedModel: d.launch.SelectedModel,
-		MCPConnectors: append([]plugin.MCPConnector(nil), d.launch.MCPConnectors...),
-		BrowserMCPs:   append([]plugin.BrowserMCP(nil), d.launch.BrowserMCPs...),
+		MCPConnectors: append([]plugins.MCPConnector(nil), d.launch.MCPConnectors...),
+		BrowserMCPs:   append([]plugins.BrowserMCP(nil), d.launch.BrowserMCPs...),
 		AllowWebTools: d.effectiveNetworkMode().AllowsWebTools(),
 		AgentConfig:   d.launch.AgentConfig,
 	}
@@ -287,7 +287,7 @@ func (d *Dispatcher) validateCompatibility(runtimeID string, useACP bool) error 
 	if err != nil {
 		return err
 	}
-	req := plugin.CompatibilityRequest{
+	req := plugins.CompatibilityRequest{
 		Runtime:                      rt,
 		Agent:                        agent,
 		ProviderCaps:                 d.providerCapsMap(),
@@ -301,7 +301,7 @@ func (d *Dispatcher) validateCompatibility(runtimeID string, useACP bool) error 
 		HasPorts:                     d.launch.PortsConfigured && len(d.launch.Ports) > 0,
 		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
 	}
-	if err := plugin.ValidateCompatibility(req); err != nil {
+	if err := plugins.ValidateCompatibility(req); err != nil {
 		return err
 	}
 	return agent.ValidateSelection(d.buildRenderInput())
@@ -309,19 +309,19 @@ func (d *Dispatcher) validateCompatibility(runtimeID string, useACP bool) error 
 
 // BuildOpenSpec composes the agent's runtime-agnostic AgentGuestSpec and packs
 // the RuntimeOpenSpec handed to rt.Open.
-func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPlugin) (plugin.RuntimeOpenSpec, plugin.AgentGuestSpec, plugin.AgentRenderInput, error) {
+func (d *Dispatcher) BuildOpenSpec(rt plugins.RuntimePlugin, agent plugins.AgentPlugin) (plugins.RuntimeOpenSpec, plugins.AgentGuestSpec, plugins.AgentRenderInput, error) {
 	if rt == nil {
-		return plugin.RuntimeOpenSpec{}, plugin.AgentGuestSpec{}, plugin.AgentRenderInput{}, errors.New("aucun runtime sélectionné")
+		return plugins.RuntimeOpenSpec{}, plugins.AgentGuestSpec{}, plugins.AgentRenderInput{}, errors.New("aucun runtime sélectionné")
 	}
 	renderInput := d.buildRenderInput()
-	var agentSpec plugin.AgentGuestSpec
+	var agentSpec plugins.AgentGuestSpec
 	var agentID string
 	if agent != nil {
 		agentID = agent.Meta().ID
 		var err error
 		agentSpec, err = agent.BuildGuestSpec(renderInput)
 		if err != nil {
-			return plugin.RuntimeOpenSpec{}, plugin.AgentGuestSpec{}, plugin.AgentRenderInput{}, err
+			return plugins.RuntimeOpenSpec{}, plugins.AgentGuestSpec{}, plugins.AgentRenderInput{}, err
 		}
 	}
 
@@ -336,7 +336,7 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		firstLocalPort = localPorts[0]
 	}
 
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName:                 d.launch.InstanceName,
 		ProjectName:                  d.launch.ProjectName,
 		ProjectRoot:                  d.launch.ProjectRoot,
@@ -346,9 +346,9 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 		AgentID:                      agentID,
 		AgentSpec:                    agentSpec,
 		RuntimeConfig:                rawCfg,
-		ResolvedBindings:             append([]plugin.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
+		ResolvedBindings:             append([]plugins.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
 		BindingsUnresolvedError:      d.launch.BindingsUnresolvedError,
-		Ports:                        append([]plugin.PortMapping(nil), d.launch.Ports...),
+		Ports:                        append([]plugins.PortMapping(nil), d.launch.Ports...),
 		PortsConfigured:              d.launch.PortsConfigured,
 		BackendPort:                  int(d.effectiveBackendPort()),
 		BackendUsername:              d.launch.BackendUsername,
@@ -374,7 +374,7 @@ func (d *Dispatcher) BuildOpenSpec(rt plugin.RuntimePlugin, agent plugin.AgentPl
 
 // Instance opens (and caches per Dispatcher) the project-scoped RuntimeInstance
 // for runtimeID (or the resolved default runtime when empty).
-func (d *Dispatcher) Instance(runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) Instance(runtimeID string) (plugins.RuntimeInstance, error) {
 	rt, err := d.resolveRuntime(runtimeID)
 	if err != nil {
 		return nil, err
@@ -383,7 +383,7 @@ func (d *Dispatcher) Instance(runtimeID string) (plugin.RuntimeInstance, error) 
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
 	}
-	var agent plugin.AgentPlugin
+	var agent plugins.AgentPlugin
 	if a, aerr := d.resolveAgent(); aerr == nil {
 		agent = a
 	}
@@ -402,7 +402,7 @@ func (d *Dispatcher) Instance(runtimeID string) (plugin.RuntimeInstance, error) 
 // InspectionInstance opens a lightweight RuntimeInstance handle for runtimeID
 // without requiring valid start-only sizing or agent model configuration (used
 // by workspace transfer/recovery and exit-screen inspection).
-func (d *Dispatcher) InspectionInstance(runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) InspectionInstance(runtimeID string) (plugins.RuntimeInstance, error) {
 	rt, err := d.resolveRuntime(runtimeID)
 	if err != nil {
 		return nil, err
@@ -410,7 +410,7 @@ func (d *Dispatcher) InspectionInstance(runtimeID string) (plugin.RuntimeInstanc
 	return d.openLifecycleInspectionInstance(rt)
 }
 
-func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string) (plugins.RuntimeInstance, error) {
 	if err := d.ValidateCompatibility(runtimeID); err != nil {
 		return nil, err
 	}
@@ -418,7 +418,7 @@ func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string)
 	if err != nil {
 		return nil, err
 	}
-	if rt.Capabilities().WorkspaceMode == plugin.WorkspaceMounted {
+	if rt.Capabilities().WorkspaceMode == plugins.WorkspaceMounted {
 		if d.workspaceGate == nil {
 			return nil, fmt.Errorf("démarrage refusé pour le runtime %s : aucune barrière d'analyse de secrets du workspace n'est configurée pour un montage direct du dossier projet", rt.Meta().ID)
 		}
@@ -429,11 +429,11 @@ func (d *Dispatcher) prepareStartInstance(ctx context.Context, runtimeID string)
 	return d.Instance(rt.Meta().ID)
 }
 
-func (d *Dispatcher) handlePossibleRecreateErr(ctx context.Context, inst plugin.RuntimeInstance, err error) error {
+func (d *Dispatcher) handlePossibleRecreateErr(ctx context.Context, inst plugins.RuntimeInstance, err error) error {
 	if err == nil {
 		return nil
 	}
-	var recreateErr *plugin.ErrRecreateNeeded
+	var recreateErr *plugins.ErrRecreateNeeded
 	if errors.As(err, &recreateErr) && d.onRecreateNeeded != nil {
 		if hookErr := d.onRecreateNeeded(ctx, inst, recreateErr); hookErr != nil {
 			return hookErr
@@ -446,12 +446,12 @@ func (d *Dispatcher) handlePossibleRecreateErr(ctx context.Context, inst plugin.
 // workspace scan gate when required by the runtime's WorkspaceMode, boots the
 // runtime through plugin.Reconciler when supported or Start otherwise, and runs
 // any configured post-start host hook.
-func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (plugins.RuntimeInstance, error) {
 	inst, err := d.prepareStartInstance(ctx, runtimeID)
 	if err != nil {
 		return nil, err
 	}
-	if rec, ok := inst.(plugin.Reconciler); ok {
+	if rec, ok := inst.(plugins.Reconciler); ok {
 		if err := rec.Reconcile(ctx); err != nil {
 			return nil, d.handlePossibleRecreateErr(ctx, inst, err)
 		}
@@ -471,7 +471,7 @@ func (d *Dispatcher) StartOrReconcile(ctx context.Context, runtimeID string) (pl
 // Restart validates compatibility, runs optional pre-restart preflight hooks
 // before stopping the running sandbox, invokes inst.Restart, and runs any
 // configured post-start host hook.
-func (d *Dispatcher) Restart(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) Restart(ctx context.Context, runtimeID string) (plugins.RuntimeInstance, error) {
 	inst, err := d.prepareStartInstance(ctx, runtimeID)
 	if err != nil {
 		return nil, err
@@ -494,7 +494,7 @@ func (d *Dispatcher) Restart(ctx context.Context, runtimeID string) (plugin.Runt
 
 // Recreate validates compatibility, destroys and recreates the project's
 // sandbox on runtimeID, and runs any configured post-start host hook.
-func (d *Dispatcher) Recreate(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) Recreate(ctx context.Context, runtimeID string) (plugins.RuntimeInstance, error) {
 	inst, err := d.prepareStartInstance(ctx, runtimeID)
 	if err != nil {
 		return nil, err
@@ -513,19 +513,19 @@ func (d *Dispatcher) Recreate(ctx context.Context, runtimeID string) (plugin.Run
 // Recover boots a stopped, sealed sandbox with its persisted configuration and
 // persisted secret references solely so the user can inspect and recover guest
 // workspace changes without requiring valid current start or model settings.
-func (d *Dispatcher) Recover(ctx context.Context, runtimeID string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) Recover(ctx context.Context, runtimeID string) (plugins.RuntimeInstance, error) {
 	rt, err := d.resolveRuntime(runtimeID)
 	if err != nil {
 		return nil, err
 	}
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName:            d.launch.InstanceName,
 		ProjectName:             d.launch.ProjectName,
 		ProjectRoot:             d.launch.ProjectRoot,
 		StateDir:                d.launch.StateDir,
 		Isolation:               d.effectiveIsolation(),
 		BackendPort:             int(d.effectiveBackendPort()),
-		ResolvedBindings:        append([]plugin.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
+		ResolvedBindings:        append([]plugins.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
 		ResolveRecoveryBindings: d.resolveRecoveryBindings,
 	}
 	if d.launch.RuntimeConfigs != nil {
@@ -535,7 +535,7 @@ func (d *Dispatcher) Recover(ctx context.Context, runtimeID string) (plugin.Runt
 	if err != nil {
 		return nil, err
 	}
-	rec, ok := inst.(plugin.RecoverableInstance)
+	rec, ok := inst.(plugins.RecoverableInstance)
 	if !ok {
 		return nil, fmt.Errorf("le runtime %s ne prend pas en charge la récupération de workspace isolé", rt.Meta().ID)
 	}
@@ -603,7 +603,7 @@ func (d *Dispatcher) Running(ctx context.Context) ([]string, error) {
 
 // SingleRunning returns the sole running runtime ID and handle for this
 // project, or an actionable French error when zero or multiple runtimes run.
-func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugin.RuntimeInstance, error) {
+func (d *Dispatcher) SingleRunning(ctx context.Context) (string, plugins.RuntimeInstance, error) {
 	running, err := d.Running(ctx)
 	if err != nil {
 		return "", nil, err
@@ -763,7 +763,7 @@ func (d *Dispatcher) PrepareForRecreate(ctx context.Context, runtimeID string) e
 
 type runtimeConflict struct {
 	instanceName string
-	runtime      plugin.RuntimePlugin
+	runtime      plugins.RuntimePlugin
 	ports        []uint16
 }
 
@@ -830,7 +830,7 @@ func (d *Dispatcher) prepare(ctx context.Context, runtimeID string, recreating b
 	return nil
 }
 
-func (d *Dispatcher) detectConflicts(ctx context.Context, requested plugin.RuntimePlugin, recreating bool) ([]runtimeConflict, error) {
+func (d *Dispatcher) detectConflicts(ctx context.Context, requested plugins.RuntimePlugin, recreating bool) ([]runtimeConflict, error) {
 	reqID := requested.Meta().ID
 	ownReqName := d.ownInstanceName(requested)
 	wantPorts := d.launchHostPorts(ctx, requested, ownReqName, recreating)
@@ -865,9 +865,9 @@ func (d *Dispatcher) detectConflicts(ctx context.Context, requested plugin.Runti
 	return conflicts, nil
 }
 
-func (d *Dispatcher) launchHostPorts(ctx context.Context, requested plugin.RuntimePlugin, ownName string, recreating bool) map[uint16]bool {
+func (d *Dispatcher) launchHostPorts(ctx context.Context, requested plugins.RuntimePlugin, ownName string, recreating bool) map[uint16]bool {
 	if !recreating && ownName != "" {
-		if ipi, ok := requested.(plugin.InstancePortInspector); ok {
+		if ipi, ok := requested.(plugins.InstancePortInspector); ok {
 			if applied, err := ipi.InstancePortMappings(ctx, ownName); err == nil {
 				ports := make(map[uint16]bool, len(applied))
 				for _, pm := range applied {
@@ -882,10 +882,10 @@ func (d *Dispatcher) launchHostPorts(ctx context.Context, requested plugin.Runti
 	return d.desiredHostPorts(requested)
 }
 
-func (d *Dispatcher) desiredHostPorts(rt plugin.RuntimePlugin) map[uint16]bool {
+func (d *Dispatcher) desiredHostPorts(rt plugins.RuntimePlugin) map[uint16]bool {
 	ports := make(map[uint16]bool)
 	if inst, err := d.openInspectionInstance(rt); err == nil {
-		if reporter, ok := inst.(plugin.DesiredPortReporter); ok {
+		if reporter, ok := inst.(plugins.DesiredPortReporter); ok {
 			for _, pm := range reporter.DesiredPorts() {
 				if pm.Host > 0 {
 					ports[pm.Host] = true
@@ -895,7 +895,7 @@ func (d *Dispatcher) desiredHostPorts(rt plugin.RuntimePlugin) map[uint16]bool {
 		}
 	}
 	caps := rt.Capabilities()
-	if d.effectiveIsolation() == plugin.IsolationBackend && caps.SupportsBackendMode {
+	if d.effectiveIsolation() == plugins.IsolationBackend && caps.SupportsBackendMode {
 		ports[d.effectiveBackendPort()] = true
 	}
 	if caps.SupportsPortForward && d.launch.PortsConfigured {
@@ -908,12 +908,12 @@ func (d *Dispatcher) desiredHostPorts(rt plugin.RuntimePlugin) map[uint16]bool {
 	return ports
 }
 
-func (d *Dispatcher) hostPortConflict(ctx context.Context, rt plugin.RuntimePlugin, instanceName string, wantPorts map[uint16]bool) ([]uint16, bool) {
+func (d *Dispatcher) hostPortConflict(ctx context.Context, rt plugins.RuntimePlugin, instanceName string, wantPorts map[uint16]bool) ([]uint16, bool) {
 	caps := rt.Capabilities()
 	if !caps.SupportsPortForward && !caps.SupportsBackendMode {
 		return nil, false
 	}
-	ipi, ok := rt.(plugin.InstancePortInspector)
+	ipi, ok := rt.(plugins.InstancePortInspector)
 	if !ok {
 		// Cannot inspect ports on this runtime; fail closed while wantPorts is non-empty.
 		return nil, true
@@ -935,19 +935,19 @@ func (d *Dispatcher) hostPortConflict(ctx context.Context, rt plugin.RuntimePlug
 	return nil, false
 }
 
-func (d *Dispatcher) openInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) openInspectionInstance(rt plugins.RuntimePlugin) (plugins.RuntimeInstance, error) {
 	id := rt.Meta().ID
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
 	}
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName:                 d.launch.InstanceName,
 		ProjectName:                  d.launch.ProjectName,
 		ProjectRoot:                  d.launch.ProjectRoot,
 		StateDir:                     d.launch.StateDir,
 		Isolation:                    d.effectiveIsolation(),
 		NetworkMode:                  d.effectiveNetworkMode(),
-		Ports:                        append([]plugin.PortMapping(nil), d.launch.Ports...),
+		Ports:                        append([]plugins.PortMapping(nil), d.launch.Ports...),
 		PortsConfigured:              d.launch.PortsConfigured,
 		BackendPort:                  int(d.effectiveBackendPort()),
 		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
@@ -963,7 +963,7 @@ func (d *Dispatcher) resolvedGuestLogPath() string {
 	if err != nil || agent == nil {
 		return ""
 	}
-	if lpp, ok := agent.(plugin.LogPathProvider); ok {
+	if lpp, ok := agent.(plugins.LogPathProvider); ok {
 		if path := strings.TrimSpace(lpp.GuestLogPath()); path != "" {
 			return path
 		}
@@ -980,16 +980,16 @@ func (d *Dispatcher) resolvedGuestLogPath() string {
 // settings cannot prevent inspecting, stopping, or cleaning a sandbox while
 // preserving instance-identity overrides (vmName), backend port, guest log
 // path, and malformed config errors.
-func (d *Dispatcher) openLifecycleInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) openLifecycleInspectionInstance(rt plugins.RuntimePlugin) (plugins.RuntimeInstance, error) {
 	return d.openLifecycleInspectionInstanceWithLogPath(rt, "")
 }
 
-func (d *Dispatcher) openLifecycleInspectionInstanceWithLogPath(rt plugin.RuntimePlugin, guestLogPath string) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) openLifecycleInspectionInstanceWithLogPath(rt plugins.RuntimePlugin, guestLogPath string) (plugins.RuntimeInstance, error) {
 	id := rt.Meta().ID
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
 	}
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName: d.launch.InstanceName,
 		ProjectName:  d.launch.ProjectName,
 		ProjectRoot:  d.launch.ProjectRoot,
@@ -1031,12 +1031,12 @@ func inspectionRuntimeConfig(raw json.RawMessage) json.RawMessage {
 // plugin settings) while stripping unrelated start-only sizing/network fields
 // so Doctor diagnoses the actual configured runtime without failing on launch
 // resource typos or broken agent model configs.
-func (d *Dispatcher) openDoctorInspectionInstance(rt plugin.RuntimePlugin) (plugin.RuntimeInstance, error) {
+func (d *Dispatcher) openDoctorInspectionInstance(rt plugins.RuntimePlugin) (plugins.RuntimeInstance, error) {
 	id := rt.Meta().ID
 	if inst, ok := d.instances[id]; ok {
 		return inst, nil
 	}
-	spec := plugin.RuntimeOpenSpec{
+	spec := plugins.RuntimeOpenSpec{
 		InstanceName: d.launch.InstanceName,
 		ProjectName:  d.launch.ProjectName,
 		ProjectRoot:  d.launch.ProjectRoot,
@@ -1083,7 +1083,7 @@ func doctorRuntimeConfig(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-func (d *Dispatcher) ownInstanceName(rt plugin.RuntimePlugin) string {
+func (d *Dispatcher) ownInstanceName(rt plugins.RuntimePlugin) string {
 	if inst, err := d.openLifecycleInspectionInstance(rt); err == nil {
 		if name := strings.TrimSpace(inst.InstanceName()); name != "" {
 			return name
@@ -1092,7 +1092,7 @@ func (d *Dispatcher) ownInstanceName(rt plugin.RuntimePlugin) string {
 	return strings.TrimSpace(d.launch.InstanceName)
 }
 
-func (d *Dispatcher) startTargetName(rt plugin.RuntimePlugin) string {
+func (d *Dispatcher) startTargetName(rt plugins.RuntimePlugin) string {
 	if name := strings.TrimSpace(d.launch.ProjectName); name != "" {
 		return name
 	}
@@ -1181,7 +1181,7 @@ func (d *Dispatcher) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d.effectiveIsolation() == plugin.IsolationFull {
+	if d.effectiveIsolation() == plugins.IsolationFull {
 		state, err := inst.Status(ctx)
 		if err != nil {
 			return err
@@ -1214,11 +1214,11 @@ func (d *Dispatcher) Check(ctx context.Context) error {
 	return checkErr
 }
 
-func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst plugin.RuntimeInstance) {
+func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst plugins.RuntimeInstance) {
 	if !d.launch.PortsConfigured {
 		return
 	}
-	pi, ok := inst.(plugin.PortInspector)
+	pi, ok := inst.(plugins.PortInspector)
 	if !ok {
 		d.probePortMappings(ctx, d.launch.Ports)
 		return
@@ -1228,16 +1228,16 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst 
 		_, _ = fmt.Fprintf(d.stdout, "accessibilité des ports : impossible de lire les mappages appliqués de la sandbox en cours d'exécution (%v) ; les ports configurés ne sont pas testés.\n", err)
 		return
 	}
-	appliedSet := make(map[plugin.PortMapping]bool, len(applied))
+	appliedSet := make(map[plugins.PortMapping]bool, len(applied))
 	for _, pm := range applied {
 		appliedSet[pm] = true
 	}
-	desiredSet := make(map[plugin.PortMapping]bool, len(d.launch.Ports))
+	desiredSet := make(map[plugins.PortMapping]bool, len(d.launch.Ports))
 	for _, pm := range d.launch.Ports {
 		desiredSet[pm] = true
 	}
 	bp := d.effectiveBackendPort()
-	var live []plugin.PortMapping
+	var live []plugins.PortMapping
 	for _, pm := range d.launch.Ports {
 		if appliedSet[pm] {
 			live = append(live, pm)
@@ -1256,7 +1256,7 @@ func (d *Dispatcher) probePublishedPorts(ctx context.Context, rtID string, inst 
 	d.probePortMappings(ctx, live)
 }
 
-func (d *Dispatcher) probePortMappings(ctx context.Context, mappings []plugin.PortMapping) {
+func (d *Dispatcher) probePortMappings(ctx context.Context, mappings []plugins.PortMapping) {
 	if len(mappings) == 0 {
 		return
 	}
@@ -1329,7 +1329,7 @@ func defaultHealthCheck(ctx context.Context, endpoint, username, password string
 	return fmt.Errorf("le backend %s n'est pas joignable", endpoint)
 }
 
-func localModelPortsFromEndpoints(endpoints []plugin.InferenceEndpoint) []int {
+func localModelPortsFromEndpoints(endpoints []plugins.InferenceEndpoint) []int {
 	seen := make(map[int]bool)
 	var out []int
 	for _, ep := range endpoints {
@@ -1342,8 +1342,8 @@ func localModelPortsFromEndpoints(endpoints []plugin.InferenceEndpoint) []int {
 	return out
 }
 
-func deriveEgressDestinations(endpoints []plugin.InferenceEndpoint, mcps []plugin.MCPConnector) []plugin.EgressDestination {
-	seen := make(map[plugin.EgressDestination]struct{})
+func deriveEgressDestinations(endpoints []plugins.InferenceEndpoint, mcps []plugins.MCPConnector) []plugins.EgressDestination {
+	seen := make(map[plugins.EgressDestination]struct{})
 	addURL := func(raw string) {
 		u, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil || u.Hostname() == "" {
@@ -1357,7 +1357,7 @@ func deriveEgressDestinations(endpoints []plugin.InferenceEndpoint, mcps []plugi
 				port = "443"
 			}
 		}
-		seen[plugin.EgressDestination{Host: strings.ToLower(u.Hostname()), Port: port}] = struct{}{}
+		seen[plugins.EgressDestination{Host: strings.ToLower(u.Hostname()), Port: port}] = struct{}{}
 	}
 	for _, ep := range endpoints {
 		if ep.LocalPort > 0 {
@@ -1371,7 +1371,7 @@ func deriveEgressDestinations(endpoints []plugin.InferenceEndpoint, mcps []plugi
 		for _, host := range ep.AllowHosts {
 			h := strings.ToLower(strings.TrimSpace(host))
 			if h != "" {
-				seen[plugin.EgressDestination{Host: h, Port: "443"}] = struct{}{}
+				seen[plugins.EgressDestination{Host: h, Port: "443"}] = struct{}{}
 			}
 		}
 	}
@@ -1380,7 +1380,7 @@ func deriveEgressDestinations(endpoints []plugin.InferenceEndpoint, mcps []plugi
 			addURL(c.Endpoint)
 		}
 	}
-	out := make([]plugin.EgressDestination, 0, len(seen))
+	out := make([]plugins.EgressDestination, 0, len(seen))
 	for d := range seen {
 		out = append(out, d)
 	}

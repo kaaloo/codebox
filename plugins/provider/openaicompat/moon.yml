@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-provider-openaicompat"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-provider"
+
+project:
+  title: "OpenAI-Compatible Provider Plugin"
+  description: "Generic multi-instance HTTPS OpenAI-compatible inference provider plugin."

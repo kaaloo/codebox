@@ -7,27 +7,27 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type stubProvider struct {
 	id string
 }
 
-func (s stubProvider) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: s.id, DisplayName: s.id}
+func (s stubProvider) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: s.id, DisplayName: s.id}
 }
-func (s stubProvider) Capabilities() plugin.ProviderCapabilities {
-	return plugin.ProviderCapabilities{}
+func (s stubProvider) Capabilities() plugins.ProviderCapabilities {
+	return plugins.ProviderCapabilities{}
 }
-func (s stubProvider) ConfigFields() []plugin.FieldSpec { return nil }
-func (s stubProvider) Resolve(plugin.ProviderInstanceConfig) (plugin.InferenceEndpoint, error) {
-	return plugin.InferenceEndpoint{}, nil
+func (s stubProvider) ConfigFields() []plugins.FieldSpec { return nil }
+func (s stubProvider) Resolve(plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
+	return plugins.InferenceEndpoint{}, nil
 }
-func (s stubProvider) VerifyCredential(context.Context, plugin.InferenceEndpoint, string, *http.Client) error {
+func (s stubProvider) VerifyCredential(context.Context, plugins.InferenceEndpoint, string, *http.Client) error {
 	return nil
 }
-func (s stubProvider) ListModels(context.Context, plugin.InferenceEndpoint, string, plugin.CatalogCache, *http.Client) ([]plugin.ModelSpec, error) {
+func (s stubProvider) ListModels(context.Context, plugins.InferenceEndpoint, string, plugins.CatalogCache, *http.Client) ([]plugins.ModelSpec, error) {
 	return nil, nil
 }
 
@@ -56,25 +56,25 @@ func TestBuildPluginRegistryDeterministicOrderingAndIsolation(t *testing.T) {
 		{
 			order: 20,
 			name:  "provider/mistral",
-			apply: func(r *plugin.Registry) error { return r.RegisterProvider(stubProvider{id: "mistral"}) },
+			apply: func(r *plugins.Registry) error { return r.RegisterProvider(stubProvider{id: "mistral"}) },
 		},
 		{
 			order: 10,
 			name:  "provider/z-second",
-			apply: func(r *plugin.Registry) error { return r.RegisterProvider(stubProvider{id: "z-second"}) },
+			apply: func(r *plugins.Registry) error { return r.RegisterProvider(stubProvider{id: "z-second"}) },
 		},
 		{
 			order: 10,
 			name:  "provider/a-first",
-			apply: func(r *plugin.Registry) error { return r.RegisterProvider(stubProvider{id: "a-first"}) },
+			apply: func(r *plugins.Registry) error { return r.RegisterProvider(stubProvider{id: "a-first"}) },
 		},
 	}
 
-	reg1, err := buildPluginRegistryFrom(entries, plugin.WithGOOS("linux"))
+	reg1, err := buildPluginRegistryFrom(entries, plugins.WithGOOS("linux"))
 	if err != nil {
 		t.Fatalf("buildPluginRegistryFrom: %v", err)
 	}
-	reg2, err := buildPluginRegistryFrom(entries, plugin.WithGOOS("darwin"))
+	reg2, err := buildPluginRegistryFrom(entries, plugins.WithGOOS("darwin"))
 	if err != nil {
 		t.Fatalf("buildPluginRegistryFrom second instance: %v", err)
 	}
@@ -106,8 +106,8 @@ func TestBuildPluginRegistryRejectsNilApplyAndPropagatesError(t *testing.T) {
 	}
 
 	dupEntries := []registrarEntry{
-		{order: 1, name: "p1", apply: func(r *plugin.Registry) error { return r.RegisterProvider(stubProvider{id: "dup"}) }},
-		{order: 2, name: "p2", apply: func(r *plugin.Registry) error { return r.RegisterProvider(stubProvider{id: "dup"}) }},
+		{order: 1, name: "p1", apply: func(r *plugins.Registry) error { return r.RegisterProvider(stubProvider{id: "dup"}) }},
+		{order: 2, name: "p2", apply: func(r *plugins.Registry) error { return r.RegisterProvider(stubProvider{id: "dup"}) }},
 	}
 	if _, err := buildPluginRegistryFrom(dupEntries); err == nil || !strings.Contains(err.Error(), "p2") {
 		t.Fatalf("expected error propagating duplicate registration from p2, got %v", err)
@@ -119,10 +119,10 @@ func TestRegisterPluginAndNewPluginRegistry(t *testing.T) {
 	t.Cleanup(func() { compiledRegistrars = saved })
 
 	compiledRegistrars = nil
-	registerPlugin(30, "provider/local", func(r *plugin.Registry) error {
+	registerPlugin(30, "provider/local", func(r *plugins.Registry) error {
 		return r.RegisterProvider(stubProvider{id: "local"})
 	})
-	registerPlugin(10, "provider/openaicompat", func(r *plugin.Registry) error {
+	registerPlugin(10, "provider/openaicompat", func(r *plugins.Registry) error {
 		return r.RegisterProvider(stubProvider{id: "openai-compatible"})
 	})
 

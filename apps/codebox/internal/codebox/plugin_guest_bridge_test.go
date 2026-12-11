@@ -8,22 +8,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type bridgeTestSession struct {
 	shellCalls  []string
 	stdinCalls  []struct{ script, stdin string }
 	writeCalls  []struct{ path, data string }
-	shellResult plugin.ExecResult
+	shellResult plugins.ExecResult
 	shellErr    error
 }
 
 func (s *bridgeTestSession) WorkspacePath() string { return "/workspace" }
-func (s *bridgeTestSession) Exec(context.Context, string, ...string) (plugin.ExecResult, error) {
-	return plugin.ExecResult{}, nil
+func (s *bridgeTestSession) Exec(context.Context, string, ...string) (plugins.ExecResult, error) {
+	return plugins.ExecResult{}, nil
 }
-func (s *bridgeTestSession) ExecShell(_ context.Context, script string) (plugin.ExecResult, error) {
+func (s *bridgeTestSession) ExecShell(_ context.Context, script string) (plugins.ExecResult, error) {
 	s.shellCalls = append(s.shellCalls, script)
 	return s.shellResult, s.shellErr
 }
@@ -40,7 +40,7 @@ type bridgeTestStdinSession struct {
 	*bridgeTestSession
 }
 
-func (s *bridgeTestStdinSession) ExecShellStdin(_ context.Context, script string, stdin []byte) (plugin.ExecResult, error) {
+func (s *bridgeTestStdinSession) ExecShellStdin(_ context.Context, script string, stdin []byte) (plugins.ExecResult, error) {
 	s.stdinCalls = append(s.stdinCalls, struct{ script, stdin string }{script: script, stdin: string(stdin)})
 	return s.shellResult, s.shellErr
 }
@@ -51,7 +51,7 @@ type bridgeTestInstance struct {
 	running    bool
 	sealedErr  error
 	sealedHits int
-	sess       plugin.GuestSession
+	sess       plugins.GuestSession
 }
 
 func (i *bridgeTestInstance) PluginID() string                         { return i.id }
@@ -68,7 +68,7 @@ func (i *bridgeTestInstance) IsRunning(context.Context) (bool, error)  { return 
 func (i *bridgeTestInstance) Endpoint(context.Context) (string, error) { return "", nil }
 func (i *bridgeTestInstance) Status(context.Context) (string, error)   { return "running", nil }
 func (i *bridgeTestInstance) WaitReady(context.Context) error          { return nil }
-func (i *bridgeTestInstance) Session(context.Context) (plugin.GuestSession, error) {
+func (i *bridgeTestInstance) Session(context.Context) (plugins.GuestSession, error) {
 	return i.sess, nil
 }
 func (i *bridgeTestInstance) VerifySealedWorkspace(context.Context) error {
@@ -79,7 +79,7 @@ func (i *bridgeTestInstance) VerifySealedWorkspace(context.Context) error {
 func TestSealedGuestHostRoutesDirectlyThroughPluginGuestSession(t *testing.T) {
 	ctx := context.Background()
 	baseSess := &bridgeTestSession{
-		shellResult: plugin.ExecResult{Stdout: "ok-out", Stderr: "ok-err", ExitCode: 0},
+		shellResult: plugins.ExecResult{Stdout: "ok-out", Stderr: "ok-err", ExitCode: 0},
 	}
 	stdinSess := &bridgeTestStdinSession{bridgeTestSession: baseSess}
 	inst := &bridgeTestInstance{

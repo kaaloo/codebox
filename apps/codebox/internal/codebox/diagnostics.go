@@ -214,7 +214,7 @@ func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projec
 	})
 	externalConfigured := os.Getenv("MSB_PATH") != "" || os.Getenv("MSB_LIBKRUNFW_PATH") != ""
 	if externalConfigured {
-		if err := validateInstalledMSBRuntime(ctx); err != nil {
+		if err := ValidateInstalledMSBRuntime(ctx); err != nil {
 			section.Items = append(section.Items, DiagnosticItem{
 				Name: "Runtime Microsandbox explicite", Value: "échec", Detail: err.Error(), Status: DiagnosticFailed,
 			})
@@ -224,7 +224,7 @@ func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projec
 			})
 		}
 	} else if res.RuntimeInstalled {
-		if err := validateInstalledMSBRuntime(ctx); err != nil {
+		if err := ValidateInstalledMSBRuntime(ctx); err != nil {
 			section.Items = append(section.Items, DiagnosticItem{
 				Name: "Intégrité du runtime géré", Value: "échec", Detail: err.Error(), Status: DiagnosticFailed,
 			})
@@ -278,10 +278,16 @@ func (d Diagnostics) toolchainSection(ctx context.Context) DiagnosticSection {
 	for _, tool := range []string{"git", "go", "node", "opencode"} {
 		section.Items = append(section.Items, d.toolItem(ctx, tool))
 	}
+	sdkVersion := MSBSDKVersion()
+	sdkDetail := "version du SDK embarqué ; le runtime géré doit correspondre"
+	if sdkVersion == "" {
+		sdkVersion = "non compilé"
+		sdkDetail = "plugin Microsandbox exclu à la compilation (-tags no_microsandbox)"
+	}
 	section.Items = append(section.Items, DiagnosticItem{
 		Name:   "SDK Microsandbox",
-		Value:  MSBSDKVersion(),
-		Detail: "version du SDK embarqué ; le runtime géré doit correspondre",
+		Value:  sdkVersion,
+		Detail: sdkDetail,
 		Status: DiagnosticInfo,
 	})
 	return section

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 const (
@@ -109,24 +109,24 @@ type StatsSettings struct {
 
 // UserDefaults holds user-level default plugin selections and launch preferences.
 type UserDefaults struct {
-	Runtime   *PluginRef       `json:"runtime,omitempty"`
-	Agent     *PluginRef       `json:"agent,omitempty"`
-	Isolation plugin.Isolation `json:"isolation,omitempty"`
-	Model     string           `json:"model,omitempty"`
+	Runtime   *PluginRef        `json:"runtime,omitempty"`
+	Agent     *PluginRef        `json:"agent,omitempty"`
+	Isolation plugins.Isolation `json:"isolation,omitempty"`
+	Model     string            `json:"model,omitempty"`
 }
 
 // UserSettings is the clean-break v3 global user configuration file
 // (~/.config/codebox/settings.json). It is strictly secret-free: credentials
 // live in a CredentialStorePlugin and are referenced only by credentialRef.
 type UserSettings struct {
-	SchemaVersion    int                             `json:"schemaVersion"`
-	CredentialStore  *PluginRef                      `json:"credentialStore,omitempty"`
-	Defaults         UserDefaults                    `json:"defaults,omitempty"`
-	Providers        []plugin.ProviderInstanceConfig `json:"providers,omitempty"`
-	Models           []string                        `json:"models,omitempty"`
-	ProviderModelIDs map[string]string               `json:"providerModelIDs,omitempty"`
-	Git              GitIdentity                     `json:"git,omitempty"`
-	Stats            StatsSettings                   `json:"stats,omitempty"`
+	SchemaVersion    int                              `json:"schemaVersion"`
+	CredentialStore  *PluginRef                       `json:"credentialStore,omitempty"`
+	Defaults         UserDefaults                     `json:"defaults,omitempty"`
+	Providers        []plugins.ProviderInstanceConfig `json:"providers,omitempty"`
+	Models           []string                         `json:"models,omitempty"`
+	ProviderModelIDs map[string]string                `json:"providerModelIDs,omitempty"`
+	Git              GitIdentity                      `json:"git,omitempty"`
+	Stats            StatsSettings                    `json:"stats,omitempty"`
 }
 
 // ProjectSecretsConfig is the secret-free project-level secret source block in
@@ -151,18 +151,18 @@ type ProjectSecretBindingHint struct {
 // ProjectManifest is the clean-break v9 version-controlled project manifest
 // (.codebox/project.json). It is strictly secret-free and free of host-absolute paths.
 type ProjectManifest struct {
-	SchemaVersion   int                             `json:"schemaVersion"`
-	Runtime         *PluginRef                      `json:"runtime,omitempty"`
-	Agent           *PluginRef                      `json:"agent,omitempty"`
-	Isolation       plugin.Isolation                `json:"isolation,omitempty"`
-	Providers       []plugin.ProviderInstanceConfig `json:"providers,omitempty"`
-	Model           string                          `json:"model,omitempty"`
-	Models          []string                        `json:"models,omitempty"`
-	MCP             []string                        `json:"mcp,omitempty"`
-	Skills          []string                        `json:"skills,omitempty"`
-	SkillsLocalOnly bool                            `json:"skillsLocalOnly,omitempty"`
-	DependencySetID string                          `json:"dependencySetId,omitempty"`
-	Secrets         *ProjectSecretsConfig           `json:"secrets,omitempty"`
+	SchemaVersion   int                              `json:"schemaVersion"`
+	Runtime         *PluginRef                       `json:"runtime,omitempty"`
+	Agent           *PluginRef                       `json:"agent,omitempty"`
+	Isolation       plugins.Isolation                `json:"isolation,omitempty"`
+	Providers       []plugins.ProviderInstanceConfig `json:"providers,omitempty"`
+	Model           string                           `json:"model,omitempty"`
+	Models          []string                         `json:"models,omitempty"`
+	MCP             []string                         `json:"mcp,omitempty"`
+	Skills          []string                         `json:"skills,omitempty"`
+	SkillsLocalOnly bool                             `json:"skillsLocalOnly,omitempty"`
+	DependencySetID string                           `json:"dependencySetId,omitempty"`
+	Secrets         *ProjectSecretsConfig            `json:"secrets,omitempty"`
 }
 
 // UserConfigDir returns the platform user configuration directory for codebox.
@@ -374,7 +374,7 @@ func ValidatePluginRef(label string, ref *PluginRef) error {
 	if ref == nil {
 		return nil
 	}
-	if err := plugin.ValidatePluginID(ref.ID); err != nil {
+	if err := plugins.ValidatePluginID(ref.ID); err != nil {
 		return fmt.Errorf("%s : %w", label, err)
 	}
 	if _, err := validateJSONObjectNoSecrets(label+".config", ref.Config); err != nil {
@@ -391,13 +391,13 @@ func validateModelRef(label, ref string) error {
 	if !ok || inst == "" || strings.TrimSpace(modelID) == "" {
 		return fmt.Errorf("%s : référence de modèle invalide %q (format attendu <fournisseur>/<modèle>)", label, ref)
 	}
-	if err := plugin.ValidatePluginID(inst); err != nil {
+	if err := plugins.ValidatePluginID(inst); err != nil {
 		return fmt.Errorf("%s : fournisseur invalide dans %q : %w", label, ref, err)
 	}
 	return nil
 }
 
-func validateProviderList(label string, providers []plugin.ProviderInstanceConfig) error {
+func validateProviderList(label string, providers []plugins.ProviderInstanceConfig) error {
 	seen := make(map[string]bool, len(providers))
 	for idx, p := range providers {
 		itemLabel := fmt.Sprintf("%s.providers[%d]", label, idx)
@@ -405,14 +405,14 @@ func validateProviderList(label string, providers []plugin.ProviderInstanceConfi
 		if id == "" {
 			id = p.Kind
 		}
-		if err := plugin.ValidatePluginID(id); err != nil {
+		if err := plugins.ValidatePluginID(id); err != nil {
 			return fmt.Errorf("%s : identifiant d'instance invalide : %w", itemLabel, err)
 		}
 		if seen[id] {
 			return fmt.Errorf("%s : identifiant de fournisseur %q en double", label, id)
 		}
 		seen[id] = true
-		if err := plugin.ValidatePluginID(p.Kind); err != nil {
+		if err := plugins.ValidatePluginID(p.Kind); err != nil {
 			return fmt.Errorf("%s : type de fournisseur invalide : %w", itemLabel, err)
 		}
 		if _, err := validateJSONObjectNoSecrets(itemLabel+".config", p.Config); err != nil {
@@ -489,7 +489,7 @@ func ValidateProjectSecretsConfig(s *ProjectSecretsConfig) error {
 	if s == nil {
 		return nil
 	}
-	if err := plugin.ValidatePluginID(s.Source); err != nil {
+	if err := plugins.ValidatePluginID(s.Source); err != nil {
 		return fmt.Errorf("secrets de projet : source invalide : %w", err)
 	}
 	if _, err := validateJSONObjectNoSecrets("secrets.config", s.Config); err != nil {
@@ -806,7 +806,7 @@ type ResolvedField struct {
 // ResolvedRuntime holds the selected RuntimePlugin, its merged config JSON,
 // and provenance.
 type ResolvedRuntime struct {
-	Plugin plugin.RuntimePlugin
+	Plugin plugins.RuntimePlugin
 	Ref    PluginRef
 	Source ConfigSource
 }
@@ -814,7 +814,7 @@ type ResolvedRuntime struct {
 // ResolvedAgent holds the selected AgentPlugin, its merged config JSON,
 // and provenance.
 type ResolvedAgent struct {
-	Plugin plugin.AgentPlugin
+	Plugin plugins.AgentPlugin
 	Ref    PluginRef
 	Source ConfigSource
 }
@@ -823,7 +823,7 @@ type ResolvedAgent struct {
 // none is compiled for this OS and none was requested), its config JSON, and
 // provenance.
 type ResolvedCredentialStore struct {
-	Plugin plugin.CredentialStorePlugin
+	Plugin plugins.CredentialStorePlugin
 	Ref    PluginRef
 	Source ConfigSource
 }
@@ -831,7 +831,7 @@ type ResolvedCredentialStore struct {
 // ResolvedSecretSource holds the selected ProjectSecretSourcePlugin (nil when
 // none is compiled and none was requested), its config JSON, and provenance.
 type ResolvedSecretSource struct {
-	Plugin plugin.ProjectSecretSourcePlugin
+	Plugin plugins.ProjectSecretSourcePlugin
 	Ref    PluginRef
 	Source ConfigSource
 }
@@ -851,13 +851,13 @@ type ResolvedConfig struct {
 	Agent           ResolvedAgent
 	CredentialStore ResolvedCredentialStore
 	SecretSource    ResolvedSecretSource
-	Isolation       plugin.Isolation
+	Isolation       plugins.Isolation
 	IsolationSource ConfigSource
-	NetworkMode     plugin.NetworkMode
+	NetworkMode     plugins.NetworkMode
 	NetworkSource   ConfigSource
 	Model           string
 	ModelSource     ConfigSource
-	Providers       []plugin.ProviderInstanceConfig
+	Providers       []plugins.ProviderInstanceConfig
 	ProvidersSource ConfigSource
 	Models          []string
 	ModelsSource    ConfigSource
@@ -873,11 +873,11 @@ type ResolvedConfig struct {
 // settings, and provenance strictly against a compiled-in *plugin.Registry.
 // It never hardcodes any plugin ID.
 type ConfigResolver struct {
-	reg *plugin.Registry
+	reg *plugins.Registry
 }
 
 // NewConfigResolver constructs a ConfigResolver bound to reg.
-func NewConfigResolver(reg *plugin.Registry) (*ConfigResolver, error) {
+func NewConfigResolver(reg *plugins.Registry) (*ConfigResolver, error) {
 	if reg == nil {
 		return nil, errors.New("registre de plugins requis pour résoudre la configuration")
 	}
@@ -984,7 +984,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 		userStore = input.User.CredentialStore
 	}
 	storeID, storeSource := resolveAxisID(input.Flags.CredentialStore, envNonEmpty(lookup, EnvCredentialStore), nil, userStore)
-	var storePlugin plugin.CredentialStorePlugin
+	var storePlugin plugins.CredentialStorePlugin
 	var storeFieldRows []ExplainEntry
 	if storeID != "" {
 		storePlugin, err = r.reg.CredentialStore(storeID)
@@ -1026,7 +1026,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 		}
 	}
 	secID, secSource := resolveAxisID(input.Flags.SecretSource, envNonEmpty(lookup, EnvSecretSource), projSec, nil)
-	var secPlugin plugin.ProjectSecretSourcePlugin
+	var secPlugin plugins.ProjectSecretSourcePlugin
 	var secFieldRows []ExplainEntry
 	if secID != "" {
 		secPlugin, err = r.reg.SecretSource(secID)
@@ -1065,8 +1065,8 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	if input.Project != nil {
 		projIso = string(input.Project.Isolation)
 	}
-	isoVal, isoSource := resolveScalar(input.Flags.Isolation, envNonEmpty(lookup, EnvIsolation), projIso, userIso, string(plugin.IsolationFull))
-	iso := plugin.Isolation(strings.TrimSpace(isoVal))
+	isoVal, isoSource := resolveScalar(input.Flags.Isolation, envNonEmpty(lookup, EnvIsolation), projIso, userIso, string(plugins.IsolationFull))
+	iso := plugins.Isolation(strings.TrimSpace(isoVal))
 	if !iso.Valid() {
 		return nil, fmt.Errorf("niveau d'isolation invalide %q (attendu : full ou backend)", isoVal)
 	}
@@ -1094,8 +1094,8 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 			}
 		}
 	}
-	netVal, netSource := resolveScalar(input.Flags.NetworkMode, envNonEmpty(lookup, EnvNetwork), projNet, userNet, string(plugin.NetworkModeStrict))
-	netMode := plugin.NetworkMode(strings.TrimSpace(netVal))
+	netVal, netSource := resolveScalar(input.Flags.NetworkMode, envNonEmpty(lookup, EnvNetwork), projNet, userNet, string(plugins.NetworkModeStrict))
+	netMode := plugins.NetworkMode(strings.TrimSpace(netVal))
 	if !netMode.Valid() {
 		return nil, fmt.Errorf("mode réseau invalide %q (attendu : strict, registries ou open)", netVal)
 	}
@@ -1132,7 +1132,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	})
 
 	// 8. Providers (fail closed on unknown/uncompiled kinds and project-contract violations).
-	var userProviders []plugin.ProviderInstanceConfig
+	var userProviders []plugins.ProviderInstanceConfig
 	if input.User != nil {
 		userProviders = input.User.Providers
 	}
@@ -1259,7 +1259,7 @@ func jsonHasKey(raw json.RawMessage, key string) bool {
 func mergePluginConfig(
 	axis string,
 	winningID string,
-	fields []plugin.FieldSpec,
+	fields []plugins.FieldSpec,
 	userRef, projRef *PluginRef,
 	lookup EnvLookup,
 	enforceRequired bool,
@@ -1290,7 +1290,7 @@ func mergePluginConfig(
 
 	var rows []ExplainEntry
 	for _, f := range fields {
-		if f.Kind == plugin.FieldSecret {
+		if f.Kind == plugins.FieldSecret {
 			if _, leaked := merged[f.Key]; leaked {
 				return nil, nil, nil, fmt.Errorf("%s.%s : le champ secret %q ne doit pas figurer dans la configuration JSON", axis, winningID, f.Key)
 			}
@@ -1349,16 +1349,16 @@ func mergePluginConfig(
 	return encoded, rows, merged, nil
 }
 
-func parseFieldEnvValue(f plugin.FieldSpec, raw string) (any, error) {
+func parseFieldEnvValue(f plugins.FieldSpec, raw string) (any, error) {
 	trimmed := strings.TrimSpace(raw)
 	switch f.Kind {
-	case plugin.FieldInt:
+	case plugins.FieldInt:
 		n, err := strconv.Atoi(trimmed)
 		if err != nil {
 			return nil, fmt.Errorf("entier attendu pour %q, reçu %q", f.Key, raw)
 		}
 		return n, nil
-	case plugin.FieldBool:
+	case plugins.FieldBool:
 		switch strings.ToLower(trimmed) {
 		case "1", "true", "oui", "o", "yes":
 			return true, nil
@@ -1372,10 +1372,10 @@ func parseFieldEnvValue(f plugin.FieldSpec, raw string) (any, error) {
 	}
 }
 
-func normalizeAndValidateFieldValue(f plugin.FieldSpec, val any) (any, error) {
+func normalizeAndValidateFieldValue(f plugins.FieldSpec, val any) (any, error) {
 	var normalized any
 	switch f.Kind {
-	case plugin.FieldInt:
+	case plugins.FieldInt:
 		switch n := val.(type) {
 		case int:
 			normalized = n
@@ -1389,13 +1389,13 @@ func normalizeAndValidateFieldValue(f plugin.FieldSpec, val any) (any, error) {
 		default:
 			return nil, fmt.Errorf("nombre entier attendu")
 		}
-	case plugin.FieldBool:
+	case plugins.FieldBool:
 		b, ok := val.(bool)
 		if !ok {
 			return nil, fmt.Errorf("booléen attendu")
 		}
 		normalized = b
-	case plugin.FieldString, plugin.FieldURL, plugin.FieldSelect:
+	case plugins.FieldString, plugins.FieldURL, plugins.FieldSelect:
 		s, ok := val.(string)
 		if !ok {
 			return nil, fmt.Errorf("chaîne de caractères attendue")
@@ -1403,7 +1403,7 @@ func normalizeAndValidateFieldValue(f plugin.FieldSpec, val any) (any, error) {
 		if f.Required && strings.TrimSpace(s) == "" {
 			return nil, fmt.Errorf("champ requis vide")
 		}
-		if f.Kind == plugin.FieldSelect && len(f.Options) > 0 && f.Discover == nil && strings.TrimSpace(s) != "" {
+		if f.Kind == plugins.FieldSelect && len(f.Options) > 0 && f.Discover == nil && strings.TrimSpace(s) != "" {
 			matched := false
 			allowed := make([]string, 0, len(f.Options))
 			for _, opt := range f.Options {
@@ -1428,11 +1428,11 @@ func normalizeAndValidateFieldValue(f plugin.FieldSpec, val any) (any, error) {
 	return normalized, nil
 }
 
-func cloneProviderConfigs(in []plugin.ProviderInstanceConfig) []plugin.ProviderInstanceConfig {
+func cloneProviderConfigs(in []plugins.ProviderInstanceConfig) []plugins.ProviderInstanceConfig {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]plugin.ProviderInstanceConfig, len(in))
+	out := make([]plugins.ProviderInstanceConfig, len(in))
 	for i, p := range in {
 		cp := p
 		if len(p.Config) > 0 {

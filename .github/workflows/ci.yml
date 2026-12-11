@@ -71,6 +71,8 @@ jobs:
         run: python3 .github/scripts/test_deploy_codebox_server.py
       - name: Test workflow Action SHA and container digest pins
         run: python3 .github/scripts/test_workflow_pins.py
+      - name: Test CI workspace helper
+        run: python3 .github/scripts/test_ci_workspace.py
       - name: Test prebaked guest image Dockerfiles and lockfiles
         run: python3 .github/scripts/test_guest_images.py
 
@@ -103,7 +105,7 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
       - if: needs.platform-scope.outputs.run_check == 'true'
         uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
         with:
@@ -112,37 +114,20 @@ jobs:
           auto-install: false
       - name: Validate Moon workspace and toolchain pins
         if: needs.platform-scope.outputs.run_check == 'true'
-        run: |
-          set -eu
-          proto_go="$(sed -n 's/^go = "\(.*\)"$/\1/p' .prototools)"
-          work_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' go.work)"
-          if [ -z "$work_toolchain" ]; then
-            work_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' go.work)"
-          fi
-          for mod in apps/codebox/go.mod apps/codebox-server/go.mod packages/secrets/go.mod; do
-            mod_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' "$mod")"
-            if [ -z "$mod_toolchain" ]; then
-              mod_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' "$mod")"
-            fi
-            test "$proto_go" = "$mod_toolchain"
-          done
-          test -n "$proto_go" && test "$proto_go" = "$work_toolchain"
-          proto status
-          moon sync config-schemas
-          test "$(moon query projects | jq -r '.projects | map(.id) | sort | join(",")')" = "codebox,codebox-server,codebox-server-e2e,secrets"
-          moon query tasks >/dev/null
+        run: python3 .github/scripts/ci_workspace.py validate-workspace
       - name: Check formatting and vet via Moon
         if: needs.platform-scope.outputs.run_check == 'true'
-        run: |
-          set -eu
-          moon run :fmt-check :vet
-          git diff --exit-code .protolock go.work apps/codebox/go.mod apps/codebox/go.sum apps/codebox-server/go.mod packages/secrets/go.mod
+        run: python3 .github/scripts/ci_workspace.py check-fmt-vet
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C packages/secrets test -race ./...
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C apps/codebox-server test -race ./...
-      - if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test -race ./...
+      - name: Test workspace library, plugin, and CLI modules with -race
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        run: python3 .github/scripts/ci_workspace.py test-workspace --race --exclude apps/codebox-server --exclude packages/secrets --workspace-module apps/codebox
+      - name: Verify pure-Go build without Microsandbox plugin
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        run: python3 .github/scripts/ci_workspace.py verify-pure-go
       - name: Test POSIX installer
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
@@ -320,7 +305,7 @@ jobs:
         run: echo 'Skipping codebox Linux tests and build for non-CLI PR.'
       - name: Install build tools
         if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates gcc git
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates gcc git python3
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Trust the mounted workspace
@@ -334,14 +319,15 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
       - name: Verify native target
         if: needs.platform-scope.outputs.run_platforms == 'true'
         run: |
           test "$(go env GOOS)" = "linux"
           test "$(go env GOARCH)" = "${{ matrix.arch }}"
-      - if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test ./...
+      - name: Test workspace library, plugin, and CLI modules
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        run: python3 .github/scripts/ci_workspace.py test-native --exclude apps/codebox-server
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox build ./cmd/codebox
 
@@ -422,7 +408,11 @@ jobs:
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
-          cache-dependency-path: apps/codebox/go.sum
+          cache-dependency-path: "**/go.sum"
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
       - name: Verify native target
         if: needs.platform-scope.outputs.run_platforms == 'true'
         shell: bash
@@ -435,8 +425,9 @@ jobs:
       - name: Test macOS pre-release smoke runner (macOS)
         if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
         run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
-      - if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: go -C apps/codebox test ./...
+      - name: Test workspace library, plugin, and CLI modules
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        run: python .github/scripts/ci_workspace.py test-native --exclude apps/codebox-server
       - name: Test real-binary PTY user journeys (macOS)
         if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
         run: go -C apps/codebox test -v -count=1 ./tests/e2e

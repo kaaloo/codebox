@@ -186,22 +186,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           CANDIDATE_VERSION: ${{ steps.versions.outputs.candidate_version }}
           NPM_PACKAGE: ${{ steps.versions.outputs.npm_package }}
-        run: |
-          set -euo pipefail
-          go -C apps/codebox test ./...
-          if [ "$TARGET" = "microsandbox" ]; then
-            GOWORK=off go -C apps/codebox/tests/integration/project-secrets/native test ./...
-          elif [ "$TARGET" = "opencode" ]; then
-            apps/codebox/tests/integration/opencode/run.sh
-          elif [ "$TARGET" = "pi" ]; then
-            smoke_dir="${{ runner.temp }}/pi-smoke"
-            rm -rf "$smoke_dir"
-            mkdir -p "$smoke_dir"
-            npm install --prefix "$smoke_dir" --no-audit --no-fund "${NPM_PACKAGE}@${CANDIDATE_VERSION}"
-            actual_version="$("$smoke_dir/node_modules/.bin/pi" --version 2>&1)"
-            test "$actual_version" = "$CANDIDATE_VERSION"
-            "$smoke_dir/node_modules/.bin/pi" --help >/dev/null
-          fi
+        run: python3 .github/scripts/ci_workspace.py test-upstream-update --target "$TARGET" --candidate-version "$CANDIDATE_VERSION" --npm-package "$NPM_PACKAGE"
 
       - name: Create the signed draft PR
         if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true' && steps.existing-pr.outputs.pr_number == ''

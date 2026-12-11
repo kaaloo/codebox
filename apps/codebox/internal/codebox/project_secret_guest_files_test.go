@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // guestFSClient is the fake sandbox runtime instance with a small in-memory
@@ -35,7 +35,7 @@ func newGuestFSClient() *guestFSClient {
 	return &guestFSClient{fakeGuestRuntime: &fakeGuestRuntime{exists: true, status: "running"}, files: map[string]string{}, modes: map[string]os.FileMode{}}
 }
 
-func (c *guestFSClient) Session(context.Context) (plugin.GuestSession, error) {
+func (c *guestFSClient) Session(context.Context) (plugins.GuestSession, error) {
 	return c, nil
 }
 
@@ -74,12 +74,12 @@ func guestFileFromCommand(command string) (string, bool) {
 // (mkdir -p, umask 077, chmod, atomic mv, header-checked removal, rm -f) and
 // delegates non-FS guest probes (such as git rev-parse during AfterStart) to
 // the embedded fakeGuestRuntime.
-func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.ExecResult, error) {
+func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugins.ExecResult, error) {
 	name := c.instanceName()
 	switch {
 	case strings.HasPrefix(command, "mkdir -p "):
 		c.record("exec " + name + " " + command)
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.HasPrefix(command, "umask 077; : > "):
 		c.record("exec " + name + " " + command)
 		path := unquoteGuest(strings.TrimPrefix(command, "umask 077; : > "))
@@ -88,58 +88,58 @@ func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.E
 		if c.tmpModeOverride != nil {
 			c.modes[path] = *c.tmpModeOverride
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.Contains(command, "stat -c %a"):
 		c.record("exec " + name + " " + command)
 		path, ok := guestFileFromCommand(command)
 		if !ok {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		if c.modes[path] != 0o600 {
 			delete(c.files, path)
 			delete(c.modes, path)
-			return plugin.ExecResult{ExitCode: 5, Stderr: "mode is not 600"}, nil
+			return plugins.ExecResult{ExitCode: 5, Stderr: "mode is not 600"}, nil
 		}
 		idx := strings.LastIndex(command, "mv -f ")
 		if idx < 0 {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		parts := strings.Fields(command[idx:])
 		if len(parts) != 4 {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected move shape"}, nil
 		}
 		src, dst := unquoteGuest(parts[2]), unquoteGuest(parts[3])
 		content, ok := c.files[src]
 		if !ok {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
 		}
 		delete(c.files, src)
 		c.files[dst] = content
 		delete(c.modes, src)
 		c.modes[dst] = 0o600
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.HasPrefix(command, "chmod "):
 		c.record("exec " + name + " " + command)
 		parts := strings.Fields(command)
 		if len(parts) != 3 {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected chmod shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected chmod shape"}, nil
 		}
 		mode, err := strconv.ParseUint(parts[1], 8, 32)
 		if err != nil {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected chmod mode"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected chmod mode"}, nil
 		}
 		c.modes[unquoteGuest(parts[2])] = os.FileMode(mode)
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.HasPrefix(command, "mv -f "):
 		c.record("exec " + name + " " + command)
 		parts := strings.Fields(command)
 		if len(parts) != 4 {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected mv shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected mv shape"}, nil
 		}
 		src, dst := unquoteGuest(parts[2]), unquoteGuest(parts[3])
 		content, ok := c.files[src]
 		if !ok {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "no such file"}, nil
 		}
 		delete(c.files, src)
 		c.files[dst] = content
@@ -147,16 +147,16 @@ func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.E
 			delete(c.modes, src)
 			c.modes[dst] = mode
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.Contains(command, "grep -qxF"):
 		c.record("exec " + name + " " + command)
 		path, ok := guestFileFromCommand(command)
 		if !ok {
-			return plugin.ExecResult{ExitCode: 1, Stderr: "unexpected removal shape"}, nil
+			return plugins.ExecResult{ExitCode: 1, Stderr: "unexpected removal shape"}, nil
 		}
 		content, present := c.files[path]
 		if !present {
-			return plugin.ExecResult{}, nil
+			return plugins.ExecResult{}, nil
 		}
 		first := content
 		if idx := strings.IndexByte(content, '\n'); idx >= 0 {
@@ -165,11 +165,11 @@ func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.E
 		if first == guestSecretHeaderPrefix {
 			delete(c.files, path)
 		}
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	case strings.HasPrefix(command, "rm -f "):
 		c.record("exec " + name + " " + command)
 		delete(c.files, unquoteGuest(strings.TrimPrefix(command, "rm -f ")))
-		return plugin.ExecResult{}, nil
+		return plugins.ExecResult{}, nil
 	default:
 		return c.fakeGuestRuntime.ExecShell(ctx, command)
 	}
@@ -178,18 +178,18 @@ func (c *guestFSClient) ExecShell(ctx context.Context, command string) (plugin.E
 // ExecShellStdin answers the observation command the way the real guest
 // does: the expected digest arrives on stdin, the file's first line is
 // compared byte for byte, and only a digest match prints the token.
-func (c *guestFSClient) ExecShellStdin(_ context.Context, command string, stdin []byte) (plugin.ExecResult, error) {
+func (c *guestFSClient) ExecShellStdin(_ context.Context, command string, stdin []byte) (plugins.ExecResult, error) {
 	c.record("execcapturestdin " + c.instanceName() + " " + command)
 	if !strings.Contains(command, "sha256sum") {
-		return plugin.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
+		return plugins.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
 	}
 	path, ok := guestFileFromCommand(command)
 	if !ok {
-		return plugin.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
+		return plugins.ExecResult{ExitCode: 1, Stderr: "unsupported command"}, nil
 	}
 	content, present := c.files[path]
 	if !present {
-		return plugin.ExecResult{ExitCode: 3}, nil
+		return plugins.ExecResult{ExitCode: 3}, nil
 	}
 	want := strings.TrimRight(string(stdin), "\n")
 	line := content
@@ -207,7 +207,7 @@ func (c *guestFSClient) ExecShellStdin(_ context.Context, command string, stdin 
 	if hex.EncodeToString(sum[:]) == want {
 		out += guestSecretDigestToken + "\n"
 	}
-	return plugin.ExecResult{Stdout: out}, nil
+	return plugins.ExecResult{Stdout: out}, nil
 }
 
 func unquoteGuest(value string) string {
@@ -666,7 +666,7 @@ func TestGeneratedMarkerMatchesTheEnvironmentBinding(t *testing.T) {
 }
 
 var (
-	_ plugin.RuntimeInstance = (*guestFSClient)(nil)
-	_ plugin.GuestSession    = (*guestFSClient)(nil)
-	_ plugin.StdinExecutor   = (*guestFSClient)(nil)
+	_ plugins.RuntimeInstance = (*guestFSClient)(nil)
+	_ plugins.GuestSession    = (*guestFSClient)(nil)
+	_ plugins.StdinExecutor   = (*guestFSClient)(nil)
 )

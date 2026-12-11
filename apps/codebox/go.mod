@@ -11,11 +11,24 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/creack/pty v1.1.24
+	github.com/etalab-ia/codebox/packages/plugins v0.0.0
 	github.com/etalab-ia/codebox/packages/secrets v0.0.0
+	github.com/etalab-ia/codebox/plugins/agent/opencode v0.0.0
+	github.com/etalab-ia/codebox/plugins/agent/pi v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/file v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/keychain v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/secretservice v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/wincred v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/local v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/mistral v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/openaicompat v0.0.0
+	github.com/etalab-ia/codebox/plugins/runtime/agentvm v0.0.0
+	github.com/etalab-ia/codebox/plugins/runtime/microsandbox v0.0.0
+	github.com/etalab-ia/codebox/plugins/secret-source/gateway v0.0.0
+	github.com/etalab-ia/codebox/plugins/secret-source/local v0.0.0
 	github.com/go-rotini/dotenv v1.0.3
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-runewidth v0.0.31
-	github.com/superradcompany/microsandbox/sdk/go v0.8.4
 	golang.org/x/mod v0.43.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
@@ -39,9 +52,26 @@ require (
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
+	github.com/superradcompany/microsandbox/sdk/go v0.8.4 // indirect
 	github.com/superradcompany/microsandbox/sdk/go/core v0.8.4 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 )
 
-replace github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
+replace (
+	github.com/etalab-ia/codebox/packages/plugins => ../../packages/plugins
+	github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
+	github.com/etalab-ia/codebox/plugins/agent/opencode => ../../plugins/agent/opencode
+	github.com/etalab-ia/codebox/plugins/agent/pi => ../../plugins/agent/pi
+	github.com/etalab-ia/codebox/plugins/credential-store/file => ../../plugins/credential-store/file
+	github.com/etalab-ia/codebox/plugins/credential-store/keychain => ../../plugins/credential-store/keychain
+	github.com/etalab-ia/codebox/plugins/credential-store/secretservice => ../../plugins/credential-store/secretservice
+	github.com/etalab-ia/codebox/plugins/credential-store/wincred => ../../plugins/credential-store/wincred
+	github.com/etalab-ia/codebox/plugins/provider/local => ../../plugins/provider/local
+	github.com/etalab-ia/codebox/plugins/provider/mistral => ../../plugins/provider/mistral
+	github.com/etalab-ia/codebox/plugins/provider/openaicompat => ../../plugins/provider/openaicompat
+	github.com/etalab-ia/codebox/plugins/runtime/agentvm => ../../plugins/runtime/agentvm
+	github.com/etalab-ia/codebox/plugins/runtime/microsandbox => ../../plugins/runtime/microsandbox
+	github.com/etalab-ia/codebox/plugins/secret-source/gateway => ../../plugins/secret-source/gateway
+	github.com/etalab-ia/codebox/plugins/secret-source/local => ../../plugins/secret-source/local
+)

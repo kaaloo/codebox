@@ -12,60 +12,60 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 type cfgFakeRuntime struct {
-	meta   plugin.PluginMeta
-	caps   plugin.RuntimeCapabilities
-	fields []plugin.FieldSpec
+	meta   plugins.PluginMeta
+	caps   plugins.RuntimeCapabilities
+	fields []plugins.FieldSpec
 }
 
-func (f cfgFakeRuntime) Meta() plugin.PluginMeta                       { return f.meta }
-func (f cfgFakeRuntime) Capabilities() plugin.RuntimeCapabilities      { return f.caps }
-func (f cfgFakeRuntime) ConfigFields() []plugin.FieldSpec              { return f.fields }
+func (f cfgFakeRuntime) Meta() plugins.PluginMeta                      { return f.meta }
+func (f cfgFakeRuntime) Capabilities() plugins.RuntimeCapabilities     { return f.caps }
+func (f cfgFakeRuntime) ConfigFields() []plugins.FieldSpec             { return f.fields }
 func (f cfgFakeRuntime) CheckInstalled(context.Context) (bool, string) { return true, "" }
 func (f cfgFakeRuntime) GuestLoopbackURL(int) (string, error)          { return "", errors.New("unsupported") }
-func (f cfgFakeRuntime) Open(plugin.RuntimeOpenSpec) (plugin.RuntimeInstance, error) {
+func (f cfgFakeRuntime) Open(plugins.RuntimeOpenSpec) (plugins.RuntimeInstance, error) {
 	return nil, errors.New("not implemented")
 }
 func (f cfgFakeRuntime) RunningInstances(context.Context) ([]string, error) { return nil, nil }
 func (f cfgFakeRuntime) StopInstance(context.Context, string) error         { return nil }
-func (f cfgFakeRuntime) RevokeCredential(context.Context, plugin.RevokeRequest) (plugin.RevokeResult, error) {
-	return plugin.RevokeResult{}, nil
+func (f cfgFakeRuntime) RevokeCredential(context.Context, plugins.RevokeRequest) (plugins.RevokeResult, error) {
+	return plugins.RevokeResult{}, nil
 }
 
 type cfgFakeAgent struct {
-	meta   plugin.PluginMeta
-	caps   plugin.AgentCapabilities
-	fields []plugin.FieldSpec
+	meta   plugins.PluginMeta
+	caps   plugins.AgentCapabilities
+	fields []plugins.FieldSpec
 }
 
-func (f cfgFakeAgent) Meta() plugin.PluginMeta                         { return f.meta }
-func (f cfgFakeAgent) Capabilities() plugin.AgentCapabilities          { return f.caps }
-func (f cfgFakeAgent) ConfigFields() []plugin.FieldSpec                { return f.fields }
-func (f cfgFakeAgent) ValidateSelection(plugin.AgentRenderInput) error { return nil }
-func (f cfgFakeAgent) DefaultModel([]plugin.InferenceEndpoint) string  { return "" }
-func (f cfgFakeAgent) BuildGuestSpec(plugin.AgentRenderInput) (plugin.AgentGuestSpec, error) {
-	return plugin.AgentGuestSpec{}, nil
+func (f cfgFakeAgent) Meta() plugins.PluginMeta                         { return f.meta }
+func (f cfgFakeAgent) Capabilities() plugins.AgentCapabilities          { return f.caps }
+func (f cfgFakeAgent) ConfigFields() []plugins.FieldSpec                { return f.fields }
+func (f cfgFakeAgent) ValidateSelection(plugins.AgentRenderInput) error { return nil }
+func (f cfgFakeAgent) DefaultModel([]plugins.InferenceEndpoint) string  { return "" }
+func (f cfgFakeAgent) BuildGuestSpec(plugins.AgentRenderInput) (plugins.AgentGuestSpec, error) {
+	return plugins.AgentGuestSpec{}, nil
 }
-func (f cfgFakeAgent) DiscoverTrustInputs(string) ([]plugin.TrustInput, error) { return nil, nil }
-func (f cfgFakeAgent) LaunchInteractive(context.Context, plugin.GuestSession, plugin.AgentRenderInput) error {
+func (f cfgFakeAgent) DiscoverTrustInputs(string) ([]plugins.TrustInput, error) { return nil, nil }
+func (f cfgFakeAgent) LaunchInteractive(context.Context, plugins.GuestSession, plugins.AgentRenderInput) error {
 	return nil
 }
-func (f cfgFakeAgent) ACPCommand(plugin.AgentRenderInput) (string, []string, error) {
+func (f cfgFakeAgent) ACPCommand(plugins.AgentRenderInput) (string, []string, error) {
 	return "", nil, errors.New("unsupported")
 }
 
 type cfgFakeProvider struct {
-	meta plugin.PluginMeta
-	caps plugin.ProviderCapabilities
+	meta plugins.PluginMeta
+	caps plugins.ProviderCapabilities
 }
 
-func (f cfgFakeProvider) Meta() plugin.PluginMeta                   { return f.meta }
-func (f cfgFakeProvider) Capabilities() plugin.ProviderCapabilities { return f.caps }
-func (f cfgFakeProvider) ConfigFields() []plugin.FieldSpec          { return nil }
-func (f cfgFakeProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.InferenceEndpoint, error) {
+func (f cfgFakeProvider) Meta() plugins.PluginMeta                   { return f.meta }
+func (f cfgFakeProvider) Capabilities() plugins.ProviderCapabilities { return f.caps }
+func (f cfgFakeProvider) ConfigFields() []plugins.FieldSpec          { return nil }
+func (f cfgFakeProvider) Resolve(cfg plugins.ProviderInstanceConfig) (plugins.InferenceEndpoint, error) {
 	id := cfg.ID
 	if id == "" {
 		id = cfg.Kind
@@ -78,11 +78,11 @@ func (f cfgFakeProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.Infe
 	if strings.Contains(baseURL, "openrouter.ai") {
 		host = "openrouter.ai"
 	}
-	return plugin.InferenceEndpoint{
+	return plugins.InferenceEndpoint{
 		InstanceID:     id,
 		Kind:           cfg.Kind,
 		DisplayName:    cfg.Name,
-		Protocol:       plugin.ProtocolOpenAICompletions,
+		Protocol:       plugins.ProtocolOpenAICompletions,
 		HostBaseURL:    baseURL,
 		GuestBaseURL:   baseURL,
 		AllowHosts:     []string{host},
@@ -91,48 +91,48 @@ func (f cfgFakeProvider) Resolve(cfg plugin.ProviderInstanceConfig) (plugin.Infe
 		CredentialRef:  cfg.CredentialRef,
 	}, nil
 }
-func (f cfgFakeProvider) VerifyCredential(context.Context, plugin.InferenceEndpoint, string, *http.Client) error {
+func (f cfgFakeProvider) VerifyCredential(context.Context, plugins.InferenceEndpoint, string, *http.Client) error {
 	return nil
 }
-func (f cfgFakeProvider) ListModels(context.Context, plugin.InferenceEndpoint, string, plugin.CatalogCache, *http.Client) ([]plugin.ModelSpec, error) {
+func (f cfgFakeProvider) ListModels(context.Context, plugins.InferenceEndpoint, string, plugins.CatalogCache, *http.Client) ([]plugins.ModelSpec, error) {
 	return nil, nil
 }
 
 type cfgFakeStore struct {
-	meta     plugin.PluginMeta
+	meta     plugins.PluginMeta
 	priority int
-	fields   []plugin.FieldSpec
+	fields   []plugins.FieldSpec
 }
 
-func (f cfgFakeStore) Meta() plugin.PluginMeta { return f.meta }
-func (f cfgFakeStore) Capabilities() plugin.CredentialStoreCapabilities {
-	return plugin.CredentialStoreCapabilities{}
+func (f cfgFakeStore) Meta() plugins.PluginMeta { return f.meta }
+func (f cfgFakeStore) Capabilities() plugins.CredentialStoreCapabilities {
+	return plugins.CredentialStoreCapabilities{}
 }
-func (f cfgFakeStore) Priority() int                    { return f.priority }
-func (f cfgFakeStore) ConfigFields() []plugin.FieldSpec { return f.fields }
-func (f cfgFakeStore) Open(json.RawMessage) (plugin.CredentialStore, error) {
+func (f cfgFakeStore) Priority() int                     { return f.priority }
+func (f cfgFakeStore) ConfigFields() []plugins.FieldSpec { return f.fields }
+func (f cfgFakeStore) Open(json.RawMessage) (plugins.CredentialStore, error) {
 	return nil, errors.New("not implemented")
 }
 
 type cfgFakeSecretSource struct {
-	meta   plugin.PluginMeta
-	fields []plugin.FieldSpec
+	meta   plugins.PluginMeta
+	fields []plugins.FieldSpec
 }
 
-func (f cfgFakeSecretSource) Meta() plugin.PluginMeta { return f.meta }
-func (f cfgFakeSecretSource) Capabilities() plugin.ProjectSecretSourceCapabilities {
-	return plugin.ProjectSecretSourceCapabilities{}
+func (f cfgFakeSecretSource) Meta() plugins.PluginMeta { return f.meta }
+func (f cfgFakeSecretSource) Capabilities() plugins.ProjectSecretSourceCapabilities {
+	return plugins.ProjectSecretSourceCapabilities{}
 }
-func (f cfgFakeSecretSource) ConfigFields() []plugin.FieldSpec { return f.fields }
-func (f cfgFakeSecretSource) Open(context.Context, json.RawMessage, plugin.CredentialStore, *http.Client) (plugin.ProjectSecretValueSource, error) {
+func (f cfgFakeSecretSource) ConfigFields() []plugins.FieldSpec { return f.fields }
+func (f cfgFakeSecretSource) Open(context.Context, json.RawMessage, plugins.CredentialStore, *http.Client) (plugins.ProjectSecretValueSource, error) {
 	return nil, errors.New("not implemented")
 }
 
-func newTestConfigRegistry(t *testing.T, goos string) *plugin.Registry {
+func newTestConfigRegistry(t *testing.T, goos string) *plugins.Registry {
 	t.Helper()
-	reg := plugin.NewRegistry(
-		plugin.WithGOOS(goos),
-		plugin.WithDefaults(plugin.BuildDefaults{
+	reg := plugins.NewRegistry(
+		plugins.WithGOOS(goos),
+		plugins.WithDefaults(plugins.BuildDefaults{
 			Runtime:      "rt-alpha",
 			Agent:        "ag-one",
 			Provider:     "prov-oai",
@@ -146,17 +146,17 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugin.Registry {
 		}
 	}
 	must(reg.RegisterRuntime(cfgFakeRuntime{
-		meta: plugin.PluginMeta{ID: "rt-alpha", DisplayName: "Alpha Runtime"},
-		caps: plugin.RuntimeCapabilities{
-			WorkspaceMode:        plugin.WorkspaceSealed,
-			SecretTransport:      plugin.SecretTransportProxy,
+		meta: plugins.PluginMeta{ID: "rt-alpha", DisplayName: "Alpha Runtime"},
+		caps: plugins.RuntimeCapabilities{
+			WorkspaceMode:        plugins.WorkspaceSealed,
+			SecretTransport:      plugins.SecretTransportProxy,
 			SupportsEgressPolicy: true,
 		},
-		fields: []plugin.FieldSpec{
+		fields: []plugins.FieldSpec{
 			{
 				Key:     "cpus",
 				Label:   "CPU",
-				Kind:    plugin.FieldInt,
+				Kind:    plugins.FieldInt,
 				Default: 2,
 				EnvVar:  "TEST_ALPHA_CPUS",
 				Validate: func(v any) error {
@@ -170,51 +170,51 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugin.Registry {
 			{
 				Key:     "memoryMB",
 				Label:   "Mémoire",
-				Kind:    plugin.FieldInt,
+				Kind:    plugins.FieldInt,
 				Default: 4096,
 				EnvVar:  "TEST_ALPHA_MEM",
 			},
 			{
 				Key:     "debugMode",
 				Label:   "Mode diagnostic",
-				Kind:    plugin.FieldBool,
+				Kind:    plugins.FieldBool,
 				Default: false,
 				EnvVar:  "TEST_ALPHA_DEBUG",
 			},
 			{
 				Key:    "apiSecret",
 				Label:  "Secret",
-				Kind:   plugin.FieldSecret,
+				Kind:   plugins.FieldSecret,
 				EnvVar: "TEST_ALPHA_SECRET",
 			},
 		},
 	}))
 	must(reg.RegisterRuntime(cfgFakeRuntime{
-		meta: plugin.PluginMeta{ID: "rt-beta", DisplayName: "Beta Runtime", Platforms: []string{"linux", "darwin"}},
-		caps: plugin.RuntimeCapabilities{
-			WorkspaceMode:   plugin.WorkspaceMounted,
-			SecretTransport: plugin.SecretTransportPlaintext,
+		meta: plugins.PluginMeta{ID: "rt-beta", DisplayName: "Beta Runtime", Platforms: []string{"linux", "darwin"}},
+		caps: plugins.RuntimeCapabilities{
+			WorkspaceMode:   plugins.WorkspaceMounted,
+			SecretTransport: plugins.SecretTransportPlaintext,
 		},
-		fields: []plugin.FieldSpec{
+		fields: []plugins.FieldSpec{
 			{
 				Key:     "template",
 				Label:   "Template",
-				Kind:    plugin.FieldString,
+				Kind:    plugins.FieldString,
 				Default: "base",
 				EnvVar:  "TEST_BETA_TEMPLATE",
 			},
 		},
 	}))
 	must(reg.RegisterAgent(cfgFakeAgent{
-		meta: plugin.PluginMeta{ID: "ag-one", DisplayName: "Agent One"},
-		caps: plugin.AgentCapabilities{SupportedProtocols: []plugin.WireProtocol{plugin.ProtocolOpenAICompletions}},
-		fields: []plugin.FieldSpec{
+		meta: plugins.PluginMeta{ID: "ag-one", DisplayName: "Agent One"},
+		caps: plugins.AgentCapabilities{SupportedProtocols: []plugins.WireProtocol{plugins.ProtocolOpenAICompletions}},
+		fields: []plugins.FieldSpec{
 			{
 				Key:     "theme",
 				Label:   "Thème",
-				Kind:    plugin.FieldSelect,
+				Kind:    plugins.FieldSelect,
 				Default: "dark",
-				Options: []plugin.FieldOption{
+				Options: []plugins.FieldOption{
 					{Value: "dark", Label: "Sombre"},
 					{Value: "light", Label: "Clair"},
 				},
@@ -222,36 +222,36 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugin.Registry {
 		},
 	}))
 	must(reg.RegisterAgent(cfgFakeAgent{
-		meta: plugin.PluginMeta{ID: "ag-two", DisplayName: "Agent Two"},
-		caps: plugin.AgentCapabilities{SupportedProtocols: []plugin.WireProtocol{plugin.ProtocolOpenAICompletions}, RequiresFullIsolation: true},
+		meta: plugins.PluginMeta{ID: "ag-two", DisplayName: "Agent Two"},
+		caps: plugins.AgentCapabilities{SupportedProtocols: []plugins.WireProtocol{plugins.ProtocolOpenAICompletions}, RequiresFullIsolation: true},
 	}))
 	must(reg.RegisterProvider(cfgFakeProvider{
-		meta: plugin.PluginMeta{ID: "prov-oai", DisplayName: "OpenAI Compatible"},
-		caps: plugin.ProviderCapabilities{MultiInstance: true, RequiresAPIKey: true},
+		meta: plugins.PluginMeta{ID: "prov-oai", DisplayName: "OpenAI Compatible"},
+		caps: plugins.ProviderCapabilities{MultiInstance: true, RequiresAPIKey: true},
 	}))
 	must(reg.RegisterProvider(cfgFakeProvider{
-		meta: plugin.PluginMeta{ID: "prov-fixed", DisplayName: "Fixed API"},
-		caps: plugin.ProviderCapabilities{FixedEndpoint: true, RequiresAPIKey: true},
+		meta: plugins.PluginMeta{ID: "prov-fixed", DisplayName: "Fixed API"},
+		caps: plugins.ProviderCapabilities{FixedEndpoint: true, RequiresAPIKey: true},
 	}))
 	must(reg.RegisterCredentialStore(cfgFakeStore{
-		meta:     plugin.PluginMeta{ID: "store-file", DisplayName: "Fichier"},
+		meta:     plugins.PluginMeta{ID: "store-file", DisplayName: "Fichier"},
 		priority: 10,
-		fields: []plugin.FieldSpec{
-			{Key: "path", Label: "Chemin", Kind: plugin.FieldString, Advanced: true},
+		fields: []plugins.FieldSpec{
+			{Key: "path", Label: "Chemin", Kind: plugins.FieldString, Advanced: true},
 		},
 	}))
 	must(reg.RegisterCredentialStore(cfgFakeStore{
-		meta:     plugin.PluginMeta{ID: "store-native", DisplayName: "Natif", Platforms: []string{"linux"}},
+		meta:     plugins.PluginMeta{ID: "store-native", DisplayName: "Natif", Platforms: []string{"linux"}},
 		priority: 100,
 	}))
 	must(reg.RegisterSecretSource(cfgFakeSecretSource{
-		meta: plugin.PluginMeta{ID: "src-local", DisplayName: "Local"},
+		meta: plugins.PluginMeta{ID: "src-local", DisplayName: "Local"},
 	}))
 	must(reg.RegisterSecretSource(cfgFakeSecretSource{
-		meta: plugin.PluginMeta{ID: "src-gw", DisplayName: "Passerelle"},
-		fields: []plugin.FieldSpec{
-			{Key: "projectId", Label: "Projet", Kind: plugin.FieldString, Required: true},
-			{Key: "serverUrl", Label: "Serveur", Kind: plugin.FieldURL, EnvVar: "TEST_GW_URL"},
+		meta: plugins.PluginMeta{ID: "src-gw", DisplayName: "Passerelle"},
+		fields: []plugins.FieldSpec{
+			{Key: "projectId", Label: "Projet", Kind: plugins.FieldString, Required: true},
+			{Key: "serverUrl", Label: "Serveur", Kind: plugins.FieldURL, EnvVar: "TEST_GW_URL"},
 		},
 	}))
 	if err := reg.Validate(); err != nil {
@@ -281,10 +281,10 @@ func TestUserSettingsV3RoundTripAndCleanBreakRejections(t *testing.T) {
 		Defaults: core.UserDefaults{
 			Runtime:   &core.PluginRef{ID: "rt-alpha", Config: json.RawMessage(`{"cpus":4}`)},
 			Agent:     &core.PluginRef{ID: "ag-one", Config: json.RawMessage(`{"theme":"light"}`)},
-			Isolation: plugin.IsolationFull,
+			Isolation: plugins.IsolationFull,
 			Model:     "prov-oai/model-1",
 		},
-		Providers: []plugin.ProviderInstanceConfig{
+		Providers: []plugins.ProviderInstanceConfig{
 			{
 				ID:            "prov-oai",
 				Kind:          "prov-oai",
@@ -361,8 +361,8 @@ func TestProjectManifestV9RoundTripAndCleanBreakRejections(t *testing.T) {
 		SchemaVersion: core.ProjectManifestSchemaVersion,
 		Runtime:       &core.PluginRef{ID: "rt-alpha", Config: json.RawMessage(`{"cpus":4,"memoryMB":8192,"networkMode":"registries"}`)},
 		Agent:         &core.PluginRef{ID: "ag-one", Config: json.RawMessage(`{"theme":"dark"}`)},
-		Isolation:     plugin.IsolationFull,
-		Providers: []plugin.ProviderInstanceConfig{
+		Isolation:     plugins.IsolationFull,
+		Providers: []plugins.ProviderInstanceConfig{
 			{
 				ID:            "prov-oai",
 				Kind:          "prov-oai",
@@ -438,10 +438,10 @@ func TestConfigResolverPrecedencePluginScopedConfigAndEnvOverrides(t *testing.T)
 		Defaults: core.UserDefaults{
 			Runtime:   &core.PluginRef{ID: "rt-alpha", Config: json.RawMessage(`{"cpus":2,"memoryMB":4096,"networkMode":"strict"}`)},
 			Agent:     &core.PluginRef{ID: "ag-one", Config: json.RawMessage(`{"theme":"dark"}`)},
-			Isolation: plugin.IsolationBackend,
+			Isolation: plugins.IsolationBackend,
 			Model:     "prov-oai/user-model",
 		},
-		Providers: []plugin.ProviderInstanceConfig{
+		Providers: []plugins.ProviderInstanceConfig{
 			{ID: "prov-oai", Kind: "prov-oai", Name: "API", BaseURL: "https://api.example.com/v1", CredentialRef: "prov-oai:api.example.com"},
 		},
 		Models: []string{"prov-oai/user-model"},
@@ -451,7 +451,7 @@ func TestConfigResolverPrecedencePluginScopedConfigAndEnvOverrides(t *testing.T)
 		SchemaVersion: core.ProjectManifestSchemaVersion,
 		Runtime:       &core.PluginRef{ID: "rt-alpha", Config: json.RawMessage(`{"cpus":6,"networkMode":"registries"}`)},
 		Agent:         &core.PluginRef{ID: "ag-one", Config: json.RawMessage(`{"theme":"light"}`)},
-		Isolation:     plugin.IsolationFull,
+		Isolation:     plugins.IsolationFull,
 		Model:         "prov-oai/proj-model",
 		Secrets: &core.ProjectSecretsConfig{
 			Source: "src-gw",
@@ -496,10 +496,10 @@ func TestConfigResolverPrecedencePluginScopedConfigAndEnvOverrides(t *testing.T)
 	if strings.Contains(explainText, "must-never-appear") || strings.Contains(explainText, "apiSecret") {
 		t.Fatalf("secret leaked into Explain output:\n%s", explainText)
 	}
-	if res.NetworkMode != plugin.NetworkModeOpen || res.NetworkSource != core.SourceFlag {
+	if res.NetworkMode != plugins.NetworkModeOpen || res.NetworkSource != core.SourceFlag {
 		t.Fatalf("Network = (%q, %v), want (open, flag)", res.NetworkMode, res.NetworkSource)
 	}
-	if res.Isolation != plugin.IsolationFull || res.IsolationSource != core.SourceProject {
+	if res.Isolation != plugins.IsolationFull || res.IsolationSource != core.SourceProject {
 		t.Fatalf("Isolation = (%q, %v), want (full, project)", res.Isolation, res.IsolationSource)
 	}
 	if res.Model != "prov-oai/proj-model" || res.ModelSource != core.SourceProject {
@@ -536,7 +536,7 @@ func TestConfigResolverPrecedencePluginScopedConfigAndEnvOverrides(t *testing.T)
 		t.Fatalf("switching runtime leaked prior runtime config into rt-beta: %s", string(switched.Runtime.Ref.Config))
 	}
 	// And networkMode from rt-alpha's config must not carry over either!
-	if switched.NetworkMode != plugin.NetworkModeStrict || switched.NetworkSource != core.SourceDefault {
+	if switched.NetworkMode != plugins.NetworkModeStrict || switched.NetworkSource != core.SourceDefault {
 		t.Fatalf("switched network = (%q, %v), want (strict, default)", switched.NetworkMode, switched.NetworkSource)
 	}
 }
@@ -581,7 +581,7 @@ func TestConfigResolverFailsClosedOnUnknownPluginsBadFieldsAndWrongOS(t *testing
 		Env: func(string) (string, bool) { return "", false },
 		Project: &core.ProjectManifest{
 			SchemaVersion: core.ProjectManifestSchemaVersion,
-			Providers:     []plugin.ProviderInstanceConfig{{ID: "x", Kind: "missing-prov"}},
+			Providers:     []plugins.ProviderInstanceConfig{{ID: "x", Kind: "missing-prov"}},
 		},
 	}); err == nil || !strings.Contains(err.Error(), "prov-oai") {
 		t.Fatalf("expected unknown provider error listing prov-oai, got %v", err)
@@ -650,7 +650,7 @@ func TestHasCompletedSetupV3(t *testing.T) {
 	// Configured provider -> true.
 	if err := core.WriteUserSettings(settingsPath, core.UserSettings{
 		SchemaVersion: core.UserSettingsSchemaVersion,
-		Providers:     []plugin.ProviderInstanceConfig{{ID: "p", Kind: "prov-oai"}},
+		Providers:     []plugins.ProviderInstanceConfig{{ID: "p", Kind: "prov-oai"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

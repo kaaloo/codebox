@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // TestParseOptionalBindingKindRejectsOpenAICompatible pins the Codex P2 on PR #87:
@@ -110,10 +110,10 @@ func TestBindingsRevokeRoutesThroughCoreRevokeInstanceBinding(t *testing.T) {
 
 	synth := &syntheticRuntimePlugin{
 		id:           "synthetic-proxy",
-		transport:    plugin.SecretTransportProxy,
-		revokeResult: plugin.RevokeResult{LiveRevoked: []string{instance}, RevokedEnvs: []string{"GITHUB_TOKEN"}},
+		transport:    plugins.SecretTransportProxy,
+		revokeResult: plugins.RevokeResult{LiveRevoked: []string{instance}, RevokedEnvs: []string{"GITHUB_TOKEN"}},
 	}
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterRuntime(synth); err != nil {
 		t.Fatalf("RegisterRuntime: %v", err)
 	}
@@ -134,12 +134,12 @@ func TestBindingsRevokeRoutesThroughCoreRevokeInstanceBinding(t *testing.T) {
 		t.Fatalf("expected 1 single-instance revoke call on synthetic proxy runtime, got %+v", synth.revokeLiveCalls)
 	}
 	call := synth.revokeLiveCalls[0]
-	if call.Instance != instance || call.Kind != plugin.CredentialKind("github") || len(call.GuestEnvs) != 1 || call.GuestEnvs[0] != "GITHUB_TOKEN" {
+	if call.Instance != instance || call.Kind != plugins.CredentialKind("github") || len(call.GuestEnvs) != 1 || call.GuestEnvs[0] != "GITHUB_TOKEN" {
 		t.Fatalf("unexpected revoke request = %+v", call)
 	}
 
 	// Lookup failures from the runtime plugin surface cleanly through bindings revoke.
-	synth.revokeErr = plugin.ErrRuntimeLookupFailed
+	synth.revokeErr = plugins.ErrRuntimeLookupFailed
 	code, err = bindingsCmdWithInvocation(inv, []string{"revoke", "github"}, instance)
 	if code != 1 || err == nil || !errors.Is(err, codebox.ErrLookupFailed) {
 		t.Fatalf("bindings revoke on lookup failure = (%d, %v), want (1, ErrLookupFailed)", code, err)

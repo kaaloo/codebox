@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 	}
 
 	// Platform filtering for Windows must exclude agent-vm everywhere.
-	winReg, err := newPluginRegistry(plugin.WithGOOS("windows"))
+	winReg, err := newPluginRegistry(plugins.WithGOOS("windows"))
 	if err != nil {
 		t.Fatalf("newPluginRegistry(windows): %v", err)
 	}
@@ -61,7 +61,7 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 	if err != nil {
 		t.Fatalf("Runtime(microsandbox): %v", err)
 	}
-	endpoints, err := core.ResolveProviderEndpoints(reg, rt, []plugin.ProviderInstanceConfig{
+	endpoints, err := core.ResolveProviderEndpoints(reg, rt, []plugins.ProviderInstanceConfig{
 		{
 			ID:      "openai-compatible",
 			Kind:    "openai-compatible",
@@ -85,8 +85,8 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 		InstanceName: "proj-e2e",
 		ProjectRoot:  t.TempDir(),
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
-		NetworkMode:  plugin.NetworkModeStrict,
+		Isolation:    plugins.IsolationFull,
+		NetworkMode:  plugins.NetworkModeStrict,
 		Endpoints:    endpoints,
 		UseACP:       true,
 	})
@@ -123,11 +123,11 @@ func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inst, err := rt.Open(plugin.RuntimeOpenSpec{
+	inst, err := rt.Open(plugins.RuntimeOpenSpec{
 		InstanceName:                 "proj-dotenv",
 		ProjectRoot:                  projectDir,
 		StateDir:                     t.TempDir(),
-		Isolation:                    plugin.IsolationFull,
+		Isolation:                    plugins.IsolationFull,
 		GuestCredentialsAcknowledged: true,
 	})
 	if err != nil {
@@ -141,7 +141,7 @@ func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
 
 func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
 	// Not parallel: exercises process-wide MSB_PATH/MSB_LIBKRUNFW_PATH handling
-	// inside codebox.EnsureMSBRuntime without performing network I/O.
+	// inside microsandbox.EnsureRuntime without performing network I/O.
 	t.Setenv("MSB_PATH", filepath.Join(t.TempDir(), "msb"))
 	t.Setenv("MSB_LIBKRUNFW_PATH", "")
 
@@ -153,11 +153,11 @@ func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runtime(microsandbox): %v", err)
 	}
-	inst, err := rt.Open(plugin.RuntimeOpenSpec{
+	inst, err := rt.Open(plugins.RuntimeOpenSpec{
 		InstanceName: "proj-install-wiring",
 		ProjectRoot:  t.TempDir(),
 		StateDir:     t.TempDir(),
-		Isolation:    plugin.IsolationFull,
+		Isolation:    plugins.IsolationFull,
 	})
 	if err != nil {
 		t.Fatalf("Open(): %v", err)
@@ -167,7 +167,7 @@ func TestCompiledMicrosandboxUsesManagedRuntimeInstaller(t *testing.T) {
 	if err := inst.Start(context.Background()); err == nil || !strings.Contains(err.Error(), wantManagedInstallerMsg) {
 		t.Fatalf("compiled microsandbox Start() = %v, want managed installer error containing %q", err, wantManagedInstallerMsg)
 	}
-	rec, ok := inst.(plugin.Reconciler)
+	rec, ok := inst.(plugins.Reconciler)
 	if !ok {
 		t.Fatal("expected microsandbox instance to implement plugin.Reconciler")
 	}

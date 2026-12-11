@@ -10,7 +10,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // defaultCoreInstanceName matches the legacy Microsandbox singleton sandbox
@@ -53,15 +53,15 @@ func buildCoreLaunchContext(
 	}
 
 	effOverlay := overlay.EffectiveOverlay()
-	var ports []plugin.PortMapping
+	var ports []plugins.PortMapping
 	if len(cfg.Ports) > 0 {
-		ports = make([]plugin.PortMapping, len(cfg.Ports))
+		ports = make([]plugins.PortMapping, len(cfg.Ports))
 		for i, pm := range cfg.Ports {
-			ports[i] = plugin.PortMapping{Host: pm.Host, Guest: pm.Guest}
+			ports[i] = plugins.PortMapping{Host: pm.Host, Guest: pm.Guest}
 		}
 	}
-	var mcpConnectors []plugin.MCPConnector
-	var browserMCPs []plugin.BrowserMCP
+	var mcpConnectors []plugins.MCPConnector
+	var browserMCPs []plugins.BrowserMCP
 	if len(effOverlay.MCPConnectors) > 0 {
 		remoteByID := make(map[string]codebox.MCPConnector)
 		for _, c := range codebox.MCPConnectors() {
@@ -69,7 +69,7 @@ func buildCoreLaunchContext(
 		}
 		for _, id := range effOverlay.MCPConnectors {
 			if c, ok := remoteByID[id]; ok {
-				mcpConnectors = append(mcpConnectors, plugin.MCPConnector{
+				mcpConnectors = append(mcpConnectors, plugins.MCPConnector{
 					ID:           c.ID,
 					Name:         c.Name,
 					Description:  c.Description,
@@ -82,7 +82,7 @@ func buildCoreLaunchContext(
 				continue
 			}
 			if b, ok := codebox.BrowserMCPByID(id); ok {
-				browserMCPs = append(browserMCPs, plugin.BrowserMCP{
+				browserMCPs = append(browserMCPs, plugins.BrowserMCP{
 					ID:          b.ID,
 					Name:        b.Name,
 					Description: b.Description,
@@ -97,8 +97,8 @@ func buildCoreLaunchContext(
 
 	runtimeConfigs := buildCoreRuntimeConfigs(inv.Registry, cfg, instance, projectRoot)
 
-	var endpoints []plugin.InferenceEndpoint
-	var providerCaps map[string]plugin.ProviderCapabilities
+	var endpoints []plugins.InferenceEndpoint
+	var providerCaps map[string]plugins.ProviderCapabilities
 	if rtPlugin, rerr := inv.Registry.ResolveRuntime(strings.TrimSpace(runtimeID)); rerr == nil {
 		if eps, caps, eerr := resolveProviderPluginEndpoints(inv.Registry, rtPlugin, cfg.Providers); eerr == nil {
 			endpoints = attachOverlayModelsToEndpoints(eps, effOverlay)
@@ -116,8 +116,8 @@ func buildCoreLaunchContext(
 		ProjectName:                  effectiveProjectName,
 		ProjectRoot:                  effectiveRoot,
 		StateDir:                     codebox.DefaultStateDir(),
-		Isolation:                    plugin.Isolation(cfg.Isolation),
-		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		Isolation:                    plugins.Isolation(cfg.Isolation),
+		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
 		RuntimeConfigs:               runtimeConfigs,
 		Endpoints:                    endpoints,
 		ProviderCaps:                 providerCaps,
@@ -141,7 +141,7 @@ func buildCoreLaunchContext(
 // lists from ManagedOverlay onto each resolved InferenceEndpoint while
 // preserving curated ModelCapabilities (vision, request params, and streaming
 // tool-call compatibility notes).
-func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOverlay codebox.ManagedOverlay) []plugin.InferenceEndpoint {
+func attachOverlayModelsToEndpoints(endpoints []plugins.InferenceEndpoint, effOverlay codebox.ManagedOverlay) []plugins.InferenceEndpoint {
 	if len(endpoints) == 0 {
 		return nil
 	}
@@ -152,7 +152,7 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 	selectedInst, selectedModelID, hasSelected := strings.Cut(strings.TrimSpace(effOverlay.Model), "/")
 
 	defaultOAI := defaultOpenAICompatibleModelSpecs()
-	curatedOAICaps := make(map[string]plugin.ModelCapabilities, len(defaultOAI)*2)
+	curatedOAICaps := make(map[string]plugins.ModelCapabilities, len(defaultOAI)*2)
 	for _, cm := range defaultOAI {
 		if id := cm.EffectiveID(); id != "" {
 			curatedOAICaps[id] = cm.Capabilities
@@ -162,7 +162,7 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 		}
 	}
 
-	out := make([]plugin.InferenceEndpoint, 0, len(endpoints))
+	out := make([]plugins.InferenceEndpoint, 0, len(endpoints))
 	for _, ep := range endpoints {
 		// When other explicit providers are present and the default
 		// openai-compatible platform is disconnected, exclude it unless it was
@@ -175,13 +175,13 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 
 		isDefaultOAI := ep.InstanceID == string(codebox.ProviderOpenAICompatible)
 		if po, ok := overlayByInstance[ep.InstanceID]; ok && len(po.Models) > 0 {
-			models := make([]plugin.ModelSpec, 0, len(po.Models))
+			models := make([]plugins.ModelSpec, 0, len(po.Models))
 			for _, m := range po.Models {
 				apiID := strings.TrimSpace(m.ModelID)
 				if apiID == "" {
 					apiID = strings.TrimSpace(m.ID)
 				}
-				spec := plugin.ModelSpec{
+				spec := plugins.ModelSpec{
 					Alias:      strings.TrimSpace(m.ID),
 					APIModelID: apiID,
 					Name:       strings.TrimSpace(m.Name),
@@ -196,19 +196,19 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 			}
 			ep.Models = models
 		} else if isDefaultOAI && len(effOverlay.Models) > 0 {
-			models := make([]plugin.ModelSpec, 0, len(effOverlay.Models))
+			models := make([]plugins.ModelSpec, 0, len(effOverlay.Models))
 			for _, m := range effOverlay.Models {
 				apiID := strings.TrimSpace(m.ModelID)
 				if apiID == "" {
 					apiID = strings.TrimSpace(m.ID)
 				}
-				spec := plugin.ModelSpec{
+				spec := plugins.ModelSpec{
 					Alias:      strings.TrimSpace(m.ID),
 					APIModelID: apiID,
 					Name:       strings.TrimSpace(m.Name),
 					Context:    m.Context,
 					Output:     m.Output,
-					Capabilities: plugin.ModelCapabilities{
+					Capabilities: plugins.ModelCapabilities{
 						Vision:        m.Vision,
 						RequestParams: cloneRequestParams(m.RequestBody),
 					},
@@ -219,12 +219,12 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 			}
 			ep.Models = models
 		} else if len(ep.Models) == 0 && isDefaultOAI {
-			ep.Models = append([]plugin.ModelSpec(nil), defaultOAI...)
+			ep.Models = append([]plugins.ModelSpec(nil), defaultOAI...)
 		}
 
 		if hasSelected && selectedInst == ep.InstanceID && selectedModelID != "" {
 			if _, found := ep.FindModel(selectedModelID); !found {
-				spec := plugin.ModelSpec{
+				spec := plugins.ModelSpec{
 					Alias:      selectedModelID,
 					APIModelID: selectedModelID,
 					Name:       selectedModelID,
@@ -242,12 +242,12 @@ func attachOverlayModelsToEndpoints(endpoints []plugin.InferenceEndpoint, effOve
 	return out
 }
 
-func defaultOpenAICompatibleModelSpecs() []plugin.ModelSpec {
+func defaultOpenAICompatibleModelSpecs() []plugins.ModelSpec {
 	choices := codebox.DefaultOpenAICompatibleModels()
-	out := make([]plugin.ModelSpec, 0, len(choices))
+	out := make([]plugins.ModelSpec, 0, len(choices))
 	for _, choice := range choices {
 		cfg := choice.ModelConfig()
-		spec := plugin.ModelSpec{
+		spec := plugins.ModelSpec{
 			Alias:       strings.TrimSpace(cfg.ID),
 			APIModelID:  strings.TrimSpace(cfg.ModelID),
 			Name:        strings.TrimSpace(cfg.Name),
@@ -255,7 +255,7 @@ func defaultOpenAICompatibleModelSpecs() []plugin.ModelSpec {
 			Context:     cfg.Context,
 			Output:      cfg.Output,
 			Default:     choice.Default,
-			Capabilities: plugin.ModelCapabilities{
+			Capabilities: plugins.ModelCapabilities{
 				Vision:        cfg.Vision,
 				RequestParams: cloneRequestParams(cfg.RequestBody),
 			},
@@ -266,7 +266,7 @@ func defaultOpenAICompatibleModelSpecs() []plugin.ModelSpec {
 	return out
 }
 
-func applyCuratedCapabilities(spec *plugin.ModelSpec, curated map[string]plugin.ModelCapabilities) {
+func applyCuratedCapabilities(spec *plugins.ModelSpec, curated map[string]plugins.ModelCapabilities) {
 	caps, found := curated[spec.Alias]
 	if !found {
 		caps, found = curated[spec.APIModelID]
@@ -289,7 +289,7 @@ func applyCuratedCapabilities(spec *plugin.ModelSpec, curated map[string]plugin.
 	}
 }
 
-func applyStreamingToolCallQuirk(spec *plugin.ModelSpec) {
+func applyStreamingToolCallQuirk(spec *plugins.ModelSpec) {
 	if spec.Capabilities.StreamingToolCallsUnreliable {
 		return
 	}
@@ -313,7 +313,7 @@ func cloneRequestParams(src map[string]any) map[string]any {
 	return dst
 }
 
-func resolveCoreSelectedModel(raw string, endpoints []plugin.InferenceEndpoint) string {
+func resolveCoreSelectedModel(raw string, endpoints []plugins.InferenceEndpoint) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
@@ -332,7 +332,7 @@ func resolveCoreSelectedModel(raw string, endpoints []plugin.InferenceEndpoint) 
 // to core.Dispatcher. Built-in runtimes serialize the already host-filtered
 // codebox.Config fields; third-party runtime plugins resolve their config
 // through core.ConfigResolver (which enforces FieldSpec trust boundaries).
-func buildCoreRuntimeConfigs(reg *plugin.Registry, cfg codebox.Config, instance, projectRoot string) map[string]json.RawMessage {
+func buildCoreRuntimeConfigs(reg *plugins.Registry, cfg codebox.Config, instance, projectRoot string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage)
 
 	// Built-in Microsandbox config from host-validated cfg.
@@ -353,9 +353,9 @@ func buildCoreRuntimeConfigs(reg *plugin.Registry, cfg codebox.Config, instance,
 		msbCfg["dnsNameservers"] = append([]string(nil), cfg.DNSNameservers...)
 	}
 	if cfg.PortsConfigured && len(cfg.Ports) > 0 {
-		ports := make([]plugin.PortMapping, len(cfg.Ports))
+		ports := make([]plugins.PortMapping, len(cfg.Ports))
 		for i, pm := range cfg.Ports {
-			ports[i] = plugin.PortMapping{Host: pm.Host, Guest: pm.Guest}
+			ports[i] = plugins.PortMapping{Host: pm.Host, Guest: pm.Guest}
 		}
 		msbCfg["ports"] = ports
 	}
@@ -474,7 +474,7 @@ func buildCoreDispatcher(
 // destructive recreate runs, preserving the contract that read-only/non-launch
 // commands remain unblocked by typos in start-only variables while launch
 // commands (start, restart, recreate, attach, acp) fail closed.
-func validateLaunchDeferredConfig(cfg codebox.Config, rtPlugin plugin.RuntimePlugin) error {
+func validateLaunchDeferredConfig(cfg codebox.Config, rtPlugin plugins.RuntimePlugin) error {
 	if cfg.IsolationErr != nil {
 		return cfg.IsolationErr
 	}
@@ -551,12 +551,12 @@ func buildCoreLaunchDispatcher(
 	}
 	launchCtx.UseACP = action == "acp"
 
-	sealed := caps.WorkspaceMode == plugin.WorkspaceSealed
+	sealed := caps.WorkspaceMode == plugins.WorkspaceSealed
 	guestHost := codebox.NewSealedGuestHost(cfg, launchCtx.InstanceName, overlay, nil, sealed)
 	if launch != nil && sealed {
 		guestHost.SetLaunchUX(launch)
 	}
-	if hasProject && caps.SecretTransport == plugin.SecretTransportProxy {
+	if hasProject && caps.SecretTransport == plugins.SecretTransportProxy {
 		if err := configureGatewayProjectSecretsWithInvocation(inv, guestHost, projectRoot); err != nil {
 			if isLaunchAction(action) {
 				return nil, nil, err
@@ -570,7 +570,7 @@ func buildCoreLaunchDispatcher(
 	// if credentials cannot be resolved so an existing sandbox is never taken
 	// down or destroyed before knowing credentials are available.
 	switch caps.SecretTransport {
-	case plugin.SecretTransportProxy:
+	case plugins.SecretTransportProxy:
 		bindings, credGen, transientErr, fatalErr := guestHost.ResolveProxyBindings(ctx)
 		if fatalErr != nil {
 			return nil, nil, fatalErr
@@ -584,7 +584,7 @@ func buildCoreLaunchDispatcher(
 			launchCtx.ResolvedBindings = bindings
 			launchCtx.CredentialGeneration = credGen
 		}
-	case plugin.SecretTransportPlaintext:
+	case plugins.SecretTransportPlaintext:
 		bindings, credGen, bindErr := guestHost.ResolvePlaintextProviderBindings(ctx)
 		if bindErr != nil {
 			if action == "restart" || action == "recreate" {
@@ -624,7 +624,7 @@ func buildCoreLaunchDispatcher(
 			return nil
 		}))
 		opts = append(opts,
-			core.WithBeforeBackendLaunch(func(ctx context.Context, _ plugin.GuestSession) error {
+			core.WithBeforeBackendLaunch(func(ctx context.Context, _ plugins.GuestSession) error {
 				if dispatcher == nil {
 					return nil
 				}
@@ -638,16 +638,16 @@ func buildCoreLaunchDispatcher(
 				skillsReconciled = true
 				return nil
 			}),
-			core.WithBeforeRestart(func(ctx context.Context, inst plugin.RuntimeInstance) error {
+			core.WithBeforeRestart(func(ctx context.Context, inst plugins.RuntimeInstance) error {
 				skillsReconciled = false
 				return guestHost.BeforeRestart(ctx, inst)
 			}),
-			core.WithAfterStart(func(ctx context.Context, inst plugin.RuntimeInstance) error {
+			core.WithAfterStart(func(ctx context.Context, inst plugins.RuntimeInstance) error {
 				reconciled := skillsReconciled
 				skillsReconciled = false
 				return guestHost.AfterStart(ctx, inst, reconciled)
 			}),
-			core.WithOnRecreateNeeded(func(ctx context.Context, inst plugin.RuntimeInstance, _ *plugin.ErrRecreateNeeded) error {
+			core.WithOnRecreateNeeded(func(ctx context.Context, inst plugins.RuntimeInstance, _ *plugins.ErrRecreateNeeded) error {
 				skillsReconciled = false
 				return guestHost.OnRecreateNeeded(ctx, inst)
 			}),
@@ -669,7 +669,7 @@ func buildCoreLaunchDispatcher(
 // `codebox workspace` commands, preferring an explicit flag or project manifest
 // runtime and otherwise picking the registered runtime advertising
 // plugin.WorkspaceSealed.
-func resolveSealedWorkspaceRuntimeID(reg *plugin.Registry, requested string) (string, error) {
+func resolveSealedWorkspaceRuntimeID(reg *plugins.Registry, requested string) (string, error) {
 	if reg == nil {
 		return "", fmt.Errorf("registre de plugins manquant")
 	}
@@ -678,16 +678,16 @@ func resolveSealedWorkspaceRuntimeID(reg *plugin.Registry, requested string) (st
 		if err != nil {
 			return "", err
 		}
-		if rt.Capabilities().WorkspaceMode != plugin.WorkspaceSealed {
+		if rt.Capabilities().WorkspaceMode != plugins.WorkspaceSealed {
 			return "", fmt.Errorf("le runtime %s n'utilise pas de workspace isolé ; la commande workspace s'applique uniquement aux runtimes à workspace isolé", rt.Meta().DisplayName)
 		}
 		return rt.Meta().ID, nil
 	}
-	if rt, err := reg.ResolveRuntime(""); err == nil && rt.Capabilities().WorkspaceMode == plugin.WorkspaceSealed {
+	if rt, err := reg.ResolveRuntime(""); err == nil && rt.Capabilities().WorkspaceMode == plugins.WorkspaceSealed {
 		return rt.Meta().ID, nil
 	}
 	for _, rt := range reg.Runtimes() {
-		if rt.Capabilities().WorkspaceMode == plugin.WorkspaceSealed {
+		if rt.Capabilities().WorkspaceMode == plugins.WorkspaceSealed {
 			return rt.Meta().ID, nil
 		}
 	}
@@ -696,7 +696,7 @@ func resolveSealedWorkspaceRuntimeID(reg *plugin.Registry, requested string) (st
 
 // waitLaunchReadyCore waits for full or backend readiness after StartOrReconcile,
 // Restart, or Recreate so LaunchUX timing and checklists reflect true readiness.
-func waitLaunchReadyCore(ctx context.Context, cfg codebox.Config, launch *codebox.LaunchUX, inst plugin.RuntimeInstance) error {
+func waitLaunchReadyCore(ctx context.Context, cfg codebox.Config, launch *codebox.LaunchUX, inst plugins.RuntimeInstance) error {
 	if launch == nil || inst == nil {
 		return nil
 	}

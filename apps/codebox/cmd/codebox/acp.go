@@ -7,7 +7,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // acpCmd starts the prepared guest through core.Dispatcher and exposes only the
@@ -50,14 +50,14 @@ func acpCmdWithInvocation(
 	}
 	effOverlay := overlay.EffectiveOverlay()
 	endpoints = attachOverlayModelsToEndpoints(endpoints, effOverlay)
-	if err := plugin.ValidateCompatibility(plugin.CompatibilityRequest{
+	if err := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
 		Runtime:                      rtPlugin,
 		Agent:                        agPlugin,
 		ProviderCaps:                 providerCaps,
 		Endpoints:                    endpoints,
 		SelectedModel:                resolveCoreSelectedModel(effOverlay.Model, endpoints),
-		Isolation:                    plugin.Isolation(cfg.Isolation),
-		NetworkMode:                  plugin.NetworkMode(cfg.NetworkMode.Effective()),
+		Isolation:                    plugins.Isolation(cfg.Isolation),
+		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
 		UseACP:                       true,
 		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
 	}); err != nil {

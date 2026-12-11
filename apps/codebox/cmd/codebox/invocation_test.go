@@ -8,7 +8,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func TestInvocationContextPrecedenceAndConflicts(t *testing.T) {
@@ -116,9 +116,9 @@ func TestInvocationContextHonorsSecretSourceEnv(t *testing.T) {
 
 func TestInvocationContextOpenAuthStoreUsesCustomPluginRegistry(t *testing.T) {
 	setupTestEnv(t)
-	fakeStore := &stubPluginCredentialStore{values: map[plugin.CredentialKind]string{}}
+	fakeStore := &stubPluginCredentialStore{values: map[plugins.CredentialKind]string{}}
 	fakePlugin := &stubCredentialStorePlugin{id: "custom-vault", store: fakeStore}
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterCredentialStore(fakePlugin); err != nil {
 		t.Fatal(err)
 	}
@@ -144,43 +144,43 @@ func TestInvocationContextOpenAuthStoreUsesCustomPluginRegistry(t *testing.T) {
 
 type stubCredentialStorePlugin struct {
 	id    string
-	store plugin.CredentialStore
+	store plugins.CredentialStore
 }
 
-func (p *stubCredentialStorePlugin) Meta() plugin.PluginMeta {
-	return plugin.PluginMeta{ID: p.id, DisplayName: "Custom Vault"}
+func (p *stubCredentialStorePlugin) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: p.id, DisplayName: "Custom Vault"}
 }
-func (p *stubCredentialStorePlugin) Capabilities() plugin.CredentialStoreCapabilities {
-	return plugin.CredentialStoreCapabilities{}
+func (p *stubCredentialStorePlugin) Capabilities() plugins.CredentialStoreCapabilities {
+	return plugins.CredentialStoreCapabilities{}
 }
-func (p *stubCredentialStorePlugin) Priority() int                    { return 10 }
-func (p *stubCredentialStorePlugin) ConfigFields() []plugin.FieldSpec { return nil }
-func (p *stubCredentialStorePlugin) Open(json.RawMessage) (plugin.CredentialStore, error) {
+func (p *stubCredentialStorePlugin) Priority() int                     { return 10 }
+func (p *stubCredentialStorePlugin) ConfigFields() []plugins.FieldSpec { return nil }
+func (p *stubCredentialStorePlugin) Open(json.RawMessage) (plugins.CredentialStore, error) {
 	return p.store, nil
 }
 
 type stubPluginCredentialStore struct {
-	values map[plugin.CredentialKind]string
+	values map[plugins.CredentialKind]string
 }
 
 func (s *stubPluginCredentialStore) Kind() string { return "custom-vault" }
-func (s *stubPluginCredentialStore) Get(_ context.Context, k plugin.CredentialKind) (string, error) {
+func (s *stubPluginCredentialStore) Get(_ context.Context, k plugins.CredentialKind) (string, error) {
 	v, ok := s.values[k]
 	if !ok {
-		return "", plugin.ErrCredentialNotFound
+		return "", plugins.ErrCredentialNotFound
 	}
 	return v, nil
 }
-func (s *stubPluginCredentialStore) Put(_ context.Context, k plugin.CredentialKind, v string) error {
+func (s *stubPluginCredentialStore) Put(_ context.Context, k plugins.CredentialKind, v string) error {
 	s.values[k] = v
 	return nil
 }
-func (s *stubPluginCredentialStore) Remove(_ context.Context, k plugin.CredentialKind) error {
+func (s *stubPluginCredentialStore) Remove(_ context.Context, k plugins.CredentialKind) error {
 	delete(s.values, k)
 	return nil
 }
 func (s *stubPluginCredentialStore) Verify(context.Context) error { return nil }
-func (s *stubPluginCredentialStore) Generation(context.Context, plugin.CredentialKind) (string, error) {
+func (s *stubPluginCredentialStore) Generation(context.Context, plugins.CredentialKind) (string, error) {
 	return "gen-1", nil
 }
 
@@ -232,9 +232,9 @@ func TestReconcileUserModelsWithoutLocalPrunesCustomLocalInstance(t *testing.T) 
 
 func TestSetupWizardStoreUsesInvocationFromContext(t *testing.T) {
 	setupTestEnv(t)
-	fakeStore := &stubPluginCredentialStore{values: map[plugin.CredentialKind]string{}}
+	fakeStore := &stubPluginCredentialStore{values: map[plugins.CredentialKind]string{}}
 	fakePlugin := &stubCredentialStorePlugin{id: "custom-vault", store: fakeStore}
-	reg := plugin.NewRegistry()
+	reg := plugins.NewRegistry()
 	if err := reg.RegisterCredentialStore(fakePlugin); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestSetupWizardStoreUsesInvocationFromContext(t *testing.T) {
 	if err := store.Put(context.Background(), codebox.CredentialOpenAICompatible, "tok-123"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := fakeStore.values[plugin.CredentialKind(codebox.CredentialOpenAICompatible)]; got != "tok-123" {
+	if got := fakeStore.values[plugins.CredentialKind(codebox.CredentialOpenAICompatible)]; got != "tok-123" {
 		t.Fatalf("custom plugin store did not receive Put value, got %q", got)
 	}
 }

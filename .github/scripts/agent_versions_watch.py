@@ -121,7 +121,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 'const OpenCodeVersion = "{new}"',
             ),
             ReplacementRule(
-                "apps/codebox/internal/plugins/agent/opencode/opencode.go",
+                "plugins/agent/opencode/opencode.go",
                 'Version = "{old}"',
                 'Version = "{new}"',
             ),
@@ -141,7 +141,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "--version {new} --no-modify-path",
             ),
             ReplacementRule(
-                "apps/codebox/internal/plugins/runtime/agentvm/assets/agentvm-base-prep.sh",
+                "plugins/runtime/agentvm/assets/agentvm-base-prep.sh",
                 "--version {old} --no-modify-path",
                 "--version {new} --no-modify-path",
             ),
@@ -211,7 +211,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 'PiVersion = "{new}"',
             ),
             ReplacementRule(
-                "apps/codebox/internal/plugins/agent/pi/pi.go",
+                "plugins/agent/pi/pi.go",
                 'Version = "{old}"',
                 'Version = "{new}"',
             ),

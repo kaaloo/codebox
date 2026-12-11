@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
-func projectSecretTestRuntime(t *testing.T, inst plugin.RuntimeInstance) *SealedGuestHost {
+func projectSecretTestRuntime(t *testing.T, inst plugins.RuntimeInstance) *SealedGuestHost {
 	t.Helper()
 	var rt *fakeGuestRuntime
 	if fg, ok := inst.(*fakeGuestRuntime); ok {

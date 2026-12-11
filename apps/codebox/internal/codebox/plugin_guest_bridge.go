@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugin"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // GuestGitIdentity returns the resolved guest git commit name and email from
@@ -22,7 +22,7 @@ func GuestGitIdentity() (name, email string) {
 
 // persistedSecretRef aliases the plugin-level persisted env-reference secret
 // descriptor used when resolving recovery bindings.
-type persistedSecretRef = plugin.PersistedSecretRef
+type persistedSecretRef = plugins.PersistedSecretRef
 
 // storedInstanceMetadata holds the minimal non-secret fields host services read
 // back from persisted runtime state files (microsandbox.json or legacy
@@ -79,7 +79,7 @@ type SealedGuestHost struct {
 	mu                           sync.RWMutex
 	cfg                          Config
 	instance                     string
-	inst                         plugin.RuntimeInstance
+	inst                         plugins.RuntimeInstance
 	sealedVerified               bool
 	StateDir                     string
 	CredentialStore              string
@@ -106,7 +106,7 @@ type SealedGuestHost struct {
 // inst's GuestSession; otherwise BindInstance must be called once the runtime
 // instance is opened. sealedVerified records whether the owning RuntimePlugin
 // advertises plugin.WorkspaceSealed.
-func NewSealedGuestHost(cfg Config, instance string, overlay ManagedOverlay, inst plugin.RuntimeInstance, sealedVerified bool) *SealedGuestHost {
+func NewSealedGuestHost(cfg Config, instance string, overlay ManagedOverlay, inst plugins.RuntimeInstance, sealedVerified bool) *SealedGuestHost {
 	return &SealedGuestHost{
 		cfg:              cfg,
 		instance:         strings.TrimSpace(instance),
@@ -121,7 +121,7 @@ func NewSealedGuestHost(cfg Config, instance string, overlay ManagedOverlay, ins
 // BindInstance attaches a concrete plugin.RuntimeInstance to this host service
 // so guest commands, file transfers, and sealed-workspace probes execute
 // through its plugin.GuestSession.
-func (h *SealedGuestHost) BindInstance(inst plugin.RuntimeInstance) {
+func (h *SealedGuestHost) BindInstance(inst plugins.RuntimeInstance) {
 	if h == nil || inst == nil {
 		return
 	}
@@ -164,7 +164,7 @@ func (h *SealedGuestHost) warn(summary, format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 }
 
-func (h *SealedGuestHost) guestInstance() (plugin.RuntimeInstance, error) {
+func (h *SealedGuestHost) guestInstance() (plugins.RuntimeInstance, error) {
 	if h == nil {
 		return nil, errors.New("passerelle d'hôte de sandbox non initialisée")
 	}
@@ -177,7 +177,7 @@ func (h *SealedGuestHost) guestInstance() (plugin.RuntimeInstance, error) {
 	return inst, nil
 }
 
-func (h *SealedGuestHost) guestSession(ctx context.Context) (plugin.GuestSession, error) {
+func (h *SealedGuestHost) guestSession(ctx context.Context) (plugins.GuestSession, error) {
 	inst, err := h.guestInstance()
 	if err != nil {
 		return nil, err
@@ -198,7 +198,7 @@ func (h *SealedGuestHost) requireSealedWorkspace(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if checker, ok := inst.(plugin.SealedWorkspaceChecker); ok {
+	if checker, ok := inst.(plugins.SealedWorkspaceChecker); ok {
 		return checker.VerifySealedWorkspace(ctx)
 	}
 	if !h.sealedVerified {
@@ -236,7 +236,7 @@ func (h *SealedGuestHost) guestExecCaptureStdin(ctx context.Context, command str
 	if err != nil {
 		return "", "", 0, err
 	}
-	se, ok := sess.(plugin.StdinExecutor)
+	se, ok := sess.(plugins.StdinExecutor)
 	if !ok {
 		return "", "", 0, errors.New("le runtime ne prend pas en charge l'envoi sécurisé sur stdin ; refus d'exposer les données dans argv")
 	}
@@ -314,7 +314,7 @@ func (h *SealedGuestHost) NoteWorkspaceHygiene(ctx context.Context) {
 // keep an already-running up-to-date instance usable while failing closed on
 // any create, refresh, or start that needs credentials. Structural/approval
 // errors are returned in fatalErr.
-func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []plugin.ResolvedSecretBinding, credGen string, transientErr error, fatalErr error) {
+func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []plugins.ResolvedSecretBinding, credGen string, transientErr error, fatalErr error) {
 	if h == nil {
 		return nil, "", nil, errors.New("passerelle d'hôte de sandbox non initialisée")
 	}
@@ -344,7 +344,7 @@ func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []
 // ResolvePlaintextProviderBindings resolves only provider API key bindings for
 // a SecretTransportPlaintext runtime (such as agent-vm), never optional proxy
 // bindings or project secrets.
-func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) ([]plugin.ResolvedSecretBinding, string, error) {
+func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) ([]plugins.ResolvedSecretBinding, string, error) {
 	if h == nil {
 		return nil, "", errors.New("passerelle d'hôte de sandbox non initialisée")
 	}
@@ -381,7 +381,7 @@ func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) 
 // ResolveRecoveryBindings resolves the exact host transport variables required
 // to boot a stopped sandbox for sealed-workspace recovery without mutating its
 // configuration.
-func (h *SealedGuestHost) ResolveRecoveryBindings(ctx context.Context, refs []plugin.PersistedSecretRef) ([]plugin.ResolvedSecretBinding, error) {
+func (h *SealedGuestHost) ResolveRecoveryBindings(ctx context.Context, refs []plugins.PersistedSecretRef) ([]plugins.ResolvedSecretBinding, error) {
 	if h == nil {
 		return nil, errors.New("passerelle d'hôte de sandbox non initialisée")
 	}
@@ -408,7 +408,7 @@ func (h *SealedGuestHost) ResolveRecoveryBindings(ctx context.Context, refs []pl
 // BeforeBackendLaunch reconciles pinned project skills inside an existing
 // sandbox right before launching the backend server process so removed skills
 // are never served.
-func (h *SealedGuestHost) BeforeBackendLaunch(ctx context.Context, inst plugin.RuntimeInstance) error {
+func (h *SealedGuestHost) BeforeBackendLaunch(ctx context.Context, inst plugins.RuntimeInstance) error {
 	h.BindInstance(inst)
 	return h.installProjectSkills(ctx)
 }
@@ -416,7 +416,7 @@ func (h *SealedGuestHost) BeforeBackendLaunch(ctx context.Context, inst plugin.R
 // BeforeRestart validates pinned project skills on a running sandbox before
 // Restart stops it so an invalid skill selection never leaves a usable sandbox
 // stopped.
-func (h *SealedGuestHost) BeforeRestart(ctx context.Context, inst plugin.RuntimeInstance) error {
+func (h *SealedGuestHost) BeforeRestart(ctx context.Context, inst plugins.RuntimeInstance) error {
 	h.BindInstance(inst)
 	running, err := inst.IsRunning(ctx)
 	if err != nil || !running {
@@ -430,7 +430,7 @@ func (h *SealedGuestHost) BeforeRestart(ctx context.Context, inst plugin.Runtime
 // GuestSession: GitHub publication-policy check, idempotent sealed-workspace
 // provisioning, pinned project skills, managed guest dotenv secret files, and
 // GitHub workspace remote configuration.
-func (h *SealedGuestHost) AfterStart(ctx context.Context, inst plugin.RuntimeInstance, skillsReconciled bool) error {
+func (h *SealedGuestHost) AfterStart(ctx context.Context, inst plugins.RuntimeInstance, skillsReconciled bool) error {
 	h.BindInstance(inst)
 	if err := h.validateExistingGitHubPublicationPolicy(ctx); err != nil {
 		return err
@@ -459,7 +459,7 @@ func (h *SealedGuestHost) AfterStart(ctx context.Context, inst plugin.RuntimeIns
 // OnRecreateNeeded reconciles revoked managed guest dotenv files on an
 // already-running sandbox before surfacing *plugin.ErrRecreateNeeded so a
 // revoked secret file never lingers while the user decides whether to recreate.
-func (h *SealedGuestHost) OnRecreateNeeded(ctx context.Context, inst plugin.RuntimeInstance) error {
+func (h *SealedGuestHost) OnRecreateNeeded(ctx context.Context, inst plugins.RuntimeInstance) error {
 	h.BindInstance(inst)
 	h.mu.RLock()
 	raw := append([]resolvedBinding(nil), h.resolvedLegacy...)
@@ -490,7 +490,7 @@ func (h *SealedGuestHost) ClearApplyRecord() error {
 
 // CheckGuestDNS verifies that the running guest can resolve the active remote
 // inference host before attaching an agent TUI.
-func (h *SealedGuestHost) CheckGuestDNS(ctx context.Context, inst plugin.RuntimeInstance) *GuestDNSDiagnostic {
+func (h *SealedGuestHost) CheckGuestDNS(ctx context.Context, inst plugins.RuntimeInstance) *GuestDNSDiagnostic {
 	if h == nil {
 		return nil
 	}
@@ -1011,15 +1011,15 @@ func providerForKind(kind CredentialKind, configured []InferenceProvider) (Infer
 	return InferenceProvider{}, false
 }
 
-func toPluginResolvedBindings(raw []resolvedBinding) []plugin.ResolvedSecretBinding {
+func toPluginResolvedBindings(raw []resolvedBinding) []plugins.ResolvedSecretBinding {
 	if len(raw) == 0 {
 		return nil
 	}
-	out := make([]plugin.ResolvedSecretBinding, 0, len(raw))
+	out := make([]plugins.ResolvedSecretBinding, 0, len(raw))
 	for _, b := range raw {
-		out = append(out, plugin.ResolvedSecretBinding{
-			Binding: plugin.SecretBinding{
-				Kind:                plugin.CredentialKind(b.Kind),
+		out = append(out, plugins.ResolvedSecretBinding{
+			Binding: plugins.SecretBinding{
+				Kind:                plugins.CredentialKind(b.Kind),
 				GuestEnv:            b.GuestEnv,
 				HostEnv:             b.HostEnv,
 				Placeholder:         b.Placeholder,

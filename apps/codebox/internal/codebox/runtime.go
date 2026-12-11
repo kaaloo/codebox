@@ -34,7 +34,7 @@ func RuntimeInstallCheck(rt Runtime) (installed bool, installHint string) {
 		// so there is no manual install command to print.
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		return validateInstalledMSBRuntime(ctx) == nil, ""
+		return ValidateInstalledMSBRuntime(ctx) == nil, ""
 	}
 }
 
