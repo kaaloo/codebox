@@ -155,6 +155,64 @@ def parse_workflow_permissions(workflow_text: str):
     return top_permissions, job_permissions
 
 
+def parse_job_environments(workflow_text: str):
+    """Extract per-job environment names from a workflow file."""
+    environments = {}
+    in_jobs = False
+    current_job = None
+    in_env_block = False
+
+    def clean_scalar(raw: str) -> str:
+        raw = raw.strip()
+        quoted = re.match(r"""^(['"])(.*?)\1(?:\s+#.*)?$""", raw)
+        if quoted:
+            return quoted.group(2)
+        return re.sub(r"\s+#.*$", "", raw).strip()
+
+    for line in workflow_text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+
+        if not line.startswith(" "):
+            in_jobs = line == "jobs:"
+            current_job = None
+            in_env_block = False
+            continue
+
+        if not in_jobs:
+            continue
+
+        job_match = re.match(r"^  ([a-zA-Z0-9_-]+):\s*$", line)
+        if job_match:
+            current_job = job_match.group(1)
+            environments[current_job] = None
+            in_env_block = False
+            continue
+
+        if current_job is None:
+            continue
+
+        if re.match(r"^    environment:\s*(#.*)?$", line):
+            in_env_block = True
+            continue
+        env_inline = re.match(r"^    environment:\s*(.+?)\s*$", line)
+        if env_inline:
+            environments[current_job] = clean_scalar(env_inline.group(1))
+            in_env_block = False
+            continue
+        if re.match(r"^    [a-zA-Z0-9_-]+:", line):
+            in_env_block = False
+            continue
+
+        if in_env_block:
+            name_match = re.match(r"^      name:\s*(.+?)\s*$", line)
+            if name_match:
+                environments[current_job] = clean_scalar(name_match.group(1))
+                in_env_block = False
+
+    return environments
+
+
 def parse_release_please_steps(workflow_text: str):
     """Extract release-please-action steps and job outputs from the release-please job."""
     outputs, steps = parse_release_please_job(workflow_text)
@@ -192,6 +250,20 @@ class ReleasePleaseConfigTest(unittest.TestCase):
                 "deploy-codebox-server": {"contents": "read"},
                 "notify-codebox-server-deployment-failure": {"issues": "write"},
             },
+        )
+
+    def test_release_please_job_targets_main_environment(self):
+        environments = parse_job_environments(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(
+            environments.get("release-please"),
+            "main",
+            "release-please job must target the 'main' environment to receive RELEASE_PLEASE_APP_ID and RELEASE_PLEASE_APP_PRIVATE_KEY",
+        )
+        scoped_jobs = {job: env for job, env in environments.items() if env is not None}
+        self.assertEqual(
+            scoped_jobs,
+            {"release-please": "main"},
+            "only the release-please job should bind to the 'main' environment",
         )
 
     def test_workflow_mints_least_privilege_app_token_with_fallback(self):
