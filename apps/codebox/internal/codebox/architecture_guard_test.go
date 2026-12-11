@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	opencodeplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
-	piplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
-	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
+	opencodeplugin "github.com/etalab-ia/codebox/plugins/agent/opencode"
+	piplugin "github.com/etalab-ia/codebox/plugins/agent/pi"
+	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 )
 
 // TestInternalCodeboxRetiresLegacyEnginesAndSDKImports is an AST-level
@@ -62,7 +62,7 @@ func TestInternalCodeboxRetiresLegacyEnginesAndSDKImports(t *testing.T) {
 				t.Fatalf("unquote import in %s: %v", name, err)
 			}
 			if importPath == "github.com/superradcompany/microsandbox/sdk/go" && name != "msb_runtime_install.go" {
-				t.Errorf("%s imports microsandbox SDK directly; SDK lifecycle belongs exclusively in internal/plugins/runtime/microsandbox (only msb_runtime_install.go may read msb.SDKVersion)", name)
+				t.Errorf("%s imports microsandbox SDK directly; SDK lifecycle belongs exclusively in plugins/runtime/microsandbox (only msb_runtime_install.go may read msb.SDKVersion)", name)
 			}
 		}
 		for _, decl := range file.Decls {
@@ -171,48 +171,144 @@ func TestCoreImportsOnlyRootPluginsPackage(t *testing.T) {
 	}
 }
 
-// TestPluginAxisHelperBoundaries ensures each plugin axis only imports its own
-// helper subpackage under packages/plugins (never another axis's utilities).
-func TestPluginAxisHelperBoundaries(t *testing.T) {
-	const helperPrefix = "github.com/etalab-ia/codebox/packages/plugins/"
-	allowedHelperByAxis := map[string]string{
-		"agent":    helperPrefix + "agentutil",
-		"provider": helperPrefix + "openaihttp",
-		"runtime":  helperPrefix + "rtutil",
-		"secrets":  helperPrefix + "storeutil",
+// TestMonorepoPluginBoundaries enforces monorepo plugin isolation across
+// plugins/<kind>/<name>:
+//   - no plugin imports another plugin (even within the same kind, where Moon's
+//     implicit self-tag rule does not block sibling dependencies);
+//   - no plugin imports any application module under apps/;
+//   - each plugin kind only imports its own helper subpackage under packages/plugins/;
+//   - every plugin directory under plugins/<kind>/<name> is listed in go.work,
+//     carries a moon.yml with id "plugin-<kind>-<name>", and declares relative
+//     replace directives for every local github.com/etalab-ia/codebox/* require.
+func TestMonorepoPluginBoundaries(t *testing.T) {
+	const (
+		modulePrefix  = "github.com/etalab-ia/codebox/"
+		helperPrefix  = modulePrefix + "packages/plugins/"
+		pluginsPrefix = modulePrefix + "plugins/"
+		appsPrefix    = modulePrefix + "apps/"
+	)
+	allowedHelperByKind := map[string]string{
+		"agent":            helperPrefix + "agentutil",
+		"provider":         helperPrefix + "openaihttp",
+		"runtime":          helperPrefix + "rtutil",
+		"credential-store": helperPrefix + "storeutil",
+		"secret-source":    helperPrefix + "storeutil",
 	}
 
-	pluginsRoot := filepath.Join("..", "plugins")
+	repoRoot := filepath.Join("..", "..", "..", "..")
+	goWorkRaw, err := os.ReadFile(filepath.Join(repoRoot, "go.work"))
+	if err != nil {
+		t.Fatalf("read go.work: %v", err)
+	}
+	goWorkText := string(goWorkRaw)
+
+	pluginsRoot := filepath.Join(repoRoot, "plugins")
+	kindEntries, err := os.ReadDir(pluginsRoot)
+	if err != nil {
+		t.Fatalf("read plugins directory: %v", err)
+	}
+
 	fset := token.NewFileSet()
 	parsedCount := 0
-	for axis, allowedHelper := range allowedHelperByAxis {
-		axisDir := filepath.Join(pluginsRoot, axis)
-		err := filepath.Walk(axisDir, func(path string, info os.FileInfo, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if info.IsDir() || !strings.HasSuffix(path, ".go") {
-				return nil
-			}
-			parsedCount++
-			file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
-			if err != nil {
-				t.Fatalf("parse %s: %v", path, err)
-			}
-			for _, imp := range file.Imports {
-				importPath, err := strconv.Unquote(imp.Path.Value)
-				if err != nil {
-					t.Fatalf("unquote import in %s: %v", path, err)
-				}
-				if strings.HasPrefix(importPath, helperPrefix) && importPath != allowedHelper {
-					t.Errorf("%s (axis %s) imports %q; only %q is allowed for this axis", filepath.ToSlash(path), axis, importPath, allowedHelper)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", axisDir, err)
+	pluginCount := 0
+	for _, kindEntry := range kindEntries {
+		if !kindEntry.IsDir() {
+			continue
 		}
+		kind := kindEntry.Name()
+		allowedHelper, knownKind := allowedHelperByKind[kind]
+		if !knownKind {
+			t.Errorf("unexpected plugin kind directory plugins/%s", kind)
+			continue
+		}
+		nameEntries, err := os.ReadDir(filepath.Join(pluginsRoot, kind))
+		if err != nil {
+			t.Fatalf("read plugins/%s: %v", kind, err)
+		}
+		for _, nameEntry := range nameEntries {
+			if !nameEntry.IsDir() {
+				continue
+			}
+			pluginCount++
+			name := nameEntry.Name()
+			relMod := "plugins/" + kind + "/" + name
+			selfMod := modulePrefix + relMod
+			pluginDir := filepath.Join(pluginsRoot, kind, name)
+
+			if !strings.Contains(goWorkText, "./"+relMod) {
+				t.Errorf("%s is missing from go.work", relMod)
+			}
+			moonRaw, err := os.ReadFile(filepath.Join(pluginDir, "moon.yml"))
+			if err != nil {
+				t.Errorf("%s missing moon.yml: %v", relMod, err)
+			} else {
+				wantID := `id: "plugin-` + kind + `-` + name + `"`
+				if !strings.Contains(string(moonRaw), wantID) {
+					t.Errorf("%s/moon.yml missing expected %s", relMod, wantID)
+				}
+				wantTag := `- "plugin-` + kind + `"`
+				if !strings.Contains(string(moonRaw), wantTag) {
+					t.Errorf("%s/moon.yml missing expected tag %s", relMod, wantTag)
+				}
+			}
+
+			goModRaw, err := os.ReadFile(filepath.Join(pluginDir, "go.mod"))
+			if err != nil {
+				t.Errorf("%s missing go.mod: %v", relMod, err)
+			} else {
+				goModText := string(goModRaw)
+				if !strings.Contains(goModText, "module "+selfMod) {
+					t.Errorf("%s/go.mod does not declare module %s", relMod, selfMod)
+				}
+				for _, line := range strings.Split(goModText, "\n") {
+					trimmed := strings.TrimSpace(line)
+					if strings.HasPrefix(trimmed, modulePrefix) && strings.HasSuffix(trimmed, " v0.0.0") {
+						depMod := strings.Fields(trimmed)[0]
+						depRel := strings.TrimPrefix(depMod, modulePrefix)
+						wantReplace := depMod + " => ../../../" + depRel
+						if !strings.Contains(goModText, wantReplace) {
+							t.Errorf("%s/go.mod requires %s without relative replace %q", relMod, depMod, wantReplace)
+						}
+					}
+				}
+			}
+
+			err = filepath.Walk(pluginDir, func(path string, info os.FileInfo, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if info.IsDir() || !strings.HasSuffix(path, ".go") {
+					return nil
+				}
+				parsedCount++
+				file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+				if err != nil {
+					t.Fatalf("parse %s: %v", path, err)
+				}
+				for _, imp := range file.Imports {
+					importPath, err := strconv.Unquote(imp.Path.Value)
+					if err != nil {
+						t.Fatalf("unquote import in %s: %v", path, err)
+					}
+					if strings.HasPrefix(importPath, appsPrefix) {
+						t.Errorf("%s imports application package %q; plugins must never depend on apps/*", filepath.ToSlash(path), importPath)
+					}
+					if strings.HasPrefix(importPath, pluginsPrefix) && importPath != selfMod && !strings.HasPrefix(importPath, selfMod+"/") {
+						t.Errorf("%s imports another plugin %q; plugins must remain isolated from sibling plugins", filepath.ToSlash(path), importPath)
+					}
+					if strings.HasPrefix(importPath, helperPrefix) && importPath != allowedHelper {
+						t.Errorf("%s (kind %s) imports %q; only %q is allowed for this kind", filepath.ToSlash(path), kind, importPath, allowedHelper)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("walk %s: %v", pluginDir, err)
+			}
+		}
+	}
+	if pluginCount == 0 {
+		t.Fatal("discovered zero plugin modules under plugins/")
 	}
 	if parsedCount == 0 {
 		t.Fatal("parsed zero plugin Go files")

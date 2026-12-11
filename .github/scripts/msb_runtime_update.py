@@ -39,7 +39,9 @@ ASSET_PLATFORMS = {
 
 RUNTIME_SOURCE = "apps/codebox/internal/codebox/msb_runtime_install.go"
 RUNTIME_TEST = "apps/codebox/internal/codebox/msb_runtime_install_test.go"
+PLUGIN_DIR = "plugins/runtime/microsandbox"
 NATIVE_DIR = "apps/codebox/tests/integration/project-secrets/native"
+SDK_MODULES = (PLUGIN_DIR, "apps/codebox", NATIVE_DIR)
 
 
 class UpdateError(RuntimeError):
@@ -283,7 +285,7 @@ def update(
         digests["microsandbox-darwin-aarch64.tar.gz"],
     )
 
-    for module in ("apps/codebox", NATIVE_DIR):
+    for module in SDK_MODULES:
         mod_path = repo_root / module / "go.mod"
         mod_text = mod_path.read_text()
         old_pin = f"{SDK_MODULE} v{sdk_version}"
@@ -292,7 +294,7 @@ def update(
 
     for path, text in contents.items():
         path.write_text(text)
-    for module in ("apps/codebox", NATIVE_DIR):
+    for module in SDK_MODULES:
         module_dir = repo_root / module
         run_go(module_dir, "get", f"{SDK_MODULE}@v{version}")
         run_go(module_dir, "mod", "tidy")

@@ -15,7 +15,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
+	"github.com/etalab-ia/codebox/plugins/runtime/agentvm"
 )
 
 func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, forms *[]string, initOpts *initOptions) {

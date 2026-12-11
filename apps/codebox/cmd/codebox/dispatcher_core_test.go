@@ -16,12 +16,12 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
-	localsource "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/source/local"
-	filestore "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/store/file"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/agent/opencode"
+	"github.com/etalab-ia/codebox/plugins/agent/pi"
+	filestore "github.com/etalab-ia/codebox/plugins/credential-store/file"
+	"github.com/etalab-ia/codebox/plugins/provider/openaicompat"
+	localsource "github.com/etalab-ia/codebox/plugins/secret-source/local"
 )
 
 type syntheticRuntimePlugin struct {

@@ -13,6 +13,19 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/etalab-ia/codebox/packages/plugins v0.0.0
 	github.com/etalab-ia/codebox/packages/secrets v0.0.0
+	github.com/etalab-ia/codebox/plugins/agent/opencode v0.0.0
+	github.com/etalab-ia/codebox/plugins/agent/pi v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/file v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/keychain v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/secretservice v0.0.0
+	github.com/etalab-ia/codebox/plugins/credential-store/wincred v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/local v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/mistral v0.0.0
+	github.com/etalab-ia/codebox/plugins/provider/openaicompat v0.0.0
+	github.com/etalab-ia/codebox/plugins/runtime/agentvm v0.0.0
+	github.com/etalab-ia/codebox/plugins/runtime/microsandbox v0.0.0
+	github.com/etalab-ia/codebox/plugins/secret-source/gateway v0.0.0
+	github.com/etalab-ia/codebox/plugins/secret-source/local v0.0.0
 	github.com/go-rotini/dotenv v1.0.3
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-runewidth v0.0.31
@@ -48,4 +61,17 @@ require (
 replace (
 	github.com/etalab-ia/codebox/packages/plugins => ../../packages/plugins
 	github.com/etalab-ia/codebox/packages/secrets => ../../packages/secrets
+	github.com/etalab-ia/codebox/plugins/agent/opencode => ../../plugins/agent/opencode
+	github.com/etalab-ia/codebox/plugins/agent/pi => ../../plugins/agent/pi
+	github.com/etalab-ia/codebox/plugins/credential-store/file => ../../plugins/credential-store/file
+	github.com/etalab-ia/codebox/plugins/credential-store/keychain => ../../plugins/credential-store/keychain
+	github.com/etalab-ia/codebox/plugins/credential-store/secretservice => ../../plugins/credential-store/secretservice
+	github.com/etalab-ia/codebox/plugins/credential-store/wincred => ../../plugins/credential-store/wincred
+	github.com/etalab-ia/codebox/plugins/provider/local => ../../plugins/provider/local
+	github.com/etalab-ia/codebox/plugins/provider/mistral => ../../plugins/provider/mistral
+	github.com/etalab-ia/codebox/plugins/provider/openaicompat => ../../plugins/provider/openaicompat
+	github.com/etalab-ia/codebox/plugins/runtime/agentvm => ../../plugins/runtime/agentvm
+	github.com/etalab-ia/codebox/plugins/runtime/microsandbox => ../../plugins/runtime/microsandbox
+	github.com/etalab-ia/codebox/plugins/secret-source/gateway => ../../plugins/secret-source/gateway
+	github.com/etalab-ia/codebox/plugins/secret-source/local => ../../plugins/secret-source/local
 )

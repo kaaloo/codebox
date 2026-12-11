@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-provider-mistral"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-provider"
+
+project:
+  title: "Mistral AI Provider Plugin"
+  description: "Fixed-endpoint Mistral AI inference provider plugin."

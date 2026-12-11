@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/store/file"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/credential-store/file"
 )
 
 func init() {

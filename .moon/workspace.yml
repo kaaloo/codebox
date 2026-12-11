@@ -4,6 +4,7 @@ projects:
   globs:
     - "apps/*"
     - "packages/*"
+    - "plugins/*/*"
     - "e2e/*"
 
 constraints:

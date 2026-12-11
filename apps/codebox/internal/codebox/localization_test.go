@@ -23,7 +23,7 @@ var shellSyntaxKeywords = regexp.MustCompile(`\b(then|fi|do|done|if|else|elif|ca
 func TestUserFacingStringsAvoidEnglish(t *testing.T) {
 	t.Parallel()
 
-	roots := []string{".", "../../cmd/codebox", "../../../../packages/plugins", "../core", "../plugins", "../gatewayclient", "../../../../packages/secrets", "../../../../apps/codebox-server"}
+	roots := []string{".", "../../cmd/codebox", "../../../../packages/plugins", "../core", "../../../../plugins", "../gatewayclient", "../../../../packages/secrets", "../../../../apps/codebox-server"}
 	for _, root := range roots {
 		root := root
 		t.Run(root, func(t *testing.T) {

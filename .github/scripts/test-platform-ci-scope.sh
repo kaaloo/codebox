@@ -60,6 +60,8 @@ check 'server deploy and e2e change runs check only' pull_request $'deploy/codeb
 check 'CLI change mixed with release metadata' pull_request $'.github/release-please/codebox-server.manifest.json\napps/codebox-server/CHANGELOG.md\napps/codebox/cmd/codebox/main.go\n' true true true
 check 'CLI change mixed with docs' pull_request $'docs/usage.md\napps/codebox/internal/codebox/harness.go\n' true true true
 check 'shared package change' pull_request $'packages/secrets/contract.go\n' true true true
+check 'plugin SDK package change' pull_request $'packages/plugins/registry.go\n' true true true
+check 'monorepo plugin change' pull_request $'plugins/runtime/microsandbox/microsandbox.go\n' true true true
 check 'server mixed with shared package runs full suite' pull_request $'apps/codebox-server/internal/gateway/server.go\npackages/secrets/contract.go\n' true true true
 check 'installer script runs full suite' pull_request $'scripts/install.sh\n' true true true
 check 'empty pull request diff fails closed' pull_request '' true true true

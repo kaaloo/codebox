@@ -30,8 +30,8 @@ jobs:
       issues: write
       pull-requests: write
     outputs:
-      codebox_release_created: ${{ steps.release_codebox.outputs['apps/codebox--release_created'] || steps.dispatch.outputs.codebox_release_created }}
-      codebox_tag_name: ${{ steps.release_codebox.outputs['apps/codebox--tag_name'] || steps.dispatch.outputs.codebox_tag_name }}
+      codebox_release_created: ${{ steps.release_codebox.outputs['release_created'] || steps.dispatch.outputs.codebox_release_created }}
+      codebox_tag_name: ${{ steps.release_codebox.outputs['tag_name'] || steps.dispatch.outputs.codebox_tag_name }}
       codebox_server_release_created: ${{ steps.release_codebox_server.outputs['apps/codebox-server--release_created'] || steps.dispatch.outputs.codebox_server_release_created }}
       codebox_server_tag_name: ${{ steps.release_codebox_server.outputs['apps/codebox-server--tag_name'] || steps.dispatch.outputs.codebox_server_tag_name }}
     steps:

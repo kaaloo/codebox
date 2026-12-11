@@ -1,0 +1,15 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-agent-pi"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-agent"
+
+project:
+  title: "Pi Agent Plugin"
+  description: "Pi coding agent plugin and embedded guest assets."
+
+fileGroups:
+  sources:
+    - "assets/**/*"

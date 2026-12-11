@@ -16,13 +16,13 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/local"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/mistral"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/agentvm"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/agent/opencode"
+	"github.com/etalab-ia/codebox/plugins/agent/pi"
+	"github.com/etalab-ia/codebox/plugins/provider/local"
+	"github.com/etalab-ia/codebox/plugins/provider/mistral"
+	"github.com/etalab-ia/codebox/plugins/provider/openaicompat"
+	"github.com/etalab-ia/codebox/plugins/runtime/agentvm"
 )
 
 // --- Fake Proxy Reconciling Runtime (pure Go, tests core.Dispatcher & core.Revoker) ---

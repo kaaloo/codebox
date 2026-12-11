@@ -17,7 +17,9 @@ Explicit maintainer instructions and repository rules take precedence over an ag
 - `go.work`, `.prototools`, `.protolock`, and `.moon/`: Go workspace and pinned Moon/proto orchestration.
 - `apps/codebox/`: the main Go CLI, embedded assets, private implementation, installers, and integration tests.
 - `apps/codebox-server/`: the stateless secrets gateway service and its deployment surface.
+- `packages/plugins/`: shared plugin contracts, deterministic registry, compatibility matrix, and axis-scoped helper subpackages (`agentutil`, `openaihttp`, `rtutil`, `storeutil`).
 - `packages/secrets/`: the shared secrets contract module.
+- `plugins/{runtime,agent,provider,credential-store,secret-source}/*`: standalone compiled-in Go plugin modules wired into `apps/codebox`.
 - `deploy/`: deployment configuration.
 - `scripts/` and `.github/scripts/`: installation, CI, deployment, and maintenance automation.
 - `docs/`: user documentation, development documentation, qualification procedures, plans, and durable decisions.

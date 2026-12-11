@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-credential-store-file"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-credential-store"
+
+project:
+  title: "File Credential Store Plugin"
+  description: "Host file-based credential store plugin."

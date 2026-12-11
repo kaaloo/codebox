@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/source/local"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/secret-source/local"
 )
 
 func init() {

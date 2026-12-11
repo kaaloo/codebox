@@ -19,16 +19,26 @@
     {"type": "ci", "section": "Continuous Integration", "hidden": true}
   ],
   "packages": {
-    "apps/codebox": {
+    ".": {
       "release-type": "simple",
       "versioning": "default",
       "bump-minor-pre-major": true,
-      "changelog-path": "CHANGELOG.md",
+      "changelog-path": "apps/codebox/CHANGELOG.md",
       "initial-version": "0.1.0",
       "component": "codebox",
       "include-component-in-tag": true,
       "draft": true,
-      "force-tag-creation": true
+      "force-tag-creation": true,
+      "exclude-paths": [
+        "apps/codebox-server",
+        "deploy/codebox-server",
+        "e2e/codebox-server",
+        ".github/release-please",
+        ".github/workflows/deploy-codebox-server.yml",
+        ".github/scripts/deploy-codebox-server.sh",
+        ".github/scripts/publish-server-release.sh",
+        ".github/scripts/verify-codebox-server-image.sh"
+      ]
     }
   }
 }

@@ -4,8 +4,8 @@ package main
 
 import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/secrets/source/gateway"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/secret-source/gateway"
 )
 
 func init() {

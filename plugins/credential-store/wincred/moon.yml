@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-credential-store-wincred"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-credential-store"
+
+project:
+  title: "Windows Credential Manager Store Plugin"
+  description: "Windows Credential Manager credential store plugin."

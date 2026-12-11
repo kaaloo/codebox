@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-provider-local"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-provider"
+
+project:
+  title: "Local Server Provider Plugin"
+  description: "Local OpenAI-compatible inference server provider plugin."

@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/opencode"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/agent/pi"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/agent/opencode"
+	"github.com/etalab-ia/codebox/plugins/agent/pi"
 )
 
 type stubACPRuntime struct {

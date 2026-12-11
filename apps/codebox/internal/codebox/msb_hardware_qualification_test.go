@@ -19,8 +19,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
-	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -30,7 +30,7 @@ const msbHardwareQualificationEnv = "CODEBOX_MSB_HARDWARE_QUALIFICATION"
 // so ordinary unit test runs never download the runtime or require a live
 // hypervisor. When opted in on a host with Linux /dev/kvm or macOS Apple
 // Silicon Hypervisor.framework, it exercises the production managed installer,
-// real libkrun microVM boot via internal/plugins/runtime/microsandbox,
+// real libkrun microVM boot via plugins/runtime/microsandbox,
 // sealed-workspace provisioning with .env canary exclusion, real
 // AttachInteractive PTY roundtrip, and stop/restart persistence.
 func TestMSBHardwareQualification(t *testing.T) {

@@ -21,6 +21,8 @@ on:
       - 'apps/codebox/internal/codebox/workspace_sealed.go'
       - 'apps/codebox/go.mod'
       - 'apps/codebox/go.sum'
+      - 'plugins/runtime/microsandbox/**'
+      - 'packages/plugins/rtutil/**'
 
 permissions:
   contents: read

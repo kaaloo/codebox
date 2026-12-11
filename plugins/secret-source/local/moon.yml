@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-secret-source-local"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-secret-source"
+
+project:
+  title: "Local Project Secret Source Plugin"
+  description: "Host-local project secret source plugin."

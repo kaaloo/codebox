@@ -7,4 +7,17 @@ use (
 	./apps/codebox-server
 	./packages/plugins
 	./packages/secrets
+	./plugins/agent/opencode
+	./plugins/agent/pi
+	./plugins/credential-store/file
+	./plugins/credential-store/keychain
+	./plugins/credential-store/secretservice
+	./plugins/credential-store/wincred
+	./plugins/provider/local
+	./plugins/provider/mistral
+	./plugins/provider/openaicompat
+	./plugins/runtime/agentvm
+	./plugins/runtime/microsandbox
+	./plugins/secret-source/gateway
+	./plugins/secret-source/local
 )

@@ -61,6 +61,46 @@ updates:
       go-secrets-pkg:
         patterns: ["*"]
 
+  # Go: pure-Go monorepo plugin modules.
+  - package-ecosystem: "gomod"
+    directories:
+      - "/plugins/agent/opencode"
+      - "/plugins/agent/pi"
+      - "/plugins/credential-store/file"
+      - "/plugins/credential-store/keychain"
+      - "/plugins/credential-store/secretservice"
+      - "/plugins/credential-store/wincred"
+      - "/plugins/provider/local"
+      - "/plugins/provider/mistral"
+      - "/plugins/provider/openaicompat"
+      - "/plugins/runtime/agentvm"
+      - "/plugins/secret-source/gateway"
+      - "/plugins/secret-source/local"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go-plugins:
+        group-by: "dependency-name"
+        patterns: ["*"]
+
+  # Go: Microsandbox runtime plugin module (SDK moves in lockstep with hosted
+  # runtime digests via upstream-versions-watch.yml, same rationale as /apps/codebox).
+  - package-ecosystem: "gomod"
+    directory: "/plugins/runtime/microsandbox"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "github.com/superradcompany/microsandbox/sdk/go"
+    groups:
+      go-plugin-microsandbox:
+        patterns: ["*"]
+
   # Go: stateless codebox server service.
   - package-ecosystem: "gomod"
     directory: "/apps/codebox-server"

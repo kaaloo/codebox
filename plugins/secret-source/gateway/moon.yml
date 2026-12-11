@@ -1,0 +1,11 @@
+$schema: "https://moonrepo.dev/schemas/v2/project.json"
+
+id: "plugin-secret-source-gateway"
+language: "go"
+layer: "library"
+tags:
+  - "plugin-secret-source"
+
+project:
+  title: "Gateway Project Secret Source Plugin"
+  description: "Remote codebox-server project secret source plugin."

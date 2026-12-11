@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	msbplugin "github.com/etalab-ia/codebox/apps/codebox/internal/plugins/runtime/microsandbox"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	msbplugin "github.com/etalab-ia/codebox/plugins/runtime/microsandbox"
 )
 
 // runMSBAttachHelper executes inside the re-exec'd test binary attached to a

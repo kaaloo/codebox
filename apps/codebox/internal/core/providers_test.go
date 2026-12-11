@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/local"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/mistral"
-	"github.com/etalab-ia/codebox/apps/codebox/internal/plugins/provider/openaicompat"
 	"github.com/etalab-ia/codebox/packages/plugins"
+	"github.com/etalab-ia/codebox/plugins/provider/local"
+	"github.com/etalab-ia/codebox/plugins/provider/mistral"
+	"github.com/etalab-ia/codebox/plugins/provider/openaicompat"
 )
 
 type stubRuntime struct {
