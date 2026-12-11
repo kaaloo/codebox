@@ -7,9 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
 	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func captureRunOutput(t *testing.T, args ...string) (int, error, string) {
@@ -60,8 +62,8 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("config lang fr-CA = (%d, %v), want (0, nil)", code, err)
 	}
-	if strings.TrimSpace(out) != "language: fr" {
-		t.Fatalf("config lang fr-CA output = %q, want %q", strings.TrimSpace(out), "language: fr")
+	if strings.TrimSpace(out) != "langue : fr" {
+		t.Fatalf("config lang fr-CA output = %q, want %q", strings.TrimSpace(out), "langue : fr")
 	}
 	us, err := core.ReadUserSettings(settingsPath)
 	if err != nil {
@@ -110,8 +112,8 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("config lang auto = (%d, %v), want (0, nil)", code, err)
 	}
-	if strings.TrimSpace(out) != "language: auto (fr, os)" {
-		t.Fatalf("config lang auto output = %q, want %q", strings.TrimSpace(out), "language: auto (fr, os)")
+	if strings.TrimSpace(out) != "langue : auto (fr, os)" {
+		t.Fatalf("config lang auto output = %q, want %q", strings.TrimSpace(out), "langue : auto (fr, os)")
 	}
 	rawJSON, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -121,22 +123,73 @@ func TestConfigLangAndLocalePrecedenceCLI(t *testing.T) {
 		t.Fatalf("settings.json still contains language key after auto:\n%s", string(rawJSON))
 	}
 
-	// 6. Fail-closed rejections.
-	for _, badArgs := range [][]string{
-		{"--lang", "de", "config", "lang"},
-		{"--lang", "en", "--lang", "fr", "config", "lang"},
-		{"config", "lang", "de"},
-		{"config", "lang", "en", "fr"},
+	// 6. Fail-closed rejections (French errors matching Layer 1 AGENTS.md policy).
+	for _, tc := range []struct {
+		args        []string
+		wantContain string
+	}{
+		{[]string{"--lang", "de", "config", "lang"}, "langue non prise en charge"},
+		{[]string{"--lang", "en", "--lang", "fr", "config", "lang"}, "exactement une langue"},
+		{[]string{"config", "lang", "de"}, "langue non prise en charge"},
+		{[]string{"config", "lang", "en", "fr"}, "Usage : codebox config lang"},
 	} {
-		code, err, _ = captureRunOutput(t, badArgs...)
-		if code != 2 || err == nil {
-			t.Errorf("run(%v) = (%d, %v), want exit 2 and error", badArgs, code, err)
+		code, err, _ = captureRunOutput(t, tc.args...)
+		if code != 2 || err == nil || !strings.Contains(err.Error(), tc.wantContain) {
+			t.Errorf("run(%v) = (%d, %v), want exit 2 containing %q", tc.args, code, err, tc.wantContain)
 		}
 	}
 
 	t.Setenv(i18n.EnvLang, "es")
 	code, err, _ = captureRunOutput(t, "config", "lang")
-	if code != 2 || err == nil {
-		t.Errorf("invalid CODEBOX_LANG = (%d, %v), want exit 2 and error", code, err)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "langue non prise en charge") {
+		t.Errorf("invalid CODEBOX_LANG = (%d, %v), want exit 2 with French error", code, err)
+	}
+}
+
+type customLangTestRuntime struct {
+	plugins.RuntimePlugin
+}
+
+func (customLangTestRuntime) Meta() plugins.PluginMeta {
+	return plugins.PluginMeta{ID: "custom-rt", DisplayName: "Custom RT"}
+}
+
+func (customLangTestRuntime) Capabilities() plugins.RuntimeCapabilities {
+	return plugins.RuntimeCapabilities{
+		WorkspaceMode:   plugins.WorkspaceSealed,
+		SecretTransport: plugins.SecretTransportProxy,
+	}
+}
+
+func (customLangTestRuntime) ConfigFields() []plugins.FieldSpec {
+	return []plugins.FieldSpec{
+		{Key: "endpoint", Label: "Endpoint", Kind: plugins.FieldString, EnvVar: "TEST_CUSTOM_RT_ENDPOINT"},
+	}
+}
+
+func TestBuildCoreRuntimeConfigsPreservesRuntimeConfigWhenCodeboxLangOverridden(t *testing.T) {
+	_, _ = setupTestEnv(t)
+	i18ntest.UseLocale(t, i18n.LocaleEnglish)
+
+	// Simulate an invalid ambient CODEBOX_LANG that was overridden at startup
+	// via `--lang en` (so ActiveLocale is valid English).
+	t.Setenv(i18n.EnvLang, "invalid-lang")
+	t.Setenv("TEST_CUSTOM_RT_ENDPOINT", "https://runtime.example.test")
+
+	reg, err := newPluginRegistry()
+	if err != nil {
+		t.Fatalf("newPluginRegistry: %v", err)
+	}
+	if err := reg.RegisterRuntime(customLangTestRuntime{}); err != nil {
+		t.Fatalf("RegisterRuntime: %v", err)
+	}
+
+	configs := buildCoreRuntimeConfigs(reg, codebox.Config{}, "", "")
+	raw, ok := configs["custom-rt"]
+	if !ok {
+		t.Fatalf("custom-rt config was dropped when CODEBOX_LANG was invalid despite valid active locale; got keys %v", configs)
+	}
+	if !strings.Contains(string(raw), "https://runtime.example.test") {
+		t.Fatalf("custom-rt config = %s, want endpoint preserved", string(raw))
 	}
 }

@@ -262,7 +262,7 @@ func WriteUserSettings(fs FS, path string, us UserSettings) error {
 	if c.Language != "" {
 		_, code, err := i18n.ParseSupported(c.Language)
 		if err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", c.Language)
 		}
 		c.Language = code
 	}

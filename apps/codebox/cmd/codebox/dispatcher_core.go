@@ -10,6 +10,7 @@ import (
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/core"
+	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
@@ -421,7 +422,7 @@ func buildCoreRuntimeConfigs(reg *plugins.Registry, cfg codebox.Config, instance
 					continue
 				}
 				resolved, rerr := resolver.Resolve(core.ResolveInput{
-					Flags:   core.FlagOverrides{Runtime: id},
+					Flags:   core.FlagOverrides{Runtime: id, Lang: i18n.ActiveCode()},
 					Env:     os.LookupEnv,
 					User:    usPtr,
 					Project: pmPtr,

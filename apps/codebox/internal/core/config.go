@@ -488,7 +488,7 @@ func ValidateUserSettings(us UserSettings) error {
 	}
 	if strings.TrimSpace(us.Language) != "" {
 		if _, _, err := i18n.ParseSupported(us.Language); err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", strings.TrimSpace(us.Language))
 		}
 	}
 	return nil
@@ -712,7 +712,7 @@ func WriteUserSettings(path string, us UserSettings) error {
 	if strings.TrimSpace(us.Language) != "" {
 		_, code, err := i18n.ParseSupported(us.Language)
 		if err != nil {
-			return fmt.Errorf("paramètres utilisateur.language : %w", err)
+			return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", strings.TrimSpace(us.Language))
 		}
 		us.Language = code
 	} else {
@@ -1218,7 +1218,7 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 		Env:  lookup,
 	})
 	if err != nil {
-		return nil, err
+		return nil, formatLanguageResolveError(input.Flags.Lang, envNonEmpty(lookup, EnvLang), userLang)
 	}
 	langSource := mapI18nSource(resolvedLang.Source)
 	out.Language = resolvedLang.Code
@@ -1238,6 +1238,19 @@ func (r *ConfigResolver) Resolve(input ResolveInput) (*ResolvedConfig, error) {
 	out.Explain = explain
 
 	return out, nil
+}
+
+func formatLanguageResolveError(flagVal, envVal, userVal string) error {
+	if v := strings.TrimSpace(flagVal); v != "" {
+		return fmt.Errorf("--lang : langue non prise en charge %q (attendu : en ou fr)", v)
+	}
+	if v := strings.TrimSpace(envVal); v != "" {
+		return fmt.Errorf("%s : langue non prise en charge %q (attendu : en ou fr)", EnvLang, v)
+	}
+	if v := strings.TrimSpace(userVal); v != "" {
+		return fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", v)
+	}
+	return fmt.Errorf("langue non prise en charge (attendu : en ou fr)")
 }
 
 func mapI18nSource(s i18n.Source) ConfigSource {

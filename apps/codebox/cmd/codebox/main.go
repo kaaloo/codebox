@@ -45,11 +45,30 @@ func resolveStartupLocale(flagLang string, lookup func(string) (string, bool)) (
 			userLang = us.Language
 		}
 	}
-	return i18n.ResolveLocale(i18n.ResolveInput{
+	return resolveCLILocale(flagLang, userLang, lookup)
+}
+
+func resolveCLILocale(flagLang, userLang string, lookup func(string) (string, bool)) (i18n.ResolvedLocale, error) {
+	resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
 		Flag: flagLang,
 		User: userLang,
 		Env:  lookup,
 	})
+	if err != nil {
+		if v := strings.TrimSpace(flagLang); v != "" {
+			return i18n.ResolvedLocale{}, fmt.Errorf("--lang : langue non prise en charge %q (attendu : en ou fr)", v)
+		}
+		if lookup != nil {
+			if v, ok := lookup(i18n.EnvLang); ok && strings.TrimSpace(v) != "" {
+				return i18n.ResolvedLocale{}, fmt.Errorf("%s : langue non prise en charge %q (attendu : en ou fr)", i18n.EnvLang, strings.TrimSpace(v))
+			}
+		}
+		if v := strings.TrimSpace(userLang); v != "" {
+			return i18n.ResolvedLocale{}, fmt.Errorf("paramètres utilisateur.language : langue non prise en charge %q (attendu : en ou fr)", v)
+		}
+		return i18n.ResolvedLocale{}, fmt.Errorf("langue non prise en charge (attendu : en ou fr)")
+	}
+	return resolved, nil
 }
 
 func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
@@ -1637,11 +1656,7 @@ func configLangCmd(parsed parsedArgs) (int, error) {
 		return 1, err
 	}
 	if len(args) == 0 {
-		resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
-			Flag: parsed.lang,
-			User: us.Language,
-			Env:  os.LookupEnv,
-		})
+		resolved, err := resolveCLILocale(parsed.lang, us.Language, os.LookupEnv)
 		if err != nil {
 			return 2, err
 		}
@@ -1655,15 +1670,12 @@ func configLangCmd(parsed parsedArgs) (int, error) {
 		if err := core.WriteUserSettings(settingsPath, us); err != nil {
 			return 1, err
 		}
-		resolved, err := i18n.ResolveLocale(i18n.ResolveInput{
-			Flag: parsed.lang,
-			Env:  os.LookupEnv,
-		})
+		resolved, err := resolveCLILocale(parsed.lang, "", os.LookupEnv)
 		if err != nil {
 			return 2, err
 		}
 		i18n.SetLocale(resolved.Tag)
-		fmt.Printf("language: auto (%s, %s)\n", resolved.Code, resolved.Source)
+		fmt.Printf("langue : auto (%s, %s)\n", resolved.Code, resolved.Source)
 		return 0, nil
 	}
 
@@ -1676,7 +1688,7 @@ func configLangCmd(parsed parsedArgs) (int, error) {
 		return 1, err
 	}
 	i18n.SetLocale(tag)
-	fmt.Printf("language: %s\n", code)
+	fmt.Printf("langue : %s\n", code)
 	return 0, nil
 }
 
