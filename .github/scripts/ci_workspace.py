@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 from typing import Callable, Mapping, Sequence
 
 PROTOTOOLS_GO_RE = re.compile(r'^go\s*=\s*"([^"\n]+)"\s*$', re.MULTILINE)
@@ -280,6 +281,50 @@ def test_native(
     return tested
 
 
+def test_upstream_update(
+    repo_root: Path,
+    *,
+    target: str,
+    candidate_version: str = "",
+    npm_package: str = "",
+    run_cmd: CommandRunner = default_run,
+    base_env: Mapping[str, str] | None = None,
+) -> None:
+    if target not in {"microsandbox", "opencode", "pi"}:
+        raise WorkspaceError(f"unsupported upstream update target: {target!r}")
+
+    env_root = dict(os.environ if base_env is None else base_env)
+    standalone_env = dict(env_root)
+    standalone_env["GOWORK"] = "off"
+
+    run_checked(["go", "-C", "apps/codebox", "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=env_root)
+
+    if target == "microsandbox":
+        for rel_dir in ("plugins/runtime/microsandbox", "apps/codebox/tests/integration/project-secrets/native"):
+            run_checked(["go", "-C", rel_dir, "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+    elif target == "opencode":
+        for rel_dir in ("plugins/agent/opencode", "plugins/runtime/agentvm"):
+            run_checked(["go", "-C", rel_dir, "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+        run_checked(["apps/codebox/tests/integration/opencode/run.sh"], cwd=repo_root, run_cmd=run_cmd, env=env_root)
+    elif target == "pi":
+        if not npm_package or not candidate_version:
+            raise WorkspaceError("pi target requires both --npm-package and --candidate-version")
+        run_checked(["go", "-C", "plugins/agent/pi", "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+        with tempfile.TemporaryDirectory(prefix="codebox-pi-smoke-") as smoke_dir:
+            run_checked(
+                ["npm", "install", "--prefix", smoke_dir, "--no-audit", "--no-fund", f"{npm_package}@{candidate_version}"],
+                cwd=repo_root,
+                run_cmd=run_cmd,
+                env=env_root,
+            )
+            pi_bin = str(Path(smoke_dir) / "node_modules" / ".bin" / "pi")
+            ver_res = run_checked([pi_bin, "--version"], cwd=repo_root, run_cmd=run_cmd, env=env_root, capture_output=True)
+            actual = (ver_res.stdout + ver_res.stderr).strip()
+            if actual != candidate_version:
+                raise WorkspaceError(f"pi --version mismatch: got {actual!r}, expected {candidate_version!r}")
+            run_checked([pi_bin, "--help"], cwd=repo_root, run_cmd=run_cmd, env=env_root, capture_output=True)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -305,6 +350,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     native_test = sub.add_parser("test-native", help="Run native platform tests across non-excluded go.work modules.")
     native_test.add_argument("--exclude", action="append", default=[], help="Workspace-relative module directory to skip.")
+
+    upstream = sub.add_parser("test-upstream-update", help="Run hosted verification for a prepared upstream update.")
+    upstream.add_argument("--target", required=True, help="Update target: microsandbox, opencode, or pi.")
+    upstream.add_argument("--candidate-version", default="", help="Candidate version (required for pi).")
+    upstream.add_argument("--npm-package", default="", help="npm package name (required for pi).")
     return parser
 
 
@@ -325,6 +375,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif args.command == "test-native":
             test_native(repo_root, exclude=args.exclude)
+        elif args.command == "test-upstream-update":
+            test_upstream_update(
+                repo_root,
+                target=args.target,
+                candidate_version=args.candidate_version,
+                npm_package=args.npm_package,
+            )
         else:
             raise WorkspaceError(f"unknown subcommand: {args.command}")
     except WorkspaceError as exc:

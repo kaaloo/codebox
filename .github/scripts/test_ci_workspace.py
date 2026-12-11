@@ -284,5 +284,92 @@ class FmtVetAndTestRunnersTest(unittest.TestCase):
             self.assertIn("error:", err.getvalue())
 
 
+class UpstreamUpdateTest(unittest.TestCase):
+    def test_microsandbox_target_runs_cli_plugin_and_native_kit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = FakeRunner(lambda cmd, cwd, env, cap: make_completed(cmd))
+            CI_WS.test_upstream_update(root, target="microsandbox", run_cmd=runner, base_env={"PATH": "/usr/bin"})
+            self.assertEqual(
+                [
+                    ["go", "-C", "apps/codebox", "test", "./..."],
+                    ["go", "-C", "plugins/runtime/microsandbox", "test", "./..."],
+                    ["go", "-C", "apps/codebox/tests/integration/project-secrets/native", "test", "./..."],
+                ],
+                [call[0] for call in runner.calls],
+            )
+            self.assertNotIn("GOWORK", runner.calls[0][2])
+            self.assertEqual("off", runner.calls[1][2]["GOWORK"])
+            self.assertEqual("off", runner.calls[2][2]["GOWORK"])
+
+    def test_opencode_target_runs_plugins_and_host_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = FakeRunner(lambda cmd, cwd, env, cap: make_completed(cmd))
+            CI_WS.test_upstream_update(root, target="opencode", run_cmd=runner, base_env={"PATH": "/usr/bin"})
+            self.assertEqual(
+                [
+                    ["go", "-C", "apps/codebox", "test", "./..."],
+                    ["go", "-C", "plugins/agent/opencode", "test", "./..."],
+                    ["go", "-C", "plugins/runtime/agentvm", "test", "./..."],
+                    ["apps/codebox/tests/integration/opencode/run.sh"],
+                ],
+                [call[0] for call in runner.calls],
+            )
+            self.assertEqual("off", runner.calls[1][2]["GOWORK"])
+            self.assertEqual("off", runner.calls[2][2]["GOWORK"])
+
+    def test_pi_target_runs_plugin_and_checks_npm_cli_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def handler(cmd, cwd, env, cap):
+                if cmd[-1] == "--version":
+                    return make_completed(cmd, stdout="1.7.0\n")
+                return make_completed(cmd)
+
+            runner = FakeRunner(handler)
+            CI_WS.test_upstream_update(
+                root,
+                target="pi",
+                candidate_version="1.7.0",
+                npm_package="@earendil-works/pi-coding-agent",
+                run_cmd=runner,
+                base_env={"PATH": "/usr/bin"},
+            )
+            self.assertEqual(["go", "-C", "apps/codebox", "test", "./..."], runner.calls[0][0])
+            self.assertEqual(["go", "-C", "plugins/agent/pi", "test", "./..."], runner.calls[1][0])
+            self.assertEqual("off", runner.calls[1][2]["GOWORK"])
+            self.assertEqual("npm", runner.calls[2][0][0])
+            self.assertEqual("@earendil-works/pi-coding-agent@1.7.0", runner.calls[2][0][-1])
+            self.assertEqual("--version", runner.calls[3][0][-1])
+            self.assertEqual("--help", runner.calls[4][0][-1])
+
+    def test_pi_target_rejects_version_mismatch_and_missing_args(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(CI_WS.WorkspaceError, "requires both"):
+                CI_WS.test_upstream_update(root, target="pi", run_cmd=FakeRunner(lambda c, w, e, cap: make_completed(c)))
+
+            def wrong_version(cmd, cwd, env, cap):
+                if cmd[-1] == "--version":
+                    return make_completed(cmd, stdout="1.6.9\n")
+                return make_completed(cmd)
+
+            with self.assertRaisesRegex(CI_WS.WorkspaceError, "pi --version mismatch"):
+                CI_WS.test_upstream_update(
+                    root,
+                    target="pi",
+                    candidate_version="1.7.0",
+                    npm_package="@earendil-works/pi-coding-agent",
+                    run_cmd=FakeRunner(wrong_version),
+                )
+
+    def test_unknown_target_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(CI_WS.WorkspaceError, "unsupported upstream update target"):
+                CI_WS.test_upstream_update(Path(tmp), target="unknown", run_cmd=FakeRunner(lambda c, w, e, cap: make_completed(c)))
+
+
 if __name__ == "__main__":
     unittest.main()
