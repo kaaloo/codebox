@@ -71,6 +71,8 @@ jobs:
         run: python3 .github/scripts/test_deploy_codebox_server.py
       - name: Test workflow Action SHA and container digest pins
         run: python3 .github/scripts/test_workflow_pins.py
+      - name: Test CI workspace helper
+        run: python3 .github/scripts/test_ci_workspace.py
       - name: Test prebaked guest image Dockerfiles and lockfiles
         run: python3 .github/scripts/test_guest_images.py
 
@@ -112,79 +114,17 @@ jobs:
           auto-install: false
       - name: Validate Moon workspace and toolchain pins
         if: needs.platform-scope.outputs.run_check == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          proto_go="$(sed -n 's/^go = "\(.*\)"$/\1/p' .prototools)"
-          work_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' go.work)"
-          if [ -z "$work_toolchain" ]; then
-            work_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' go.work)"
-          fi
-          test -n "$proto_go" && test "$proto_go" = "$work_toolchain"
-          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
-          test -n "$work_dirs_raw"
-          mapfile -t work_dirs <<<"$work_dirs_raw"
-          test "${#work_dirs[@]}" -gt 0
-          for dir in "${work_dirs[@]}"; do
-            mod="$dir/go.mod"
-            test -f "$mod"
-            mod_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' "$mod")"
-            if [ -z "$mod_toolchain" ]; then
-              mod_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' "$mod")"
-            fi
-            test "$proto_go" = "$mod_toolchain"
-            test -f "$dir/moon.yml"
-          done
-          proto status
-          moon sync config-schemas
-          expected_projects="$(find . -name moon.yml -not -path './.git/*' -not -path './.moon/*' -not -path '*/node_modules/*' | sed 's|^\./||; s|/moon\.yml$||' | sort)"
-          actual_projects="$(moon query projects | jq -r '.projects[].source' | sort)"
-          test -n "$expected_projects"
-          if [ "$expected_projects" != "$actual_projects" ]; then
-            printf 'Moon project mismatch:\n--- expected (on-disk moon.yml)\n%s\n--- actual (moon query projects)\n%s\n' "$expected_projects" "$actual_projects" >&2
-            exit 1
-          fi
-          moon query tasks >/dev/null
+        run: python3 .github/scripts/ci_workspace.py validate-workspace
       - name: Check formatting and vet via Moon
         if: needs.platform-scope.outputs.run_check == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          moon run :fmt-check :vet
-          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
-          test -n "$work_dirs_raw"
-          tracked_files=(.protolock go.work)
-          while IFS= read -r dir; do
-            [ -n "$dir" ] || continue
-            tracked_files+=("$dir/go.mod")
-            if [ -f "$dir/go.sum" ]; then
-              tracked_files+=("$dir/go.sum")
-            fi
-          done <<<"$work_dirs_raw"
-          git diff --exit-code "${tracked_files[@]}"
+        run: python3 .github/scripts/ci_workspace.py check-fmt-vet
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C packages/secrets test -race ./...
       - if: needs.platform-scope.outputs.run_check == 'true'
         run: GOWORK=off go -C apps/codebox-server test -race ./...
       - name: Test workspace library, plugin, and CLI modules with -race
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          work_dirs_raw="$(go work edit -json | jq -r '.Use[].DiskPath | sub("^\\./"; "")' | sort)"
-          test -n "$work_dirs_raw"
-          while IFS= read -r dir; do
-            [ -n "$dir" ] || continue
-            case "$dir" in
-              apps/codebox | apps/codebox-server | packages/secrets) continue ;;
-            esac
-            echo "::group::GOWORK=off go -C $dir test -race ./..."
-            GOWORK=off go -C "$dir" test -race ./...
-            echo "::endgroup::"
-          done <<<"$work_dirs_raw"
-          echo "::group::go -C apps/codebox test -race ./..."
-          go -C apps/codebox test -race ./...
-          echo "::endgroup::"
+        run: python3 .github/scripts/ci_workspace.py test-workspace --race --exclude apps/codebox-server --exclude packages/secrets --workspace-module apps/codebox
       - name: Test POSIX installer
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
@@ -362,7 +302,7 @@ jobs:
         run: echo 'Skipping codebox Linux tests and build for non-CLI PR.'
       - name: Install build tools
         if: needs.platform-scope.outputs.run_platforms == 'true'
-        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates gcc git
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates gcc git python3
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Trust the mounted workspace
@@ -384,24 +324,7 @@ jobs:
           test "$(go env GOARCH)" = "${{ matrix.arch }}"
       - name: Test workspace library, plugin, and CLI modules
         if: needs.platform-scope.outputs.run_platforms == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mod_dirs_raw="$(go list -m -f '{{.Dir}}')"
-          test -n "$mod_dirs_raw"
-          tested=0
-          while IFS= read -r mod_dir; do
-            mod_dir="${mod_dir%$'\r'}"
-            [ -n "$mod_dir" ] || continue
-            case "$mod_dir" in
-              */apps/codebox-server | *\\apps\\codebox-server) continue ;;
-            esac
-            echo "::group::go -C $mod_dir test ./..."
-            go -C "$mod_dir" test ./...
-            echo "::endgroup::"
-            tested=$((tested + 1))
-          done <<<"$mod_dirs_raw"
-          test "$tested" -gt 0
+        run: python3 .github/scripts/ci_workspace.py test-native --exclude apps/codebox-server
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox build ./cmd/codebox
 
@@ -483,6 +406,10 @@ jobs:
           go-version-file: apps/codebox/go.mod
           cache: true
           cache-dependency-path: "**/go.sum"
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
       - name: Verify native target
         if: needs.platform-scope.outputs.run_platforms == 'true'
         shell: bash
@@ -497,24 +424,7 @@ jobs:
         run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
       - name: Test workspace library, plugin, and CLI modules
         if: needs.platform-scope.outputs.run_platforms == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mod_dirs_raw="$(go list -m -f '{{.Dir}}')"
-          test -n "$mod_dirs_raw"
-          tested=0
-          while IFS= read -r mod_dir; do
-            mod_dir="${mod_dir%$'\r'}"
-            [ -n "$mod_dir" ] || continue
-            case "$mod_dir" in
-              */apps/codebox-server | *\\apps\\codebox-server) continue ;;
-            esac
-            echo "::group::go -C $mod_dir test ./..."
-            go -C "$mod_dir" test ./...
-            echo "::endgroup::"
-            tested=$((tested + 1))
-          done <<<"$mod_dirs_raw"
-          test "$tested" -gt 0
+        run: python .github/scripts/ci_workspace.py test-native --exclude apps/codebox-server
       - name: Test real-binary PTY user journeys (macOS)
         if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
         run: go -C apps/codebox test -v -count=1 ./tests/e2e

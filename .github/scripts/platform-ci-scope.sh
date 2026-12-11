@@ -32,6 +32,8 @@ while IFS= read -r file || [[ -n "$file" ]]; do
   case "$file" in
     .github/workflows/ci.yml | \
     .github/workflows/release-please.yml | \
+    .github/scripts/ci_workspace.py | \
+    .github/scripts/test_ci_workspace.py | \
     .github/scripts/platform-ci-scope.sh | \
     .github/scripts/test-platform-ci-scope.sh)
       run_check=true

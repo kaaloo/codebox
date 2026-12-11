@@ -45,6 +45,7 @@ check 'artifact visibility script runs artifact-handoff only' pull_request $'.gi
 
 # Self-modifying CI and release workflows always run full CI
 check 'ci.yml always runs full suite' pull_request $'.github/workflows/ci.yml\n' true true true
+check 'ci workspace helper always runs full suite' pull_request $'.github/scripts/ci_workspace.py\n.github/scripts/test_ci_workspace.py\n' true true true
 check 'release-please.yml always runs full suite' pull_request $'.github/workflows/release-please.yml\n' true true true
 check 'scope classifier itself always runs full suite' pull_request $'.github/scripts/platform-ci-scope.sh\n' true true true
 check 'scope classifier test always runs full suite' pull_request $'.github/scripts/test-platform-ci-scope.sh\n' true true true
