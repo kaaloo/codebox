@@ -35,6 +35,22 @@ environnement, pas défaut produit — voir ci-dessous).
 
 Les preuves de l'ancien runtime VM, retiré depuis, ont été supprimées de ce répertoire (voir [la décision de retrait](../../../../../docs/decisions/2026-12-13-retire-agent-vm.md)).
 
+## Requalification post-retrait `agent-vm` (`2026-12-13`, commit `5de6e89`)
+
+Exécutée le 2026-12-13 sur un **poste Apple M5 Pro** (macOS 27.2.1 `26B131`, Darwin 27.2.0 `arm64`, `Hypervisor.framework`), en environnement totalement isolé (`HOME`, `XDG_*`, `MSB_HOME` temporaires, Trousseau hôte scellé, marqueurs synthétiques uniquement). Source qualifiée : `5de6e89f97862543801a1298e5308659c92a85ba` (SDK Microsandbox `0.8.4`).
+
+| Fichier (`2026-12-13-5de6e89/`) | Étape du protocole | Résultat |
+|---|---|---|
+| `01-inventory.txt` | Inventaire hôte, `codebox version`, `-print-msb-sdk-version`, `plugins --json` | **PASS** — `microsandbox` seul runtime listé, SDK `0.8.4` |
+| `02-doctor-readonly.txt` | `doctor --runtime microsandbox` sur `MSB_HOME` inexistant | **PASS** — sortie `1`, zéro fichier créé |
+| `03-setup-doctor.txt` | `setup doctor` texte + `--json` + contrôle de fuite | **PASS** — rapports cohérents, `LEAK_SYNTHETIC_KEY=0`, `LEAK_DOTENV_CANARY=0` |
+| `04-microvm-lifecycle.txt` | `start`, `check --isolation full`, `doctor` post-install, `workspace status`, PTY `codebox shell`, `.env` exclu, `workspace export` + application sélective, `stop`/`restart`/persistance, `clean` | **PASS** — microVM `libkrun` v0.8.4, `/workspace` sur volume virtiofs isolé (`workspace_c52ddf65`), `opencode v2.4.1` dans l'invité, zéro écriture hôte avant `git apply` sélectif |
+| `05-init-replace.txt` | `codebox init --replace --yes` | **PASS** — `.codebox/custom-unmanaged.json` et le texte utilisateur hors bloc géré `AGENTS.md` sont préservés |
+| `06-team-repo.txt` | Clone d'un dépôt d'équipe versionné (`update` no-op, `start`, `check`, `clean`) | **PASS** — `update` sans changement, démarrage et `check` OK |
+| `07-retired-agent-vm.txt` | Contrôles fail-closed `agent-vm` (`--runtime`, `CODEBOX_RUNTIME`, `project.json`, `settings.json`, `--acknowledge-guest-credentials`) | **PASS** — sortie `2`, mention explicite de `microsandbox`, zéro migration silencieuse |
+
+Note opérationnelle : sur macOS, `msb` 0.8.4 rejette un chemin `MSB_HOME` passant par le lien symbolique `/tmp` (`mount workspace_...: Not a directory (os error 20)`) ; utiliser un chemin canonique (`/private/tmp/...` via `pwd -P`).
+
 ## Points notables
 
 - **Trousseau** : sur un hôte headless, le trousseau `login` n'est pas

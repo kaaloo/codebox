@@ -117,8 +117,16 @@ Prérequis : Apple Silicon, Hypervisor.framework, OpenCode, codebox.
 1. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
    `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-2. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
+2. Contraintes `MSB_HOME` sur macOS (`msb` 0.8.4+) : utiliser un chemin canonique
+   (`pwd -P`, par ex. `/private/tmp/...` plutôt que le lien symbolique `/tmp/...`,
+   qui provoque `mount workspace_...: Not a directory (os error 20)`) et suffisamment
+   court pour respecter la limite de 104 octets des sockets Unix.
+3. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
    ou un Mac distant géré, car la confiance n'est pas équivalente.
+4. Sur poste Apple Silicon (M3+ / macOS 15+), le script isolé
+   `bash apps/codebox/tests/integration/qualification/qualify-dual-pass.sh` automatise
+   les passes `darwin-arm64` (natif) et `linux-arm64` (via `msb --nested-virt=true`)
+   avec rédaction et nettoyage automatiques (`--dry-run` pour valider la configuration).
 
 ### Linux amd64
 
@@ -137,6 +145,14 @@ Prérequis : `/dev/kvm` ouvert par l'utilisateur, OpenCode, codebox.
 Prérequis et parcours identiques à Linux amd64, mais l'architecture native
 doit être confirmée (`uname -m` = `aarch64`). Ne pas accepter un test amd64
 émulation comme preuve arm64.
+
+Option de qualification locale depuis un Mac Apple Silicon (M3+ / macOS 15+) :
+lancer un bac à sable externe jetable avec `msb create --nested-virt=true --cpus 4 --memory 8G --root-disk 16G --net public golang:1.26-bookworm`, vérifier dans l'invité
+`uname -m` = `aarch64` et `test -r /dev/kvm -a -w /dev/kvm` (code 0), compiler
+`codebox` nativement (`CGO_ENABLED=1`) et exécuter le protocole contre des
+microVM imbriquées sur `/dev/kvm`. Consigner explicitement ce contexte hôte dans
+le rapport ; si `--nested-virt` ou `/dev/kvm` échoue, marquer la passe **non
+qualifiée (bloquée par l'hôte)** sans repli sur l'émulation.
 
 ### Windows amd64
 

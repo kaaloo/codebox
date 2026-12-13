@@ -1,0 +1,113 @@
+META date=2026-12-13T19:01:32Z source=5de6e89f97862543801a1298e5308659c92a85ba
+--- codebox start --runtime microsandbox ---
+Note: <QUAL_TMP>/proj1 contains files that look like secrets in the host copy. They are NOT mounted in the sandbox and the transfer filter excludes them (re-include a specific file with 'codebox workspace allow <path>' if the sandbox actually needs it).
+  .env file (excluded from transfer): .env
+Downloading sandbox v0.8.4…
+  Verifying integrity
+  Preparing
+Creating microVM cb-proj1-9b46a...
+Transfer to sandbox: 5 files, 1.1 KiB
+Source set: Git working tree (tracked, untracked, and ignored files; .git metadata is not transferred).
+
+Excluded by the default filter:
+  .env (.env file (refused by default))
+Copying project into sandbox from <QUAL_TMP>/proj1: writing 1.0 KiB to the sandbox...
+Sandbox workspace ready: 5 files in /workspace.
+START_EXIT=0
+--- codebox check --isolation full ---
+cb-proj1-9b46a: running
+full isolation: the OpenCode session runs interactively in the sandbox (no health endpoint).
+CHECK_EXIT=0
+--- post-install codebox doctor --runtime microsandbox ---
+  • Platform            macOS aarch64
+  • Version             v0.8.4
+  • MSB_HOME            <QUAL_TMP>/msb-live
+  ✓ msb                 <QUAL_TMP>/msb-live/bin/msb
+  ✓ libkrunfw           <QUAL_TMP>/msb-live/bin/../lib/libkrunfw.5.dylib
+  ✓ Root clone          reflink supported
+  ✓ Architecture        Apple silicon (arm64)
+  ✓ Host setup is ready.
+Microsandbox runtime is ready.
+DOCTOR_POST_EXIT=0
+--- codebox workspace status ---
+Sandbox workspace for cb-proj1-9b46a
+
+Transfer to sandbox: 5 files, 1.1 KiB
+Source set: Git working tree (tracked, untracked, and ignored files; .git metadata is not transferred).
+
+Excluded by the default filter:
+  .env (.env file (refused by default))
+
+Will cross the boundary into the sandbox:
+  .codebox/lock.json (82 B)
+  .codebox/project.json (371 B)
+  AGENTS.md (611 B)
+  README.md (15 B)
+  keep.txt (8 B)
+
+The host project folder is not mounted in the sandbox; files only cross the boundary through this filtered transfer.
+WS_STATUS_EXIT=0
+--- PTY 1: stty, mount check, .env exclusion, guest edits (2 files), opencode check ---
+[?2004hcb-proj1-9b46a:/workspace# stty size && echo MOUNT_INFO: && (findmnt -n -o SOURCE,FSTYPE,TARGET /workspace 2>/dev/null || mount | grep ' /workspace ' || df -T /workspace) && echo ENV_CHECK: && (test ! -e /workspace/.env && echo ENV_ABSENT_OK) && printf 'guest edit one %s\n' 'qual-darwin-marker-52685' >> /workspace/README.md && printf 'guest edit two %s\n' 'qual-darwin-marker-52685' > /workspace/unselected.txt && echo PERSIST_FILE > /workspace/persist-check.txt && (command -v opencode && opencode --version || echo OPENCODE_NOT_IN_PATH) && echo PTY1_OK; exit $?
+[?2004l24 80
+MOUNT_INFO:
+workspace_c52ddf65 on /workspace type virtiofs (rw,relatime)
+ENV_CHECK:
+ENV_ABSENT_OK
+/usr/local/bin/opencode
+[1mopencode[0m [2mv[0m[1m2.4.1[0m
+PTY1_OK
+exit
+PTY1_EXIT=0
+--- Verify zero host writes before explicit apply ---
+HOST_README=initial readme
+HOST_UNSELECTED_EXISTS=no
+HOST_PERSIST_EXISTS=no
+--- codebox workspace export ---
+Sandbox changes written for review: <QUAL_TMP>/export.patch
+Apply them with 'git apply' after review, or push them via the GitHub workflow (P13).
+EXPORT_EXIT=0
+--- diff preview ---
+diff --git a/README.md b/README.md
+index ca071a0..b32107e 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,2 @@
+ initial readme
++guest edit one qual-darwin-marker-52685
+diff --git a/persist-check.txt b/persist-check.txt
+new file mode 100644
+index 0000000..161cc5a
+--- /dev/null
++++ b/persist-check.txt
+@@ -0,0 +1 @@
++PERSIST_FILE
+diff --git a/unselected.txt b/unselected.txt
+new file mode 100644
+index 0000000..b4573fd
+--- /dev/null
++++ b/unselected.txt
+@@ -0,0 +1 @@
++guest edit two qual-darwin-marker-52685
+--- Selective apply (README.md only, leave unselected.txt unapplied) ---
+APPLY_EXIT=0
+HOST_README_AFTER_APPLY=initial readme
+guest edit one qual-darwin-marker-52685
+HOST_UNSELECTED_AFTER_APPLY=no
+--- codebox stop ---
+Stopping cb-proj1-9b46a...
+STOP_EXIT=0
+--- non-destructive restart ---
+Note: <QUAL_TMP>/proj1 contains files that look like secrets in the host copy. They are NOT mounted in the sandbox and the transfer filter excludes them (re-include a specific file with 'codebox workspace allow <path>' if the sandbox actually needs it).
+  .env file (excluded from transfer): .env
+RESTART_EXIT=0
+--- PTY 2: persistence & reconnect verification ---
+[?2004hcb-proj1-9b46a:/workspace# cat /workspace/persist-check.txt && test ! -e /workspace/.env && echo PTY2_PERSIST_OK; exit $?
+[?2004lPERSIST_FILE
+PTY2_PERSIST_OK
+exit
+PTY2_EXIT=0
+--- cleanup proj1 sandbox ---
+Removing cb-proj1-9b46a (sandbox and local state)...
+cb-proj1-9b46a removed.
+CLEAN1_EXIT=0
