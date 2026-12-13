@@ -56,9 +56,8 @@ Sélection des plugins (runtime, agent, trousseau) :
   la microVM et son workspace est isolé (aucun fichier du poste n'est monté).
   Passez --runtime <id> (ou CODEBOX_RUNTIME), --agent <id> (ou CODEBOX_AGENT)
   et --credential-store <id> (ou CODEBOX_CREDENTIAL_STORE) pour remplacer les
-  défauts ; un flag explicite l'emporte toujours. agent-vm monte le dossier,
-  transmet l'identifiant à la sandbox en clair et exige
-  --acknowledge-guest-credentials pour démarrer.
+  défauts ; un flag explicite l'emporte toujours. microsandbox est le seul
+  runtime pris en charge.
 
   Un .env du dossier de travail n'est pas chargé implicitement ; les variables
   exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
@@ -84,9 +83,6 @@ Isolation :
 "lang.usage" = "Usage : codebox config lang [en|fr|auto]"
 
 "cli.err.agent_flag_missing" = "--agent exige un identifiant d'agent (ex. opencode ou pi)"
-"cli.err.agentvm_cpus_range" = "{{.Source}} demandent {{.CPUs}} processeurs ; le runtime agent-vm accepte 1 à {{.Max}}"
-"cli.err.agentvm_disk_negative" = "{{.Source}} demandent un disque négatif ({{.DiskGB}} Go)"
-"cli.err.agentvm_memory_negative" = "{{.Source}} demandent une mémoire négative ({{.MemoryGB}} Go)"
 "cli.err.all_duplicate" = "--all ne peut être fourni qu'une fois"
 "cli.err.backend_wait_healthy" = "{{.Err}}\n  Lancez 'codebox logs --runtime {{.Runtime}}' pour voir la cause, ou 'codebox restart --runtime {{.Runtime}}' pour la recréer."
 "cli.err.bindings_requires_project" = "bindings exige un dossier de projet : {{.Err}}"
@@ -116,7 +112,7 @@ Isolation :
 "cli.err.project_update_recover" = "impossible de récupérer la mise à jour des dépendances du projet : {{.Err}}\nSi la récupération a refusé de modifier les fichiers gérés, inspectez le journal et lancez 'codebox update --recover --rollback' pour restaurer la paire précédente à partir des sauvegardes"
 "cli.err.removed_runtime_flag" = "l'option {{.Flag}} a été supprimée ; utilisez '--runtime {{.Target}}'"
 "cli.err.resolve_providers" = "impossible de résoudre les plateformes d'inférence : {{.Err}}"
-"cli.err.runtime_flag_missing" = "--runtime exige un identifiant de runtime (ex. microsandbox ou agent-vm)"
+"cli.err.runtime_flag_missing" = "--runtime exige un identifiant de runtime (ex. microsandbox)"
 "cli.err.sandbox_cpus_range" = "{{.Source}} demandent {{.CPUs}} processeurs ; le runtime de la sandbox accepte 1 à {{.Max}}"
 "cli.err.sandbox_memory_range" = "{{.Source}} demandent {{.MemoryMB}} MiB ; le runtime de la sandbox accepte 1 à {{.Max}}"
 "cli.err.secret_source_missing_project_id" = "{{.Sentinel}} : la source de secrets {{.Source}} exige secrets.config.projectId dans le manifeste du projet"

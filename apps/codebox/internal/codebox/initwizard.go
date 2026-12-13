@@ -430,14 +430,14 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	plan.Answers.Runtime = rt
 	plan.RuntimeWorkspaceSealed = sealedWorkspace
 	if !supportsHostLoopback && w.hasHostLoopbackProvider(answers.Providers) {
-		if rtPlugin != nil && rt != RuntimeAgentVM {
+		if rtPlugin != nil {
 			return plan, fmt.Errorf("a local model server requires a runtime that supports host loopback access (%s does not support it)", rtPlugin.Meta().DisplayName)
 		}
 		return plan, fmt.Errorf("a local model server is only supported with Microsandbox")
 	}
 	if answers.GitHubWorkflow {
 		if !supportsGitHub {
-			if rtPlugin != nil && rt != RuntimeAgentVM {
+			if rtPlugin != nil {
 				return plan, fmt.Errorf("the protected sandbox GitHub workflow requires a runtime with a sealed workspace and secrets proxy (%s does not support it)", rtPlugin.Meta().DisplayName)
 			}
 			return plan, fmt.Errorf("the protected sandbox GitHub workflow requires the microsandbox runtime")
@@ -1210,10 +1210,8 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		row(ui18n.T("initwiz.label.credential"), ui18n.T("initwiz.review.credential_global"))
 	}
-	// No claim is made here about where the credential VALUE lives: the
-	// manifest records a reference, and what each runtime then does with the
-	// secret differs (Microsandbox proxies it, agent-vm hands it to the
-	// guest). Promising "it stays on the host" would be false for agent-vm.
+	// The manifest records a credential reference, never its value; the
+	// runtime resolves it on the host at launch.
 	b.WriteString("               " + ui18n.T("initwiz.review.credential_note") + "\n")
 	if a.GitHubWorkflow {
 		row("GitHub", ui18n.Tf("initwiz.review.github_enabled", map[string]any{"Repo": a.GitHubRemote.Repo}))

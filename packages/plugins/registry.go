@@ -210,8 +210,10 @@ func (r *Registry) RegisterRuntime(p RuntimePlugin) error {
 	if caps.WorkspaceMode != WorkspaceSealed && caps.WorkspaceMode != WorkspaceMounted {
 		return fmt.Errorf("runtime plugin %q: invalid workspace mode %q", meta.ID, caps.WorkspaceMode)
 	}
-	if caps.SecretTransport != SecretTransportProxy && caps.SecretTransport != SecretTransportPlaintext {
-		return fmt.Errorf("runtime plugin %q: invalid secret transport %q", meta.ID, caps.SecretTransport)
+	// Only the host-side proxy transport is accepted: no secret value may ever
+	// enter a sandbox guest, so plaintext or unknown transports fail closed.
+	if caps.SecretTransport != SecretTransportProxy {
+		return fmt.Errorf("runtime plugin %q: unsupported secret transport %q (only %q is accepted)", meta.ID, caps.SecretTransport, SecretTransportProxy)
 	}
 	return r.runtimes.add(p)
 }

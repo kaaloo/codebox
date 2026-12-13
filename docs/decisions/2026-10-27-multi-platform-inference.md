@@ -4,6 +4,8 @@ Date : 27 octobre 2026
 Statut : accepté
 Suivi : #180 (épic #160)
 
+> **Note (2026-12-13)** : les parties relatives au runtime `agent-vm` et au transport des identifiants en clair sont remplacées par [2026-12-13-retire-agent-vm](2026-12-13-retire-agent-vm.md).
+
 ## Contexte
 
 Jusqu'ici, codebox ne connaissait qu'Albert API : une clé, un catalogue

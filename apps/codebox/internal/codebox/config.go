@@ -70,27 +70,7 @@ type Config struct {
 	// distinguishing "unset" (use default) from "set empty" (no auth).
 	Password    string
 	PasswordSet bool
-	// AgentVMTemplate is the Lima base template the managed VM is cloned from.
-	// The default name is owned by codebox, which builds it on first use;
-	// any other value is treated as user-managed and never built or replaced.
-	AgentVMTemplate string
-	// AgentVMVM is the managed Lima instance name, always under the opencode-
-	// prefix so `stop`/`check` find it and agent-vm's own VMs stay untouched.
-	AgentVMVM string
-	// AgentVMImage is the Lima image the base template is created from.
-	AgentVMImage string
-	// Resource sizing for the base template. The guest holds the toolchain
-	// only (the workspace is mounted, not copied), but Lima's disk resize is
-	// grow-only, so an undersized default is worth avoiding.
-	AgentVMDiskGB   int
-	AgentVMMemoryGB int
-	AgentVMCPUs     int
-	// AgentVMResourcesErr records an invalid sizing value with the same
-	// deferred-validation contract as StartTimeoutErr: commands that never
-	// build a template must not be blocked by a typo in a variable they do
-	// not read.
-	AgentVMResourcesErr error
-	APIKey              string
+	APIKey      string
 	// CredentialRef names the stored credential that provides the default
 	// OpenAI-compatible key (P08/P09): a reference, never a value. Precedence
 	// at resolution time is CODEBOX_CREDENTIAL_REF > project manifest
@@ -110,11 +90,6 @@ type Config struct {
 	// GitHubRemote is a normalized, credential-free github.com origin used
 	// only when this project's host-local GitHub binding is approved (P13).
 	GitHubRemote GitHubRemote
-	// GuestCredentialsAcknowledged records the explicit
-	// --acknowledge-guest-credentials flag (P09): agent-vm transports
-	// the credential into the guest in plaintext, so starting it requires
-	// this acknowledgement.
-	GuestCredentialsAcknowledged bool
 	// StartTimeout bounds the backend health wait for the attach flow and the
 	// inactivity interval for full-mode guest preparation.
 	// StartTimeoutErr records an invalid CODEBOX_START_TIMEOUT so that
@@ -140,33 +115,6 @@ const (
 	DefaultUsername = "opencode"
 	DefaultPassword = "codebox-dev-pass"
 	DefaultPort     = 4096
-	// DefaultAgentVMTemplate is the base template codebox builds and owns
-	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
-	// user-managed and is never built or overwritten.
-	DefaultAgentVMTemplate = "agent-vm-base"
-	DefaultAgentVMVM       = "opencode-agent-vm"
-	// DefaultAgentVMImage is the Lima image the base template is built from.
-	// It is pinned to a release on purpose: `template://debian` is a rolling
-	// alias whose target has already moved (Debian 12 through Lima 1.2, then
-	// Debian 13 from Lima 2.0), so it would silently change the guest on a
-	// Lima upgrade.
-	//
-	// The two-slash form is what this default uses because it is the only
-	// spelling both Lima 1.x and 2.x accept: on 1.x the name comes from
-	// url.Host, so `template:debian-12` yields an empty name and fails with
-	// "identifier must not be empty", while Lima 2.0 added an RFC 3986 opaque
-	// branch (lima commit 677fa1f0) that accepts it and prefers it. Users on
-	// Lima 2.x may therefore write either form. Other locator kinds
-	// (https://, file://, a local path) are equally valid for AGENT_VM_IMAGE;
-	// no form is constrained, only the value this package defaults to.
-	// debian-12 is shipped by every Lima release this code supports.
-	DefaultAgentVMImage = "template://debian-12"
-	// Default base template sizing. The disk default is deliberately generous
-	// for the toolchain: Lima resizes disks up only, never down, and Agent
-	// CLI installations grow over time.
-	DefaultAgentVMDiskGB   = 20
-	DefaultAgentVMMemoryGB = 4
-	DefaultAgentVMCPUs     = 2
 	// DefaultStartTimeout is deliberately generous: a first Microsandbox boot
 	// installs ~384 MiB of packages inside the microVM before OpenCode starts.
 	DefaultStartTimeout = 300 * time.Second
@@ -303,34 +251,6 @@ func LoadConfig(lookup EnvLookup) Config {
 		Username:     envDefault(lookup, "OPENCODE_SERVER_USERNAME", DefaultUsername),
 		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", "./workspace"),
 		StartTimeout: DefaultStartTimeout,
-	}
-	cfg.AgentVMTemplate = envDefault(lookup, "AGENT_VM_TEMPLATE", DefaultAgentVMTemplate)
-	cfg.AgentVMVM = envDefault(lookup, "AGENT_VM_VM", DefaultAgentVMVM)
-	cfg.AgentVMImage = envDefault(lookup, "AGENT_VM_IMAGE", DefaultAgentVMImage)
-	cfg.AgentVMDiskGB = DefaultAgentVMDiskGB
-	cfg.AgentVMMemoryGB = DefaultAgentVMMemoryGB
-	cfg.AgentVMCPUs = DefaultAgentVMCPUs
-	for _, f := range []struct {
-		key string
-		def int
-		dst *int
-	}{
-		{"AGENT_VM_DISK_GB", DefaultAgentVMDiskGB, &cfg.AgentVMDiskGB},
-		{"AGENT_VM_MEMORY_GB", DefaultAgentVMMemoryGB, &cfg.AgentVMMemoryGB},
-		{"AGENT_VM_CPUS", DefaultAgentVMCPUs, &cfg.AgentVMCPUs},
-	} {
-		v, ok := lookup(f.key)
-		if !ok || v == "" {
-			continue
-		}
-		n, err := parsePositiveInt(v)
-		if err != nil {
-			if cfg.AgentVMResourcesErr == nil {
-				cfg.AgentVMResourcesErr = fmt.Errorf("%s %w", f.key, err)
-			}
-			continue
-		}
-		*f.dst = n
 	}
 	if v, ok := lookup("CODEBOX_START_TIMEOUT"); ok && v != "" {
 		if d, err := parseStartTimeout(v); err != nil {

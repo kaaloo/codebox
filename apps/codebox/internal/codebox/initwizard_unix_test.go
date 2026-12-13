@@ -14,9 +14,6 @@ func TestInitPlanRefusesNonRegularAgentsBeforeReading(t *testing.T) {
 	// A FIFO or a symlink to an unbounded device must be refused by the
 	// entry-type check, not read: ReadFile on either blocks or exhausts
 	// memory.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
 	cases := []struct {
 		name  string
 		entry func(t *testing.T, root string)
@@ -46,7 +43,7 @@ func TestInitPlanRefusesNonRegularAgentsBeforeReading(t *testing.T) {
 			root := initTestRoot(t)
 			manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 			if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-				Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+				Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -55,7 +52,7 @@ func TestInitPlanRefusesNonRegularAgentsBeforeReading(t *testing.T) {
 			}
 			tc.entry(t, root)
 			wizard := InitWizard{StateDir: t.TempDir()}
-			_, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
+			_, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 			if err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 				t.Fatalf("plan must refuse a non-regular AGENTS.md before reading it, got %v", err)
 			}
@@ -66,13 +63,10 @@ func TestInitPlanRefusesNonRegularAgentsBeforeReading(t *testing.T) {
 func TestInitApplyRefusesNonRegularAgentsAddedAfterPlanning(t *testing.T) {
 	// The apply-time recheck must also refuse a non-regular entry that
 	// appeared after planning instead of reading it.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +74,7 @@ func TestInitApplyRefusesNonRegularAgentsAddedAfterPlanning(t *testing.T) {
 		t.Fatal(err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatal(err)
 	}

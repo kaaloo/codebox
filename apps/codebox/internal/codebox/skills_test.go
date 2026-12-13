@@ -37,10 +37,10 @@ func TestProjectSkillsRequireMicrosandboxRegardlessOfHostSupport(t *testing.T) {
 	if err := validateProjectSkillRuntime(RuntimeMicrosandbox, []string{"official/rgaa"}); err != nil {
 		t.Fatalf("Microsandbox skill selection: %v", err)
 	}
-	if err := validateProjectSkillRuntime(RuntimeAgentVM, []string{"official/rgaa"}); err == nil || !strings.Contains(err.Error(), "isolated Microsandbox") {
-		t.Errorf("runtime %q validation error = %v", RuntimeAgentVM, err)
+	if err := validateProjectSkillRuntime(Runtime("other-rt"), []string{"official/rgaa"}); err == nil || !strings.Contains(err.Error(), "isolated Microsandbox") {
+		t.Errorf("runtime %q validation error = %v", "other-rt", err)
 	}
-	if err := validateProjectSkillRuntime(RuntimeAgentVM, nil); err != nil {
+	if err := validateProjectSkillRuntime(Runtime("other-rt"), nil); err != nil {
 		t.Fatalf("a project with no skills must not be restricted: %v", err)
 	}
 }
@@ -160,42 +160,31 @@ func TestManagedInstructionsRejectAmbiguousMarkers(t *testing.T) {
 
 func TestManagedInstructionsScopeStandingGuidanceToMicrosandbox(t *testing.T) {
 	lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-	// agent-vm has no host-loopback port forward: pins render, the web-preview
-	// guidance must not.
-	pins, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
+	// A non-Microsandbox runtime has no host-loopback port forward: pins render,
+	// the web-preview guidance must not.
+	other := Runtime("other-rt")
+	pins, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, other)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(pins, "official/rgaa") || strings.Contains(pins, "Web preview") || strings.Contains(pins, "## Managed codebox instructions") {
-		t.Fatalf("agent-vm zone must carry pins without Microsandbox guidance: %q", pins)
+		t.Fatalf("non-Microsandbox zone must carry pins without Microsandbox guidance: %q", pins)
 	}
 	// Without pins there is nothing runtime-neutral to say: no zone at all.
-	none, err := MergeManagedInstructions(pins, nil, nil, RuntimeAgentVM)
+	none, err := MergeManagedInstructions(pins, nil, nil, other)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(none, "BEGIN CODEBOX MANAGED SKILLS") {
-		t.Fatalf("pin-less agent-vm selection must remove the managed zone: %q", none)
+		t.Fatalf("pin-less non-Microsandbox selection must remove the managed zone: %q", none)
 	}
 }
 
-func TestManagedInstructionRuntimeIgnoresHostOS(t *testing.T) {
-	// A manifest stores the runtime chosen where the project was created;
-	// regenerating instructions elsewhere (skill update, rollback, recovery)
-	// must not reinterpret that choice through the current host's runtime
-	// support. On a Windows host the old parseRuntimeName-based lookup
-	// rewrote agent-vm manifests into Microsandbox guidance.
-	if got := managedInstructionRuntime(string(RuntimeAgentVM)); got != RuntimeAgentVM {
-		t.Fatalf("stored agent-vm manifest must render as agent-vm on every host, got %s", got)
-	}
-	if got := managedInstructionRuntime(string(RuntimeMicrosandbox)); got != RuntimeMicrosandbox {
-		t.Fatalf("stored microsandbox manifest must render as microsandbox, got %s", got)
-	}
-	if got := managedInstructionRuntime("tart"); got != RuntimeMicrosandbox {
-		t.Fatalf("a removed tart runtime must fall back to microsandbox, got %s", got)
-	}
-	if got := managedInstructionRuntime("not-a-runtime"); got != RuntimeMicrosandbox {
-		t.Fatalf("an unparsable stored runtime must fall back to microsandbox, got %s", got)
+func TestManagedInstructionRuntimeAlwaysReturnsMicrosandbox(t *testing.T) {
+	for _, stored := range []string{string(RuntimeMicrosandbox), "tart", "not-a-runtime", ""} {
+		if got := managedInstructionRuntime(stored); got != RuntimeMicrosandbox {
+			t.Fatalf("managedInstructionRuntime(%q) = %s, want microsandbox", stored, got)
+		}
 	}
 }
 

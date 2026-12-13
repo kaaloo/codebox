@@ -373,7 +373,7 @@ func newSyntheticWizardRegistry(t *testing.T, verifyCalls *[]string) *plugins.Re
 		description:          "Montage hôte Acme",
 		platforms:            []string{goruntime.GOOS},
 		workspaceMode:        plugins.WorkspaceMounted,
-		secretTransport:      plugins.SecretTransportPlaintext,
+		secretTransport:      plugins.SecretTransportProxy,
 		supportsHostLoopback: false,
 		installed:            true,
 	}); err != nil {
@@ -1094,24 +1094,6 @@ func TestCustomProviderCatalogueUsesPluginListModelsForKeyedAndKeylessRemote(t *
 	}
 	if len(keylessListCalls) < 2 || keylessListCalls[0] != "" {
 		t.Fatalf("expected keyless remote ProviderPlugin.ListModels to receive empty API key, calls=%v", keylessListCalls)
-	}
-}
-
-func TestWizardValidateRuntimeIDWindowsAgentVMMessage(t *testing.T) {
-	winReg := plugins.NewRegistry(plugins.WithGOOS("windows"))
-	if err := winReg.RegisterRuntime(syntheticWizardRuntime{
-		id:                   string(codebox.RuntimeMicrosandbox),
-		displayName:          "Microsandbox",
-		platforms:            []string{"darwin", "linux", "windows"},
-		workspaceMode:        plugins.WorkspaceSealed,
-		secretTransport:      plugins.SecretTransportProxy,
-		supportsHostLoopback: true,
-		installed:            true,
-	}); err != nil {
-		t.Fatalf("RegisterRuntime(microsandbox): %v", err)
-	}
-	if _, err := wizardValidateRuntimeID(winReg, "agent-vm"); err == nil || !strings.Contains(err.Error(), "agent-vm is only available on macOS/Linux") {
-		t.Fatalf("wizardValidateRuntimeID(windows, agent-vm) = %v, want macOS/Linux-only message", err)
 	}
 }
 

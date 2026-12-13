@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -143,6 +144,30 @@ func TestRegistryRegistrationValidation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected error for runtime without secret transport")
 	}
+	// No secret value may ever enter a guest: every transport other than the
+	// host-side proxy (including the retired plaintext mode) is rejected and
+	// never becomes resolvable.
+	for i, mode := range []SecretTransportMode{"plaintext", "file", "env", "PROXY", "proxy "} {
+		id := fmt.Sprintf("non-proxy-rt-%d", i)
+		err := reg.RegisterRuntime(fakeRuntimePlugin{
+			meta: PluginMeta{ID: id, DisplayName: "NonProxy"},
+			caps: RuntimeCapabilities{WorkspaceMode: WorkspaceSealed, SecretTransport: mode},
+		})
+		if err == nil || !strings.Contains(err.Error(), "unsupported secret transport") {
+			t.Fatalf("RegisterRuntime(transport %q) err = %v, want unsupported secret transport", mode, err)
+		}
+		if _, lookupErr := reg.Runtime(id); lookupErr == nil {
+			t.Fatalf("runtime with transport %q must not be registered", mode)
+		}
+	}
+	for _, mode := range []WorkspaceMode{WorkspaceSealed, WorkspaceMounted} {
+		if err := reg.RegisterRuntime(fakeRuntimePlugin{
+			meta: PluginMeta{ID: "proxy-rt-" + string(mode), DisplayName: "Proxy"},
+			caps: RuntimeCapabilities{WorkspaceMode: mode, SecretTransport: SecretTransportProxy},
+		}); err != nil {
+			t.Fatalf("RegisterRuntime(proxy, %s): %v", mode, err)
+		}
+	}
 
 	// Agent without protocols or with unknown protocol must fail closed.
 	if err := reg.RegisterAgent(fakeAgentPlugin{
@@ -201,11 +226,11 @@ func TestRegistryRegistrationValidation(t *testing.T) {
 func TestRegistryPlatformFilteringAndDefaultFallbacks(t *testing.T) {
 	t.Parallel()
 
-	// On Windows, agent-vm is filtered out while microsandbox stays available.
+	// On Windows, posix-rt is filtered out while microsandbox stays available.
 	winReg := NewRegistry(
 		WithGOOS("windows"),
 		WithDefaults(BuildDefaults{
-			Runtime:      "agent-vm",          // registered but unsupported on windows -> must fall back
+			Runtime:      "posix-rt",          // registered but unsupported on windows -> must fall back
 			Agent:        "missing-agent",     // absent from build -> must fall back
 			Provider:     "openai-compatible", // registered -> must win
 			SecretSource: "gateway",           // absent from build -> must fall back to local
@@ -215,7 +240,7 @@ func TestRegistryPlatformFilteringAndDefaultFallbacks(t *testing.T) {
 		t.Fatalf("winReg.Validate(): %v", err)
 	}
 
-	mustNoErr(t, winReg.RegisterRuntime(validRuntime("agent-vm", "darwin", "linux")))
+	mustNoErr(t, winReg.RegisterRuntime(validRuntime("posix-rt", "darwin", "linux")))
 	mustNoErr(t, winReg.RegisterRuntime(validRuntime("microsandbox")))
 	mustNoErr(t, winReg.RegisterAgent(validAgent("pi")))
 	mustNoErr(t, winReg.RegisterAgent(validAgent("opencode")))
@@ -232,9 +257,9 @@ func TestRegistryPlatformFilteringAndDefaultFallbacks(t *testing.T) {
 	}
 
 	// Explicit lookup of OS-unsupported plugin distinguishes platform mismatch from unknown ID.
-	_, err := winReg.Runtime("agent-vm")
+	_, err := winReg.Runtime("posix-rt")
 	if err == nil || !strings.Contains(err.Error(), "windows") || !strings.Contains(err.Error(), "microsandbox") {
-		t.Fatalf("Runtime(agent-vm) on windows err = %v, want windows + microsandbox hint", err)
+		t.Fatalf("Runtime(posix-rt) on windows err = %v, want windows + microsandbox hint", err)
 	}
 
 	// Unknown lookup lists available plugins.
@@ -243,7 +268,7 @@ func TestRegistryPlatformFilteringAndDefaultFallbacks(t *testing.T) {
 		t.Fatalf("Runtime(docker) err = %v, want unknown + microsandbox", err)
 	}
 
-	// DefaultRuntime falls back from OS-unsupported default ("agent-vm") to first OS-compatible ("microsandbox").
+	// DefaultRuntime falls back from OS-unsupported default ("posix-rt") to first OS-compatible ("microsandbox").
 	rt, err := winReg.ResolveRuntime("")
 	if err != nil || rt.Meta().ID != "microsandbox" {
 		t.Fatalf("ResolveRuntime('') = (%v, %v), want microsandbox", rt, err)

@@ -316,16 +316,23 @@ func TestCompatibilityAwarePluginPickersFilterAndExplainIncompatibilities(t *tes
 		t.Fatalf("expected masked incompatibility notice for Pi, got:\n%s", outBuf.String())
 	}
 
-	// On agent-vm (no host loopback support), local provider must be marked incompatible!
-	if avmRT, avmErr := reg.Runtime("agent-vm"); avmErr == nil {
-		provOpts := ProviderPickerOptions(reg, avmRT, ocAg)
-		for _, opt := range provOpts {
-			if opt.Meta.ID == "local" && (opt.Compatible || !strings.Contains(opt.Reason, "loopback")) {
-				t.Errorf("local provider must be marked incompatible with agent-vm mentioning loopback, got compatible=%v reason=%q", opt.Compatible, opt.Reason)
-			}
-			if opt.Meta.ID == "openai-compatible" && !opt.Compatible {
-				t.Errorf("openai-compatible should be compatible with agent-vm, got reason=%q", opt.Reason)
-			}
+	// On a runtime without host loopback support, local provider must be marked incompatible.
+	noLoopbackRT := syntheticWizardRuntime{
+		id:                   "other-rt",
+		displayName:          "Other Runtime",
+		platforms:            []string{"darwin", "linux", "windows"},
+		workspaceMode:        plugins.WorkspaceSealed,
+		secretTransport:      plugins.SecretTransportProxy,
+		supportsHostLoopback: false,
+		installed:            true,
+	}
+	noLoopbackOpts := ProviderPickerOptions(reg, noLoopbackRT, ocAg)
+	for _, opt := range noLoopbackOpts {
+		if opt.Meta.ID == "local" && (opt.Compatible || !strings.Contains(opt.Reason, "loopback")) {
+			t.Errorf("local provider must be marked incompatible with non-loopback runtime mentioning loopback, got compatible=%v reason=%q", opt.Compatible, opt.Reason)
+		}
+		if opt.Meta.ID == "openai-compatible" && !opt.Compatible {
+			t.Errorf("openai-compatible should be compatible with non-loopback runtime, got reason=%q", opt.Reason)
 		}
 	}
 

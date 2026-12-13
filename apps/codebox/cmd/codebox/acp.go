@@ -52,15 +52,14 @@ func acpCmdWithInvocation(
 	effOverlay := overlay.EffectiveOverlay()
 	endpoints = attachOverlayModelsToEndpoints(endpoints, effOverlay)
 	if err := plugins.ValidateCompatibility(plugins.CompatibilityRequest{
-		Runtime:                      rtPlugin,
-		Agent:                        agPlugin,
-		ProviderCaps:                 providerCaps,
-		Endpoints:                    endpoints,
-		SelectedModel:                resolveCoreSelectedModel(effOverlay.Model, endpoints),
-		Isolation:                    plugins.Isolation(cfg.Isolation),
-		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
-		UseACP:                       true,
-		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
+		Runtime:       rtPlugin,
+		Agent:         agPlugin,
+		ProviderCaps:  providerCaps,
+		Endpoints:     endpoints,
+		SelectedModel: resolveCoreSelectedModel(effOverlay.Model, endpoints),
+		Isolation:     plugins.Isolation(cfg.Isolation),
+		NetworkMode:   plugins.NetworkMode(cfg.NetworkMode.Effective()),
+		UseACP:        true,
 	}); err != nil {
 		return 2, err
 	}

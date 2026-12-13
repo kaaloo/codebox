@@ -26,7 +26,7 @@ import (
 // this file renders the questions and owns the non-TTY contract.
 //
 //	init                                      # interactive, every question defaulted
-//	init --root <dir> --runtime agent-vm ...  # non-interactive, all inputs on the command line
+//	init --root <dir> --runtime microsandbox ...  # non-interactive, all inputs on the command line
 //	init --replace                        # allow replacing an existing manifest
 //	init --yes                            # accept the review without asking
 //
@@ -842,10 +842,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		}
 	}
 	if hasLoopbackProvider && plan.Answers.Runtime != "" && !wizardRuntimeSupportsHostLoopback(reg, plan.Answers.Runtime) {
-		if plan.Answers.Runtime != codebox.RuntimeAgentVM {
-			return 1, errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, plan.Answers.Runtime)}))
-		}
-		return 1, errors.New(ui18n.T("init.err.local_server_microsandbox_only"))
+		return 1, errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, plan.Answers.Runtime)}))
 	}
 	if plan.Answers.Model != "" && modelRefIsLocal(plan.Answers.Model, plan.Answers.Providers) && !hasLocalProvider {
 		return 1, errors.New(ui18n.Tf("init.err.model_requires_local_server", map[string]any{"Model": plan.Answers.Model}))
@@ -1557,10 +1554,7 @@ func validateInitOptions(opts initOptions) error {
 			return err
 		}
 		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && !wizardRuntimeSupportsHostLoopback(reg, rt) {
-			if rt != codebox.RuntimeAgentVM {
-				return errors.New(ui18n.Tf("init.err.local_server_flag_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
-			}
-			return errors.New(ui18n.T("init.err.local_server_flag_microsandbox_only"))
+			return errors.New(ui18n.Tf("init.err.local_server_flag_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
 		}
 		if opts.Set["providers"] {
 			hasLoopback := false
@@ -1571,10 +1565,7 @@ func validateInitOptions(opts initOptions) error {
 				}
 			}
 			if hasLoopback && !wizardRuntimeSupportsHostLoopback(reg, rt) {
-				if rt != codebox.RuntimeAgentVM {
-					return errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
-				}
-				return errors.New(ui18n.T("init.err.local_server_microsandbox_only"))
+				return errors.New(ui18n.Tf("init.err.local_server_requires_loopback", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, rt)}))
 			}
 		}
 	}
@@ -1700,19 +1691,15 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 		runtimeIDs = append(runtimeIDs, rt.Meta().ID)
 	}
 	if len(runtimeIDs) == 0 {
-		runtimeIDs = []string{string(codebox.RuntimeMicrosandbox), string(codebox.RuntimeAgentVM)}
+		runtimeIDs = []string{string(codebox.RuntimeMicrosandbox)}
 	}
 	fmt.Printf("\n%s\n", initVMStepTitle(opts))
-	if len(runtimes) == 2 && runtimeIDs[0] == string(codebox.RuntimeMicrosandbox) && runtimeIDs[1] == string(codebox.RuntimeAgentVM) {
-		fmt.Println(ui18n.T("init.step.vm.builtin_summary"))
-	} else {
-		for _, rt := range runtimes {
-			desc := strings.TrimSpace(rt.Meta().Description)
-			if desc != "" {
-				fmt.Println(ui18n.Tf("init.step.item_desc", map[string]any{"Name": rt.Meta().DisplayName, "Description": desc}))
-			} else {
-				fmt.Printf("  %s\n", rt.Meta().DisplayName)
-			}
+	for _, rt := range runtimes {
+		desc := strings.TrimSpace(rt.Meta().Description)
+		if desc != "" {
+			fmt.Println(ui18n.Tf("init.step.item_desc", map[string]any{"Name": rt.Meta().DisplayName, "Description": desc}))
+		} else {
+			fmt.Printf("  %s\n", rt.Meta().DisplayName)
 		}
 	}
 	current := effectiveInitRuntimeWithRegistry(reg, answers)
@@ -2417,19 +2404,12 @@ func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
 }
 
 func gitHubRuntimeScreenWithRegistry(reg *plugins.Registry, runtime codebox.Runtime, title string) string {
-	name := string(runtime)
-	if name == "" {
-		name = string(wizardDefaultRuntime(reg))
+	if runtime == "" {
+		runtime = wizardDefaultRuntime(reg)
 	}
-	if runtime != "" && runtime != codebox.RuntimeAgentVM {
-		return ui18n.Tf("init.github.screen.runtime_unsupported", map[string]any{
-			"Title":   title,
-			"Runtime": wizardRuntimeDisplayName(reg, runtime),
-		})
-	}
-	return ui18n.Tf("init.github.screen.runtime_agent_vm", map[string]any{
+	return ui18n.Tf("init.github.screen.runtime_unsupported", map[string]any{
 		"Title":   title,
-		"Runtime": name,
+		"Runtime": wizardRuntimeDisplayName(reg, runtime),
 	})
 }
 
@@ -2871,7 +2851,7 @@ func offerProjectInitWithInvocationAndReader(inv *InvocationContext, projectRoot
 	}
 	// An explicit flag or CODEBOX_* variable means the caller already made the
 	// choices this offer would collect, so there is nothing to ask about.
-	// The environment counts: `CODEBOX_RUNTIME=agent-vm codebox start` in CI is
+	// The environment counts: `CODEBOX_RUNTIME=microsandbox codebox start` in CI is
 	// a caller who has answered, and prompting someone who cannot answer would
 	// turn a working launch into a failure. An empty exported value is not a
 	// choice (it selects nothing), which mirrors how isolation resolution treats

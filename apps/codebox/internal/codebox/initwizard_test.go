@@ -414,7 +414,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ProjectManifestPath(root)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	original := ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Model: "openai-compatible/original"}
+	original := ProjectManifest{SchemaVersion: 9, Runtime: "other-rt", Model: "openai-compatible/original"}
 	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), original); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestInitApplyRefusesToReplaceWithoutConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept.Runtime != "agent-vm" || kept.Model != "openai-compatible/original" {
+	if kept.Runtime != "other-rt" || kept.Model != "openai-compatible/original" {
 		t.Fatalf("the existing manifest must be untouched: %+v", kept)
 	}
 
@@ -551,17 +551,12 @@ func TestInitReviewWarnsAboutAnUnversionedManifest(t *testing.T) {
 	if !strings.Contains(FormatInitReview(plan), "filtered copy of the project") {
 		t.Fatal("a Microsandbox project must be told the guest gets a filtered copy")
 	}
-	// The mounting-runtime wording only applies where such a runtime is
-	// selectable: agent-vm is macOS/Linux only, so this is skipped on Windows
-	// rather than asserting a choice the platform refuses.
-	mounting := RuntimeAgentVM
-	if _, err := parseRuntimeName(string(mounting)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", mounting, err)
-	}
-	mounted, err := (InitWizard{}).Plan(InitAnswers{Root: root, Runtime: mounting})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The mounting-runtime wording still applies to any registered plugin
+	// that declares a mounted workspace; no built-in runtime does, so the
+	// plan is shaped as a registry-resolved mounted runtime would leave it.
+	mounted := plan
+	mounted.RuntimeDisplayName = "Mounted test runtime"
+	mounted.RuntimeWorkspaceSealed = false
 	if !strings.Contains(FormatInitReview(mounted), "MOUNTS the project") {
 		t.Fatal("a mounting runtime must be told the project is exposed in the guest")
 	}
@@ -681,8 +676,8 @@ func TestInitPinsVersionedSkillsAndManagedInstructionsIdempotently(t *testing.T)
 		!bytes.Equal(beforeAgents, readFileForTest(t, filepath.Join(root, "AGENTS.md"))) {
 		t.Fatal("reapplying an unchanged skill selection changed project files")
 	}
-	if _, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM}); err == nil {
-		t.Fatal("preserved project skills must be rejected with a non-Microsandbox runtime")
+	if _, err := wizard.Plan(InitAnswers{Root: root, Runtime: Runtime("agent-vm")}); err == nil || !strings.Contains(err.Error(), "microsandbox") {
+		t.Fatalf("a retired runtime must be refused with guidance naming microsandbox, got %v", err)
 	}
 	clear, err := wizard.Plan(InitAnswers{Root: root, Skills: []string{}, SkillsSet: true})
 	if err != nil {
@@ -1021,19 +1016,16 @@ func TestInitApplyRemovesStaleInstructionsForEmptyVersionedSelection(t *testing.
 	}
 }
 
-func TestInitApplyLeavesAgentVMSelectionWithoutPinsZoneless(t *testing.T) {
-	// The standing zone describes the Microsandbox port forward. An agent-vm
-	// project without pinned skills has nothing runtime-neutral to say, so
-	// its AGENTS.md must stay untouched.
-	// agent-vm is macOS/Linux only, so this is skipped on Windows rather than
-	// asserting a choice the platform refuses (same as the mounting test).
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
+// TestInitRefusesRetiredRuntimeWithoutRewritingProject pins the fail-closed
+// rule for the retired runtime: a project whose manifest still names it, re-
+// planned with that runtime, is refused with guidance naming microsandbox and
+// no project file (manifest, lockfile, AGENTS.md) is migrated silently.
+func TestInitRefusesRetiredRuntimeWithoutRewritingProject(t *testing.T) {
+	const retired = "agent-vm"
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+		Runtime: retired, Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1041,24 +1033,19 @@ func TestInitApplyLeavesAgentVMSelectionWithoutPinsZoneless(t *testing.T) {
 		t.Fatal(err)
 	}
 	const userInstructions = "User policy.\n"
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(userInstructions), 0o644); err != nil {
+	instructionsPath := filepath.Join(root, "AGENTS.md")
+	if err := os.WriteFile(instructionsPath, []byte(userInstructions), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wizard := InitWizard{}
-	// The runtime comes from the invocation: a rerun without --runtime
-	// re-plans the project as Microsandbox, so an agent-vm plan is explicit.
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
-	if err != nil {
-		t.Fatal(err)
+	beforeManifest, beforeLock := readFileForTest(t, manifestPath), readFileForTest(t, lockPath)
+	_, err := (InitWizard{}).Plan(InitAnswers{Root: root, Runtime: Runtime(retired)})
+	if err == nil || !strings.Contains(err.Error(), "microsandbox") {
+		t.Fatalf("a retired runtime must be refused with guidance naming microsandbox, got %v", err)
 	}
-	if plan.InstructionsChanged || strings.Contains(plan.InstructionsAfter, "CODEBOX MANAGED SKILLS") {
-		t.Fatalf("pin-less agent-vm selection must leave instructions untouched: changed=%v after=%q", plan.InstructionsChanged, plan.InstructionsAfter)
-	}
-	if err := wizard.Apply(plan, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFileForTest(t, filepath.Join(root, "AGENTS.md")); string(got) != userInstructions {
-		t.Fatalf("agent-vm AGENTS.md was modified: %q", got)
+	if !bytes.Equal(beforeManifest, readFileForTest(t, manifestPath)) ||
+		!bytes.Equal(beforeLock, readFileForTest(t, lockPath)) ||
+		string(readFileForTest(t, instructionsPath)) != userInstructions {
+		t.Fatal("a refused retired runtime must leave every project file untouched")
 	}
 }
 
@@ -1193,97 +1180,14 @@ func TestMergeManagedInstructionsRefusesSymlink(t *testing.T) {
 	}
 }
 
-func TestInitZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
-	// A pin-less agent-vm project has nothing to write into AGENTS.md, so a
-	// symlinked AGENTS.md must not block init: the plan claims the file
-	// only when pins, Microsandbox standing guidance, or a stale managed
-	// zone require changing it.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
-	root := initTestRoot(t)
-	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
-	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteLockfile(DefaultFS, lockPath, Lockfile{Entries: map[string]string{}}); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "instructions.md")
-	if err := os.WriteFile(outside, []byte("keep me\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "AGENTS.md")); err != nil {
-		t.Skipf("cannot create symlink: %v", err)
-	}
-	wizard := InitWizard{}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
-	if err != nil {
-		t.Fatalf("a zoneless plan must not validate an AGENTS.md it will not touch: %v", err)
-	}
-	if plan.InstructionsChanged || plan.InstructionsPath != "" {
-		t.Fatalf("zoneless plan must not claim AGENTS.md: changed=%v path=%q", plan.InstructionsChanged, plan.InstructionsPath)
-	}
-	if err := wizard.Apply(plan, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFileForTest(t, outside); string(got) != "keep me\n" {
-		t.Fatalf("external file changed: %q", got)
-	}
-}
-
-func TestInitLocalOnlyZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
-	// A local-only strip with no managed zone is a no-op: the plan must
-	// not claim (and refuse) a symlinked AGENTS.md it would not change.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
-	root := initTestRoot(t)
-	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
-	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteLockfile(DefaultFS, lockPath, Lockfile{Entries: map[string]string{}}); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "instructions.md")
-	if err := os.WriteFile(outside, []byte("keep me\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "AGENTS.md")); err != nil {
-		t.Skipf("cannot create symlink: %v", err)
-	}
-	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
-	if err != nil {
-		t.Fatalf("a zoneless local-only plan must not validate an AGENTS.md it will not touch: %v", err)
-	}
-	if plan.InstructionsChanged || plan.InstructionsPath != "" {
-		t.Fatalf("zoneless local-only plan must not claim AGENTS.md: changed=%v path=%q", plan.InstructionsChanged, plan.InstructionsPath)
-	}
-	if err := wizard.Apply(plan, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFileForTest(t, outside); string(got) != "keep me\n" {
-		t.Fatalf("external file changed: %q", got)
-	}
-}
-
-func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
+func TestInitLocalOnlyStripsStaleZone(t *testing.T) {
 	// The zone-presence check must not swallow the strip it exists for: a
-	// stale managed zone on a pin-less agent-vm project is still removed by a
+	// stale managed zone on a pin-less project is still removed by a
 	// local-only init.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1291,7 +1195,7 @@ func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-	zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
+	zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeMicrosandbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1299,7 +1203,7 @@ func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1396,22 +1300,20 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 	// A managed zone can appear between Plan and Apply; the apply-time
 	// recheck must strip it so the committed manifest never contradicts
 	// the instructions on disk.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
+	// Only local-only plans are zone-less on the Microsandbox runtime: any
+	// other plan carries the standing managed instructions.
 	cases := []struct {
 		name      string
 		localOnly bool
 	}{
 		{name: "local-only plan", localOnly: true},
-		{name: "pin-less plan"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := initTestRoot(t)
 			manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 			if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-				Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+				Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1422,7 +1324,7 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 				t.Fatal(err)
 			}
 			wizard := InitWizard{StateDir: t.TempDir()}
-			answers := InitAnswers{Root: root, Runtime: RuntimeAgentVM}
+			answers := InitAnswers{Root: root, Runtime: RuntimeMicrosandbox}
 			if tc.localOnly {
 				answers.SkillsLocalOnly = true
 				answers.SkillsLocalOnlySet = true
@@ -1435,7 +1337,7 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 				t.Fatal("a zone-less plan must not claim AGENTS.md")
 			}
 			lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-			zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
+			zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeMicrosandbox)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1459,13 +1361,10 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 	// A zone appearing behind a symlinked AGENTS.md must abort the apply
 	// instead of writing through the link.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1480,7 +1379,7 @@ func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1488,7 +1387,7 @@ func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 		t.Fatal("a zone-less plan must not claim AGENTS.md")
 	}
 	lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-	zoned, err := MergeManagedInstructions("keep me\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
+	zoned, err := MergeManagedInstructions("keep me\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeMicrosandbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1541,10 +1440,8 @@ func TestHasManagedSkillZoneIn(t *testing.T) {
 func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 	// The zone probe scans for markers in bounded memory: an oversized
 	// zone-less AGENTS.md is not claimed (so a symlink to one stays
-	// untouched), while an oversized file carrying a marker is.
-	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-	}
+	// untouched), while an oversized file carrying a marker is. Local-only
+	// plans are the zone-less ones on the Microsandbox runtime.
 	const start = "<!-- BEGIN CODEBOX MANAGED SKILLS -->"
 	const end = "<!-- END CODEBOX MANAGED SKILLS -->"
 	cases := []struct {
@@ -1562,7 +1459,7 @@ func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 			root := initTestRoot(t)
 			manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 			if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-				Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
+				Runtime: string(RuntimeMicrosandbox), Isolation: string(IsolationFull),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1586,7 +1483,7 @@ func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 				t.Fatal(err)
 			}
 			wizard := InitWizard{StateDir: t.TempDir()}
-			plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
+			plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeMicrosandbox, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1976,15 +1873,16 @@ func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("agent-vm", func(t *testing.T) {
-		if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
-			t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
-		}
+	t.Run("explicit switch from a retired runtime", func(t *testing.T) {
+		// A manifest that still names a retired runtime is never migrated
+		// silently; an explicit `init --runtime microsandbox --replace` is
+		// the user's way out and must NOT carry the retired runtime's
+		// fields across, while keeping the runtime-neutral blocks.
 		root := t.TempDir()
 		manifestPath := ProjectManifestPath(root)
 		if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
 			SchemaVersion: projectManifestSchemaVersion,
-			Runtime:       string(RuntimeAgentVM),
+			Runtime:       "agent-vm",
 			RuntimeConfig: json.RawMessage(`{"cpus":4,"memoryGB":12,"diskGB":40}`),
 			Isolation:     string(IsolationFull),
 			Harness:       string(HarnessOpenCode),
@@ -1995,43 +1893,6 @@ func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
 		}
 
 		w := InitWizard{FS: DefaultFS, StateDir: t.TempDir()}
-		// Reconfiguring an unrelated field (Model) while keeping agent-vm must preserve
-		// memoryGB, diskGB, AgentConfig, and Secrets.
-		plan, err := w.Plan(InitAnswers{
-			Root:      root,
-			Runtime:   RuntimeAgentVM,
-			Isolation: IsolationFull,
-			Harness:   string(HarnessOpenCode),
-			Model:     "openai-compatible/gpt-4.1",
-			CPUs:      4,
-			Replace:   true,
-		})
-		if err != nil {
-			t.Fatalf("Plan(same runtime): %v", err)
-		}
-		if err := w.Apply(plan, true); err != nil {
-			t.Fatalf("Apply(same runtime): %v", err)
-		}
-		got, err := ReadProjectManifest(DefaultFS, manifestPath)
-		if err != nil {
-			t.Fatalf("ReadProjectManifest: %v", err)
-		}
-		var rtCfg map[string]any
-		if err := json.Unmarshal(got.RuntimeConfig, &rtCfg); err != nil {
-			t.Fatalf("unmarshal RuntimeConfig %q: %v", string(got.RuntimeConfig), err)
-		}
-		if rtCfg["memoryGB"] != float64(12) || rtCfg["diskGB"] != float64(40) || rtCfg["cpus"] != float64(4) {
-			t.Fatalf("init --replace dropped agent-vm runtime.config fields: %+v", rtCfg)
-		}
-		var agCfg map[string]any
-		if err := json.Unmarshal(got.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
-			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(got.AgentConfig), err)
-		}
-		if got.Secrets == nil || got.Secrets.Source != "local" {
-			t.Fatalf("init --replace dropped secrets block: %+v", got.Secrets)
-		}
-
-		// Switching runtimes (agent-vm -> microsandbox) must NOT carry agent-vm fields across.
 		switchPlan, err := w.Plan(InitAnswers{
 			Root:      root,
 			Runtime:   RuntimeMicrosandbox,
@@ -2051,8 +1912,18 @@ func TestInitWizardReplacePreservesRuntimePluginConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReadProjectManifest(switched): %v", err)
 		}
+		if switched.Runtime != string(RuntimeMicrosandbox) {
+			t.Fatalf("runtime = %q, want microsandbox", switched.Runtime)
+		}
 		if strings.Contains(string(switched.RuntimeConfig), "memoryGB") || strings.Contains(string(switched.RuntimeConfig), "diskGB") {
-			t.Fatalf("switching runtime leaked agent-vm config into microsandbox: %s", string(switched.RuntimeConfig))
+			t.Fatalf("switching runtime leaked retired runtime config into microsandbox: %s", string(switched.RuntimeConfig))
+		}
+		var agCfg map[string]any
+		if err := json.Unmarshal(switched.AgentConfig, &agCfg); err != nil || agCfg["customFlag"] != true {
+			t.Fatalf("init --replace dropped agent.config: %s (err=%v)", string(switched.AgentConfig), err)
+		}
+		if switched.Secrets == nil || switched.Secrets.Source != "local" {
+			t.Fatalf("init --replace dropped secrets block: %+v", switched.Secrets)
 		}
 	})
 }

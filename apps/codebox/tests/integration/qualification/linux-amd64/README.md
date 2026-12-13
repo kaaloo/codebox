@@ -45,7 +45,8 @@ un hôte Linux amd64 jetable :
 | `21-locked-store.txt` | secrets 7 (magasin indisponible : démarrage échoue explicitement, liaisons préservées) | conforme |
 | `22b-terminal-matrix.txt`, `22e-terminal-interactive.txt`, `22f-terminal-interactive-retry.txt` + `22f-*.typescript` + `22f-input.log` | terminal/annulation : 40 et 200 colonnes en PTY vérifié en mode ligne (`22b`) ; mode interactif huh piloté via pty `script` (`22e`, puis re-mesuré avec transcript brut et dimensions vérifiées dans `22f`) : Ctrl-C déclenche le chemin d'annulation de huh — `just-code: user aborted`, code **interne 1**, rien de persisté — aux deux largeurs, et le contrôle positif « y » stocke (code interne 0), donc le test de persistance discrimine. Le `exit=130` de `22e` était le statut **externe** script/timeout sans transcript ; 130 est le code d'un SIGINT sur un pty encore en mode cuit, pas le chemin d'annulation de huh (`22f` est identique à `darwin-arm64/46c` et `linux-arm64/62b`). **Preuve d'entrée** : `22f-input.log` consigne, pour chaque exécution, l'horodatage, le délai et les octets **exacts** écrits sur l'entrée standard du pty (`bytes=03` pour Ctrl-C, `bytes=79 0d` pour le « y ») ; le transcript seul ne suffit pas, car il enregistre l'entrée comme `<not executed on terminal>` et, une fois huh en mode brut (ISIG désactivé), l'octet ETX n'est pas réaffiché. Deux essais de harnais piloté par python ont produit des résultats sans valeur probante (binaire inexistant dans `22c`, pty python dont l'entrée n'atteint pas huh dans `22d`) et sont retirés de la preuve ; `22` (largeur non vérifiée) est également retiré. Pas d'invite d'approbation à exercer : `bindings approve` est non interactif en v0.10.0 (#209) et un échec de résolution y laisse un état partiel (#210) | conforme sur l'import ; voir #209/#210 pour l'approbation |
 | `23b-installer.txt` | installateur officiel pipe `curl \| sh`, binaire `v0.10.0`, SHA256 vérifié | conforme |
-| `24-agent-vm*.txt`, `24-agent-vm-*.log` | 11 (agent-vm / Lima : doctor, construction du modèle, démarrage, arrêt) | **partiel, limité par l'hôte** |
+
+Les preuves de l'ancien runtime VM, retiré depuis, ont été supprimées de ce répertoire (voir [la décision de retrait](../../../../../docs/decisions/2026-12-13-retire-agent-vm.md)).
 
 ## Écarts constatés pendant l'exécution
 
@@ -57,56 +58,25 @@ Chacun fait l'objet d'une issue ; ce résumé ne remplace pas leur description.
    échoue. Contournement utilisé pour la suite du protocole :
    `dbus-run-session` + `gnome-keyring-daemon` déverrouillé, réimport dans le
    magasin natif.
-2. **#200 — Image agent-vm par défaut invalide** : `template:debian-13` n'existe pas
-   sous Lima 1.2.1 (syntaxe `template://` requise, `debian-13` déplacé sous
-   `experimental/`). Contournement : `AGENT_VM_IMAGE=template://debian-12`.
-3. **#201 — `start --agent-vm` ignore l'identifiant Albert du magasin de repli** :
-   la résolution ne consulte que le magasin natif. Contournement : variable
-   `ALBERT_API_KEY` dans l'environnement.
-4. **#201 — Dimensionnement agent-vm par défaut trop grand pour un petit hôte** :
-   4 Gio / 2 vCPU échoue (`Cannot allocate memory`) sur une machine de
-   1,9 Gio. Contournement : `AGENT_VM_MEMORY_GB=1 AGENT_VM_CPUS=1`.
-5. **#202 — Qualité des messages** : `go --version` sondé (exit 2) au lieu de
+2. **#202 — Qualité des messages** : `go --version` sondé (exit 2) au lieu de
    `go version` ; erreur de réconciliation affichant `(<nil>)` au lieu de la
    cause ; `secret-service` annoncé « accessible » sur une sonde en lecture
    alors que les écritures échouent ; `--fallback` absent de la ligne d'usage
    de `secrets bindings`.
-6. **#204 — Démarrage no-op tolérant une liaison hors profil actif** : sur une
+3. **#204 — Démarrage no-op tolérant une liaison hors profil actif** : sur une
    instance déjà en cours, `start` avec un profil actif différent des liaisons
    réussit (exit 0, avertissement seul) en conservant les secrets de l'ancien
    profil ; seul le chemin de création échoue explicitement.
-7. **#208 — Diagnostics d'import insuffisants** : les classes retour-chariot et
+4. **#208 — Diagnostics d'import insuffisants** : les classes retour-chariot et
    UTF-8 invalide échouent avec des erreurs d'analyse génériques qui ne
    nomment ni la variable ni la règle violée, et l'approbation ultérieure
    répond `credential not found`, indiscernable d'un jamais-importé.
-8. **#209 — Pas d'invite d'approbation** : `bindings approve` est non
+5. **#209 — Pas d'invite d'approbation** : `bindings approve` est non
    interactif et son drapeau `--yes` n'est jamais lu ; la matrice
    terminal/annulation ne s'applique donc qu'à l'import en v0.10.0.
-9. **#210 — État partiel après un `approve` en échec** : l'approbation est
+6. **#210 — État partiel après un `approve` en échec** : l'approbation est
    enregistrée et le profil actif basculé avant la vérification de
    résolution ; quand celle-ci échoue, l'état reste modifié.
-
-## agent-vm (Lima) sur cet hôte
-
-Le parcours agent-vm aboutit partiellement, pour des raisons de capacité de
-l'hôte et non du produit :
-
-- `doctor --agent-vm` : conforme (Lima 1.2.1 détecté ; la racine sous
-  `/root` est refusée par Lima — le parcours s'exécute sous un utilisateur
-  non privilégié, ce qui est une exigence de Lima, pas de just-code) ;
-- construction du modèle de base : réussie avec les contournements #200
-  (image) et #201 (dimensionnement : 1 Gio / 1 vCPU sur cet hôte de 1,9 Gio) ;
-- démarrage de la VM gérée : réussi (5 min 31 s au premier démarrage,
-  modèle inclus) ; le serveur OpenCode répond sur `/global/health` après
-  ~40 s (HTTP 401, authentification requise) ;
-- tenue de charge : sur 1 vCPU / 1 Gio, le serveur devient ensuite muet
-  (délais dépassés sur `/provider` puis `/global/health`). `just-code check`
-  ne peut pas le confirmer dans ce dimensionnement ;
-- arrêt / redémarrage / arrêt : conformes, état Lima propre.
-
-La ligne reste donc « partiel, limité par l'hôte » : la preuve de santé
-interactive du backend demande un hôte plus grand (le dimensionnement par
-défaut du modèle, 4 Gio / 2 vCPU, ne rentre pas dans 1,9 Gio).
 
 ## Magasin d'identifiants
 

@@ -1,10 +1,9 @@
-//go:build !no_microsandbox && !no_agentvm && !no_opencode && !no_openaicompat && !no_local
+//go:build !no_microsandbox && !no_opencode && !no_openaicompat && !no_local
 
 package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -27,10 +26,7 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 	for _, rt := range reg.Runtimes() {
 		gotIDs = append(gotIDs, rt.Meta().ID)
 	}
-	wantIDs := []string{"microsandbox", "agent-vm"}
-	if runtime.GOOS == "windows" {
-		wantIDs = []string{"microsandbox"}
-	}
+	wantIDs := []string{"microsandbox"}
 	if !reflect.DeepEqual(gotIDs, wantIDs) {
 		t.Fatalf("compiled runtimes on %s = %v, want %v", runtime.GOOS, gotIDs, wantIDs)
 	}
@@ -40,7 +36,7 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 		t.Fatalf("DefaultRuntime() = (%v, %v), want microsandbox", def, err)
 	}
 
-	// Platform filtering for Windows must exclude agent-vm everywhere.
+	// Platform filtering for Windows must expose microsandbox.
 	winReg, err := newPluginRegistry(plugins.WithGOOS("windows"))
 	if err != nil {
 		t.Fatalf("newPluginRegistry(windows): %v", err)
@@ -51,9 +47,6 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 	}
 	if !reflect.DeepEqual(winIDs, []string{"microsandbox"}) {
 		t.Fatalf("windows runtimes = %v, want [microsandbox]", winIDs)
-	}
-	if _, err := winReg.Runtime("agent-vm"); err == nil {
-		t.Fatal("expected agent-vm lookup to fail on windows GOOS")
 	}
 
 	// Verify real compiled plugins interoperate cleanly through core.Dispatcher.
@@ -95,47 +88,6 @@ func TestCompiledRuntimePluginsRegisteredInOrderAndPlatformFiltered(t *testing.T
 	}
 	if err := d.ValidateCompatibility("microsandbox"); err != nil {
 		t.Fatalf("expected microsandbox + opencode + ACP + local loopback to be compatible, got %v", err)
-	}
-	if runtime.GOOS != "windows" {
-		if err := d.ValidateCompatibility("agent-vm"); err == nil {
-			t.Fatal("expected agent-vm + ACP + local loopback to fail compatibility check")
-		}
-	}
-}
-
-func TestCompiledAgentVMBlocksDotenvWorkspace(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("agent-vm is unavailable on windows")
-	}
-
-	reg, err := newPluginRegistry()
-	if err != nil {
-		t.Fatalf("newPluginRegistry(): %v", err)
-	}
-	rt, err := reg.Runtime("agent-vm")
-	if err != nil {
-		t.Fatalf("Runtime(agent-vm): %v", err)
-	}
-
-	projectDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projectDir, ".env"), []byte("SECRET_KEY=top-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	inst, err := rt.Open(plugins.RuntimeOpenSpec{
-		InstanceName:                 "proj-dotenv",
-		ProjectRoot:                  projectDir,
-		StateDir:                     t.TempDir(),
-		Isolation:                    plugins.IsolationFull,
-		GuestCredentialsAcknowledged: true,
-	})
-	if err != nil {
-		t.Fatalf("Open(): %v", err)
-	}
-	err = inst.Start(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "dotenv file") {
-		t.Fatalf("expected production agent-vm workspace gate to block .env file, got %v", err)
 	}
 }
 

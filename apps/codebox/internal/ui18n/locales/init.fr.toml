@@ -38,10 +38,8 @@
 "init.err.inherited_memory_exceeds_host" = "mémoire demandée : {{.Requested}}. Maximum sur ce poste : {{.Max}}"
 "init.err.local_server_approve_settings" = "la configuration du projet a été écrite, mais l'approbation locale du serveur local n'a pas pu être enregistrée :"
 "init.err.local_server_clear_model_conflict" = "la désactivation du serveur local (--local-server) est incompatible avec un modèle local (--model)"
-"init.err.local_server_flag_microsandbox_only" = "--local-server n'est pris en charge qu'avec Microsandbox"
 "init.err.local_server_flag_requires_loopback" = "--local-server nécessite un runtime prenant en charge l'accès loopback hôte ({{.Runtime}} ne le prend pas en charge)"
 "init.err.local_server_invalid_value" = "--local-server exige 'auto', 'none', un port (ex. 11434) ou une URL http://localhost:<port>/v1"
-"init.err.local_server_microsandbox_only" = "un serveur de modèles local n'est pris en charge qu'avec Microsandbox"
 "init.err.local_server_none_detected" = "aucun serveur local détecté (ports 11434, 1234, 8080)"
 "init.err.local_server_remove_settings" = "la configuration du projet a été écrite, mais le serveur local n'a pas pu être retiré des réglages de ce poste :"
 "init.err.local_server_requires_loopback" = "un serveur de modèles local nécessite un runtime prenant en charge l'accès loopback hôte ({{.Runtime}} ne le prend pas en charge)"
@@ -127,17 +125,6 @@ Aucun token GitHub n'est enregistré sur ce poste.
 
   > Plus tard (codebox auth add github, puis codebox init)
     Ajouter un token maintenant      → même écran qu'au setup (cf. 3.4)
-"""
-"init.github.screen.runtime_agent_vm" = """
-{{.Title}}
-
-Le partage de modifications par GitHub n'est pas disponible avec {{.Runtime}}.
-Il fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet.
-Avec agent-vm, le dossier du projet est monté dans la sandbox : vous
-récupérez les modifications directement dans votre dossier.
-
-  > Continuer sans GitHub
-    Quitter, choisir Microsandbox dans les questions précédentes, puis relancer
 """
 "init.github.screen.runtime_unsupported" = """
 {{.Title}}
@@ -247,7 +234,6 @@ Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter."""
 "init.step.item_desc" = "  {{.Name}} : {{.Description}}"
 "init.step.root.header" = "Racine du projet [{{.Root}}] :"
 "init.step.root.prompt" = "  racine : "
-"init.step.vm.builtin_summary" = "Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM."
 "init.step.vm.prompt" = "  sandbox [{{.Current}}] ({{.Options}}) : "
 
 "init.usage" = """
@@ -262,7 +248,7 @@ Options :
   --root <dir>            dossier du projet (par défaut : le dossier courant ;
                           la racine d'un worktree Git est utilisée quand le
                           dossier se trouve à l'intérieur d'un worktree)
-  --runtime <name>        microsandbox (par défaut) ou agent-vm
+  --runtime <name>        microsandbox (par défaut, seul runtime)
   --isolation <level>     full (par défaut) ou backend
   --agent <id>            opencode (par défaut) ou pi ; pi exige l'isolation complète
   --model <id>            modèle de l'agent (ex. openai-compatible/gpt-4.1 ou local/<modèle>) ;

@@ -233,7 +233,7 @@ func TestACPCmdRejectsUnsupportedConfigurationBeforeBackend(t *testing.T) {
 		runtime string
 		config  codebox.Config
 	}{
-		{name: "runtime", runtime: string(codebox.RuntimeAgentVM), config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationFull}},
+		{name: "runtime", runtime: "other-rt", config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationFull}},
 		{name: "isolation", runtime: string(codebox.RuntimeMicrosandbox), config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationBackend}},
 		{name: "harness", runtime: string(codebox.RuntimeMicrosandbox), config: codebox.Config{Harness: codebox.HarnessPi, Isolation: codebox.IsolationFull}},
 	} {

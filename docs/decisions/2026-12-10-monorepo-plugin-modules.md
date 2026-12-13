@@ -2,6 +2,8 @@
 
 Date : 2026-12-10.
 
+> **Note (2026-12-13)** : les parties relatives au runtime `agent-vm` et au transport des identifiants en clair sont remplacées par [2026-12-13-retire-agent-vm](2026-12-13-retire-agent-vm.md).
+
 ## Contexte
 
 L'[architecture à plugins en quatre axes](2026-12-07-plugin-architecture.md) a découplé les runtimes de sandbox, les agents de code, les fournisseurs d'inférence, les magasins d'identifiants et les sources de secrets derrière des contrats Go compilés dans le binaire. Toutefois, les contrats (`apps/codebox/internal/plugin`), les utilitaires partagés entre plugins (`rtutil`, `agentutil`, `openaihttp`, `storeutil`) et les 13 plugins concrets résidaient encore tous à l'intérieur du seul module Go `apps/codebox`.

@@ -116,7 +116,7 @@ et son état est rappelé à chaque affichage.
 | Preuve | Emplacement |
 | --- | --- |
 | Qualification complète Linux amd64 (parcours commun, secrets, terminal, installateur) | `apps/codebox/tests/integration/qualification/linux-amd64/` |
-| Qualification complète macOS arm64 (parcours commun, secrets, terminal, agent-vm, laboratoire d'identifiants) | `apps/codebox/tests/integration/qualification/darwin-arm64/` |
+| Qualification complète macOS arm64 (parcours commun, secrets, terminal, laboratoire d'identifiants) | `apps/codebox/tests/integration/qualification/darwin-arm64/` |
 | Qualification complète Linux arm64 sur hôte KVM (parcours commun, secrets, terminal, installateur) | `apps/codebox/tests/integration/qualification/linux-arm64/` |
 | Spike Windows amd64 sur Windows Server dédié (microVM, workspace, limites) | `apps/codebox/tests/integration/qualification/windows-amd64/` |
 | Qualification native du transport proxy et des marqueurs (phase 0) | `apps/codebox/tests/integration/project-secrets/native/evidence/` |

@@ -2,6 +2,8 @@
 
 **Decision draft | 22 September 2026**
 
+> **Note (13 December 2026):** this plan is a historical document. The VM runtime it mentions alongside Tart has since been retired; Microsandbox is the only runtime (see [the retirement decision](../decisions/2026-12-13-retire-agent-vm.md)).
+
 ## Recommendation
 
 Keep the Go CLI and the existing runtime adapters. Evolve codebox from a runtime launcher into a **project environment manager**, with two explicit setup scopes:
@@ -40,7 +42,7 @@ The plan no longer retains the writable-mount workspace model: no home-directory
 | Capability | Albert Code today | codebox today | Target |
 |---|---|---|---|
 | First-run installation | Host bootstrap, interactive credentials, VM preparation | Release binary, managed verified Microsandbox runtime download | Verified installer plus resumable global setup; retain download verification |
-| Default launch | Full guest execution through agent-vm | Explicit runtime on macOS/Linux; backend isolation | Microsandbox + full, zero flags |
+| Default launch | Full guest execution through a persistent VM runtime | Explicit runtime on macOS/Linux; backend isolation | Microsandbox + full, zero flags |
 | Global credentials | Albert and optional GitHub setup; shell/runtime-file persistence | Albert from environment or generic `.env` | OS credential store; named credential references; optional explicit fallback |
 | GitHub workflow | PAT validation, git identity, guest `gh`, git auth | Git installed; fixed agent identity; no managed GitHub setup | Optional project grant for HTTPS git and GitHub API/PR operations |
 | Project discovery | Setup in current project | Defaults to `./workspace` | Current project/worktree root, with explicit directory override |
@@ -174,7 +176,7 @@ codebox stop --all              Explicitly stop all managed guests
 codebox recreate                Explicit destructive rebuild
 ```
 
-Keep `--microsandbox`, `--tart`, `--agent-vm`, and `--isolation backend|full`. Add deliberate workspace and resource flags; avoid a proliferation of feature-selection flags before there is a demonstrated automation need. Wizard commands support `--dry-run`, `--non-interactive` and structured output. Noninteractive consent must name grants; generic `--yes` must not approve arbitrary endpoints or destructive migration.
+Keep `--microsandbox`, `--tart`, the VM runtime flag, and `--isolation backend|full`. Add deliberate workspace and resource flags; avoid a proliferation of feature-selection flags before there is a demonstrated automation need. Wizard commands support `--dry-run`, `--non-interactive` and structured output. Noninteractive consent must name grants; generic `--yes` must not approve arbitrary endpoints or destructive migration.
 
 ### Binary installation
 
@@ -255,7 +257,7 @@ Parallelizable after the contracts settle: installer/terminal UX, skills/rules m
 
 1. Detect legacy `.env`, the existing singleton sandbox and Albert Code project artifacts. Show a redacted import proposal; do not execute their scripts.
 2. Import recognized non-secret settings and credentials only with approval. Preserve sources until verification; flag a legacy plaintext file that remains inside the mounted workspace. Do not silently remove application `.env` files to pass the workspace gate.
-3. Import selected skills, MCP intent and model settings from `.albert-code/skills.txt` and `opencode.json`. Preserve unknown connectors as custom configuration requiring review. Do not import the entire agent-vm runtime shell script.
+3. Import selected skills, MCP intent and model settings from `.albert-code/skills.txt` and `opencode.json`. Preserve unknown connectors as custom configuration requiring review. Do not import the entire VM runtime shell script.
 4. Existing backend-mode guests do not become full-mode guests by relabelling them. Offer continued explicit backend use or a controlled migration to a new full-mode instance. Explain that the old guest's sessions/tooling do not transfer automatically.
 5. Preserve personal skills and unmanaged AGENTS text. Migrate Albert-managed markers only after showing the diff; do not create two competing managed rule blocks.
 6. Maintain legacy environment compatibility for a documented deprecation interval. New documentation uses zero-flag defaults and the new setup flow. Remove executable-adjacent `.env` discovery rather than carrying it indefinitely.

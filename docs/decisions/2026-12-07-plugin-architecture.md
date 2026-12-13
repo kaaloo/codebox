@@ -2,6 +2,8 @@
 
 Date : 2026-12-07.
 
+> **Note (2026-12-13)** : les parties relatives au runtime `agent-vm` et au transport des identifiants en clair sont remplacées par [2026-12-13-retire-agent-vm](2026-12-13-retire-agent-vm.md).
+
 ## Contexte
 
 Au fil des livraisons (Microsandbox, `agent-vm`, OpenCode, Pi, Mistral AI, serveur local, trousseaux natifs et passerelle de secrets), les règles spécifiques à chaque composant s'étaient dispersées dans `internal/codebox` et `cmd/codebox` : drapeaux booléens par runtime (`--microsandbox`, `--agent-vm`), noms codés en dur (`--harness`, `RUNTIME`, `ISOLATION`, `CODEBOX_HARNESS`), et cas particuliers hérités de l'intégration historique « Albert ».

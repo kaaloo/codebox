@@ -79,7 +79,7 @@ type PluginMeta struct {
 	// Description is a concise user-facing summary shown in interactive pickers.
 	Description string
 	// TrustNotice is an optional warning displayed before enabling or starting
-	// the plugin (for example plaintext guest credentials or external endpoints).
+	// the plugin (for example external endpoints).
 	TrustNotice string
 	// Platforms restricts which runtime.GOOS values support this plugin. Empty
 	// means all platforms are supported.

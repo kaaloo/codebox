@@ -5,51 +5,36 @@ import (
 	"testing"
 )
 
-// The runtime-selection contract differs by platform: Windows defaults to and
-// only supports microsandbox, so the cases are exercised per-platform rather
-// than asserting behavior that cannot hold everywhere. resolveRuntimeOn takes
-// the platform explicitly so the Windows cases run in normal (non-Windows) CI.
-func TestResolveRuntimeOnWindows(t *testing.T) {
-	got, err := resolveRuntimeOn("", "", "windows")
-	if err != nil {
-		t.Fatalf("resolveRuntimeOn(\"\", \"\", windows): %v", err)
-	}
-	if got != RuntimeMicrosandbox {
-		t.Errorf("resolveRuntimeOn(\"\", \"\", windows) = %q, want microsandbox", got)
-	}
-	// agent-vm is macOS/Linux only: on Windows it must fail with a platform
-	// message that points at the runtime that does work there, not a raw exec
-	// lookup error. Tart was removed and is rejected on every platform.
-	for _, arg := range []struct{ flag, pref string }{
-		{"--tart", ""},
-		{"", "tart"},
-		{"agent-vm", ""},
-		{"", "agent-vm"},
-	} {
-		_, err := resolveRuntimeOn(arg.flag, arg.pref, "windows")
-		if err == nil {
-			t.Fatalf("resolveRuntimeOn(%q, %q, windows): expected error", arg.flag, arg.pref)
+// Microsandbox is the only supported runtime on every platform. resolveRuntimeOn
+// takes the platform explicitly so all OS cases run in normal CI.
+func TestResolveRuntimeOnAllPlatforms(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		got, err := resolveRuntimeOn("", "", goos)
+		if err != nil {
+			t.Fatalf("resolveRuntimeOn(\"\", \"\", %s): %v", goos, err)
 		}
-		if !strings.Contains(err.Error(), "microsandbox") {
-			t.Errorf("resolveRuntimeOn(%q, %q, windows) = %v, want a message pointing at --runtime microsandbox", arg.flag, arg.pref, err)
+		if got != RuntimeMicrosandbox {
+			t.Errorf("resolveRuntimeOn(\"\", \"\", %s) = %q, want microsandbox", goos, got)
 		}
-	}
-	if got, err := resolveRuntimeOn("microsandbox", "", "windows"); err != nil || got != RuntimeMicrosandbox {
-		t.Errorf("resolveRuntimeOn(microsandbox, \"\", windows) = %q, %v", got, err)
+		got, err = resolveRuntimeOn("microsandbox", "", goos)
+		if err != nil || got != RuntimeMicrosandbox {
+			t.Errorf("resolveRuntimeOn(microsandbox, \"\", %s) = %q, %v", goos, got, err)
+		}
+		got, err = resolveRuntimeOn("", "microsandbox", goos)
+		if err != nil || got != RuntimeMicrosandbox {
+			t.Errorf("resolveRuntimeOn(\"\", microsandbox, %s) = %q, %v", goos, got, err)
+		}
 	}
 }
 
-func TestResolveRuntimeFlag(t *testing.T) {
+func TestResolveRuntimeFlagOverridesStalePreference(t *testing.T) {
 	cases := []struct {
 		flag, pref string
 		want       Runtime
 	}{
 		{"microsandbox", "", RuntimeMicrosandbox},
-		{"agent-vm", "", RuntimeAgentVM},
-		{"agent-vm", "microsandbox", RuntimeAgentVM}, // explicit flag wins
 		{"microsandbox", "agent-vm", RuntimeMicrosandbox},
-		{"microsandbox", "tart", RuntimeMicrosandbox}, // explicit flag overrides stale preference
-		{"agent-vm", "tart", RuntimeAgentVM},
+		{"microsandbox", "tart", RuntimeMicrosandbox},
 	}
 	for _, c := range cases {
 		got, err := resolveRuntimeOn(c.flag, c.pref, "linux")
@@ -61,80 +46,41 @@ func TestResolveRuntimeFlag(t *testing.T) {
 		}
 	}
 	// Legacy boolean flags --microsandbox and --agent-vm are rejected with
-	// guidance pointing at --runtime <id>.
-	for _, legacy := range []struct {
-		flag, wantHint string
-	}{
-		{"--microsandbox", "--runtime microsandbox"},
-		{"--agent-vm", "--runtime agent-vm"},
-	} {
-		_, err := resolveRuntimeOn(legacy.flag, "", "linux")
+	// guidance pointing at --runtime microsandbox.
+	for _, legacy := range []string{"--microsandbox", "--agent-vm"} {
+		_, err := resolveRuntimeOn(legacy, "", "linux")
 		if err == nil {
-			t.Fatalf("resolveRuntimeOn(%q, \"\", linux): expected rejection", legacy.flag)
+			t.Fatalf("resolveRuntimeOn(%q, \"\", linux): expected rejection", legacy)
 		}
-		if !strings.Contains(err.Error(), legacy.wantHint) {
-			t.Errorf("resolveRuntimeOn(%q) = %v, want hint %q", legacy.flag, err, legacy.wantHint)
+		if !strings.Contains(err.Error(), "microsandbox") {
+			t.Errorf("resolveRuntimeOn(%q) = %v, want hint naming microsandbox", legacy, err)
 		}
 	}
 }
 
-func TestResolveRuntimePreference(t *testing.T) {
-	for _, name := range []string{"microsandbox", "agent-vm"} {
-		got, err := resolveRuntimeOn("", name, "linux")
-		if err != nil {
-			t.Fatalf("resolveRuntimeOn(\"\", %q, linux): %v", name, err)
-		}
-		if string(got) != name {
-			t.Errorf("resolveRuntimeOn(\"\", %q, linux) = %q", name, got)
-		}
-	}
-	// Docker and Tart were removed: both must be rejected on every platform,
-	// with an error that names only the supported runtimes.
+func TestResolveRuntimeRejectsRetiredAndUnknownOnEveryPlatform(t *testing.T) {
+	// Retired runtimes (agent-vm, docker, tart) and unknown values must fail
+	// closed on every platform with an actionable error naming microsandbox.
 	for _, goos := range []string{"linux", "darwin", "windows"} {
 		for _, arg := range []struct{ flag, pref string }{
+			{"agent-vm", ""},
+			{"", "agent-vm"},
+			{"--agent-vm", ""},
 			{"--tart", ""},
 			{"", "tart"},
 			{"", "docker"},
+			{"--podman", ""},
+			{"", "podman"},
+			{"--", ""},
 		} {
 			_, err := resolveRuntimeOn(arg.flag, arg.pref, goos)
 			if err == nil {
 				t.Errorf("resolveRuntimeOn(%q, %q, %s): expected error", arg.flag, arg.pref, goos)
 				continue
 			}
-			if !strings.Contains(err.Error(), "microsandbox") || !strings.Contains(err.Error(), "agent-vm") {
-				t.Errorf("resolveRuntimeOn(%q, %q, %s) = %v, want supported runtimes listed", arg.flag, arg.pref, goos, err)
+			if !strings.Contains(err.Error(), "microsandbox") {
+				t.Errorf("resolveRuntimeOn(%q, %q, %s) = %v, want guidance naming microsandbox", arg.flag, arg.pref, goos, err)
 			}
-			if strings.Contains(err.Error(), "--tart") {
-				t.Errorf("resolveRuntimeOn(%q, %q, %s) = %v, must not advertise --tart", arg.flag, arg.pref, goos, err)
-			}
-		}
-	}
-}
-
-func TestResolveRuntimeErrors(t *testing.T) {
-	cases := []struct{ flag, pref string }{
-		{"--podman", ""},
-		{"", "podman"},
-		{"--tart", ""},
-		{"", "tart"},
-		{"--", ""},
-		{"--microsandbox", ""},
-		{"--agent-vm", ""},
-	}
-	for _, c := range cases {
-		if _, err := resolveRuntimeOn(c.flag, c.pref, "linux"); err == nil {
-			t.Errorf("resolveRuntimeOn(%q, %q, linux): expected error", c.flag, c.pref)
-		}
-	}
-	// An empty selection is never an error: Microsandbox is the built-in
-	// default on every platform (P12).
-	for _, goos := range []string{"linux", "darwin", "windows"} {
-		got, err := resolveRuntimeOn("", "", goos)
-		if err != nil {
-			t.Errorf("resolveRuntimeOn(\"\", \"\", %s): %v", goos, err)
-		}
-		if got != RuntimeMicrosandbox {
-			t.Errorf("resolveRuntimeOn(\"\", \"\", %s) = %q, want microsandbox", goos, got)
 		}
 	}
 }

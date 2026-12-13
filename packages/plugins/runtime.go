@@ -38,10 +38,9 @@ type SecretTransportMode string
 const (
 	// SecretTransportProxy exposes only inert placeholders in the guest and
 	// substitutes real values at the host network boundary for AllowHosts only.
+	// It is the only transport the registry accepts: no secret value may ever
+	// enter a sandbox guest.
 	SecretTransportProxy SecretTransportMode = "proxy"
-	// SecretTransportPlaintext delivers raw credentials into the guest,
-	// requiring explicit user acknowledgement and blocking live revocation.
-	SecretTransportPlaintext SecretTransportMode = "plaintext"
 )
 
 // NetworkMode selects outbound guest egress policy on runtimes that support it.
@@ -205,23 +204,22 @@ type RuntimeOpenSpec struct {
 	// Reconcile may tolerate it only on an existing up-to-date running instance
 	// without mutating bindings or weakening revocation tracking; any create,
 	// refresh, or start requiring credentials must fail closed with this error.
-	BindingsUnresolvedError      error
-	Ports                        []PortMapping
-	PortsConfigured              bool
-	BackendPort                  int
-	BackendUsername              string
-	BackendPassword              string
-	LocalModelPort               int
-	LocalModelPorts              []int
-	AllowedEgressDestinations    []EgressDestination
-	GitName                      string
-	GitEmail                     string
-	GitHubOrigin                 string
-	CredentialRevision           string
-	CredentialGeneration         string
-	BoundCredentialEntries       []string
-	StartTimeout                 time.Duration
-	GuestCredentialsAcknowledged bool
+	BindingsUnresolvedError   error
+	Ports                     []PortMapping
+	PortsConfigured           bool
+	BackendPort               int
+	BackendUsername           string
+	BackendPassword           string
+	LocalModelPort            int
+	LocalModelPorts           []int
+	AllowedEgressDestinations []EgressDestination
+	GitName                   string
+	GitEmail                  string
+	GitHubOrigin              string
+	CredentialRevision        string
+	CredentialGeneration      string
+	BoundCredentialEntries    []string
+	StartTimeout              time.Duration
 	// BeforeCreate optionally gates creating a brand-new sandbox instance
 	// (such as project-secret approval prompts). Existing instances bypass
 	// BeforeCreate so revocation reconciliation can run first.
@@ -302,22 +300,6 @@ type InstancePortInspector interface {
 	InstancePortMappings(ctx context.Context, name string) ([]PortMapping, error)
 }
 
-// ErrRevocationBlocked refuses a credential removal that cannot take effect
-// because one or more running plaintext-transport instances already hold the
-// raw credential inside the guest.
-type ErrRevocationBlocked struct {
-	RuntimeID      string
-	Kind           CredentialKind
-	Instances      []string
-	BoundInstances []string
-}
-
-func (e *ErrRevocationBlocked) Error() string {
-	return fmt.Sprintf("credential %q is held in plaintext by running instances %v; "+
-		"stop them first (codebox stop) — removing the stored credential cannot revoke the copy the sandbox already holds",
-		e.Kind, e.Instances)
-}
-
 // ErrRecreateNeeded is the typed refusal returned when a creation-fixed
 // sandbox attribute changed and cannot be applied non-destructively in place.
 type ErrRecreateNeeded struct {
@@ -382,13 +364,10 @@ type RevokeResult struct {
 	RevokedEnvs        []string
 	Pending            []string
 	PlaceholderDangles bool
-	// BlockedInstances lists running instances holding the credential in
-	// plaintext where live revocation cannot take effect.
-	BlockedInstances []string
 }
 
-// RuntimePlugin integrates one sandbox backend (such as microsandbox or
-// agent-vm) into codebox.
+// RuntimePlugin integrates one sandbox backend (such as microsandbox) into
+// codebox.
 type RuntimePlugin interface {
 	Meta() PluginMeta
 	Capabilities() RuntimeCapabilities

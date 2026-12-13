@@ -24,20 +24,20 @@ func TestParseAndValidateInitLocalServerOptions(t *testing.T) {
 		t.Fatalf("validateInitOptions valid local-server + local model: %v", err)
 	}
 
-	// Refuse --local-server and --provider local on agent-vm.
-	badRT, err := parseInitArgs([]string{"--runtime", "agent-vm", "--local-server", "11434"})
+	// Refuse --local-server and --provider local on a non-Microsandbox runtime.
+	badRT, err := parseInitArgs([]string{"--runtime", "other-rt", "--local-server", "11434"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInitOptions(badRT); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
-		t.Fatalf("--runtime agent-vm with --local-server = %v, want Microsandbox error", err)
+		t.Fatalf("--runtime other-rt with --local-server = %v, want Microsandbox error", err)
 	}
-	badProv, err := parseInitArgs([]string{"--runtime", "agent-vm", "--provider", "local"})
+	badProv, err := parseInitArgs([]string{"--runtime", "other-rt", "--provider", "local"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := validateInitOptions(badProv); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
-		t.Fatalf("--runtime agent-vm with --provider local = %v, want Microsandbox error", err)
+		t.Fatalf("--runtime other-rt with --provider local = %v, want Microsandbox error", err)
 	}
 	// Removed Tart runtime is rejected outright.
 	removedRT, err := parseInitArgs([]string{"--runtime", "tart", "--local-server", "11434"})

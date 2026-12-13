@@ -361,7 +361,7 @@ func TestDeepMergeMaps(t *testing.T) {
 // config only, so an overlay field compiles, looks right in the composed
 // document, and does nothing. The load-bearing mechanism is the environment
 // variable, and its presence at each launch site is asserted by the runtime
-// tests (guest, agent-vm, Microsandbox).
+// tests (guest, Microsandbox).
 func TestManagedConfigDoesNotRelyOnAutoupdate(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{})
 	if err != nil {

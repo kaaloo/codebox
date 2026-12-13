@@ -55,9 +55,8 @@ Plugin selection (runtime, agent, credential store):
   microVM with a sealed workspace (no host files are mounted).
   Pass --runtime <id> (or CODEBOX_RUNTIME), --agent <id> (or CODEBOX_AGENT),
   and --credential-store <id> (or CODEBOX_CREDENTIAL_STORE) to override
-  defaults; an explicit flag always wins. agent-vm mounts the folder,
-  passes the credential to the sandbox in plaintext, and requires
-  --acknowledge-guest-credentials to start.
+  defaults; an explicit flag always wins. microsandbox is the only
+  supported runtime.
 
   A .env file in the working directory is not loaded implicitly; exported
   variables always are. Store your API key in the credential store with
@@ -83,9 +82,6 @@ Isolation:
 "lang.usage" = "Usage: codebox config lang [en|fr|auto]"
 
 "cli.err.agent_flag_missing" = "--agent requires an agent ID (e.g. opencode or pi)"
-"cli.err.agentvm_cpus_range" = "invalid CPU count ({{.CPUs}}) in {{.Source}}; the agent-vm runtime accepts 1 to {{.Max}}"
-"cli.err.agentvm_disk_negative" = "negative disk size ({{.DiskGB}} GB) in {{.Source}}"
-"cli.err.agentvm_memory_negative" = "negative memory ({{.MemoryGB}} GB) in {{.Source}}"
 "cli.err.all_duplicate" = "--all may only be specified once"
 "cli.err.backend_wait_healthy" = "{{.Err}}\n  Run 'codebox logs --runtime {{.Runtime}}' to see the cause, or 'codebox restart --runtime {{.Runtime}}' to restart it."
 "cli.err.bindings_requires_project" = "bindings requires a project directory: {{.Err}}"
@@ -115,7 +111,7 @@ Isolation:
 "cli.err.project_update_recover" = "could not recover project dependency update: {{.Err}}\nIf recovery refused to modify managed files, inspect the log and run 'codebox update --recover --rollback' to restore the previous pair from backups"
 "cli.err.removed_runtime_flag" = "the {{.Flag}} option has been removed; use '--runtime {{.Target}}'"
 "cli.err.resolve_providers" = "could not resolve inference providers: {{.Err}}"
-"cli.err.runtime_flag_missing" = "--runtime requires a runtime ID (e.g. microsandbox or agent-vm)"
+"cli.err.runtime_flag_missing" = "--runtime requires a runtime ID (e.g. microsandbox)"
 "cli.err.sandbox_cpus_range" = "invalid CPU count ({{.CPUs}}) in {{.Source}}; the sandbox runtime accepts 1 to {{.Max}}"
 "cli.err.sandbox_memory_range" = "invalid memory ({{.MemoryMB}} MiB) in {{.Source}}; the sandbox runtime accepts 1 to {{.Max}}"
 "cli.err.secret_source_missing_project_id" = "{{.Sentinel}}: secret source {{.Source}} requires secrets.config.projectId in the project manifest"

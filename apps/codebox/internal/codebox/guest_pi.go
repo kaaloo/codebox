@@ -14,18 +14,17 @@ import (
 // everything else to Pi; a project's own .pi/ files remain the project's
 // business, exactly like a project opencode.jsonc.
 //
-// The fragments are expressed through $HOME so the same text works in the
-// Lima guest and the Microsandbox guest, without the host
-// having to know the guest user.
+// The fragments are expressed through $HOME so the same text works in any
+// guest, without the host having to know the guest user.
 
 // piGuestBinDir is the directory the runtime-exec install puts the pinned Pi
 // binary in, and what piAgentLaunch prepends to the guest PATH.
 //
-// It lives under $HOME because the install runs as the guest user. The managed
-// agent-vm template installs Node system-wide through apt, which leaves npm's
-// global prefix root-owned, so a plain `npm install -g` there fails with EACCES
-// and Pi never launches. The Microsandbox path has root and installs under
-// /opt/codebox/pi with a symlink into /usr/local/bin instead.
+// It lives under $HOME because the install runs as the guest user: a guest
+// whose Node is installed system-wide leaves npm's global prefix root-owned,
+// so a plain `npm install -g` there fails with EACCES and Pi never launches.
+// The Microsandbox path has root and installs under /opt/codebox/pi with a
+// symlink into /usr/local/bin instead.
 const piGuestBinDir = "$HOME/.local/bin"
 
 // piGuestInstallScript is a POSIX shell fragment that installs the pinned Pi

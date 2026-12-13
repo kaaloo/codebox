@@ -205,8 +205,8 @@ func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
 
 	dir := t.TempDir()
 	msbPath := RuntimeInstanceStatePath(dir, "microsandbox", "proj-shared")
-	avmPath := RuntimeInstanceStatePath(dir, "agent-vm", "proj-shared")
-	if msbPath == avmPath {
+	otherPath := RuntimeInstanceStatePath(dir, "other-rt", "proj-shared")
+	if msbPath == otherPath {
 		t.Fatalf("expected distinct state paths per runtime, both %q", msbPath)
 	}
 
@@ -217,9 +217,9 @@ func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteInstanceState(avmPath, InstanceState{
+	if err := WriteInstanceState(otherPath, InstanceState{
 		Instance:  "proj-shared",
-		RuntimeID: "agent-vm",
+		RuntimeID: "other-rt",
 		CPUs:      8,
 	}); err != nil {
 		t.Fatal(err)
@@ -229,18 +229,18 @@ func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
 	if err != nil || msbSt == nil || msbSt.CPUs != 2 || msbSt.RuntimeID != "microsandbox" {
 		t.Fatalf("microsandbox state = (%+v, %v)", msbSt, err)
 	}
-	avmSt, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-shared")
-	if err != nil || avmSt == nil || avmSt.CPUs != 8 || avmSt.RuntimeID != "agent-vm" {
-		t.Fatalf("agent-vm state = (%+v, %v)", avmSt, err)
+	otherSt, err := ReadRuntimeInstanceState(dir, "other-rt", "proj-shared")
+	if err != nil || otherSt == nil || otherSt.CPUs != 8 || otherSt.RuntimeID != "other-rt" {
+		t.Fatalf("other-rt state = (%+v, %v)", otherSt, err)
 	}
 
-	// Removing microsandbox state leaves agent-vm state untouched.
+	// Removing microsandbox state leaves other-rt state untouched.
 	RemoveRuntimeInstanceState(dir, "microsandbox", "proj-shared")
 	if got, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-shared"); err != nil || got != nil {
 		t.Fatalf("expected microsandbox state removed, got (%+v, %v)", got, err)
 	}
-	if got, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-shared"); err != nil || got == nil || got.CPUs != 8 {
-		t.Fatalf("agent-vm state should survive microsandbox removal, got (%+v, %v)", got, err)
+	if got, err := ReadRuntimeInstanceState(dir, "other-rt", "proj-shared"); err != nil || got == nil || got.CPUs != 8 {
+		t.Fatalf("other-rt state should survive microsandbox removal, got (%+v, %v)", got, err)
 	}
 
 	// Legacy reconcile.json with empty RuntimeID remains readable, while a legacy
@@ -248,16 +248,16 @@ func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
 	legacyOwnedPath := InstanceStatePath(dir, "proj-legacy")
 	if err := WriteInstanceState(legacyOwnedPath, InstanceState{
 		Instance:  "proj-legacy",
-		RuntimeID: "agent-vm",
+		RuntimeID: "other-rt",
 		CPUs:      6,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := ReadRuntimeInstanceState(dir, "microsandbox", "proj-legacy"); err != nil || got != nil {
-		t.Fatalf("microsandbox must ignore agent-vm legacy reconcile.json, got (%+v, %v)", got, err)
+		t.Fatalf("microsandbox must ignore other-rt legacy reconcile.json, got (%+v, %v)", got, err)
 	}
-	if got, err := ReadRuntimeInstanceState(dir, "agent-vm", "proj-legacy"); err != nil || got == nil || got.CPUs != 6 {
-		t.Fatalf("agent-vm should read matching legacy reconcile.json, got (%+v, %v)", got, err)
+	if got, err := ReadRuntimeInstanceState(dir, "other-rt", "proj-legacy"); err != nil || got == nil || got.CPUs != 6 {
+		t.Fatalf("other-rt should read matching legacy reconcile.json, got (%+v, %v)", got, err)
 	}
 
 	legacyUntaggedPath := InstanceStatePath(dir, "proj-untagged")
@@ -271,9 +271,9 @@ func TestRuntimeInstanceStateIsolationAndLegacyFallback(t *testing.T) {
 		t.Fatalf("microsandbox should fall back to untagged legacy reconcile.json, got (%+v, %v)", got, err)
 	}
 	// RemoveRuntimeInstanceState must NOT delete untagged legacy reconcile.json.
-	RemoveRuntimeInstanceState(dir, "agent-vm", "proj-untagged")
+	RemoveRuntimeInstanceState(dir, "other-rt", "proj-untagged")
 	if _, err := os.Stat(legacyUntaggedPath); err != nil {
-		t.Fatalf("untagged legacy reconcile.json should remain intact after agent-vm clean: %v", err)
+		t.Fatalf("untagged legacy reconcile.json should remain intact after other-rt clean: %v", err)
 	}
 }
 

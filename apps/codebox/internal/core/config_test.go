@@ -193,7 +193,7 @@ func newTestConfigRegistry(t *testing.T, goos string) *plugins.Registry {
 		meta: plugins.PluginMeta{ID: "rt-beta", DisplayName: "Beta Runtime", Platforms: []string{"linux", "darwin"}},
 		caps: plugins.RuntimeCapabilities{
 			WorkspaceMode:   plugins.WorkspaceMounted,
-			SecretTransport: plugins.SecretTransportPlaintext,
+			SecretTransport: plugins.SecretTransportProxy,
 		},
 		fields: []plugins.FieldSpec{
 			{
@@ -873,5 +873,113 @@ func TestUserSettingsLanguageValidationAndCanonicalization(t *testing.T) {
 	}
 	if _, err := core.ReadUserSettings(badPath); err == nil {
 		t.Fatal("ReadUserSettings(language=de) = nil, want error")
+	}
+}
+
+func TestConfigResolverRejectsRetiredAgentVMRuntimeFailClosed(t *testing.T) {
+	t.Parallel()
+
+	reg := plugins.NewRegistry(
+		plugins.WithGOOS("linux"),
+		plugins.WithDefaults(plugins.BuildDefaults{
+			Runtime:      "microsandbox",
+			Agent:        "ag-one",
+			Provider:     "prov-oai",
+			SecretSource: "src-local",
+		}),
+	)
+	if err := reg.RegisterRuntime(cfgFakeRuntime{
+		meta: plugins.PluginMeta{ID: "microsandbox", DisplayName: "Microsandbox"},
+		caps: plugins.RuntimeCapabilities{
+			WorkspaceMode:   plugins.WorkspaceSealed,
+			SecretTransport: plugins.SecretTransportProxy,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterAgent(cfgFakeAgent{
+		meta: plugins.PluginMeta{ID: "ag-one", DisplayName: "Agent One"},
+		caps: plugins.AgentCapabilities{SupportedProtocols: []plugins.WireProtocol{plugins.ProtocolOpenAICompletions}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterProvider(cfgFakeProvider{
+		meta: plugins.PluginMeta{ID: "prov-oai", DisplayName: "OpenAI Compatible"},
+		caps: plugins.ProviderCapabilities{MultiInstance: true, RequiresAPIKey: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterCredentialStore(cfgFakeStore{
+		meta:     plugins.PluginMeta{ID: "store-file", DisplayName: "File"},
+		priority: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.RegisterSecretSource(cfgFakeSecretSource{
+		meta: plugins.PluginMeta{ID: "src-local", DisplayName: "Local"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver, err := core.NewConfigResolver(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantErr = `unknown runtime "agent-vm" (available: microsandbox)`
+
+	cases := []struct {
+		name  string
+		input core.ResolveInput
+	}{
+		{
+			name: "project manifest",
+			input: core.ResolveInput{
+				Project: &core.ProjectManifest{
+					SchemaVersion: core.ProjectManifestSchemaVersion,
+					Runtime:       &core.PluginRef{ID: "agent-vm"},
+				},
+			},
+		},
+		{
+			name: "user settings",
+			input: core.ResolveInput{
+				User: &core.UserSettings{
+					SchemaVersion: core.UserSettingsSchemaVersion,
+					Defaults: core.UserDefaults{
+						Runtime: &core.PluginRef{ID: "agent-vm"},
+					},
+				},
+			},
+		},
+		{
+			name: "environment variable",
+			input: core.ResolveInput{
+				Env: func(k string) (string, bool) {
+					if k == core.EnvRuntime {
+						return "agent-vm", true
+					}
+					return "", false
+				},
+			},
+		},
+		{
+			name: "cli flag",
+			input: core.ResolveInput{
+				Flags: core.FlagOverrides{Runtime: "agent-vm"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := resolver.Resolve(tc.input)
+			if err == nil {
+				t.Fatalf("Resolve(%s) = nil, want error %q", tc.name, wantErr)
+			}
+			if err.Error() != wantErr {
+				t.Fatalf("Resolve(%s) error = %q, want %q", tc.name, err.Error(), wantErr)
+			}
+		})
 	}
 }

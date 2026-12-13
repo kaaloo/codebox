@@ -136,16 +136,6 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "`@opencode/cli@{new}`",
             ),
             ReplacementRule(
-                "apps/codebox/assets/agentvm-base-prep.sh",
-                "--version {old} --no-modify-path",
-                "--version {new} --no-modify-path",
-            ),
-            ReplacementRule(
-                "plugins/runtime/agentvm/assets/agentvm-base-prep.sh",
-                "--version {old} --no-modify-path",
-                "--version {new} --no-modify-path",
-            ),
-            ReplacementRule(
                 "apps/codebox/tests/integration/guest-capabilities/pin.json",
                 '"opencode_version": "{old}"',
                 '"opencode_version": "{new}"',
@@ -171,11 +161,6 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "npm install -g @opencode/cli@{new}",
             ),
             ReplacementRule(
-                "docs/runtime-agent-vm.md",
-                "OpenCode v{old}",
-                "OpenCode v{new}",
-            ),
-            ReplacementRule(
                 "docs/usage.md",
                 "**OpenCode v{old}**",
                 "**OpenCode v{new}**",
@@ -184,11 +169,6 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "docs/usage.md",
                 "@opencode/cli@{old}",
                 "@opencode/cli@{new}",
-            ),
-            ReplacementRule(
-                "docs/usage.md",
-                "fournir v{old}",
-                "fournir v{new}",
             ),
         ),
     ),

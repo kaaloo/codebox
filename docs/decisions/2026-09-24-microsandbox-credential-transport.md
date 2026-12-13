@@ -5,6 +5,8 @@ Statut : accepté
 PR : P02 (`test: caractériser le transport des identifiants Microsandbox`)
 Suivi : #74 (chantier identifiants), #72 (preuves de compatibilité), #29 (contrat de configuration)
 
+> **Note (2026-12-13)** : les parties relatives au runtime `agent-vm` et au transport des identifiants en clair sont remplacées par [2026-12-13-retire-agent-vm](2026-12-13-retire-agent-vm.md).
+
 ## Contexte
 
 Le plan de parité Albert Code suppose que le mode `full` de codebox peut

@@ -15,6 +15,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 // The huh form itself needs a TTY, so the regression tests pin the decision
@@ -446,7 +447,7 @@ func TestAskInitAdvancedHuhEscKeepsAnswers(t *testing.T) {
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeAgentVM, CPUs: 4}
+	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeMicrosandbox, CPUs: 4}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, before)
 	if err != nil {
@@ -775,14 +776,38 @@ func TestInitAdvancedEditorEscapeKeepsPriorValue(t *testing.T) {
 func TestInitRuntimeNoticeNamesOnlySharedRuntimes(t *testing.T) {
 	original := runtimeInstallHintFn
 	t.Cleanup(func() { runtimeInstallHintFn = original })
-	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, codebox.RuntimeAgentVM} {
+	reg := plugins.NewRegistry()
+	if err := reg.RegisterRuntime(syntheticWizardRuntime{
+		id:              string(codebox.RuntimeMicrosandbox),
+		displayName:     "Microsandbox",
+		platforms:       []string{"darwin", "linux", "windows"},
+		workspaceMode:   plugins.WorkspaceSealed,
+		secretTransport: plugins.SecretTransportProxy,
+		installed:       false,
+		installHint:     "install-example",
+	}); err != nil {
+		t.Fatalf("RegisterRuntime(microsandbox): %v", err)
+	}
+	const mountedRT codebox.Runtime = "other-rt"
+	if err := reg.RegisterRuntime(syntheticWizardRuntime{
+		id:              string(mountedRT),
+		displayName:     "Other Runtime",
+		platforms:       []string{"darwin", "linux", "windows"},
+		workspaceMode:   plugins.WorkspaceMounted,
+		secretTransport: plugins.SecretTransportProxy,
+		installed:       false,
+		installHint:     "install-example",
+	}); err != nil {
+		t.Fatalf("RegisterRuntime(%s): %v", mountedRT, err)
+	}
+	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, mountedRT} {
 		runtimeInstallHintFn = func(got codebox.Runtime) (bool, string) {
 			if got != rt {
 				t.Fatalf("probe = %q, want %q", got, rt)
 			}
 			return false, "install-example"
 		}
-		got := initRuntimeNotice(rt)
+		got := wizardRuntimeNotice(context.Background(), reg, rt)
 		if !strings.Contains(got, "install-example") {
 			t.Fatalf("missing installation hint: %s", got)
 		}

@@ -60,7 +60,6 @@
 "huh.github.select_title" = "GitHub"
 "huh.github.token_error.description" = "Your host password protects credentials, and it could not be read.\nWhile it is locked, codebox cannot tell whether a GitHub token is available.\n\nDetail: {{.Err}}"
 "huh.github.token_title" = "GitHub token"
-"huh.github.unavailable_agentvm" = "Sharing changes via GitHub is not available with {{.Runtime}}.\nIt works with Microsandbox, which operates on an isolated copy of the project. With agent-vm, the project folder is mounted inside the sandbox: you get changes directly in your folder."
 "huh.github.unavailable_other" = "Sharing changes via GitHub is not available with {{.Runtime}}.\nIt requires a sandbox with a sealed workspace and secret proxy (such as Microsandbox)."
 "huh.harness.description_custom" = "Choose the coding agent ({{.Agents}}). Details: https://github.com/etalab-ia/codebox#agent"
 "huh.harness.description_default" = "OpenCode (full-featured) or Pi (lightweight). Details: https://github.com/etalab-ia/codebox#agent"
@@ -195,7 +194,6 @@
 # wizplugin.*
 "wizplugin.agent.opencode_recommended" = "OpenCode (recommended)"
 "wizplugin.err.agent_requires_full_isolation" = "{{.Agent}} requires full isolation: it does not support backend server mode. Choose \"full\" or another agent"
-"wizplugin.err.agentvm_macos_linux_only" = "agent-vm is only available on macOS/Linux; use --runtime {{.Default}}"
 "wizplugin.err.pi_requires_full_isolation" = "Pi requires full isolation: it has no server mode to attach to from your host. Choose \"full\" or OpenCode"
 "wizplugin.err.removed_runtime_flag" = "option {{.Flag}} has been removed; use '--runtime {{.Target}}'"
 "wizplugin.err.runtime_unsupported_os" = "{{.Runtime}} is not supported on {{.GOOS}} (platforms: {{.Platforms}})"
@@ -225,7 +223,6 @@ OpenAI-compatible platforms load their model catalogue at runtime.
 "wizplugin.provider.option.mistral" = "Mistral AI                 Mistral AI models"
 "wizplugin.provider.option.openai_compatible" = "OpenAI Compatible          any OpenAI-compatible platform (OpenAI, Scaleway, OpenRouter…)"
 "wizplugin.recommended_suffix" = "{{.Label}} (recommended)"
-"wizplugin.runtime.agentvm_experimental" = "agent-vm: Lima VM (experimental)"
 "wizplugin.runtime.microsandbox_recommended" = "Microsandbox (recommended)"
 "wizplugin.runtime.mounted_warning" = "With a shared folder, the agent can see all project files, including .env."
 "wizplugin.runtime.not_installed" = "The selected sandbox ({{.Runtime}}) is not installed. Install it: {{.Hint}}"

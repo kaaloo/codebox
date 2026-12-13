@@ -2,22 +2,20 @@
 
 ## Protection des identifiants par runtime
 
-Le niveau d'isolation ne détermine pas à lui seul ce qu'un agent peut lire : c'est le runtime qui décide si la clé de la plateforme d'inférence est substituée à la frontière réseau ou déposée en clair dans la sandbox.
+Le niveau d'isolation ne détermine pas à lui seul ce qu'un agent peut lire : c'est le runtime qui décide comment la clé de la plateforme d'inférence est transmise. Microsandbox est le seul runtime, et il substitue la clé à la frontière réseau : la clé d'inférence n'entre jamais dans la sandbox. Seules les valeurs approuvées explicitement en [livraison lisible dans la sandbox](#secrets-lisibles-dans-la-sandbox---delivery-guest) y entrent.
 
 
 | Runtime | Injection protégée | Portée |
 |---|---|---|
 | Microsandbox | Oui, en `backend` **et** en `full` | La clé n'existe que côté poste ; la sandbox reçoit un placeholder (`$MSB_OPENAI_COMPATIBLE_API_KEY`, `$MSB_MISTRAL_API_KEY`, …), remplacé par le proxy réseau uniquement vers l'hôte de la plateforme configurée |
-| agent-vm | Non | La clé est lisible dans la sandbox, en `backend` comme en `full` |
 
 Les clés de toutes les plateformes d'inférence (compatible OpenAI et Mistral AI)
-suivent la même règle par runtime : substituées par le proxy vers leur seul hôte
-sur Microsandbox, lisibles dans la sandbox sur agent-vm (l'acquittement
-`--acknowledge-guest-credentials` couvre l'ensemble des clés d'inférence).
+suivent la même règle : le proxy les substitue vers leur seul hôte. Le contrat de
+plugin de runtime n'accepte pas d'autre transport des clés d'inférence. L'ancien runtime qui déposait la
+clé en clair dans la sandbox a été retiré (voir
+[la décision de retrait](decisions/2026-12-13-retire-agent-vm.md)).
 
 Sur Microsandbox, le secret est déclaré via l'API de secrets du runtime et la substitution réseau se fait à la frontière : passer en `full` place le TUI dans la microVM sans exposer la clé pour autant. Une sandbox créée par une version antérieure, qui persistait la clé en clair dans l'environnement de la sandbox, est refusée au démarrage avec la commande de recréation à lancer ; l'ancienne valeur ne peut pas être remplacée sur place. Si l'environnement de la sandbox ne peut pas être relu, le démarrage est refusé de la même façon : sans cette lecture, rien ne distingue une sandbox saine d'une sandbox qui expose encore la clé.
-
-Sur agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `full` ils sont transmis par un fichier `0600` copié dans la sandbox, et le TUI les lit depuis ce fichier. Le fichier porte aussi la configuration des providers d'inférence, sans quoi le TUI n'aurait pas de modèle à utiliser. Ce runtime n'a pas de proxy audité : la clé y est en clair dans la sandbox, quel que soit le niveau d'isolation. Le démarrage l'exige donc explicitement : sans `--acknowledge-guest-credentials`, `start` est refusé ; avec, l'avertissement reste affiché à chaque démarrage. Réservez-le aux travaux qui n'ont pas besoin de la clé, ou traitez la sandbox comme portant un identifiant vivant.
 
 
 ## Stockage global des identifiants (`auth`)
@@ -486,7 +484,7 @@ approuvées. Un client qui signe localement le marqueur reste hors périmètre.
 
 ## Révocation
 
-`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : une `credentialRef` liée à un hôte (par exemple `openai-compatible:openrouter.ai`) alimente la liaison correspondante, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (par exemple `OPENAI_COMPATIBLE_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Sur agent-vm, la clé est lisible en clair dans la sandbox : la suppression est **refusée** tant qu'une telle instance tourne — y compris lorsque l'entrée supprimée utilise une `credentialRef` spécifique — car retirer la copie du stockage ne révoquerait rien.
+`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : une `credentialRef` liée à un hôte (par exemple `openai-compatible:openrouter.ai`) alimente la liaison correspondante, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (par exemple `OPENAI_COMPATIBLE_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Aucune instance ne détient la clé d'inférence en clair : la suppression n'est donc jamais bloquée par une instance en cours d'exécution.
 
 ## Profils
 

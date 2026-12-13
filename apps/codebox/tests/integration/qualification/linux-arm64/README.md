@@ -55,9 +55,6 @@ preuve, `script(1)` absent de la Fedora minimale — paquet
   `script(1)` dans `util-linux-script` (absent de la base), `gnome-keyring`
   à installer. Le produit (binaire statique Go + runtime msb téléchargé)
   est indifférent à la distribution sur les lignes qualifiées.
-- **agent-vm (Lima)** : non exécuté sur cet hôte. La ligne agent-vm est
-  couverte sur Linux amd64 (partiel, limité par l'hôte) et macOS arm64
-  (fonctionnel).
 - **Contrainte mono-instance** : confirmée ici aussi (un `start` projet
   refuse tant qu'une autre microVM du projet tourne).
 

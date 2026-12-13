@@ -35,18 +35,9 @@ func SetupLockPath(stateDir, instance string) string {
 	return filepath.Join(InstanceStateDir(stateDir, instance), "setup.lock")
 }
 
-// AgentVMTemplateMarkerPath is the completion marker for a codebox-built
-// base template. It is written on the host only after provisioning and the
-// final stop succeed, so its presence distinguishes a finished template from
-// one left behind by an interrupted build. A marker is needed in addition to
-// the in-guest checks because a killed process cannot run its own rollback.
-func AgentVMTemplateMarkerPath(stateDir, template string) string {
-	return filepath.Join(stateDir, "agent-vm-template-"+safeFileName(template)+".ready")
-}
-
 // safeFileName reduces a name to characters safe in a filename, so an unusual
-// AGENT_VM_TEMPLATE value cannot escape the state directory or collide with
-// another marker.
+// project or instance name cannot escape the state directory or collide with
+// another state file.
 func safeFileName(name string) string {
 	var b strings.Builder
 	for _, r := range name {

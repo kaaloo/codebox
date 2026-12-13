@@ -119,7 +119,7 @@ func TestResolveProviderEndpointsSecurityRejections(t *testing.T) {
 	t.Parallel()
 
 	reg := providerTestRegistry(t)
-	noLoopRT := stubRuntime{id: "agent-vm", supportsLoop: false}
+	noLoopRT := stubRuntime{id: "no-loopback-rt", supportsLoop: false}
 
 	cases := []struct {
 		name    string
