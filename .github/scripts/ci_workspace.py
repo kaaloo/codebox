@@ -303,8 +303,7 @@ def test_upstream_update(
         for rel_dir in ("plugins/runtime/microsandbox", "apps/codebox/tests/integration/project-secrets/native"):
             run_checked(["go", "-C", rel_dir, "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
     elif target == "opencode":
-        for rel_dir in ("plugins/agent/opencode", "plugins/runtime/agentvm"):
-            run_checked(["go", "-C", rel_dir, "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+        run_checked(["go", "-C", "plugins/agent/opencode", "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
         run_checked(["apps/codebox/tests/integration/opencode/run.sh"], cwd=repo_root, run_cmd=run_cmd, env=env_root)
     elif target == "pi":
         if not npm_package or not candidate_version:

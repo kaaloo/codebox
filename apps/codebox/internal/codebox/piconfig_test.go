@@ -328,9 +328,9 @@ func TestPiGuestInstallScriptPinsTheRelease(t *testing.T) {
 	if !strings.Contains(script, "npm install --global --prefix") {
 		t.Fatalf("install script = %s", script)
 	}
-	// The install runs as the guest user, and the managed agent-vm template
-	// leaves npm's global prefix root-owned: a plain global install fails there
-	// with EACCES and Pi never launches. The prefix must stay user-owned.
+	// The install runs as the guest user, and guest images often leave npm's
+	// global prefix root-owned: a plain global install fails there with EACCES
+	// and Pi never launches. The prefix must stay user-owned.
 	if !strings.Contains(script, `--prefix "$HOME/.local"`) {
 		t.Fatalf("install script does not use a user-owned prefix: %s", script)
 	}

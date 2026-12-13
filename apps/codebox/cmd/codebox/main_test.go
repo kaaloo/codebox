@@ -25,14 +25,14 @@ func TestParseArgs(t *testing.T) {
 	}{
 		{"bare attaches", nil, "attach", "", false},
 		{"leading runtime flag attaches", []string{"--runtime", "microsandbox"}, "attach", "microsandbox", false},
-		{"agent-vm leading runtime flag", []string{"--runtime=agent-vm"}, "attach", "agent-vm", false},
+		{"other-rt leading runtime flag", []string{"--runtime=other-rt"}, "attach", "other-rt", false},
 		{"runtime flag then command", []string{"--runtime", "microsandbox", "start"}, "start", "microsandbox", false},
-		{"agent-vm command then runtime flag", []string{"start", "--runtime", "agent-vm"}, "start", "agent-vm", false},
+		{"other-rt command then runtime flag", []string{"start", "--runtime", "other-rt"}, "start", "other-rt", false},
 		{"command then runtime flag", []string{"start", "--runtime=microsandbox"}, "start", "microsandbox", false},
 		{"explicit start", []string{"start", "--runtime", "microsandbox"}, "start", "microsandbox", false},
 		{"stop", []string{"stop"}, "stop", "", false},
 		{"check", []string{"check"}, "check", "", false},
-		{"logs", []string{"logs", "--runtime", "agent-vm"}, "logs", "agent-vm", false},
+		{"logs", []string{"logs", "--runtime", "other-rt"}, "logs", "other-rt", false},
 		{"help", []string{"help"}, "help", "", false},
 		{"help flag", []string{"--help"}, "help", "", false},
 		{"version subcommand", []string{"version"}, "version", "", false},
@@ -62,7 +62,6 @@ func TestParseArgs(t *testing.T) {
 		wantHint string
 	}{
 		{"--microsandbox", "--runtime microsandbox"},
-		{"--agent-vm", "--runtime agent-vm"},
 	} {
 		_, err := parseArgs([]string{tc.arg})
 		if err == nil || !strings.Contains(err.Error(), tc.wantHint) {
@@ -595,7 +594,7 @@ func TestParseArgsRejectsCode(t *testing.T) {
 }
 
 func TestParseArgsRejectsUnknown(t *testing.T) {
-	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--agent-vm"}} {
+	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--unknown"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("parseArgs(%v): expected an error", args)
 		}
@@ -627,8 +626,8 @@ func TestParseArgsRejectsTart(t *testing.T) {
 func TestParseArgsConflictingRuntimes(t *testing.T) {
 	i18ntest.UseLocale(t, i18n.LocaleEnglish)
 	for _, args := range [][]string{
-		{"--runtime", "microsandbox", "--runtime", "agent-vm"},
-		{"--runtime=agent-vm", "--runtime=microsandbox"},
+		{"--runtime", "microsandbox", "--runtime", "other-rt"},
+		{"--runtime=other-rt", "--runtime=microsandbox"},
 	} {
 		_, err := parseArgs(args)
 		if err == nil || !strings.Contains(err.Error(), "Select exactly one runtime") {
@@ -909,11 +908,11 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 
 func TestRuntimeUsesMicrosandbox(t *testing.T) {
 	setupTestEnv(t)
-	t.Setenv("CODEBOX_RUNTIME", "agent-vm")
+	t.Setenv("CODEBOX_RUNTIME", "other-rt")
 	if runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("environment runtime should override the manifest")
 	}
-	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeAgentVM) {
+	if !runtimeUsesMicrosandbox("microsandbox", codebox.Runtime("other-rt")) {
 		t.Fatal("explicit runtime flag should override the environment")
 	}
 	t.Setenv("CODEBOX_RUNTIME", "")
@@ -929,12 +928,12 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	setupTestEnv(t)
 	t.Setenv("CODEBOX_ISOLATION", "")
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 9, Runtime: "agent-vm", Isolation: "backend"}
+	pm := codebox.ProjectManifest{SchemaVersion: 9, Runtime: "other-rt", Isolation: "backend"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
 	runtimeChoice, isolationChoice := projectRuntimeIsolation(root)
-	if runtimeChoice != codebox.RuntimeAgentVM || isolationChoice != codebox.IsolationBackend {
+	if runtimeChoice != codebox.Runtime("other-rt") || isolationChoice != codebox.IsolationBackend {
 		t.Fatalf("manifest choices = %q / %q", runtimeChoice, isolationChoice)
 	}
 

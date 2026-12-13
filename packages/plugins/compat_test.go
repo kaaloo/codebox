@@ -22,12 +22,12 @@ func fullFeaturedRuntime() fakeRuntimePlugin {
 	}
 }
 
-func plaintextRuntime() fakeRuntimePlugin {
+func minimalRuntime() fakeRuntimePlugin {
 	return fakeRuntimePlugin{
-		meta: PluginMeta{ID: "agent-vm", DisplayName: "agent-vm"},
+		meta: PluginMeta{ID: "minimal-rt", DisplayName: "Minimal"},
 		caps: RuntimeCapabilities{
 			WorkspaceMode:        WorkspaceMounted,
-			SecretTransport:      SecretTransportPlaintext,
+			SecretTransport:      SecretTransportProxy,
 			SupportsBackendMode:  true,
 			SupportsNonTTYStream: false,
 			SupportsHostLoopback: false,
@@ -186,7 +186,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "ACP rejected when runtime lacks NonTTY stream",
 			req: CompatibilityRequest{
-				Runtime: plaintextRuntime(),
+				Runtime: minimalRuntime(),
 				Agent:   fullFeaturedAgent(),
 				UseACP:  true,
 			},
@@ -225,7 +225,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "browser MCP rejected when runtime lacks browser image",
 			req: CompatibilityRequest{
-				Runtime:       plaintextRuntime(),
+				Runtime:       minimalRuntime(),
 				Agent:         fullFeaturedAgent(),
 				UseBrowserMCP: true,
 			},
@@ -234,7 +234,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "ports rejected when runtime lacks port forwarding",
 			req: CompatibilityRequest{
-				Runtime:  plaintextRuntime(),
+				Runtime:  minimalRuntime(),
 				Agent:    fullFeaturedAgent(),
 				HasPorts: true,
 			},
@@ -243,7 +243,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "egress policy rejected when runtime lacks support",
 			req: CompatibilityRequest{
-				Runtime:     plaintextRuntime(),
+				Runtime:     minimalRuntime(),
 				Agent:       fullFeaturedAgent(),
 				NetworkMode: NetworkModeRegistries,
 			},
@@ -252,7 +252,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "host loopback rejected via LocalPort",
 			req: CompatibilityRequest{
-				Runtime: plaintextRuntime(),
+				Runtime: minimalRuntime(),
 				Agent:   fullFeaturedAgent(),
 				Endpoints: []InferenceEndpoint{
 					{InstanceID: "ollama", Kind: "local", Protocol: ProtocolOpenAICompletions, LocalPort: 11434},
@@ -263,7 +263,7 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 		{
 			name: "host loopback rejected via ProviderCaps",
 			req: CompatibilityRequest{
-				Runtime:      plaintextRuntime(),
+				Runtime:      minimalRuntime(),
 				Agent:        fullFeaturedAgent(),
 				ProviderCaps: map[string]ProviderCapabilities{"local": {RequiresHostLoop: true}},
 				Endpoints: []InferenceEndpoint{
@@ -284,14 +284,13 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 			wantSub: "protocol \"anthropic-messages\"",
 		},
 		{
-			name: "plaintext runtime requires acknowledgement when provider uses API key",
+			name: "plaintext secret transport rejected",
 			req: CompatibilityRequest{
-				Runtime:                      plaintextRuntime(),
-				Agent:                        fullFeaturedAgent(),
-				Endpoints:                    []InferenceEndpoint{openAIEndpoint},
-				GuestCredentialsAcknowledged: false,
+				Runtime:   runtimeWithTransport("plaintext"),
+				Agent:     fullFeaturedAgent(),
+				Endpoints: []InferenceEndpoint{openAIEndpoint},
 			},
-			wantSub: "--acknowledge-guest-credentials",
+			wantSub: "unsupported secret transport",
 		},
 		{
 			name: "selected model missing instance prefix",
@@ -414,24 +413,39 @@ func TestValidateCompatibilityMatrixFailures(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("agent without RequiresReliableToolStream should allow flagged model: %v", err)
 	}
+}
 
-	// Plaintext runtime succeeds once acknowledged, or when no endpoint requires a key.
-	if err := ValidateCompatibility(CompatibilityRequest{
-		Runtime:                      plaintextRuntime(),
-		Agent:                        fullFeaturedAgent(),
-		Endpoints:                    []InferenceEndpoint{openAIEndpoint},
-		GuestCredentialsAcknowledged: true,
-	}); err != nil {
-		t.Fatalf("acknowledged plaintext runtime should succeed: %v", err)
+func runtimeWithTransport(mode SecretTransportMode) fakeRuntimePlugin {
+	rt := fullFeaturedRuntime()
+	rt.meta = PluginMeta{ID: "transport-rt", DisplayName: "Transport"}
+	rt.caps.SecretTransport = mode
+	return rt
+}
+
+// TestValidateCompatibilityRejectsNonProxyTransport proves the compatibility
+// matrix fails closed for any secret transport other than the host-side proxy,
+// even when no endpoint requires a key, so a runtime that bypassed registry
+// validation can never deliver a secret value into a sandbox guest.
+func TestValidateCompatibilityRejectsNonProxyTransport(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []SecretTransportMode{"", "plaintext", "file", "env", "PROXY", " proxy"} {
+		for _, endpoints := range [][]InferenceEndpoint{
+			nil,
+			{{InstanceID: "keyless", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions}},
+			{{InstanceID: "keyed", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions, RequiresKey: true}},
+		} {
+			err := ValidateCompatibility(CompatibilityRequest{
+				Runtime:   runtimeWithTransport(mode),
+				Agent:     fullFeaturedAgent(),
+				Endpoints: endpoints,
+			})
+			if err == nil || !strings.Contains(err.Error(), "unsupported secret transport") {
+				t.Fatalf("transport %q with %d endpoint(s): err = %v, want unsupported secret transport", mode, len(endpoints), err)
+			}
+		}
 	}
-	if err := ValidateCompatibility(CompatibilityRequest{
-		Runtime: plaintextRuntime(),
-		Agent:   fullFeaturedAgent(),
-		Endpoints: []InferenceEndpoint{
-			{InstanceID: "keyless", Kind: "openai-compatible", Protocol: ProtocolOpenAICompletions, RequiresKey: false},
-		},
-		GuestCredentialsAcknowledged: false,
-	}); err != nil {
-		t.Fatalf("plaintext runtime with keyless endpoint should not require ack: %v", err)
+	if err := ValidateCompatibility(CompatibilityRequest{Runtime: runtimeWithTransport(SecretTransportProxy), Agent: fullFeaturedAgent()}); err != nil {
+		t.Fatalf("proxy transport must stay accepted: %v", err)
 	}
 }

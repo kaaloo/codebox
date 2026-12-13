@@ -800,7 +800,7 @@ func wizardValidateIsolationChoice(reg *plugins.Registry, value string, answers 
 }
 
 // wizardRuntimeOrderForOS lists RuntimePlugins from reg that support goos in
-// deterministic wizard order: build default first, agent-vm second, then any
+// deterministic wizard order: build default first, microsandbox next, then any
 // additional/synthetic runtime plugins sorted by ID.
 func wizardRuntimeOrderForOS(reg *plugins.Registry, goos string) []plugins.RuntimePlugin {
 	reg = wizardRegistryOrDefault(reg)
@@ -825,8 +825,6 @@ func wizardRuntimeOrderForOS(reg *plugins.Registry, goos string) []plugins.Runti
 		switch id {
 		case string(codebox.RuntimeMicrosandbox):
 			return 1
-		case string(codebox.RuntimeAgentVM):
-			return 2
 		default:
 			return 10
 		}
@@ -869,8 +867,6 @@ func wizardRuntimeOptionsForOS(reg *plugins.Registry, goos string) []huh.Option[
 			if meta.ID == defaultID {
 				label = ui18n.T("wizplugin.runtime.microsandbox_recommended")
 			}
-		case string(codebox.RuntimeAgentVM):
-			label = ui18n.T("wizplugin.runtime.agentvm_experimental")
 		default:
 			if meta.ID == defaultID {
 				label = ui18n.Tf("wizplugin.recommended_suffix", map[string]any{"Label": label})
@@ -892,8 +888,6 @@ func wizardRuntimeDisplayName(reg *plugins.Registry, rt codebox.Runtime) string 
 	switch codebox.Runtime(trimmed) {
 	case codebox.RuntimeMicrosandbox:
 		return "Microsandbox"
-	case codebox.RuntimeAgentVM:
-		return "agent-vm"
 	}
 	reg = wizardRegistryOrDefault(reg)
 	if reg != nil {
@@ -908,9 +902,8 @@ func wizardRuntimeDisplayName(reg *plugins.Registry, rt codebox.Runtime) string 
 
 func wizardValidateRuntimeID(reg *plugins.Registry, raw string) (codebox.Runtime, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "--microsandbox" || trimmed == "--agent-vm" {
-		target := strings.TrimPrefix(trimmed, "--")
-		return "", errors.New(ui18n.Tf("wizplugin.err.removed_runtime_flag", map[string]any{"Flag": trimmed, "Target": target}))
+	if strings.HasPrefix(trimmed, "--") {
+		return "", errors.New(ui18n.Tf("wizplugin.err.removed_runtime_flag", map[string]any{"Flag": trimmed, "Target": string(codebox.RuntimeMicrosandbox)}))
 	}
 	if trimmed == "" {
 		return wizardDefaultRuntime(reg), nil
@@ -928,9 +921,6 @@ func wizardValidateRuntimeID(reg *plugins.Registry, raw string) (codebox.Runtime
 					"Platforms": strings.Join(rt.Meta().Platforms, "/"),
 				}))
 			}
-		}
-		if trimmed == string(codebox.RuntimeAgentVM) && reg.GOOS() == "windows" {
-			return "", errors.New(ui18n.Tf("wizplugin.err.agentvm_macos_linux_only", map[string]any{"Default": wizardDefaultRuntime(reg)}))
 		}
 		available := wizardRuntimeOrderForOS(reg, reg.GOOS())
 		ids := make([]string, 0, len(available))
@@ -959,9 +949,7 @@ func wizardRuntimeNotice(ctx context.Context, reg *plugins.Registry, rt codebox.
 	}
 	if p != nil {
 		if p.Capabilities().WorkspaceMode == plugins.WorkspaceMounted {
-			if p.Meta().ID == string(codebox.RuntimeAgentVM) {
-				lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
-			} else if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
+			if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
 				lines = append(lines, notice)
 			} else {
 				lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
@@ -969,13 +957,11 @@ func wizardRuntimeNotice(ctx context.Context, reg *plugins.Registry, rt codebox.
 		} else if notice := strings.TrimSpace(p.Meta().TrustNotice); notice != "" {
 			lines = append(lines, notice)
 		}
-	} else if rt == codebox.RuntimeAgentVM {
-		lines = append(lines, ui18n.T("wizplugin.runtime.mounted_warning"))
 	}
 
 	var installed bool
 	var hint string
-	if p != nil && rt != codebox.RuntimeMicrosandbox && rt != codebox.RuntimeAgentVM {
+	if p != nil && rt != codebox.RuntimeMicrosandbox {
 		if ctx == nil {
 			ctx = context.Background()
 		}
@@ -1054,7 +1040,7 @@ func promptInitPluginConfigFields(ctx context.Context, meta plugins.PluginMeta, 
 }
 
 func isBuiltinRuntimeID(id string) bool {
-	return id == string(codebox.RuntimeMicrosandbox) || id == string(codebox.RuntimeAgentVM)
+	return id == string(codebox.RuntimeMicrosandbox)
 }
 
 func isBuiltinAgentID(id string) bool {

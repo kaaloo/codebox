@@ -17,7 +17,6 @@ use (
 	./plugins/provider/local
 	./plugins/provider/mistral
 	./plugins/provider/openaicompat
-	./plugins/runtime/agentvm
 	./plugins/runtime/microsandbox
 	./plugins/secret-source/gateway
 	./plugins/secret-source/local

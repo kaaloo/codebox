@@ -381,31 +381,18 @@ func TestBuildCoreLaunchContextMapsRuntimeConfigsAndSingletonVMName(t *testing.T
 	cfg := codebox.Config{
 		CPUs:            4,
 		MemoryMB:        4096,
-		AgentVMTemplate: "agent-vm-base",
-		AgentVMVM:       "opencode-custom",
-		AgentVMCPUs:     2,
-		AgentVMMemoryGB: 4,
-		AgentVMDiskGB:   20,
 		Ports:           []codebox.PortMapping{{Host: 8080, Guest: 3000}},
 		PortsConfigured: true,
 		Isolation:       codebox.IsolationFull,
 		NetworkMode:     codebox.NetworkModeStrict,
 	}
 
-	// Project-scoped run leaves agent-vm vmName empty so ManagedVMName(instance) applies.
 	projCtx, err := buildCoreLaunchContext(inv, cfg, "synthetic-vm", "codebox-demo-1234", "demo", "/repo/demo", codebox.ManagedOverlay{Model: "openai-compatible/gpt-4.1"})
 	if err != nil {
 		t.Fatalf("buildCoreLaunchContext(project): %v", err)
 	}
 	if projCtx.InstanceName != "codebox-demo-1234" || projCtx.ProjectName != "demo" {
 		t.Fatalf("unexpected identity: %+v", projCtx)
-	}
-	var avmProj map[string]any
-	if err := json.Unmarshal(projCtx.RuntimeConfigs["agent-vm"], &avmProj); err != nil {
-		t.Fatalf("unmarshal agent-vm config: %v", err)
-	}
-	if _, hasVM := avmProj["vmName"]; hasVM {
-		t.Fatalf("project-scoped agent-vm config must not hardcode singleton vmName, got %v", avmProj)
 	}
 	var synthCfg map[string]any
 	if err := json.Unmarshal(projCtx.RuntimeConfigs["synthetic-vm"], &synthCfg); err != nil {
@@ -415,20 +402,13 @@ func TestBuildCoreLaunchContextMapsRuntimeConfigsAndSingletonVMName(t *testing.T
 		t.Fatalf("synthetic-vm config = %v, want tier=fast", synthCfg)
 	}
 
-	// Singleton run (instance == "") sets InstanceName="codebox-sandbox" and passes agent-vm vmName explicitly.
+	// Singleton run (instance == "") sets InstanceName="codebox-sandbox".
 	singleCtx, err := buildCoreLaunchContext(inv, cfg, "", "", "", ".", codebox.ManagedOverlay{})
 	if err != nil {
 		t.Fatalf("buildCoreLaunchContext(singleton): %v", err)
 	}
 	if singleCtx.InstanceName != "codebox-sandbox" {
 		t.Fatalf("singleton InstanceName = %q, want codebox-sandbox", singleCtx.InstanceName)
-	}
-	var avmSingle map[string]any
-	if err := json.Unmarshal(singleCtx.RuntimeConfigs["agent-vm"], &avmSingle); err != nil {
-		t.Fatalf("unmarshal singleton agent-vm config: %v", err)
-	}
-	if avmSingle["vmName"] != "opencode-custom" {
-		t.Fatalf("singleton agent-vm vmName = %v, want opencode-custom", avmSingle["vmName"])
 	}
 }
 
@@ -498,41 +478,21 @@ func TestAuthRemoveRoutesThroughCoreRevokerWithCustomRuntimePlugins(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 1. Plaintext runtime running an instance blocks fail-closed BEFORE mutating
-	// proxy runtime or deleting the credential from the host store.
+	// Proxy runtime revokes live and the credential is removed from the host store.
 	proxyRT := newSyntheticRuntimePlugin("proxy-rt", plugins.SecretTransportProxy)
 	proxyRT.revokeResult = plugins.RevokeResult{
 		LiveRevoked: []string{"proj-1"},
 		RevokedEnvs: []string{"OPENAI_COMPATIBLE_API_KEY"},
 	}
-	plainRT := newSyntheticRuntimePlugin("plain-rt", plugins.SecretTransportPlaintext)
-	plainRT.revokeResult = plugins.RevokeResult{BlockedInstances: []string{"opencode-proj-1"}}
 
-	regBlocked := buildSyntheticRegistry(t, proxyRT, plainRT)
-	invBlocked := InvocationContext{Registry: regBlocked, ExplicitStore: "file", Fallback: true}
-	code, err := authRemoveCmdWithInvocation(invBlocked, []string{"openai-compatible"})
-	if code != 1 || err == nil {
-		t.Fatalf("authRemove with blocking plaintext runtime = (%d, %v), want (1, error)", code, err)
-	}
-	var blocked *plugins.ErrRevocationBlocked
-	if !errors.As(err, &blocked) {
-		t.Fatalf("expected *plugin.ErrRevocationBlocked, got %T: %v", err, err)
-	}
-	if len(proxyRT.revokeLiveCalls) != 0 {
-		t.Fatalf("proxy runtime must NOT be mutated when plaintext runtime blocks, got %d live calls", len(proxyRT.revokeLiveCalls))
-	}
-	if _, gerr := fsStore.Get(context.Background(), codebox.CredentialOpenAICompatible); gerr != nil {
-		t.Fatalf("credential must remain in host store when revocation is blocked: %v", gerr)
-	}
-
-	// 2. When plaintext runtime does not block, proxy runtime revokes live and the
-	// credential is removed from the host store.
-	plainRT.revokeResult = plugins.RevokeResult{}
+	reg := buildSyntheticRegistry(t, proxyRT)
+	inv := InvocationContext{Registry: reg, ExplicitStore: "file", Fallback: true}
+	var code int
 	out := captureStdout(t, func() {
-		code, err = authRemoveCmdWithInvocation(invBlocked, []string{"openai-compatible"})
+		code, err = authRemoveCmdWithInvocation(inv, []string{"openai-compatible"})
 	})
 	if code != 0 || err != nil {
-		t.Fatalf("authRemove when unblocked = (%d, %v), want (0, nil)", code, err)
+		t.Fatalf("authRemove = (%d, %v), want (0, nil)", code, err)
 	}
 	if len(proxyRT.revokeLiveCalls) != 1 || proxyRT.revokeLiveCalls[0].Store != "file" {
 		t.Fatalf("expected 1 live revoke call on proxy runtime with store=file, got %+v", proxyRT.revokeLiveCalls)
@@ -555,11 +515,8 @@ func TestCmdCodeboxUsesZeroLegacyDispatcherConstructors(t *testing.T) {
 		"NewDispatcherWith":                 true,
 		"NewMicrosandboxRuntime":            true,
 		"NewMicrosandboxRuntimeForInstance": true,
-		"NewAgentVM":                        true,
-		"NewAgentVMForInstance":             true,
 		"Dispatcher":                        true,
 		"MicrosandboxRuntime":               true,
-		"AgentVM":                           true,
 		"Backend":                           true,
 	}
 
@@ -790,9 +747,7 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")
 
 	msbRT := newSyntheticRuntimePlugin(string(codebox.RuntimeMicrosandbox), plugins.SecretTransportProxy)
-	avmRT := newSyntheticRuntimePlugin(string(codebox.RuntimeAgentVM), plugins.SecretTransportPlaintext)
-	avmRT.workspaceMode = plugins.WorkspaceMounted
-	reg := buildSyntheticRegistry(t, msbRT, avmRT)
+	reg := buildSyntheticRegistry(t, msbRT)
 	inv := InvocationContext{Registry: reg}
 
 	cases := []struct {
@@ -837,13 +792,6 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 			env:       map[string]string{"CODEBOX_NETWORK": "invalid-mode"},
 			wantSub:   "CODEBOX_NETWORK",
 		},
-		{
-			name:      "invalid-agentvm-memory-blocks-agentvm-start",
-			runtimeID: string(codebox.RuntimeAgentVM),
-			args:      []string{"start", "--runtime", "agent-vm", "--acknowledge-guest-credentials"},
-			env:       map[string]string{"AGENT_VM_MEMORY_GB": "oops"},
-			wantSub:   "AGENT_VM_MEMORY_GB",
-		},
 	}
 
 	for _, tc := range cases {
@@ -853,15 +801,13 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 			}
 			msbRT.started = nil
 			msbRT.recreated = nil
-			avmRT.started = nil
-			avmRT.recreated = nil
 			code, err := runWithInvocation(inv, tc.args)
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("runWithInvocation(%v) = (%d, %v), want error mentioning %q", tc.args, code, err, tc.wantSub)
 			}
-			if len(msbRT.started) != 0 || len(msbRT.recreated) != 0 || len(avmRT.started) != 0 || len(avmRT.recreated) != 0 {
-				t.Fatalf("runtime must not start or recreate on deferred config error: msb=(%v,%v) avm=(%v,%v)",
-					msbRT.started, msbRT.recreated, avmRT.started, avmRT.recreated)
+			if len(msbRT.started) != 0 || len(msbRT.recreated) != 0 {
+				t.Fatalf("runtime must not start or recreate on deferred config error: msb=(%v,%v)",
+					msbRT.started, msbRT.recreated)
 			}
 		})
 	}
@@ -875,7 +821,7 @@ func TestLaunchRejectsDeferredConfigErrorsBeforeRuntimeStartOrRecreate(t *testin
 }
 
 func TestResolveSealedWorkspaceRuntimeIDLocalizedErrors(t *testing.T) {
-	mounted := newSyntheticRuntimePlugin("mounted-vm", plugins.SecretTransportPlaintext)
+	mounted := newSyntheticRuntimePlugin("mounted-vm", plugins.SecretTransportProxy)
 	mounted.workspaceMode = plugins.WorkspaceMounted
 	reg := buildSyntheticRegistry(t, mounted)
 

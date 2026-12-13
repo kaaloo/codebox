@@ -1,5 +1,5 @@
 // Command codebox is a single Go binary that replaces the original justfile.
-// It manages an OpenCode or Pi sandbox in Microsandbox or agent-vm.
+// It manages an OpenCode or Pi sandbox in Microsandbox.
 package main
 
 import (
@@ -306,7 +306,6 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 	}
 
 	cfg := codebox.LoadConfigEnvQuiet()
-	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
 	if parsed.networkMode != "" {
 		mode, err := codebox.ParseNetworkMode(parsed.networkMode)
 		if err != nil {
@@ -726,7 +725,7 @@ func runWithInvocation(baseInv InvocationContext, args []string) (int, error) {
 }
 
 // forwardGlobalInitArgs prepends explicit global plugin/mode flags parsed
-// before the `init` subcommand (such as `codebox --agent pi --runtime agent-vm
+// before the `init` subcommand (such as `codebox --agent pi --runtime microsandbox
 // init --root /repo --yes`) so flag order never silently changes the persisted
 // manifest.
 func forwardGlobalInitArgs(parsed parsedArgs) []string {
@@ -808,16 +807,15 @@ func validateLaunchCompatibility(reg *plugins.Registry, rtPlugin plugins.Runtime
 		return wrapLocalizedError(ui18n.Tf("cli.err.resolve_providers", map[string]any{"Err": err}), err)
 	}
 	return plugins.ValidateCompatibility(plugins.CompatibilityRequest{
-		Runtime:                      rtPlugin,
-		Agent:                        agPlugin,
-		ProviderCaps:                 providerCaps,
-		Endpoints:                    endpoints,
-		Isolation:                    plugins.Isolation(cfg.Isolation),
-		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
-		UseACP:                       action == "acp",
-		UseRemoteMCP:                 len(mcpSelection) > 0,
-		HasPorts:                     len(cfg.Ports) > 0,
-		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
+		Runtime:      rtPlugin,
+		Agent:        agPlugin,
+		ProviderCaps: providerCaps,
+		Endpoints:    endpoints,
+		Isolation:    plugins.Isolation(cfg.Isolation),
+		NetworkMode:  plugins.NetworkMode(cfg.NetworkMode.Effective()),
+		UseACP:       action == "acp",
+		UseRemoteMCP: len(mcpSelection) > 0,
+		HasPorts:     len(cfg.Ports) > 0,
 	})
 }
 
@@ -1058,11 +1056,8 @@ type parsedArgs struct {
 	stopAll bool
 	// follow records the explicit logs --follow flag. Finite output is the
 	// default so pipes and one-shot diagnostics always terminate.
-	follow bool
-	// ackGuestCreds records --acknowledge-guest-credentials (P09): required
-	// to start a plaintext-credential runtime such as agent-vm.
-	ackGuestCreds bool
-	version       bool
+	follow  bool
+	version bool
 	// configArgs holds the words after the config command.
 	configArgs []string
 	portsArgs  []string
@@ -1135,9 +1130,8 @@ func parseArgs(args []string) (parsedArgs, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--microsandbox" || a == "--agent-vm":
-			target := strings.TrimPrefix(a, "--")
-			return p, errors.New(ui18n.Tf("cli.err.removed_runtime_flag", map[string]any{"Flag": a, "Target": target}))
+		case a == "--microsandbox":
+			return p, errors.New(ui18n.Tf("cli.err.removed_runtime_flag", map[string]any{"Flag": a, "Target": string(codebox.RuntimeMicrosandbox)}))
 		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
 			value, err := consumeFlagValue(args, &i, "--runtime", ui18n.T("cli.err.runtime_flag_missing"))
 			if err != nil {
@@ -1207,8 +1201,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 				return p, errors.New(ui18n.T("cli.err.follow_duplicate"))
 			}
 			p.follow = true
-		case a == "--acknowledge-guest-credentials":
-			p.ackGuestCreds = true
 		case a == "config" && !actionSet:
 			p.action = "config"
 			actionSet = true
@@ -2399,12 +2391,6 @@ type runtimePluginResourceConfig struct {
 	Ports        *[]codebox.PortMapping `json:"ports"`
 	GuestImage   string                 `json:"guestImage"`
 	BrowserImage string                 `json:"browserImage"`
-	// agent-vm fields
-	Template string `json:"template"`
-	VM       string `json:"vm"`
-	Image    string `json:"image"`
-	MemoryGB int    `json:"memoryGB"`
-	DiskGB   int    `json:"diskGB"`
 }
 
 func envIsSetNonEmpty(name string) bool {
@@ -2433,85 +2419,51 @@ func userDefaultRuntimeConfig(effectiveRuntime codebox.Runtime) (runtimePluginRe
 
 // applyRuntimePluginConfigLayer merges a user-level or project-level
 // runtime.config block into cfg without overriding explicit environment
-// variables. Security-sensitive host fields (guestImage, browserImage,
-// agent-vm template/image/vm) are accepted only from host-owned user settings
+// variables. Security-sensitive host fields (guestImage, browserImage) are
+// accepted only from host-owned user settings
 // (allowHostOwned=true), never from a repository-controlled project manifest.
 // Network egress mode remains strictly transient (--network / CODEBOX_NETWORK).
 func applyRuntimePluginConfigLayer(cfg codebox.Config, effectiveRuntime codebox.Runtime, rc runtimePluginResourceConfig, sourceLabel string, allowHostOwned bool) (codebox.Config, error) {
-	switch effectiveRuntime {
-	case codebox.RuntimeAgentVM:
-		if allowHostOwned {
-			if !envIsSetNonEmpty("AGENT_VM_TEMPLATE") && strings.TrimSpace(rc.Template) != "" {
-				cfg.AgentVMTemplate = strings.TrimSpace(rc.Template)
-			}
-			if !envIsSetNonEmpty("AGENT_VM_VM") && strings.TrimSpace(rc.VM) != "" {
-				cfg.AgentVMVM = strings.TrimSpace(rc.VM)
-			}
-			if !envIsSetNonEmpty("AGENT_VM_IMAGE") && strings.TrimSpace(rc.Image) != "" {
-				cfg.AgentVMImage = strings.TrimSpace(rc.Image)
-			}
+	if rc.Ports != nil {
+		if err := codebox.ValidatePortMappings(*rc.Ports); err != nil {
+			return cfg, wrapLocalizedError(ui18n.Tf("cli.err.ports_invalid_source", map[string]any{"Source": sourceLabel, "Err": err}), err)
 		}
-		if !envIsSetNonEmpty("AGENT_VM_CPUS") && rc.CPUs != 0 {
-			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
-				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_cpus_range", map[string]any{"Source": sourceLabel, "CPUs": rc.CPUs, "Max": codebox.MaxSandboxCPUs}))
-			}
-			cfg.AgentVMCPUs = rc.CPUs
+		if len(*rc.Ports) == 0 {
+			cfg.Ports = nil
+		} else {
+			cfg.Ports = append([]codebox.PortMapping(nil), (*rc.Ports)...)
 		}
-		if !envIsSetNonEmpty("AGENT_VM_MEMORY_GB") && rc.MemoryGB != 0 {
-			if rc.MemoryGB < 0 {
-				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_memory_negative", map[string]any{"Source": sourceLabel, "MemoryGB": rc.MemoryGB}))
-			}
-			cfg.AgentVMMemoryGB = rc.MemoryGB
-		}
-		if !envIsSetNonEmpty("AGENT_VM_DISK_GB") && rc.DiskGB != 0 {
-			if rc.DiskGB < 0 {
-				return cfg, errors.New(ui18n.Tf("cli.err.agentvm_disk_negative", map[string]any{"Source": sourceLabel, "DiskGB": rc.DiskGB}))
-			}
-			cfg.AgentVMDiskGB = rc.DiskGB
-		}
-		return cfg, nil
-	default:
-		if rc.Ports != nil {
-			if err := codebox.ValidatePortMappings(*rc.Ports); err != nil {
-				return cfg, wrapLocalizedError(ui18n.Tf("cli.err.ports_invalid_source", map[string]any{"Source": sourceLabel, "Err": err}), err)
-			}
-			if len(*rc.Ports) == 0 {
-				cfg.Ports = nil
-			} else {
-				cfg.Ports = append([]codebox.PortMapping(nil), (*rc.Ports)...)
-			}
-			cfg.PortsConfigured = true
-		}
-		if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
-			if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
-				return cfg, errors.New(ui18n.Tf("cli.err.sandbox_cpus_range", map[string]any{"Source": sourceLabel, "CPUs": rc.CPUs, "Max": codebox.MaxSandboxCPUs}))
-			}
-			cfg.CPUs = rc.CPUs
-		}
-		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") && rc.MemoryMB != 0 {
-			if rc.MemoryMB < 0 || rc.MemoryMB > codebox.MaxSandboxMemoryMB {
-				return cfg, errors.New(ui18n.Tf("cli.err.sandbox_memory_range", map[string]any{"Source": sourceLabel, "MemoryMB": rc.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
-			}
-			cfg.MemoryMB = rc.MemoryMB
-		}
-		if allowHostOwned {
-			if !envIsSetNonEmpty("CODEBOX_GUEST_IMAGE") && strings.TrimSpace(rc.GuestImage) != "" {
-				img := strings.TrimSpace(rc.GuestImage)
-				if !strings.Contains(img, "@sha256:") {
-					return cfg, errors.New(ui18n.Tf("cli.err.user_guest_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
-				}
-				cfg.GuestImage = img
-			}
-			if !envIsSetNonEmpty("CODEBOX_BROWSER_IMAGE") && strings.TrimSpace(rc.BrowserImage) != "" {
-				img := strings.TrimSpace(rc.BrowserImage)
-				if !strings.Contains(img, "@sha256:") {
-					return cfg, errors.New(ui18n.Tf("cli.err.user_browser_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
-				}
-				cfg.BrowserImage = img
-			}
-		}
-		return cfg, nil
+		cfg.PortsConfigured = true
 	}
+	if !envIsSetNonEmpty("CODEBOX_CPUS") && rc.CPUs != 0 {
+		if rc.CPUs < 0 || rc.CPUs > codebox.MaxSandboxCPUs {
+			return cfg, errors.New(ui18n.Tf("cli.err.sandbox_cpus_range", map[string]any{"Source": sourceLabel, "CPUs": rc.CPUs, "Max": codebox.MaxSandboxCPUs}))
+		}
+		cfg.CPUs = rc.CPUs
+	}
+	if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") && rc.MemoryMB != 0 {
+		if rc.MemoryMB < 0 || rc.MemoryMB > codebox.MaxSandboxMemoryMB {
+			return cfg, errors.New(ui18n.Tf("cli.err.sandbox_memory_range", map[string]any{"Source": sourceLabel, "MemoryMB": rc.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
+		}
+		cfg.MemoryMB = rc.MemoryMB
+	}
+	if allowHostOwned {
+		if !envIsSetNonEmpty("CODEBOX_GUEST_IMAGE") && strings.TrimSpace(rc.GuestImage) != "" {
+			img := strings.TrimSpace(rc.GuestImage)
+			if !strings.Contains(img, "@sha256:") {
+				return cfg, errors.New(ui18n.Tf("cli.err.user_guest_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
+			}
+			cfg.GuestImage = img
+		}
+		if !envIsSetNonEmpty("CODEBOX_BROWSER_IMAGE") && strings.TrimSpace(rc.BrowserImage) != "" {
+			img := strings.TrimSpace(rc.BrowserImage)
+			if !strings.Contains(img, "@sha256:") {
+				return cfg, errors.New(ui18n.Tf("cli.err.user_browser_image_unpinned", map[string]any{"Image": strconv.Quote(img)}))
+			}
+			cfg.BrowserImage = img
+		}
+	}
+	return cfg, nil
 }
 
 // applyProjectSandboxResources applies the user defaults.runtime.config and
@@ -2571,24 +2523,22 @@ func applySandboxResourcesForRuntime(cfg codebox.Config, effectiveRuntime codebo
 	// other out-of-range value — negative, or above what the runtime can
 	// carry — is reported rather than ignored: a hand-edited manifest should
 	// fail loudly on both sides of the range, not just above it.
-	if effectiveRuntime != codebox.RuntimeAgentVM {
-		if !envIsSetNonEmpty("CODEBOX_CPUS") {
-			switch {
-			case pm.CPUs == 0:
-			case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
-				return cfg, errors.New(ui18n.Tf("cli.err.manifest_cpus_range", map[string]any{"CPUs": pm.CPUs, "Max": codebox.MaxSandboxCPUs}))
-			default:
-				cfg.CPUs = pm.CPUs
-			}
+	if !envIsSetNonEmpty("CODEBOX_CPUS") {
+		switch {
+		case pm.CPUs == 0:
+		case pm.CPUs < 0 || pm.CPUs > codebox.MaxSandboxCPUs:
+			return cfg, errors.New(ui18n.Tf("cli.err.manifest_cpus_range", map[string]any{"CPUs": pm.CPUs, "Max": codebox.MaxSandboxCPUs}))
+		default:
+			cfg.CPUs = pm.CPUs
 		}
-		if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") {
-			switch {
-			case pm.MemoryMB == 0:
-			case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
-				return cfg, errors.New(ui18n.Tf("cli.err.manifest_memory_range", map[string]any{"MemoryMB": pm.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
-			default:
-				cfg.MemoryMB = pm.MemoryMB
-			}
+	}
+	if !envIsSetNonEmpty("CODEBOX_MEMORY_MB") {
+		switch {
+		case pm.MemoryMB == 0:
+		case pm.MemoryMB < 0 || pm.MemoryMB > codebox.MaxSandboxMemoryMB:
+			return cfg, errors.New(ui18n.Tf("cli.err.manifest_memory_range", map[string]any{"MemoryMB": pm.MemoryMB, "Max": codebox.MaxSandboxMemoryMB}))
+		default:
+			cfg.MemoryMB = pm.MemoryMB
 		}
 	}
 	return cfg, nil

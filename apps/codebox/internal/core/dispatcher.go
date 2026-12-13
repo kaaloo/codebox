@@ -26,37 +26,36 @@ const (
 // by Core's Dispatcher to validate cross-axis compatibility, resolve conflicts,
 // boot/reconcile sandboxes, install managed status bars, and launch agents.
 type ProjectLaunchContext struct {
-	RuntimeID                    string
-	AgentID                      string
-	InstanceName                 string
-	ProjectName                  string
-	ProjectRoot                  string
-	StateDir                     string
-	Isolation                    plugins.Isolation
-	NetworkMode                  plugins.NetworkMode
-	RuntimeConfigs               map[string]json.RawMessage
-	AgentConfig                  json.RawMessage
-	Endpoints                    []plugins.InferenceEndpoint
-	ProviderCaps                 map[string]plugins.ProviderCapabilities
-	SelectedModel                string
-	MCPConnectors                []plugins.MCPConnector
-	BrowserMCPs                  []plugins.BrowserMCP
-	ResolvedBindings             []plugins.ResolvedSecretBinding
-	BindingsUnresolvedError      error
-	Ports                        []plugins.PortMapping
-	PortsConfigured              bool
-	BackendPort                  int
-	BackendUsername              string
-	BackendPassword              string
-	GitName                      string
-	GitEmail                     string
-	GitHubOrigin                 string
-	CredentialRevision           string
-	CredentialGeneration         string
-	BoundCredentialEntries       []string
-	StartTimeout                 time.Duration
-	UseACP                       bool
-	GuestCredentialsAcknowledged bool
+	RuntimeID               string
+	AgentID                 string
+	InstanceName            string
+	ProjectName             string
+	ProjectRoot             string
+	StateDir                string
+	Isolation               plugins.Isolation
+	NetworkMode             plugins.NetworkMode
+	RuntimeConfigs          map[string]json.RawMessage
+	AgentConfig             json.RawMessage
+	Endpoints               []plugins.InferenceEndpoint
+	ProviderCaps            map[string]plugins.ProviderCapabilities
+	SelectedModel           string
+	MCPConnectors           []plugins.MCPConnector
+	BrowserMCPs             []plugins.BrowserMCP
+	ResolvedBindings        []plugins.ResolvedSecretBinding
+	BindingsUnresolvedError error
+	Ports                   []plugins.PortMapping
+	PortsConfigured         bool
+	BackendPort             int
+	BackendUsername         string
+	BackendPassword         string
+	GitName                 string
+	GitEmail                string
+	GitHubOrigin            string
+	CredentialRevision      string
+	CredentialGeneration    string
+	BoundCredentialEntries  []string
+	StartTimeout            time.Duration
+	UseACP                  bool
 }
 
 // DispatcherOption customizes a core.Dispatcher (for CLI prompts, security
@@ -273,7 +272,7 @@ func (d *Dispatcher) buildRenderInput() plugins.AgentRenderInput {
 }
 
 // ValidateCompatibility runs the cross-axis capability negotiation matrix
-// (Runtime × Agent × Providers × Isolation × Network × ACP × MCP × Plaintext)
+// (Runtime × Agent × Providers × Isolation × Network × ACP × MCP × secret transport)
 // plus the selected agent's own ValidateSelection check.
 func (d *Dispatcher) ValidateCompatibility(runtimeID string) error {
 	return d.validateCompatibility(runtimeID, d.launch.UseACP)
@@ -289,18 +288,17 @@ func (d *Dispatcher) validateCompatibility(runtimeID string, useACP bool) error 
 		return err
 	}
 	req := plugins.CompatibilityRequest{
-		Runtime:                      rt,
-		Agent:                        agent,
-		ProviderCaps:                 d.providerCapsMap(),
-		Endpoints:                    d.launch.Endpoints,
-		SelectedModel:                d.launch.SelectedModel,
-		Isolation:                    d.effectiveIsolation(),
-		NetworkMode:                  d.effectiveNetworkMode(),
-		UseACP:                       useACP,
-		UseRemoteMCP:                 len(d.launch.MCPConnectors) > 0,
-		UseBrowserMCP:                len(d.launch.BrowserMCPs) > 0,
-		HasPorts:                     d.launch.PortsConfigured && len(d.launch.Ports) > 0,
-		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
+		Runtime:       rt,
+		Agent:         agent,
+		ProviderCaps:  d.providerCapsMap(),
+		Endpoints:     d.launch.Endpoints,
+		SelectedModel: d.launch.SelectedModel,
+		Isolation:     d.effectiveIsolation(),
+		NetworkMode:   d.effectiveNetworkMode(),
+		UseACP:        useACP,
+		UseRemoteMCP:  len(d.launch.MCPConnectors) > 0,
+		UseBrowserMCP: len(d.launch.BrowserMCPs) > 0,
+		HasPorts:      d.launch.PortsConfigured && len(d.launch.Ports) > 0,
 	}
 	if err := plugins.ValidateCompatibility(req); err != nil {
 		return err
@@ -338,37 +336,36 @@ func (d *Dispatcher) BuildOpenSpec(rt plugins.RuntimePlugin, agent plugins.Agent
 	}
 
 	spec := plugins.RuntimeOpenSpec{
-		InstanceName:                 d.launch.InstanceName,
-		ProjectName:                  d.launch.ProjectName,
-		ProjectRoot:                  d.launch.ProjectRoot,
-		StateDir:                     d.launch.StateDir,
-		Isolation:                    d.effectiveIsolation(),
-		NetworkMode:                  d.effectiveNetworkMode(),
-		AgentID:                      agentID,
-		AgentSpec:                    agentSpec,
-		RuntimeConfig:                rawCfg,
-		ResolvedBindings:             append([]plugins.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
-		BindingsUnresolvedError:      d.launch.BindingsUnresolvedError,
-		Ports:                        append([]plugins.PortMapping(nil), d.launch.Ports...),
-		PortsConfigured:              d.launch.PortsConfigured,
-		BackendPort:                  int(d.effectiveBackendPort()),
-		BackendUsername:              d.launch.BackendUsername,
-		BackendPassword:              d.launch.BackendPassword,
-		LocalModelPort:               firstLocalPort,
-		LocalModelPorts:              localPorts,
-		AllowedEgressDestinations:    deriveEgressDestinations(d.launch.Endpoints, d.launch.MCPConnectors),
-		GitName:                      d.launch.GitName,
-		GitEmail:                     d.launch.GitEmail,
-		GitHubOrigin:                 d.launch.GitHubOrigin,
-		CredentialRevision:           d.launch.CredentialRevision,
-		CredentialGeneration:         d.launch.CredentialGeneration,
-		BoundCredentialEntries:       append([]string(nil), d.launch.BoundCredentialEntries...),
-		StartTimeout:                 d.launch.StartTimeout,
-		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
-		BeforeCreate:                 d.beforeCreate,
-		BeforeBackendLaunch:          d.beforeBackendLaunch,
-		ResolveRecoveryBindings:      d.resolveRecoveryBindings,
-		OnFirstStart:                 d.onFirstStart,
+		InstanceName:              d.launch.InstanceName,
+		ProjectName:               d.launch.ProjectName,
+		ProjectRoot:               d.launch.ProjectRoot,
+		StateDir:                  d.launch.StateDir,
+		Isolation:                 d.effectiveIsolation(),
+		NetworkMode:               d.effectiveNetworkMode(),
+		AgentID:                   agentID,
+		AgentSpec:                 agentSpec,
+		RuntimeConfig:             rawCfg,
+		ResolvedBindings:          append([]plugins.ResolvedSecretBinding(nil), d.launch.ResolvedBindings...),
+		BindingsUnresolvedError:   d.launch.BindingsUnresolvedError,
+		Ports:                     append([]plugins.PortMapping(nil), d.launch.Ports...),
+		PortsConfigured:           d.launch.PortsConfigured,
+		BackendPort:               int(d.effectiveBackendPort()),
+		BackendUsername:           d.launch.BackendUsername,
+		BackendPassword:           d.launch.BackendPassword,
+		LocalModelPort:            firstLocalPort,
+		LocalModelPorts:           localPorts,
+		AllowedEgressDestinations: deriveEgressDestinations(d.launch.Endpoints, d.launch.MCPConnectors),
+		GitName:                   d.launch.GitName,
+		GitEmail:                  d.launch.GitEmail,
+		GitHubOrigin:              d.launch.GitHubOrigin,
+		CredentialRevision:        d.launch.CredentialRevision,
+		CredentialGeneration:      d.launch.CredentialGeneration,
+		BoundCredentialEntries:    append([]string(nil), d.launch.BoundCredentialEntries...),
+		StartTimeout:              d.launch.StartTimeout,
+		BeforeCreate:              d.beforeCreate,
+		BeforeBackendLaunch:       d.beforeBackendLaunch,
+		ResolveRecoveryBindings:   d.resolveRecoveryBindings,
+		OnFirstStart:              d.onFirstStart,
 	}
 	return spec, agentSpec, renderInput, nil
 }
@@ -942,16 +939,15 @@ func (d *Dispatcher) openInspectionInstance(rt plugins.RuntimePlugin) (plugins.R
 		return inst, nil
 	}
 	spec := plugins.RuntimeOpenSpec{
-		InstanceName:                 d.launch.InstanceName,
-		ProjectName:                  d.launch.ProjectName,
-		ProjectRoot:                  d.launch.ProjectRoot,
-		StateDir:                     d.launch.StateDir,
-		Isolation:                    d.effectiveIsolation(),
-		NetworkMode:                  d.effectiveNetworkMode(),
-		Ports:                        append([]plugins.PortMapping(nil), d.launch.Ports...),
-		PortsConfigured:              d.launch.PortsConfigured,
-		BackendPort:                  int(d.effectiveBackendPort()),
-		GuestCredentialsAcknowledged: d.launch.GuestCredentialsAcknowledged,
+		InstanceName:    d.launch.InstanceName,
+		ProjectName:     d.launch.ProjectName,
+		ProjectRoot:     d.launch.ProjectRoot,
+		StateDir:        d.launch.StateDir,
+		Isolation:       d.effectiveIsolation(),
+		NetworkMode:     d.effectiveNetworkMode(),
+		Ports:           append([]plugins.PortMapping(nil), d.launch.Ports...),
+		PortsConfigured: d.launch.PortsConfigured,
+		BackendPort:     int(d.effectiveBackendPort()),
 	}
 	if d.launch.RuntimeConfigs != nil {
 		spec.RuntimeConfig = d.launch.RuntimeConfigs[id]

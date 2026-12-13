@@ -73,9 +73,6 @@ ou Windows WHP.
     d'un échec d'assertion. Le laboratoire documenté dépend des interfaces et
     commandes macOS : ne pas présenter ce résultat comme preuve de transport
     sur Linux ou Windows.
-11. Pour le runtime optionnel explicitement revendiqué, exécuter ses diagnostics
-    et un cycle start/stop/reprise séparément : agent-vm sur macOS/Linux avec
-    Lima. Aucun résultat de ce runtime ne qualifie Microsandbox.
 
 ## Parcours combiné du premier lancement (#461)
 
@@ -108,7 +105,7 @@ de clé, de jeton ou de chemin privé.
 
 ## Protocoles par plateforme
 
-Exécuter les étapes communes 1 à 11 sur chaque hôte, puis les contrôles
+Exécuter les étapes communes 1 à 10 sur chaque hôte, puis les contrôles
 spécifiques ci-dessous. Une cible sans runtime disponible ou avec un
 prérequis d'hyperviseur absent est « non qualifiée », pas un échec de
 codebox : noter l'écart dans la matrice.
@@ -120,11 +117,7 @@ Prérequis : Apple Silicon, Hypervisor.framework, OpenCode, codebox.
 1. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
    `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-2. agent-vm : installer Lima, vérifier `codebox doctor --runtime agent-vm`, lancer
-   `codebox start --runtime agent-vm --isolation backend`, vérifier que le template
-   est construit une seule fois et que le redémarrage conserve l'état, puis
-   `codebox stop --runtime agent-vm`.
-3. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
+2. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
    ou un Mac distant géré, car la confiance n'est pas équivalente.
 
 ### Linux amd64
@@ -136,11 +129,7 @@ Prérequis : `/dev/kvm` ouvert par l'utilisateur, OpenCode, codebox.
 2. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
    `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-3. agent-vm : installer Lima explicitement, vérifier `codebox doctor
-   --runtime agent-vm`, lancer `codebox start --runtime agent-vm --isolation backend`, puis
-   `codebox stop --runtime agent-vm`. Ne pas déduire le succès Microsandbox du
-   succès Lima.
-4. Si l'hôte est une VM cloud, ne qualifier Microsandbox que lorsque KVM est
+3. Si l'hôte est une VM cloud, ne qualifier Microsandbox que lorsque KVM est
    réellement disponible dans l'invité ; sinon la preuve est invalide.
 
 ### Linux arm64
@@ -173,8 +162,6 @@ Prérequis : Windows 10 ou 11 arm64, WHP, OpenCode, codebox.
 3. Microsandbox : installer par `codebox start --runtime microsandbox`, vérifier
    `codebox doctor --runtime microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-4. Le runtime agent-vm n'est pas qualifié sur Windows arm64 ;
-   ne pas marquer cette combinaison comme supportée.
 
 ## Matrice de preuve
 
@@ -184,10 +171,8 @@ Compléter une ligne par combinaison réellement testée. « Non testé » et
 | OS / architecture | Hôte / contexte | Runtime / backend natif | Version CLI / runtime | `setup doctor` | Doctor runtime | Parcours | Résultat / lien vers preuve |
 |---|---|---|---|---|---|---|---|
 | macOS arm64 | | Microsandbox / Apple Virtualization | | | | | |
-| macOS arm64 | | agent-vm / Lima | | | | | |
 | Linux amd64 | | Microsandbox / KVM | | | | | |
 | Linux arm64 | | Microsandbox / KVM | | | | | |
-| Linux amd64 ou arm64 | | agent-vm / Lima | | | | | |
 | Windows amd64 | | Microsandbox / WHP | | | | | |
 | Windows arm64 | | Microsandbox / WHP | | | | | |
 

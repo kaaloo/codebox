@@ -8,18 +8,17 @@ import (
 // CompatibilityRequest captures a candidate Runtime × Agent × Provider × Mode
 // combination evaluated before init persistence or sandbox launch.
 type CompatibilityRequest struct {
-	Runtime                      RuntimePlugin
-	Agent                        AgentPlugin
-	ProviderCaps                 map[string]ProviderCapabilities
-	Endpoints                    []InferenceEndpoint
-	SelectedModel                string
-	Isolation                    Isolation
-	NetworkMode                  NetworkMode
-	UseACP                       bool
-	UseRemoteMCP                 bool
-	UseBrowserMCP                bool
-	HasPorts                     bool
-	GuestCredentialsAcknowledged bool
+	Runtime       RuntimePlugin
+	Agent         AgentPlugin
+	ProviderCaps  map[string]ProviderCapabilities
+	Endpoints     []InferenceEndpoint
+	SelectedModel string
+	Isolation     Isolation
+	NetworkMode   NetworkMode
+	UseACP        bool
+	UseRemoteMCP  bool
+	UseBrowserMCP bool
+	HasPorts      bool
 }
 
 // ValidateCompatibility enforces the cross-axis capability negotiation matrix
@@ -37,6 +36,13 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 	rtCaps := req.Runtime.Capabilities()
 	agMeta := req.Agent.Meta()
 	agCaps := req.Agent.Capabilities()
+
+	// Defense in depth behind RegisterRuntime: no secret value may ever enter
+	// a sandbox guest, so any transport other than the host-side proxy fails
+	// closed even for a runtime that bypassed registry validation.
+	if rtCaps.SecretTransport != SecretTransportProxy {
+		return fmt.Errorf("runtime %s declares unsupported secret transport %q: only %q is accepted", rtMeta.DisplayName, rtCaps.SecretTransport, SecretTransportProxy)
+	}
 
 	iso := req.Isolation
 	if iso == "" {
@@ -95,7 +101,6 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 		return fmt.Errorf("runtime %s does not support network policy --network %s", rtMeta.DisplayName, netMode)
 	}
 
-	anyRequiresKey := false
 	seenInstances := make(map[string]bool, len(req.Endpoints))
 	keyedHosts := make(map[string]string, len(req.Endpoints))
 	for _, ep := range req.Endpoints {
@@ -107,7 +112,6 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 		}
 		seenInstances[ep.InstanceID] = true
 		if ep.RequiresKey {
-			anyRequiresKey = true
 			for _, rawHost := range ep.AllowHosts {
 				host := strings.ToLower(strings.TrimSpace(rawHost))
 				if host == "" {
@@ -132,10 +136,6 @@ func ValidateCompatibility(req CompatibilityRequest) error {
 		if !agCaps.SupportsProtocol(ep.Protocol) {
 			return fmt.Errorf("agent %s does not support protocol %q required by provider %q", agMeta.DisplayName, ep.Protocol, ep.InstanceID)
 		}
-	}
-
-	if rtCaps.SecretTransport == SecretTransportPlaintext && anyRequiresKey && !req.GuestCredentialsAcknowledged {
-		return fmt.Errorf("runtime %s passes credentials in plaintext into the guest; confirm explicitly with --acknowledge-guest-credentials", rtMeta.DisplayName)
 	}
 
 	if sel := strings.TrimSpace(req.SelectedModel); sel != "" {

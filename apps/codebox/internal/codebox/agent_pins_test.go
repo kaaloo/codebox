@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// TestOpenCodeVersionMatchesIntegrationPinAndAgentVMPrep keeps the Go constant,
-// the host integration contract pin, and the embedded agent-vm base prep script
-// synchronized whenever OpenCode is bumped.
-func TestOpenCodeVersionMatchesIntegrationPinAndAgentVMPrep(t *testing.T) {
+// TestOpenCodeVersionMatchesIntegrationPin keeps the Go constant and the host
+// integration contract pin synchronized whenever OpenCode is bumped.
+func TestOpenCodeVersionMatchesIntegrationPin(t *testing.T) {
 	pinPath := filepath.Join("..", "..", "tests", "integration", "opencode", "pin.json")
 	rawPin, err := os.ReadFile(pinPath)
 	if err != nil {
@@ -29,15 +27,5 @@ func TestOpenCodeVersionMatchesIntegrationPinAndAgentVMPrep(t *testing.T) {
 	}
 	if pin.Version != OpenCodeVersion {
 		t.Fatalf("opencode integration pin version = %q, want OpenCodeVersion %q", pin.Version, OpenCodeVersion)
-	}
-
-	prepPath := filepath.Join("..", "..", "assets", "agentvm-base-prep.sh")
-	prep, err := os.ReadFile(prepPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", prepPath, err)
-	}
-	wantFlag := "--version " + OpenCodeVersion + " --no-modify-path"
-	if !strings.Contains(string(prep), wantFlag) {
-		t.Fatalf("%s does not pin OpenCode with %q", prepPath, wantFlag)
 	}
 }

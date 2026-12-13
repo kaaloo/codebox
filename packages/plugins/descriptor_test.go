@@ -10,7 +10,7 @@ import (
 func TestValidatePluginID(t *testing.T) {
 	t.Parallel()
 
-	valid := []string{"microsandbox", "agent-vm", "openai-compatible", "opencode", "pi", "store_1", "a", "0abc"}
+	valid := []string{"microsandbox", "other-rt", "openai-compatible", "opencode", "pi", "store_1", "a", "0abc"}
 	for _, id := range valid {
 		if err := ValidatePluginID(id); err != nil {
 			t.Errorf("ValidatePluginID(%q) unexpected error: %v", id, err)
@@ -39,8 +39,8 @@ func TestPluginMetaValidateAndPlatforms(t *testing.T) {
 	t.Parallel()
 
 	meta := PluginMeta{
-		ID:          "agent-vm",
-		DisplayName: "agent-vm",
+		ID:          "other-rt",
+		DisplayName: "other-rt",
 		Platforms:   []string{"darwin", "linux"},
 	}
 	if err := meta.Validate(); err != nil {

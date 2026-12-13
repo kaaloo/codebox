@@ -423,21 +423,13 @@ func RemoveManagedInstructions(existing string) (string, error) {
 }
 
 // managedInstructionRuntime resolves a manifest's runtime name for managed
-// instruction rendering. The stored name is parsed without host compatibility
-// checks: a manifest written on Linux/macOS (agent-vm) must keep its
-// runtime-specific rendering when its instructions are regenerated on a
-// host where that runtime cannot execute — those checks belong to runtime
-// execution, not instruction rendering. An unparsable name falls back to the
-// wizard default (Microsandbox): these paths run during rollback and
-// recovery, where the guidance text must not turn a broken manifest into a
-// hard failure.
-func managedInstructionRuntime(name string) Runtime {
-	switch name {
-	case string(RuntimeAgentVM):
-		return RuntimeAgentVM
-	default:
-		return RuntimeMicrosandbox
-	}
+// instruction rendering. Microsandbox is the only supported runtime, so every
+// stored name — including a retired or unparsable one — renders the
+// Microsandbox guidance: these paths run during rollback and recovery, where
+// the guidance text must not turn a broken manifest into a hard failure.
+// Selecting an unsupported runtime still fails closed at launch.
+func managedInstructionRuntime(string) Runtime {
+	return RuntimeMicrosandbox
 }
 
 // hasManagedSkillZone reports whether AGENTS.md content carries a managed

@@ -45,22 +45,21 @@ func (s *stubRevokeRuntime) RevokeCredential(_ context.Context, req plugins.Revo
 	return s.result, nil
 }
 
-func TestRevokeInstanceBindingRoutesOnlyToProxyRuntimes(t *testing.T) {
+func TestRevokeInstanceBindingRoutesToProxyRuntimes(t *testing.T) {
 	reg := plugins.NewRegistry()
 	proxyRT := &stubRevokeRuntime{
 		id:        "proxy-rt",
 		transport: plugins.SecretTransportProxy,
 		result:    plugins.RevokeResult{LiveRevoked: []string{"cb-demo"}, RevokedEnvs: []string{"GITHUB_TOKEN"}},
 	}
-	plainRT := &stubRevokeRuntime{
-		id:        "plain-rt",
-		transport: plugins.SecretTransportPlaintext,
-		err:       errors.New("plaintext runtime must not be called"),
+	otherRT := &stubRevokeRuntime{
+		id:        "other-rt",
+		transport: plugins.SecretTransportProxy,
 	}
 	if err := reg.RegisterRuntime(proxyRT); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.RegisterRuntime(plainRT); err != nil {
+	if err := reg.RegisterRuntime(otherRT); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,15 +70,43 @@ func TestRevokeInstanceBindingRoutesOnlyToProxyRuntimes(t *testing.T) {
 	if !revoked || !live {
 		t.Fatalf("got (revoked=%v, live=%v), want (true, true)", revoked, live)
 	}
-	if len(plainRT.calls) != 0 {
-		t.Fatalf("plaintext runtime should be skipped, got calls %+v", plainRT.calls)
-	}
-	if len(proxyRT.calls) != 1 {
-		t.Fatalf("proxy runtime calls = %d, want 1", len(proxyRT.calls))
+	if len(proxyRT.calls) != 1 || len(otherRT.calls) != 1 {
+		t.Fatalf("runtime calls = (proxy:%d, other:%d), want (1, 1)", len(proxyRT.calls), len(otherRT.calls))
 	}
 	got := proxyRT.calls[0]
 	if got.Instance != "cb-demo" || got.Kind != plugins.CredentialKind("github") || !reflect.DeepEqual(got.GuestEnvs, []string{"GITHUB_TOKEN"}) || got.DryRun {
 		t.Fatalf("unexpected revoke request = %+v", got)
+	}
+}
+
+func TestRevokerRevokesLiveRunningProxyInstanceWithoutBlocking(t *testing.T) {
+	reg := plugins.NewRegistry()
+	proxyRT := &stubRevokeRuntime{
+		id:        "microsandbox",
+		transport: plugins.SecretTransportProxy,
+		result: plugins.RevokeResult{
+			LiveRevoked:        []string{"cb-running"},
+			RevokedEnvs:        []string{"GITHUB_TOKEN"},
+			PlaceholderDangles: true,
+		},
+	}
+	if err := reg.RegisterRuntime(proxyRT); err != nil {
+		t.Fatal(err)
+	}
+
+	revoker := Revoker{Registry: reg, StateDir: t.TempDir()}
+	rep, err := revoker.Revoke(context.Background(), plugins.RevokeRequest{
+		Entry: "github",
+		Store: "keychain",
+	})
+	if err != nil {
+		t.Fatalf("Revoke() on running proxy runtime must not block or fail, got: %v", err)
+	}
+	if len(proxyRT.calls) != 2 || !proxyRT.calls[0].DryRun || proxyRT.calls[1].DryRun {
+		t.Fatalf("expected [dry-run, live] calls, got %+v", proxyRT.calls)
+	}
+	if !reflect.DeepEqual(rep.LiveRevoked, []string{"cb-running"}) || !rep.PlaceholderDangles {
+		t.Fatalf("unexpected revoke report: %+v", rep)
 	}
 }
 

@@ -103,11 +103,11 @@ func TestResolvePrecedence(t *testing.T) {
 			name:    "flag wins over everything",
 			key:     "runtime",
 			def:     "microsandbox",
-			flag:    map[string]string{"runtime": "agent-vm"},
+			flag:    map[string]string{"runtime": "other-rt"},
 			env:     map[string]string{"runtime": "microsandbox"},
 			project: map[string]string{"runtime": "microsandbox"},
 			user:    map[string]string{"runtime": "microsandbox"},
-			want:    "agent-vm",
+			want:    "other-rt",
 			src:     SourceFlag,
 		},
 		{
@@ -162,13 +162,13 @@ func TestResolvePrecedence(t *testing.T) {
 func TestResolvePrecedenceValues(t *testing.T) {
 	// Value-level checks, separate from the source-level table above.
 	s := Settings{
-		Flag:    map[string]string{"runtime": "agent-vm"},
+		Flag:    map[string]string{"runtime": "other-rt"},
 		Env:     map[string]string{"isolation": "full"},
 		Project: map[string]string{"model": "openai-compatible/x"},
 		User:    map[string]string{"credential_ref": "main"},
 	}
-	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "agent-vm" || !got.Set {
-		t.Errorf("runtime = %+v, want agent-vm/set", got)
+	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "other-rt" || !got.Set {
+		t.Errorf("runtime = %+v, want other-rt/set", got)
 	}
 	if got := s.resolveValue("isolation", "backend"); got.Value != "full" {
 		t.Errorf("isolation = %+v, want full", got)
@@ -215,15 +215,15 @@ func TestResolveUnsetVsExplicitEmptyDistinct(t *testing.T) {
 
 func TestEnvSettingsOnlyNamespaced(t *testing.T) {
 	lookup := lookupFrom(map[string]string{
-		"CODEBOX_RUNTIME":   "agent-vm",
+		"CODEBOX_RUNTIME":   "other-rt",
 		"CODEBOX_ISOLATION": "full",
 		"RUNTIME":           "microsandbox", // legacy: must NOT be read
 		"ISOLATION":         "backend",      // legacy: must NOT be read
 		"CODEBOX_UNKNOWN":   "x",            // unknown namespaced: ignored
 	})
 	env := EnvSettings(lookup)
-	if env["runtime"] != "agent-vm" {
-		t.Errorf("runtime = %q, want agent-vm", env["runtime"])
+	if env["runtime"] != "other-rt" {
+		t.Errorf("runtime = %q, want other-rt", env["runtime"])
 	}
 	if env["isolation"] != "full" {
 		t.Errorf("isolation = %q, want full", env["isolation"])
@@ -249,7 +249,7 @@ func TestReadUserSettingsMissingFileIsDefaults(t *testing.T) {
 func TestReadUserSettingsRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/x/settings.json"
-	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "openai-compatible/x", CredentialRef: "main"}
+	in := UserSettings{DefaultRuntime: "other-rt", DefaultModel: "openai-compatible/x", CredentialRef: "main"}
 	if err := WriteUserSettings(fs, path, in); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "openai-compatible/x" || us.CredentialRef != "main" {
+	if us.DefaultRuntime != "other-rt" || us.DefaultModel != "openai-compatible/x" || us.CredentialRef != "main" {
 		t.Errorf("round trip = %+v", us)
 	}
 	if us.SchemaVersion != userSettingsSchemaVersion {
@@ -267,7 +267,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 
 func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "agent-vm"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "other-rt"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "newer than supported by this version") {
 		t.Fatalf("err = %v, want unsupported-schema error", err)
@@ -276,7 +276,7 @@ func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 
 func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"defaultRuntime": "agent-vm"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"defaultRuntime": "other-rt"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "missing or invalid schemaVersion") {
 		t.Fatalf("err = %v, want missing-schema error", err)
@@ -286,7 +286,7 @@ func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 func TestReadUserSettingsLegacySchemaRejected(t *testing.T) {
 	for _, ver := range []string{"1", "2"} {
 		fs := newMapFS()
-		fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": `+ver+`, "defaultRuntime": "agent-vm"}`), 0o600)
+		fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": `+ver+`, "defaultRuntime": "other-rt"}`), 0o600)
 		_, err := ReadUserSettings(fs, "/x/settings.json")
 		if err == nil || !strings.Contains(err.Error(), "codebox setup") {
 			t.Fatalf("v%s err = %v, want clean-break legacy rejection pointing at codebox setup", ver, err)
@@ -479,11 +479,11 @@ func TestExplainShowsDefaultsAndExplicitEmptyWins(t *testing.T) {
 
 func TestExplainFlagIsHighestPrecedence(t *testing.T) {
 	s := Settings{
-		Flag:    map[string]string{"runtime": "agent-vm"},
+		Flag:    map[string]string{"runtime": "other-rt"},
 		Env:     map[string]string{"runtime": "microsandbox"},
 		Project: map[string]string{"runtime": "microsandbox"},
 	}
-	if got := s.setting("runtime"); got.Value != "agent-vm" || got.source != SourceFlag {
+	if got := s.setting("runtime"); got.Value != "other-rt" || got.source != SourceFlag {
 		t.Errorf("flag must win: %+v", got)
 	}
 }

@@ -66,7 +66,7 @@ func TestResolveProviderKeysUsesExplicitHostBoundReferences(t *testing.T) {
 		reads = append(reads, kind)
 		return "stored-" + string(kind), "fake", nil
 	}
-	got, err := ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, "")
+	got, err := resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestResolveProviderKeysRejectsWrongHostBeforeRead(t *testing.T) {
 		reads++
 		return "must-not-be-read", "fake", nil
 	}
-	if _, err := ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, ""); err == nil {
+	if _, err := resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers}, ""); err == nil {
 		t.Fatal("wrong-host reference unexpectedly resolved")
 	}
 	if reads != 0 {
@@ -107,12 +107,12 @@ func TestResolveProviderKeysKeepsLegacyFallback(t *testing.T) {
 	read := func(_ context.Context, kind CredentialKind, _ string) (string, string, error) {
 		return "fixed-entry", "fake", nil
 	}
-	got, err := ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, "")
+	got, err := resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers}, "")
 	if err != nil || got[MistralAPIKeyEnv] != "from-environment" {
 		t.Fatalf("legacy environment precedence changed: %#v, %v", got, err)
 	}
 	t.Setenv("MISTRAL_API_KEY", "")
-	got, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, "")
+	got, err = resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers}, "")
 	if err != nil || got[MistralAPIKeyEnv] != "fixed-entry" {
 		t.Fatalf("legacy fixed entry fallback changed: %#v, %v", got, err)
 	}
@@ -142,13 +142,13 @@ func TestOpenAICompatibleCredentialRefEnvironmentOverrideWins(t *testing.T) {
 		return v, "fake", nil
 	}
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "")
-	got, err := ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers}, "")
+	got, err := resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers}, "")
 	if err != nil || got["OPENAI_COMPATIBLE_API_KEY"] != "openai-key" {
 		t.Fatalf("project provider reference was not applied: %#v, %v", got, err)
 	}
 	reads = 0
 	t.Setenv("CODEBOX_CREDENTIAL_REF", "openai-compatible:evil.example")
-	if _, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: providers, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
+	if _, err = resolveProviderKeysForTest(read, context.Background(), Config{Providers: providers, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
 		t.Fatal("mismatched CODEBOX_CREDENTIAL_REF must be rejected even when present in store")
 	}
 	if reads != 0 {
@@ -163,7 +163,7 @@ func TestOpenAICompatibleCredentialRefEnvironmentOverrideWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ResolveProviderKeysWith(read, context.Background(), Config{Providers: bareProviders, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
+	if _, err = resolveProviderKeysForTest(read, context.Background(), Config{Providers: bareProviders, CredentialRef: "openai-compatible:evil.example"}, ""); err == nil {
 		t.Fatal("mismatched cfg.CredentialRef must be rejected even when present in store")
 	}
 	if reads != 0 {
@@ -261,4 +261,28 @@ func TestValidateProjectProvidersBindsHostApprovalToInstance(t *testing.T) {
 	if err := ValidateProjectProviders(userMulti, userMulti); err != nil {
 		t.Fatalf("matching multi-instance project providers were rejected: %v", err)
 	}
+}
+
+// resolveProviderKeysForTest resolves every configured provider key through
+// resolveProviderWith, keyed by guest variable name, so the host-bound
+// reference, precedence, and wrong-host guards stay covered on the shared
+// resolution path the proxy runtime uses.
+func resolveProviderKeysForTest(read credentialReader, ctx context.Context, cfg Config, from string) (map[string]string, error) {
+	providers := cfg.Providers
+	if len(providers) == 0 {
+		resolved, err := ResolveProviders(nil)
+		if err != nil {
+			return nil, err
+		}
+		providers = resolved
+	}
+	out := make(map[string]string, len(providers))
+	for _, p := range providers {
+		v, _, _, _, err := resolveProviderWith(read, ctx, cfg, p, from)
+		if err != nil {
+			return nil, err
+		}
+		out[p.APIKeyEnv] = v
+	}
+	return out, nil
 }

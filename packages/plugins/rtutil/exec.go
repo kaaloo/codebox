@@ -19,7 +19,7 @@ import (
 	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
-// CommandRunner executes host-side commands (such as `limactl`).
+// CommandRunner executes host-side commands (such as `msb`).
 type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) (plugins.ExecResult, error)
 	RunEnv(ctx context.Context, env []string, name string, args ...string) (plugins.ExecResult, error)
@@ -27,7 +27,7 @@ type CommandRunner interface {
 }
 
 // CommandStarter launches a detached, long-running process (such as
-// `limactl start`) whose stdout/stderr are appended to logPath.
+// a runtime daemon) whose stdout/stderr are appended to logPath.
 type CommandStarter interface {
 	Start(stdin io.Reader, logPath, name string, args ...string) error
 }

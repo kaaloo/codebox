@@ -57,9 +57,7 @@ Les binaires macOS ne sont ni signés ni notariés, et portent une signature ad-
 - Une **clé d'au moins une plateforme d'inférence** : plateforme compatible OpenAI (par défaut), Mistral AI ou un serveur local (sans clé API, avec Microsandbox), dans l'environnement ou dans le trousseau (voir [Identifiants et secrets](credentials.md))
 - Sous **Linux**, le paquet fournissant `secret-tool` pour utiliser le trousseau natif Secret Service (`sudo apt install libsecret-tools` sous Debian/Ubuntu, `libsecret` sous Fedora/Arch) ; à défaut ou hors session graphique/D-Bus, `--fallback` permet le stockage explicite en fichier local (voir [Identifiants et secrets](credentials.md)).
 - OpenCode CLI sur le poste (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`) **uniquement en isolation partielle** : en isolation complète (le défaut), codebox installe OpenCode dans la sandbox et ne le vérifie pas sur le poste.
-- L'un des runtimes disponibles :
-  - [Microsandbox](https://github.com/superradcompany/microsandbox) sur un Mac Apple Silicon, Linux (KVM) ou Windows arm64/x64 (Windows Hypervisor Platform / WHP) — **rien à installer** : codebox télécharge et vérifie l'exécutable `msb` automatiquement au premier démarrage ;
-  - [agent-vm](https://github.com/sylvinus/agent-vm) ([Lima](https://lima-vm.io) requis) sur macOS ou Linux : une VM Debian persistante par workspace, clonée depuis un template de base construit par codebox.
+- Le runtime [Microsandbox](https://github.com/superradcompany/microsandbox), seul runtime pris en charge, sur un Mac Apple Silicon, Linux (KVM) ou Windows arm64/x64 (Windows Hypervisor Platform / WHP) — **rien à installer** : codebox télécharge et vérifie l'exécutable `msb` automatiquement au premier démarrage.
 
 Le mode manuel (`MSB_PATH`) et les prérequis plateforme de Microsandbox sont détaillés dans [Runtime Microsandbox](runtime-microsandbox.md).
 

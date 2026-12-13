@@ -1,12 +1,10 @@
 // Package codebox implements the codebox CLI as a tested Go library — a
-// single binary replacing the original justfile across the Microsandbox and
-// agent-vm runtimes.
+// single binary replacing the original justfile on the Microsandbox runtime.
 package codebox
 
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -15,34 +13,29 @@ import (
 // Runtime identifies a supported sandbox backend.
 type Runtime string
 
-const (
-	RuntimeMicrosandbox Runtime = "microsandbox"
-	RuntimeAgentVM      Runtime = "agent-vm"
-)
+// RuntimeMicrosandbox is the only supported sandbox runtime. It exposes only
+// inert placeholders in the guest and substitutes secret values at the host
+// network boundary, so no secret value ever enters the sandbox.
+const RuntimeMicrosandbox Runtime = "microsandbox"
 
 // RuntimeInstallCheck reports whether rt is installed on this host and, when
 // it is not, the command that installs it. The init wizard uses it to flag a
 // runtime that cannot start yet (#170). The check is read-only; installation
 // stays with setup.
-func RuntimeInstallCheck(rt Runtime) (installed bool, installHint string) {
-	switch rt {
-	case RuntimeAgentVM:
-		_, err := exec.LookPath("limactl")
-		return err == nil, "brew install lima"
-	default:
-		// Microsandbox is downloaded automatically on first launch (#495, #506),
-		// so there is no manual install command to print.
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		return ValidateInstalledMSBRuntime(ctx) == nil, ""
-	}
+func RuntimeInstallCheck(Runtime) (installed bool, installHint string) {
+	// Microsandbox is downloaded automatically on first launch (#495, #506),
+	// so there is no manual install command to print.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return ValidateInstalledMSBRuntime(ctx) == nil, ""
 }
 
 // ResolveRuntime picks a runtime from an explicit --runtime value and the
 // CODEBOX_RUNTIME / manifest preference. The explicit flag always wins.
 // Without either, Microsandbox is the built-in default on every platform: it
-// is the runtime with the sealed workspace, so the zero-flag path is the safe
-// one. agent-vm remains explicitly selectable.
+// is the only supported runtime, with the sealed workspace and the host-side
+// secret proxy. Any other value, including a retired runtime still recorded in
+// an older manifest or environment, fails closed instead of being migrated.
 func ResolveRuntime(flag, preference string) (Runtime, error) {
 	return resolveRuntimeOn(flag, preference, runtime.GOOS)
 }
@@ -60,9 +53,8 @@ func resolveRuntimeOn(flag, preference, goos string) (Runtime, error) {
 }
 
 func parseRuntimeFlagOn(flag, goos string) (Runtime, error) {
-	if flag == "--microsandbox" || flag == "--agent-vm" {
-		target := strings.TrimPrefix(flag, "--")
-		return "", fmt.Errorf("flag %s has been removed; use '--runtime %s'", flag, target)
+	if strings.HasPrefix(flag, "--") {
+		return "", fmt.Errorf("flag %s has been removed; use '--runtime %s'", flag, RuntimeMicrosandbox)
 	}
 	return parseRuntimeNameOn(flag, goos)
 }
@@ -71,18 +63,22 @@ func parseRuntimeName(name string) (Runtime, error) {
 	return parseRuntimeNameOn(name, runtime.GOOS)
 }
 
-// parseRuntimeNameOn accepts microsandbox or agent-vm and rejects anything
-// else with a message matching the --runtime / CODEBOX_RUNTIME surface.
-func parseRuntimeNameOn(name, goos string) (Runtime, error) {
-	switch strings.TrimSpace(name) {
-	case string(RuntimeMicrosandbox):
+// parseRuntimeNameOn accepts microsandbox and rejects anything else, on every
+// platform, with a message matching the --runtime / CODEBOX_RUNTIME surface.
+func parseRuntimeNameOn(name, _ string) (Runtime, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == string(RuntimeMicrosandbox) {
 		return RuntimeMicrosandbox, nil
-	case string(RuntimeAgentVM):
-		if goos == "windows" {
-			return "", fmt.Errorf("agent-vm is only supported on macOS/Linux; use '--runtime microsandbox'")
-		}
-		return RuntimeAgentVM, nil
-	default:
-		return "", fmt.Errorf("unknown runtime: expected '--runtime microsandbox' or '--runtime agent-vm' (CODEBOX_RUNTIME must be microsandbox or agent-vm)")
 	}
+	return "", UnsupportedRuntimeError(trimmed)
+}
+
+// UnsupportedRuntimeError is the fail-closed refusal for a runtime ID that is
+// not microsandbox, such as a retired runtime still recorded in an older
+// manifest, user settings, CODEBOX_RUNTIME, or --runtime. It names the value and
+// the replacement so the user can fix the source instead of being silently
+// migrated.
+func UnsupportedRuntimeError(name string) error {
+	return fmt.Errorf("unsupported runtime %q: %s is the only supported sandbox runtime; use '--runtime %s' or set runtime.id: %s (CODEBOX_RUNTIME must be %s)",
+		name, RuntimeMicrosandbox, RuntimeMicrosandbox, RuntimeMicrosandbox, RuntimeMicrosandbox)
 }

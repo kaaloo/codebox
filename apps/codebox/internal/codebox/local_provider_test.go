@@ -92,22 +92,6 @@ func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
 	}
 }
 
-func TestLocalProviderRefusedOnNonMicrosandboxRuntimes(t *testing.T) {
-	resolved, err := ResolveProviders([]ProviderSettings{
-		DefaultProviderSettings()[0],
-		{Kind: ProviderLocal, BaseURL: "http://localhost:11434/v1"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = ResolveProviderKeysWith(func(context.Context, CredentialKind, string) (string, string, error) {
-		return "dummy", "env", nil
-	}, context.Background(), Config{Providers: resolved}, "")
-	if err == nil || !strings.Contains(err.Error(), "Microsandbox") {
-		t.Fatalf("non-Microsandbox ResolveProviderKeysWith = %v, want Microsandbox-only error", err)
-	}
-}
-
 func TestComposeConfigContentLocalAsFirstClassProvider(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
 		Model: "local/qwen2.5:3b",

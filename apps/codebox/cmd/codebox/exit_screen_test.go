@@ -140,8 +140,8 @@ func TestReservedMemoryPhrase(t *testing.T) {
 		want string
 	}{
 		{"microsandbox sizes from MemoryMB", codebox.Config{MemoryMB: 4096}, codebox.RuntimeMicrosandbox, "4 GB"},
-		{"agent-vm sizes from its gigabytes", codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM, "8 GB"},
-		{"zero agent-vm memory reports none", codebox.Config{}, codebox.RuntimeAgentVM, ""},
+		{"zero microsandbox memory reports none", codebox.Config{}, codebox.RuntimeMicrosandbox, ""},
+		{"non-microsandbox runtime reports none", codebox.Config{MemoryMB: 4096}, codebox.Runtime("other-rt"), ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,7 +171,7 @@ func TestResumeDurationPhrase(t *testing.T) {
 		launch *codebox.LaunchUX
 		want   string
 	}{
-		{"agent-vm announces nothing", codebox.RuntimeAgentVM, nil, ""},
+		{"non-microsandbox runtime announces nothing", codebox.Runtime("other-rt"), nil, ""},
 		{"nil launch falls back", codebox.RuntimeMicrosandbox, nil, "about 30 seconds"},
 		{"empty key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingStore: store}, "about 30 seconds"},
 		{"nil store falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "k"}, "about 30 seconds"},
@@ -277,17 +277,17 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			stopLine: "  Yes: memory is freed; the next resume takes about 30 seconds.\n",
 		},
 		{
-			name:     "agent-vm announces its own memory and no resume delay",
-			cfg:      codebox.Config{AgentVMMemoryGB: 8},
-			rt:       codebox.RuntimeAgentVM,
+			name:     "microsandbox with zero memory announces no reserved memory",
+			cfg:      codebox.Config{},
+			rt:       codebox.RuntimeMicrosandbox,
 			launch:   nil,
-			keepLine: "  No (recommended): resume is immediate; it keeps 8 GB of memory reserved.\n",
-			stopLine: "  Yes: memory is freed.\n",
+			keepLine: "  No (recommended): resume is immediate.\n",
+			stopLine: "  Yes: memory is freed; the next resume takes about 30 seconds.\n",
 		},
 		{
-			name:     "agent-vm with zero memory announces neither reserved memory nor resume delay",
+			name:     "non-microsandbox runtime announces neither reserved memory nor resume delay",
 			cfg:      codebox.Config{},
-			rt:       codebox.RuntimeAgentVM,
+			rt:       codebox.Runtime("other-rt"),
 			launch:   nil,
 			keepLine: "  No (recommended): resume is immediate.\n",
 			stopLine: "  Yes: memory is freed.\n",
@@ -444,7 +444,7 @@ func TestExitScreenNotRunningSkipsEverything(t *testing.T) {
 func TestExitScreenWithoutBackendIsSilent(t *testing.T) {
 	d := newExitScreenDispatcher(t, nil)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeAgentVM), "inst", nil)
+		exitScreen(context.Background(), d, nil, codebox.Config{}, string(codebox.RuntimeMicrosandbox), "inst", nil)
 	})
 	if out != "" {
 		t.Errorf("exitScreen printed %q without a backend", out)
@@ -534,7 +534,7 @@ func TestExitScreenFrenchRendering(t *testing.T) {
 	if got := formatMemoryMB(2560); got != "2,5 Go" {
 		t.Errorf("formatMemoryMB(2560) in FR = %q, want %q", got, "2,5 Go")
 	}
-	if got := reservedMemoryPhrase(codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM); got != "8 Go" {
+	if got := reservedMemoryPhrase(codebox.Config{MemoryMB: 8192}, codebox.RuntimeMicrosandbox); got != "8 Go" {
 		t.Errorf("reservedMemoryPhrase(8 GB) in FR = %q, want %q", got, "8 Go")
 	}
 	if got := resumeDurationPhrase(codebox.RuntimeMicrosandbox, nil); got != "environ 30 secondes" {

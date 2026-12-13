@@ -15,7 +15,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"github.com/etalab-ia/codebox/plugins/runtime/agentvm"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
 
 func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, forms *[]string, initOpts *initOptions) {
@@ -1194,26 +1194,26 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 		t.Fatalf("newDefaultInvocation: %v", err)
 	}
 	reg := inv.Registry
-	hasAgentVM := false
-	for _, rt := range reg.AllRuntimes() {
-		if rt.Meta().ID == string(codebox.RuntimeAgentVM) {
-			hasAgentVM = true
-			break
-		}
-	}
-	if !hasAgentVM {
-		if err := reg.RegisterRuntime(agentvm.New()); err != nil {
-			t.Fatalf("RegisterRuntime(agent-vm): %v", err)
-		}
+	const unixOnlyRT = "other-rt"
+	if err := reg.RegisterRuntime(syntheticWizardRuntime{
+		id:              unixOnlyRT,
+		displayName:     "Other Runtime",
+		description:     "experimental",
+		platforms:       []string{"darwin", "linux"},
+		workspaceMode:   plugins.WorkspaceSealed,
+		secretTransport: plugins.SecretTransportProxy,
+		installed:       true,
+	}); err != nil {
+		t.Fatalf("RegisterRuntime(%s): %v", unixOnlyRT, err)
 	}
 
 	for _, tc := range []struct {
 		goos       string
-		wantAgent  bool
+		wantOther  bool
 		wantLength int
 	}{
-		{goos: "darwin", wantAgent: true, wantLength: 2},
-		{goos: "linux", wantAgent: true, wantLength: 2},
+		{goos: "darwin", wantOther: true, wantLength: 2},
+		{goos: "linux", wantOther: true, wantLength: 2},
 		{goos: "windows", wantLength: 1},
 	} {
 		t.Run(tc.goos, func(t *testing.T) {
@@ -1221,29 +1221,25 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 			if len(options) != tc.wantLength {
 				t.Fatalf("options = %+v", options)
 			}
-			var agent bool
+			var foundOther bool
 			for _, option := range options {
 				if option.Value == "tart" {
 					t.Errorf("removed runtime tart must not appear in options: %+v", option)
 				}
-				agent = agent || option.Value == string(codebox.RuntimeAgentVM)
+				foundOther = foundOther || option.Value == unixOnlyRT
 				if option.Value != string(codebox.RuntimeMicrosandbox) && !strings.Contains(option.Key, "experimental") {
 					t.Errorf("non-default runtime must be experimental: %+v", option)
 				}
 			}
-			if agent != tc.wantAgent {
-				t.Fatalf("agent=%v, want %v", agent, tc.wantAgent)
+			if foundOther != tc.wantOther {
+				t.Fatalf("other=%v, want %v", foundOther, tc.wantOther)
 			}
 		})
 	}
 
 	hostOptions := initRuntimeOptionsForOS(goruntime.GOOS)
-	wantHostLen := 2
-	if goruntime.GOOS == "windows" {
-		wantHostLen = 1
-	}
-	if len(hostOptions) != wantHostLen {
-		t.Fatalf("initRuntimeOptionsForOS(%s) = %+v, want %d options", goruntime.GOOS, hostOptions, wantHostLen)
+	if len(hostOptions) != 1 || hostOptions[0].Value != string(codebox.RuntimeMicrosandbox) {
+		t.Fatalf("initRuntimeOptionsForOS(%s) = %+v, want only microsandbox", goruntime.GOOS, hostOptions)
 	}
 }
 

@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -20,7 +19,28 @@ import (
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 	"github.com/etalab-ia/codebox/packages/i18n"
 	"github.com/etalab-ia/codebox/packages/i18n/i18ntest"
+	"github.com/etalab-ia/codebox/packages/plugins"
 )
+
+func initTestInvocationWithOtherRuntime(t *testing.T, id string, mode plugins.WorkspaceMode, installed bool, installHint string) *InvocationContext {
+	t.Helper()
+	inv, err := newDefaultInvocation()
+	if err != nil {
+		t.Fatalf("newDefaultInvocation: %v", err)
+	}
+	if err := inv.Registry.RegisterRuntime(syntheticWizardRuntime{
+		id:              id,
+		displayName:     "Other Runtime",
+		platforms:       []string{"darwin", "linux", "windows"},
+		workspaceMode:   mode,
+		secretTransport: plugins.SecretTransportProxy,
+		installed:       installed,
+		installHint:     installHint,
+	}); err != nil {
+		t.Fatalf("RegisterRuntime(%s): %v", id, err)
+	}
+	return &inv
+}
 
 // stubCatalogueCheck replaces the catalogue validator for one test. The real
 // one needs an OpenAI-compatible credential and a reachable (or cached)
@@ -300,7 +320,7 @@ func stubMCPBindingStateDir(t *testing.T) string {
 // TestParseInitArgs pins the flag surface, including the two numeric options.
 func TestParseInitArgs(t *testing.T) {
 	opts, err := parseInitArgs([]string{
-		"--root", "/tmp/p", "--runtime", "agent-vm", "--isolation", "backend", "--agent", "pi",
+		"--root", "/tmp/p", "--runtime", "microsandbox", "--isolation", "backend", "--agent", "pi",
 		"--model", "openai-compatible/x", "--cpus", "4", "--memory-mb", "2048",
 		"--credential-ref", "work", "--github", "--skill", "official/rgaa",
 		"--skill", "experimental/rag-parse", "--local-only-skills", "--replace", "--yes",
@@ -308,7 +328,7 @@ func TestParseInitArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseInitArgs: %v", err)
 	}
-	if opts.Root != "/tmp/p" || opts.Runtime != "agent-vm" || opts.Isolation != "backend" || opts.Harness != "pi" ||
+	if opts.Root != "/tmp/p" || opts.Runtime != "microsandbox" || opts.Isolation != "backend" || opts.Harness != "pi" ||
 		opts.Model != "openai-compatible/x" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
 		opts.CredentialRef != "work" || !opts.GitHub || !opts.Replace || !opts.Yes ||
 		len(opts.Skills) != 2 || !opts.SkillsLocalOnly {
@@ -508,19 +528,17 @@ func TestInitGitHubWorkflowRejectsNonMicrosandboxRuntime(t *testing.T) {
 	t.Cleanup(func() {
 		githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove
 	})
+	inv := initTestInvocationWithOtherRuntime(t, "other-rt", plugins.WorkspaceMounted, true, "")
 	code, err := initRun(initOptions{
-		Root: root, Runtime: "agent-vm", GitHub: true, Yes: true,
-		Set: map[string]bool{"root": true, "runtime": true, "github": true},
+		Root: root, Runtime: "other-rt", GitHub: true, Yes: true,
+		Invocation: inv,
+		Set:        map[string]bool{"root": true, "runtime": true, "github": true},
 	}, bufio.NewReader(strings.NewReader("")), false)
 	if code == 0 || err == nil {
 		t.Fatalf("non-Microsandbox GitHub workflow: code=%d err=%v", code, err)
 	}
 	lowerErr := strings.ToLower(err.Error())
-	if runtime.GOOS == "windows" {
-		if !strings.Contains(lowerErr, "macos/linux") {
-			t.Fatalf("non-Microsandbox GitHub workflow on Windows: code=%d err=%v", code, err)
-		}
-	} else if !strings.Contains(lowerErr, "microsandbox") || !strings.Contains(lowerErr, "github") {
+	if !strings.Contains(lowerErr, "sealed workspace") || !strings.Contains(lowerErr, "github") {
 		t.Fatalf("non-Microsandbox GitHub workflow: code=%d err=%v", code, err)
 	}
 	if approved {
@@ -965,7 +983,7 @@ func TestInitNonTTYNamesWhatIsMissing(t *testing.T) {
 func TestSeedInitAnswersFromMissingManifestResetsPreviousProjectValues(t *testing.T) {
 	root := initTestProject(t)
 	previous := codebox.InitAnswers{
-		Root: root, Runtime: codebox.RuntimeAgentVM, Isolation: codebox.IsolationBackend,
+		Root: root, Runtime: codebox.RuntimeMicrosandbox, Isolation: codebox.IsolationBackend,
 		Model: "previous/model", CPUs: 4, MemoryMB: 8192, CredentialRef: "previous",
 		GitHubWorkflow: true, GitHubRemote: codebox.GitHubRemote{Repo: "previous/repo"},
 		MCPConnectors: []string{"context7"}, MCPsSet: true,
@@ -1118,9 +1136,6 @@ func TestContext7RevocationFailureKeepsSelectionForRetry(t *testing.T) {
 // stale proxy registration. The revoke itself reports revoked=false for a
 // nonexistent instance, so the attempt is safe.
 func TestClearingContext7OnNonMicrosandboxRuntimeStillAttemptsGuestRevocation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("agent-vm is not supported on Windows")
-	}
 	originalRevoke := revokeMCPBindingFn
 	revokeCalls := 0
 	revokeMCPBindingFn = func(context.Context, string, codebox.CredentialKind) (bool, bool, error) {
@@ -1128,11 +1143,12 @@ func TestClearingContext7OnNonMicrosandboxRuntimeStillAttemptsGuestRevocation(t 
 		return false, false, nil
 	}
 	t.Cleanup(func() { revokeMCPBindingFn = originalRevoke })
+	inv := initTestInvocationWithOtherRuntime(t, "other-rt", plugins.WorkspaceSealed, true, "")
 	root := initTestProject(t)
 	stateDir := stubMCPBindingStateDir(t)
 	manifestPath := codebox.ProjectManifestPath(root)
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, manifestPath, codebox.ProjectManifest{
-		Runtime: string(codebox.RuntimeAgentVM), MCPConnectors: []string{"context7"},
+		Runtime: "other-rt", MCPConnectors: []string{"context7"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1145,7 +1161,7 @@ func TestClearingContext7OnNonMicrosandboxRuntimeStillAttemptsGuestRevocation(t 
 		t.Fatal(err)
 	}
 	code, err := initRun(initOptions{
-		Root: root, Replace: true, Yes: true,
+		Root: root, Replace: true, Yes: true, Invocation: inv,
 		Set: map[string]bool{"root": true, "mcps": true, "clear-mcps": true},
 	}, bufio.NewReader(strings.NewReader("")), false)
 	if code != 0 || err != nil || revokeCalls != 1 {
@@ -1158,15 +1174,12 @@ func TestClearingContext7OnNonMicrosandboxRuntimeStillAttemptsGuestRevocation(t 
 }
 
 // TestClearingContext7WhenControlPlaneUnreachableProceedsWithWarning pins
-// the availability contract: an agent-vm-only user with no reachable Microsandbox
+// the availability contract: a user with no reachable Microsandbox
 // control plane must still be able to deselect the connector. The host
 // approval revocation is the primary authorization, and the stale guest
 // registration is inert without it, so an unverifiable lookup must warn and
 // proceed rather than block the deselection forever.
 func TestClearingContext7WhenControlPlaneUnreachableProceedsWithWarning(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("agent-vm is not supported on Windows")
-	}
 	originalRevoke := revokeMCPBindingFn
 	revokeMCPBindingFn = func(context.Context, string, codebox.CredentialKind) (bool, bool, error) {
 		return false, false, fmt.Errorf("%w: Microsandbox control plane unavailable", codebox.ErrLookupFailed)
@@ -1176,7 +1189,7 @@ func TestClearingContext7WhenControlPlaneUnreachableProceedsWithWarning(t *testi
 	stateDir := stubMCPBindingStateDir(t)
 	manifestPath := codebox.ProjectManifestPath(root)
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, manifestPath, codebox.ProjectManifest{
-		Runtime: string(codebox.RuntimeAgentVM), MCPConnectors: []string{"context7"},
+		Runtime: string(codebox.RuntimeMicrosandbox), MCPConnectors: []string{"context7"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1312,11 +1325,8 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 }
 
 func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
-	for _, kind := range []string{"cpus", "memory", "model", "runtime", "tart-removed", "tart-default-enter", "agent-vm-windows"} {
+	for _, kind := range []string{"cpus", "memory", "model", "runtime", "tart-removed", "tart-default-enter"} {
 		t.Run(kind, func(t *testing.T) {
-			if strings.HasSuffix(kind, "-windows") && runtime.GOOS != "windows" {
-				t.Skip("host-incompatible runtime cases run on Windows CI")
-			}
 			root := initTestProject(t)
 			manifest := codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", CPUs: 2, MemoryMB: 4096, CredentialRef: "openai-compatible:api.openai.com"}
 			switch kind {
@@ -1330,8 +1340,6 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				manifest.Runtime = "removed-runtime"
 			case "tart-removed", "tart-default-enter":
 				manifest.Runtime = "tart"
-			case "agent-vm-windows":
-				manifest.Runtime = "agent-vm"
 			}
 			writeManifest(t, root, manifest)
 			stubCatalogueCheck(t, func(_, model string) (string, error) {
@@ -1347,8 +1355,7 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 			input := "\n\n\n2\n4G\ndéfaut\n" // harness, VM, isolation, CPUs, memory, main model
 			// The repair screen follows the same rule as the code: an unusable
 			// runtime reopens the VM step (removed runtimes such as tart on all
-			// hosts, and agent-vm on Windows), anything else reopens the expert
-			// settings.
+			// hosts), anything else reopens the expert settings.
 			if _, runtimeErr := codebox.ResolveRuntime("", manifest.Runtime); runtimeErr != nil {
 				input = "\nmicrosandbox\n" // harness, VM
 				if kind == "tart-default-enter" {
@@ -1423,29 +1430,19 @@ func TestInitInvalidInheritedSettingsStillRejectNonInteractiveAndEOF(t *testing.
 }
 
 // TestInitAdvancedLineWarnsOnSharedFolderRuntime pins two #170 acceptance
-// points on the line path: picking agent-vm displays the shared-folder
+// points on the line path: picking a mounted runtime displays the shared-folder
 // consequence, and a runtime that is not installed is flagged with the command
 // that installs it.
 func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("agent-vm is not a supported Windows runtime")
-	}
+	inv := initTestInvocationWithOtherRuntime(t, "other-rt", plugins.WorkspaceMounted, false, "install-other-rt")
 	root := initTestProject(t)
 	stubProjectSkills(t)
-	originalInstallHint := runtimeInstallHintFn
-	runtimeInstallHintFn = func(rt codebox.Runtime) (bool, string) {
-		if rt == codebox.RuntimeAgentVM {
-			return false, "brew install lima"
-		}
-		return true, ""
-	}
-	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	// root, harness, VM=agent-vm, skills, storage, MCPs, GitHub, then --advanced
+	// root, harness, VM=other-rt, skills, storage, MCPs, GitHub, then --advanced
 	// opens once: isolation, cpus, memory, model, small model. The run applies
 	// without a review.
-	input := strings.Join([]string{root, "", "agent-vm", "", "y", "", "", "", "", "", "", "", ""}, "\n") + "\n"
+	input := strings.Join([]string{root, "", "other-rt", "", "y", "", "", "", "", "", "", "", ""}, "\n") + "\n"
 	out := captureStdout(t, func() {
-		code, err := initRun(initOptions{Advanced: true, Set: map[string]bool{}}, bufio.NewReader(strings.NewReader(input)), true)
+		code, err := initRun(initOptions{Advanced: true, Invocation: inv, Set: map[string]bool{}}, bufio.NewReader(strings.NewReader(input)), true)
 		if code != 0 || err != nil {
 			t.Fatalf("initRun: code=%d err=%v", code, err)
 		}
@@ -1453,15 +1450,15 @@ func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 	if !strings.Contains(strings.ToLower(out), "including .env") {
 		t.Fatalf("the shared-folder consequence must be displayed: %q", out)
 	}
-	if !strings.Contains(strings.ToLower(out), "not installed") || !strings.Contains(out, "brew install lima") {
+	if !strings.Contains(strings.ToLower(out), "not installed") || !strings.Contains(out, "install-other-rt") {
 		t.Fatalf("an uninstalled runtime must name its install command: %q", out)
 	}
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Runtime != "agent-vm" {
-		t.Fatalf("runtime = %q, want agent-vm", manifest.Runtime)
+	if manifest.Runtime != "other-rt" {
+		t.Fatalf("runtime = %q, want other-rt", manifest.Runtime)
 	}
 }
 
@@ -2297,7 +2294,7 @@ func TestOfferProjectInitRespectsExplicitChoices(t *testing.T) {
 	clearLaunchChoiceEnv(t)
 	root := initTestProject(t)
 	for _, parsed := range []parsedArgs{
-		{action: "start", runtime: "agent-vm"},
+		{action: "start", runtime: "microsandbox"},
 		{action: "start", agent: "pi"},
 		{action: "start", isolation: "backend"},
 	} {
@@ -2480,7 +2477,7 @@ func TestGitHubScreensAvoidInternalTerms(t *testing.T) {
 		gitHubNoTokenScreen(codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true}, "[5/5] GitHub (optional)"),
 		gitHubInsufficientScreen(codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true, HasToken: true, Rights: codebox.GitHubRepoRightsOrgPending}, "[5/5] GitHub (optional)"),
 		gitHubStoreErrorScreen(errors.New("secret-service locked"), "[5/5] GitHub (optional)"),
-		gitHubRuntimeScreen(codebox.RuntimeAgentVM, "[5/5] GitHub (optional)"),
+		gitHubRuntimeScreen(codebox.Runtime("other-rt"), "[5/5] GitHub (optional)"),
 	}
 	// The failure surfaces reach the user too, so they are held to the same
 	// register as the screens themselves.
@@ -2651,12 +2648,13 @@ func TestInitReopensGitHubAfterAdvancedEdit(t *testing.T) {
 }
 
 // TestInitGitHubStepExplainsUnsupportedRuntime pins the #155 class of failure on
-// the runtime axis: the GitHub workflow needs Microsandbox, so choosing
-// agent-vm and then approving it used to fail only at the end, discarding every
+// the runtime axis: the GitHub workflow needs Microsandbox, so choosing a
+// mounted runtime and then approving it used to fail only at the end, discarding every
 // answer. The step now states the limitation on its own screen and the run
 // completes without an approval.
 func TestInitGitHubStepExplainsUnsupportedRuntime(t *testing.T) {
-	const runtimeName = "agent-vm"
+	const runtimeName = "other-rt"
+	inv := initTestInvocationWithOtherRuntime(t, runtimeName, plugins.WorkspaceMounted, true, "")
 	root := initTestProject(t)
 	stubProjectSkills(t)
 	originalApprove := approveGitHubForProjectFn
@@ -2667,7 +2665,7 @@ func TestInitGitHubStepExplainsUnsupportedRuntime(t *testing.T) {
 	// Skills, no-skill confirmation, storage, MCPs, GitHub, apply.
 	input := strings.Join([]string{"", "", "", "", "", "", ""}, "\n") + "\n"
 	opts := initOptions{
-		Root: root, Runtime: runtimeName, Replace: true,
+		Root: root, Runtime: runtimeName, Replace: true, Invocation: inv,
 		Set: map[string]bool{"root": true, "runtime": true},
 	}
 	var (
@@ -2677,16 +2675,10 @@ func TestInitGitHubStepExplainsUnsupportedRuntime(t *testing.T) {
 	out := captureStdout(t, func() {
 		code, err = initRun(opts, bufio.NewReader(strings.NewReader(input)), true)
 	})
-	// agent-vm is macOS/Linux only, so on Windows the run is refused before
-	// the GitHub step for an unrelated reason. Asserting here would
-	// only pin that gate, not this screen.
-	if runtime.GOOS == "windows" {
-		return
-	}
 	if code != 0 || err != nil {
 		t.Fatalf("choosing %s then continuing must complete the run: code=%d err=%v out=\n%s", runtimeName, code, err, out)
 	}
-	if !strings.Contains(out, "is not available with "+runtimeName) {
+	if !strings.Contains(out, "is not available with Other Runtime") {
 		t.Fatalf("the screen must name the runtime limitation:\n%s", out)
 	}
 	if approved {
@@ -2822,14 +2814,14 @@ func TestGitHubRightsMessageCoversEveryCause(t *testing.T) {
 }
 
 // TestInitIntroOmitsLegacyRuntimes: the default intro presents Microsandbox
-// only; agent-vm stays explained in the advanced settings (#312).
+// only (#312).
 func TestInitIntroOmitsLegacyRuntimes(t *testing.T) {
 	out := captureStdout(t, func() {
 		if !printInitIntro(t.TempDir(), bufio.NewReader(strings.NewReader("\n"))) {
 			t.Fatal("the intro must accept Enter")
 		}
 	})
-	for _, unwanted := range []string{"Tart", "agent-vm"} {
+	for _, unwanted := range []string{"Tart", "Docker"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("the default intro must not name %s:\n%s", unwanted, out)
 		}

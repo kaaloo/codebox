@@ -38,10 +38,8 @@
 "init.err.inherited_memory_exceeds_host" = "requested memory: {{.Requested}}. Maximum on this host: {{.Max}}"
 "init.err.local_server_approve_settings" = "project configuration was written, but the local approval for the local server could not be saved:"
 "init.err.local_server_clear_model_conflict" = "disabling the local server (--local-server) is incompatible with a local model (--model)"
-"init.err.local_server_flag_microsandbox_only" = "--local-server is only supported with Microsandbox"
 "init.err.local_server_flag_requires_loopback" = "--local-server requires a runtime that supports host loopback access ({{.Runtime}} does not support it)"
 "init.err.local_server_invalid_value" = "--local-server requires 'auto', 'none', a port (e.g. 11434), or a URL http://localhost:<port>/v1"
-"init.err.local_server_microsandbox_only" = "a local model server is only supported with Microsandbox"
 "init.err.local_server_none_detected" = "no local server detected (ports 11434, 1234, 8080)"
 "init.err.local_server_remove_settings" = "project configuration was written, but the local server could not be removed from this host's settings:"
 "init.err.local_server_requires_loopback" = "a local model server requires a runtime that supports host loopback access ({{.Runtime}} does not support it)"
@@ -127,17 +125,6 @@ No GitHub token is stored on this host.
 
   > Later (codebox auth add github, then codebox init)
     Add a token now                  → same screen as setup (see 3.4)
-"""
-"init.github.screen.runtime_agent_vm" = """
-{{.Title}}
-
-Sharing changes via GitHub is not available with {{.Runtime}}.
-It works with Microsandbox, which operates on an isolated copy of the project.
-With agent-vm, the project folder is mounted in the sandbox: you get
-changes directly in your folder.
-
-  > Continue without GitHub
-    Quit, choose Microsandbox in the previous questions, then re-run
 """
 "init.github.screen.runtime_unsupported" = """
 {{.Title}}
@@ -246,7 +233,6 @@ Press Enter to begin, or Ctrl+C to quit."""
 "init.step.item_desc" = "  {{.Name}}: {{.Description}}"
 "init.step.root.header" = "Project root [{{.Root}}]:"
 "init.step.root.prompt" = "  root: "
-"init.step.vm.builtin_summary" = "Microsandbox: filtered copy of the project (.env and secrets excluded), fast startup. agent-vm: your folder is shared with the VM."
 "init.step.vm.prompt" = "  sandbox [{{.Current}}] ({{.Options}}): "
 
 "init.usage" = """
@@ -261,7 +247,7 @@ Options:
   --root <dir>            project directory (default: current directory;
                           the Git worktree root is used when the directory
                           is inside a worktree)
-  --runtime <name>        microsandbox (default) or agent-vm
+  --runtime <name>        microsandbox (default, only runtime)
   --isolation <level>     full (default) or backend
   --agent <id>            opencode (default) or pi; pi requires full isolation
   --model <id>            agent model (e.g. openai-compatible/gpt-4.1 or local/<model>);

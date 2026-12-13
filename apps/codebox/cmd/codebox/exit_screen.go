@@ -189,11 +189,6 @@ func reservedMemoryPhrase(cfg codebox.Config, rt codebox.Runtime) string {
 	switch rt {
 	case codebox.RuntimeMicrosandbox:
 		return formatMemoryMB(cfg.MemoryMB)
-	case codebox.RuntimeAgentVM:
-		if cfg.AgentVMMemoryGB <= 0 {
-			return ""
-		}
-		return ui18n.Tf("exit.memory.gb_whole", map[string]any{"Whole": cfg.AgentVMMemoryGB})
 	}
 	return ""
 }

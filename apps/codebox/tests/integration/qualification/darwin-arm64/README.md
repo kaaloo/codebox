@@ -11,8 +11,7 @@ d'identifiants portent `revision: <sha>`.
 
 **La plateforme est qualifiée pour le runtime Microsandbox et le trousseau
 macOS natif.** Le runtime Tart est **bloqué par l'hôte** (contrainte
-environnement, pas défaut produit — voir ci-dessous). agent-vm (Lima)
-fonctionne avec l'initialisation lente documentée.
+environnement, pas défaut produit — voir ci-dessous).
 
 ## Fichiers
 
@@ -30,11 +29,11 @@ fonctionne avec l'initialisation lente documentée.
 | `37-mac-tui-terminal.txt` | TUI dans l'invité + matrice terminal mode ligne (40/200 cols, tailles vérifiées) | opencode visible dans l'invité ; confirmations correctes |
 | `46c-mac-terminal-interactive.txt` + `46c-*.typescript` + `46c-input.log` | matrice terminal **mode interactif huh** (pty `script`, Ctrl-C à 40/200 cols, annulation « n », contrôle positif « y ») | Ctrl-C annule l'invite proprement aux deux largeurs (`user aborted`, sortie interne 1 — le script(1) macOS ne propage pas le statut, l'exit interne est consigné dans le typescript) ; « n » annule sans rien persister ; le contrôle « y » stocke et prouve que le contrôle de persistance discrimine (46/46b remplacés : exit 127 faute de `timeout`, puis exit externe script(1) non probant). **Preuve d'entrée** : `46c-input.log` consigne, pour chaque exécution, l'horodatage, le délai et les octets **exacts** écrits sur l'entrée standard du pty (`bytes=03` pour Ctrl-C, `bytes=6e 0d` pour « n », `bytes=79 0d` pour le « y ») ; le transcript seul ne suffit pas, car il n'enregistre que la sortie et, une fois huh en mode brut (ISIG désactivé), l'octet ETX n'est pas réaffiché. Pas d'invite d'approbation en v0.10.0 (#209) ; un `approve` en échec laisse un état partiel (#210) |
 | `38-lab-version.txt`, `39-*.txt` | Laboratoire identifiants réseau (matrice T1-T11) | **14/15** avec pin et dns corrigés — voir #205 |
-| `42-agentvm.txt` | agent-vm (Lima) doctor/start/health/stop | VM démarre, OpenCode sain après ~3 min d'initialisation |
-| `42f-agentvm-lifecycle.txt` | agent-vm : cycle de vie du modèle de base et persistance de l'état invité | `agent-vm-base` présent **exactement une fois** avant et après le scénario (`BASE_TEMPLATE_COUNT: 1` — construit une seule fois au premier démarrage du 2026-10-16, jamais reconstruit : démarrages en 6-7 s sans étape de build) ; marqueur d'état écrit dans le home invité (`/home/m1.guest`), stop/start complet, **marqueur relu à l'identique après redémarrage** (`STATE_PERSISTENCE: MATCH`), santé OpenCode verte aux deux amorçages |
 | `43-44-import-team.txt` | Import Albert Code + cycle dépôt d'équipe | preview/apply/idempotence/préservation OK |
 | `35-tart-doctor.txt`, `tart-start2.log`, `tart-start3.log`, `tart-manual-run.log` | Runtime Tart | **bloqué par l'hôte** : VZ refuse la création de la clé hôte (trousseau login non déverrouillable en headless) — voir #206 |
 | `tart-start*.log`, `tart-manual-run.log` | journaux bruts Tart | conservés pour le diagnostic |
+
+Les preuves de l'ancien runtime VM, retiré depuis, ont été supprimées de ce répertoire (voir [la décision de retrait](../../../../../docs/decisions/2026-12-13-retire-agent-vm.md)).
 
 ## Points notables
 
@@ -51,11 +50,6 @@ fonctionne avec l'initialisation lente documentée.
   démarrage — Virtualization.framework ne peut pas créer la clé hôte de
   la VM sans trousseau de session déverrouillé (`VZErrorDomain -9`).
   Diagnostic produit à améliorer (#206) ; contournement : session GUI.
-- **agent-vm (Lima)** : pilote `vz`, aarch64. Le serveur OpenCode met
-  **~3 minutes** à écouter après le démarrage de la VM ; un `check`
-  immédiat échoue (connexion refusée) puis réussit une fois le serveur
-  prêt (`{"healthy":true,"version":"1.19.3"}`). À documenter pour les
-  utilisateurs (et éventuellement délai d'attente côté produit).
 - **Laboratoire identifiants (#205, requalifié le 2026-10-22)** : le pin
   v0.7.3 et la réponse REFUSED aux AAAA sont corrigés. T6 reflète désormais
   le comportement documenté depuis msb v0.7.5 : un placeholder non substitué

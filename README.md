@@ -19,7 +19,7 @@
 
 **Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans la sandbox par défaut ou par le TUI du poste en mode backend explicite.**
 
-Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec une plateforme d'inférence compatible OpenAI (ou Mistral AI, ou un serveur local). Le mode backend et agent-vm restent des choix explicites.
+Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec une plateforme d'inférence compatible OpenAI (ou Mistral AI, ou un serveur local). Le mode backend reste un choix explicite.
 
 ```text
 full (défaut) : terminal du poste ──> TUI OpenCode dans la sandbox
@@ -83,7 +83,7 @@ Choisis une plateforme **compatible OpenAI** (OpenAI, Scaleway, OpenRouter ou to
 
 ### Sandbox
 
-**Microsandbox** (recommandé) travaille sur une copie filtrée du projet (`.env`, fichiers ignorés et secrets exclus par défaut). **agent-vm** (macOS/Linux, expérimental) partage directement le dossier du projet avec la VM. Détails : [docs/plateformes.md](docs/plateformes.md).
+**Microsandbox** est le seul runtime de sandbox. Il travaille sur une copie filtrée du projet (`.env`, fichiers ignorés et secrets exclus par défaut). Détails : [docs/plateformes.md](docs/plateformes.md).
 
 ### Skills
 
@@ -109,7 +109,6 @@ Pour aller plus loin (prompts d'exemple, variables d'environnement, configuratio
 | [VS Code et ACP](docs/vscode.md) | Configuration du client VS Code, sécurité, export des changements et qualification native |
 | [Runtime Microsandbox](docs/runtime-microsandbox.md) | Téléchargement vérifié, mode manuel (`MSB_PATH`), prérequis plateforme |
 | [Plateformes](docs/plateformes.md) | Plateformes prises en charge, trousseaux natifs, et ce qui est réellement qualifié |
-| [Runtime agent-vm](docs/runtime-agent-vm.md) | VM Lima persistante, template de base |
 | [Dépannage](docs/troubleshooting.md) | Backend jamais healthy et diagnostic Microsandbox |
 | [Choix de conception](docs/design.md) | Décisions structurantes et documents de décision |
 | [Développement](docs/development.md) | Architecture interne, hooks pre-commit, CI et publication |

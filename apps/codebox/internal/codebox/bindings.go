@@ -857,33 +857,6 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 	return "", "", "", "", fmt.Errorf("%w: no %s credential found: set %s for this provider, or store one with 'codebox auth add %s'", ErrCredentialNotFound, provider.CredentialKind, provider.APIKeyEnv, provider.CredentialKind)
 }
 
-// ResolveProviderKeysWith resolves the key of every configured platform, in
-// the guest-variable form the runtimes consume. It is used by runtimes
-// without a secret proxy (agent-vm), where every provider key must be
-// present in the guest environment; Microsandbox resolves per binding instead.
-func ResolveProviderKeysWith(read credentialReader, ctx context.Context, cfg Config, from string) (map[string]string, error) {
-	providers := cfg.Providers
-	if len(providers) == 0 {
-		resolved, err := ResolveProviders(nil)
-		if err != nil {
-			return nil, err
-		}
-		providers = resolved
-	}
-	out := make(map[string]string, len(providers))
-	for _, p := range providers {
-		if p.Kind == ProviderLocal {
-			return nil, fmt.Errorf("a local model server is only supported with Microsandbox")
-		}
-		v, _, _, _, err := resolveProviderWith(read, ctx, cfg, p, from)
-		if err != nil {
-			return nil, err
-		}
-		out[p.APIKeyEnv] = v
-	}
-	return out, nil
-}
-
 // ResolveProviderKey resolves one platform's key through the configured store
 // (or the production store chain when cfg.CredentialStore is empty). It never
 // returns the value in an error.

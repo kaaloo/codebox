@@ -1190,7 +1190,7 @@ func huhDiagnosticsDescription(report codebox.DiagnosticsReport) string {
 
 // askInitQuestionsHuh renders the init wizard as one huh form. Groups the
 // command line did not supply are omitted structurally (never added to the
-// form), so a partial `codebox init --runtime agent-vm` form shows only the
+// form), so a partial `codebox init --runtime microsandbox` form shows only the
 // unanswered questions, matching the line path's skip semantics — and the
 // omission also holds in huh's accessible runner, which ignores hide
 // predicates.
@@ -1515,10 +1515,7 @@ func askGitHubStepHuhWithRegistry(reg *plugins.Registry, answers codebox.InitAns
 			// proxy secret transport, so the screen states it rather than
 			// letting the review fail after every other answer (#155).
 			choice := "continue"
-			desc := ui18n.Tf("huh.github.unavailable_agentvm", map[string]any{"Runtime": string(answers.Runtime)})
-			if answers.Runtime != codebox.RuntimeAgentVM {
-				desc = ui18n.Tf("huh.github.unavailable_other", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, answers.Runtime)})
-			}
+			desc := ui18n.Tf("huh.github.unavailable_other", map[string]any{"Runtime": wizardRuntimeDisplayName(reg, answers.Runtime)})
 			err := huhRun(huh.NewForm(
 				huh.NewGroup(
 					huh.NewNote().

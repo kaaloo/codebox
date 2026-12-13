@@ -113,53 +113,6 @@ func TestLoadConfigInvalidStartTimeoutIsNotFatal(t *testing.T) {
 	}
 }
 
-func TestLoadConfigAgentVMBaseTemplateDefaults(t *testing.T) {
-	cfg := LoadConfig(lookupFrom(nil))
-	if cfg.AgentVMImage != DefaultAgentVMImage {
-		t.Errorf("AgentVMImage = %q, want %q", cfg.AgentVMImage, DefaultAgentVMImage)
-	}
-	if cfg.AgentVMDiskGB != DefaultAgentVMDiskGB ||
-		cfg.AgentVMMemoryGB != DefaultAgentVMMemoryGB ||
-		cfg.AgentVMCPUs != DefaultAgentVMCPUs {
-		t.Errorf("resource defaults = %d/%d/%d, want %d/%d/%d",
-			cfg.AgentVMDiskGB, cfg.AgentVMMemoryGB, cfg.AgentVMCPUs,
-			DefaultAgentVMDiskGB, DefaultAgentVMMemoryGB, DefaultAgentVMCPUs)
-	}
-}
-
-func TestLoadConfigAgentVMResources(t *testing.T) {
-	cfg := LoadConfig(lookupFrom(map[string]string{
-		"AGENT_VM_IMAGE":     "template:debian-12",
-		"AGENT_VM_DISK_GB":   "40",
-		"AGENT_VM_MEMORY_GB": "8",
-		"AGENT_VM_CPUS":      "6",
-	}))
-	if cfg.AgentVMResourcesErr != nil {
-		t.Fatalf("unexpected parse error: %v", cfg.AgentVMResourcesErr)
-	}
-	if cfg.AgentVMImage != "template:debian-12" {
-		t.Errorf("AgentVMImage = %q", cfg.AgentVMImage)
-	}
-	if cfg.AgentVMDiskGB != 40 || cfg.AgentVMMemoryGB != 8 || cfg.AgentVMCPUs != 6 {
-		t.Errorf("resources = %d/%d/%d, want 40/8/6", cfg.AgentVMDiskGB, cfg.AgentVMMemoryGB, cfg.AgentVMCPUs)
-	}
-}
-
-// TestLoadConfigInvalidAgentVMResourcesIsNotFatal records the deferred-error
-// contract: a typo in a sizing variable is stored rather than returned, so
-// commands that never build a template still run.
-func TestLoadConfigInvalidAgentVMResourcesIsNotFatal(t *testing.T) {
-	for _, bad := range []string{"abc", "0", "-5", "1.5"} {
-		cfg := LoadConfig(lookupFrom(map[string]string{"AGENT_VM_DISK_GB": bad}))
-		if cfg.AgentVMResourcesErr == nil {
-			t.Errorf("AGENT_VM_DISK_GB=%q: expected a deferred parse error", bad)
-		}
-		if cfg.AgentVMDiskGB != DefaultAgentVMDiskGB {
-			t.Errorf("AGENT_VM_DISK_GB=%q: DiskGB = %d, want the default", bad, cfg.AgentVMDiskGB)
-		}
-	}
-}
-
 func TestDotenvDirsSearchesCwdThenExecutable(t *testing.T) {
 	dirs := dotenvDirs()
 	if len(dirs) == 0 || dirs[0] != "." {

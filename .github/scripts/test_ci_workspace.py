@@ -311,13 +311,12 @@ class UpstreamUpdateTest(unittest.TestCase):
                 [
                     ["go", "-C", "apps/codebox", "test", "./..."],
                     ["go", "-C", "plugins/agent/opencode", "test", "./..."],
-                    ["go", "-C", "plugins/runtime/agentvm", "test", "./..."],
                     ["apps/codebox/tests/integration/opencode/run.sh"],
                 ],
                 [call[0] for call in runner.calls],
             )
             self.assertEqual("off", runner.calls[1][2]["GOWORK"])
-            self.assertEqual("off", runner.calls[2][2]["GOWORK"])
+            self.assertNotIn("GOWORK", runner.calls[2][2])
 
     def test_pi_target_runs_plugin_and_checks_npm_cli_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -378,7 +377,7 @@ class VerifyPureGoTest(unittest.TestCase):
 
             def handler(cmd, cwd, env, cap):
                 if len(cmd) >= 3 and cmd[1:] == ["plugins", "--json"]:
-                    return make_completed(cmd, stdout=json.dumps({"runtimes": [{"id": "agent-vm"}]}))
+                    return make_completed(cmd, stdout=json.dumps({"runtimes": []}))
                 if len(cmd) >= 2 and cmd[1] == "-print-msb-sdk-version":
                     return make_completed(cmd, returncode=1, stderr="non compilé")
                 return make_completed(cmd)
@@ -413,7 +412,7 @@ class VerifyPureGoTest(unittest.TestCase):
 
             def handler(cmd, cwd, env, cap):
                 if len(cmd) >= 3 and cmd[1:] == ["plugins", "--json"]:
-                    return make_completed(cmd, stdout=json.dumps({"runtimes": [{"id": "agent-vm"}]}))
+                    return make_completed(cmd, stdout=json.dumps({"runtimes": []}))
                 if len(cmd) >= 2 and cmd[1] == "-print-msb-sdk-version":
                     return make_completed(cmd, returncode=0, stdout="0.8.4\n")
                 return make_completed(cmd)

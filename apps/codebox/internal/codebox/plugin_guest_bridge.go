@@ -341,43 +341,6 @@ func (h *SealedGuestHost) ResolveProxyBindings(ctx context.Context) (bindings []
 	return toPluginResolvedBindings(raw), credGen, nil, nil
 }
 
-// ResolvePlaintextProviderBindings resolves only provider API key bindings for
-// a SecretTransportPlaintext runtime (such as agent-vm), never optional proxy
-// bindings or project secrets.
-func (h *SealedGuestHost) ResolvePlaintextProviderBindings(ctx context.Context) ([]plugins.ResolvedSecretBinding, string, error) {
-	if h == nil {
-		return nil, "", errors.New("sandbox host bridge is not initialized")
-	}
-	read := h.credentialRead
-	if read == nil {
-		read = readStoredWith
-	}
-	registered := msbSecretBindingsFor(h.cfg.Providers)
-	if err := validateSecretBindings(registered); err != nil {
-		return nil, "", err
-	}
-	var raw []resolvedBinding
-	for _, b := range registered {
-		if !b.Provider {
-			continue
-		}
-		provider, ok := providerForBinding(b, h.cfg.Providers)
-		if !ok {
-			return nil, "", fmt.Errorf("provider binding not found for %s", b.GuestEnv)
-		}
-		if provider.NoKey {
-			continue
-		}
-		v, src, store, entry, err := resolveProviderWith(read, ctx, h.cfg, provider, h.CredentialStore)
-		if err != nil {
-			return nil, "", err
-		}
-		raw = append(raw, resolvedBinding{msbSecretBinding: b, source: src, value: v, store: store, entry: entry})
-	}
-	credGen := storeGenerationOf(DefaultFS, h.stateDirOrDefault(), raw)
-	return toPluginResolvedBindings(raw), credGen, nil
-}
-
 // ResolveRecoveryBindings resolves the exact host transport variables required
 // to boot a stopped sandbox for sealed-workspace recovery without mutating its
 // configuration.

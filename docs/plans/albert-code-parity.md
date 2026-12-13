@@ -2,6 +2,8 @@
 
 Brouillon de revue | 22 septembre 2026
 
+> **Note (13 décembre 2026)** : ce plan est un document historique. L'ancien runtime VM qu'il cite à côté de Tart a depuis été retiré : Microsandbox est le seul runtime (voir [la décision de retrait](../decisions/2026-12-13-retire-agent-vm.md)).
+
 ## Résumé
 
 Atteindre la parité Albert Code via **22 PR revoyables**, organisées en preuves de compatibilité, fondations, un jalon de lancement par défaut utilisable, puis la configuration projet complète. Conserver Go et les adaptateurs existants. Ne pas construire un nouveau cadre d'orchestration.
@@ -34,7 +36,7 @@ Luis a accepté l'analyse et ses recommandations. Utiliser ce qui suit comme hyp
 | Instances | Distinct persistent project/worktree environments; one active managed environment initially. No automatic destruction when switching projects. |
 | Browser guest | Select Alpine or a Debian-based guest from measured compatibility, not assumption. |
 | Updates | Explicit preview/apply; no unpinned package or skill refresh on ordinary launch. |
-| Runtime coverage | Microsandbox gets the protected default path. Tart and agent-vm remain explicit alternatives with honest capability and credential-exposure reporting. |
+| Runtime coverage | Microsandbox gets the protected default path. Tart and the former VM runtime remain explicit alternatives with honest capability and credential-exposure reporting. |
 
 Three clarifications sharpen the previous discussion:
 
@@ -159,9 +161,9 @@ P22 was added in the 22 September revision (sealed workspace); its identifier pr
 
 **Purpose:** replace runtime-type-as-instance assumptions without abandoning explicit runtime overrides.
 
-**Scope:** project-bound backend construction and registry-based discovery; parameterize Tart/agent-vm names, staged files and log paths too. Separate runtime-global template/install operations from project instances. Make `stop`, `check`, `logs`, `shell` and destructive cleanup target a project; add an explicit all-instance stop. Enforce the initial one-active-instance policy by prompting to stop, not destroy, a conflicting environment. Correct platform capability checks.
+**Scope:** project-bound backend construction and registry-based discovery; parameterize Tart/VM-runtime names, staged files and log paths too. Separate runtime-global template/install operations from project instances. Make `stop`, `check`, `logs`, `shell` and destructive cleanup target a project; add an explicit all-instance stop. Enforce the initial one-active-instance policy by prompting to stop, not destroy, a conflicting environment. Correct platform capability checks.
 
-**Likely files:** `runtime.go`, `dispatcher.go`, `tart.go`, `agentvm.go`, `paths.go`, CLI parser and matching tests.
+**Likely files:** `runtime.go`, `dispatcher.go`, `tart.go`, the VM runtime adapter, `paths.go`, CLI parser and matching tests.
 
 **Acceptance:** stopping project A leaves project B intact; missing project context never silently becomes stop-all; unsupported runtimes fail before installation. Legacy instances remain discoverable for explicit lifecycle operations. Switching runtimes preserves the other instance's disk. Resource/template settings cannot accidentally rename or remove unrelated VMs.
 
@@ -219,7 +221,7 @@ P22 was added in the 22 September revision (sealed workspace); its identifier pr
 
 **Acceptance:** Albert regression passes; multiple bindings cannot cross destinations; no raw values in guest environment/config; running and stopped rotations/removals have real negative tests. A removed key is not left working through stale persisted proxy state. Errors do not print SDK objects containing secrets.
 
-**Boundary/compatibility:** optional GitHub/Context7 bindings are exposed only when their P02 transport gate passes. Tart/agent-vm report guest-readable credentials and require explicit acknowledgement of that weaker behavior; they do not inherit a Microsandbox protection claim. No broker or raw-token workaround hidden in this PR.
+**Boundary/compatibility:** optional GitHub/Context7 bindings are exposed only when their P02 transport gate passes. Tart and the former VM runtime report guest-readable credentials and require explicit acknowledgement of that weaker behavior; they do not inherit a Microsandbox protection claim. No broker or raw-token workaround hidden in this PR.
 
 ### P10. OpenCode composition, local trust and models
 
@@ -227,7 +229,7 @@ P22 was added in the 22 September revision (sealed workspace); its identifier pr
 
 **Scope:** implement P01's tested guest-local composition strategy; preserve repository JSON/JSONC and unrelated user settings. Remove stale creation-time inline configuration as the authoritative source. Add host-local approval of execution-relevant project inputs before OpenCode loads them: managed MCP commands, endpoint destinations, plugins and relevant project config. Validate Albert credentials/catalogue through approved endpoints; cache last-known-good models and request explicit selection for stale IDs.
 
-**Likely files:** `assets/opencode-config.json`, `microsandbox.go`, `guest.go`, `agentvm.go`, `tart.go`; proposed OpenCode builder, trust, provider and catalogue helpers.
+**Likely files:** `assets/opencode-config.json`, `microsandbox.go`, `guest.go`, the VM runtime adapter, `tart.go`; proposed OpenCode builder, trust, provider and catalogue helpers.
 
 **Acceptance:** effective real OpenCode config matches approved intent after create and restart; field conflicts show a clear diff rather than an invisible override. A pulled MCP/plugin or endpoint change cannot use credentials before approval. Trust decisions are tied to the canonical project and approved content; recheck before execution to avoid applying changed files. Network errors do not erase the working model; catalogue IDs do not fabricate token limits.
 
@@ -347,7 +349,7 @@ P22 was added in the 22 September revision (sealed workspace); its identifier pr
 
 **Acceptance:** realistic fixtures with JSONC, custom MCPs, partial setup, malformed markers and tracked/untracked config. Import twice is idempotent. Preview contains no secret bytes; originals remain untouched until the user approves any separate cleanup. Git exclusion edits, if needed, preserve unrelated lines and use Git-resolved paths. Because the sealed model has no host mount, importing an Albert Code project creates a guest clone rather than adopting its workspace, and the clone/sync goes through P22's default-deny transfer filter; the importer must state that guest sessions/files from the old setup do not transfer, and a credential file left in the host checkout is reported as host hygiene advice (it is filtered out of the guest, not merely ignored).
 
-**Boundary/compatibility:** guest sessions, untracked guest files and installed tools are not declared migrated without a proven export/import path. Never execute `.agent-vm.runtime.sh` to discover configuration.
+**Boundary/compatibility:** guest sessions, untracked guest files and installed tools are not declared migrated without a proven export/import path. Never execute Albert Code's VM runtime shell script to discover configuration.
 
 ### P20. Verified installers
 
@@ -369,7 +371,7 @@ P22 was added in the 22 September revision (sealed workspace); its identifier pr
 
 **Likely files:** diagnostic orchestration, end-to-end test harness, docs and hosted CI for deterministic host-side integration tests. Native microVM qualification is recorded through the beta protocol in [`docs/qualification-beta.md`](../qualification-beta.md), not inferred from hosted compilation. Do not provision a permanent runner fleet as a prerequisite; a controlled self-hosted runner may be considered later if beta evidence shows the manual process is inadequate. Do not grant repository secrets to untrusted fork jobs.
 
-**Acceptance:** M1/M2 flows plus update/import on macOS arm64, Linux amd64/arm64 and Windows amd64/arm64 as advertised. Hosted native compile/tests alone do not count as microVM qualification. Record missing evidence explicitly and block unsupported claims. Retry/offline/cancel/revoke tests pass; secrets are absent from diagnostics; doctor does not install or mutate. Confirm explicit Tart/agent-vm paths still work with documented limitations. Collect real-host microVM evidence using the beta protocol; no permanent cloud hypervisor fleet is required to begin qualification.
+**Acceptance:** M1/M2 flows plus update/import on macOS arm64, Linux amd64/arm64 and Windows amd64/arm64 as advertised. Hosted native compile/tests alone do not count as microVM qualification. Record missing evidence explicitly and block unsupported claims. Retry/offline/cancel/revoke tests pass; secrets are absent from diagnostics; doctor does not install or mutate. Confirm explicit Tart/VM-runtime paths still work with documented limitations. Collect real-host microVM evidence using the beta protocol; no permanent cloud hypervisor fleet is required to begin qualification.
 
 **Boundary/release:** only after acceptance, merge the appropriate release-please release PR through the existing process. Publish changes to stop/restart scope, runtime/isolation/workspace defaults, configuration lookup and credential storage prominently. Do not label the release complete parity if a credential transport or curated MCP remains unqualified.
 

@@ -1,5 +1,7 @@
 # 2026-11-20 : provider et références d'identifiants par projet
 
+> **Note (2026-12-13)** : les parties relatives au runtime `agent-vm` et au transport des identifiants en clair sont remplacées par [2026-12-13-retire-agent-vm](2026-12-13-retire-agent-vm.md).
+
 ## Contexte
 
 #445 fait du provider un choix de projet, avec des clés réutilisables depuis le

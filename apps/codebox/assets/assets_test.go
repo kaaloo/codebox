@@ -59,14 +59,6 @@ func TestGuestPrepMessagesAreEnglish(t *testing.T) {
 			`codebox: installing system packages with apk...`,
 			`codebox: installing OpenCode ${CODEBOX_OPENCODE_VERSION} with npm...`,
 		},
-		"agentvm-base-prep.sh": {
-			`codebox: installing base packages...`,
-			`codebox: installing Node.js ${NODE_MAJOR}...`,
-			`codebox: installing OpenCode...`,
-			`codebox: OpenCode did not install to \$HOME/.opencode/bin/opencode`,
-			`codebox: opencode is not resolvable on the system PATH after install`,
-			`codebox: base template provisioning complete.`,
-		},
 		"pi-guest-prep.sh": {
 			`pi-guest-prep: HOME is not set in the guest`,
 			`pi-guest-prep: managed Pi configuration is missing from the guest environment`,

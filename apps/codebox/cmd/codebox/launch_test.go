@@ -556,8 +556,8 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 			"cb-proj-b": {{Host: 8080, Guest: 8080}}, // collides with A's desired port
 		},
 	}
-	avmRT := &launchTestRuntime{id: string(codebox.RuntimeAgentVM), own: "opencode-cb-proj-a"}
-	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", msbRT, avmRT)
+	otherRT := &launchTestRuntime{id: "other-rt", own: "other-cb-proj-a"}
+	d := newLaunchTestDispatcher(t, cfg, "cb-proj-a", msbRT, otherRT)
 	host := codebox.NewSealedGuestHost(cfg, "cb-proj-a", codebox.ManagedOverlay{}, nil, true)
 	recreateErr := &plugins.ErrRecreateNeeded{
 		RuntimeID: string(codebox.RuntimeMicrosandbox),

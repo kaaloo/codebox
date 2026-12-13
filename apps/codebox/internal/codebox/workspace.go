@@ -205,10 +205,10 @@ func relTo(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// CheckWorkspaceGate is the startup gate for the runtime that still MOUNTS the
-// host checkout: agent-vm. There the scan is a real boundary — the
-// guest reads whatever is in the mounted directory — so a finding refuses the
-// start. When the bundled scanner could not be prepared it warns that the scan
+// CheckWorkspaceGate is the startup gate for a runtime plugin that declares
+// WorkspaceMounted, i.e. MOUNTS the host checkout (no built-in runtime does
+// today). There the scan is a real boundary — the guest reads whatever is in
+// the mounted directory — so a finding refuses the start. When the bundled scanner could not be prepared it warns that the scan
 // did not run, without asking the user to install anything.
 //
 // Microsandbox does NOT call this: its workspace is sealed (P22), the checkout

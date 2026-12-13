@@ -25,7 +25,7 @@ type ExecResult struct {
 	Stderr   string
 }
 
-// Runner executes host-side commands (such as `limactl` and `msb`).
+// Runner executes host-side commands (such as `msb`).
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (ExecResult, error)
 	// RunEnv runs a command with extra environment variables appended to the
@@ -37,7 +37,7 @@ type Runner interface {
 	RunStdin(ctx context.Context, stdin io.Reader, name string, args ...string) (ExecResult, error)
 }
 
-// Starter launches a detached, long-running process (such as `limactl start`)
+// Starter launches a detached, long-running process (such as a runtime daemon)
 // with optional stdin and its output appended to a log file. It returns once
 // the process has started, leaving it to outlive the CLI.
 type Starter interface {
@@ -150,7 +150,7 @@ func (OSStarter) Start(stdin io.Reader, logPath string, name string, args ...str
 }
 
 // runOK runs a command and treats a nonzero exit as an error. It is used for
-// lifecycle commands where success is required (such as limactl copy/shell).
+// lifecycle commands where success is required.
 func runOK(r Runner, ctx context.Context, name string, args ...string) error {
 	res, err := r.Run(ctx, name, args...)
 	if err != nil {

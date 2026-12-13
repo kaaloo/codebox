@@ -1188,18 +1188,18 @@ func TestReconcileDetectsDNSNameserverAndMultiLocalModelPortChanges(t *testing.T
 	}
 }
 
-func TestReconcileIsolatesStateFromAgentVMRuntime(t *testing.T) {
+func TestReconcileIsolatesStateFromOtherRuntime(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	client := newFakeMSBClient()
 	stateDir := t.TempDir()
 
-	// Seed agent-vm state AND a legacy reconcile.json tagged for agent-vm under the same project instance.
-	avmPath := rtutil.RuntimeInstanceStatePath(stateDir, "agent-vm", "shared-proj")
-	if err := rtutil.WriteInstanceState(avmPath, rtutil.InstanceState{
+	// Seed another runtime's state AND a legacy reconcile.json tagged for other-rt under the same project instance.
+	otherPath := rtutil.RuntimeInstanceStatePath(stateDir, "other-rt", "shared-proj")
+	if err := rtutil.WriteInstanceState(otherPath, rtutil.InstanceState{
 		Instance:  "shared-proj",
-		RuntimeID: "agent-vm",
+		RuntimeID: "other-rt",
 		CPUs:      8,
 		Image:     "template://debian-12",
 	}); err != nil {
@@ -1207,7 +1207,7 @@ func TestReconcileIsolatesStateFromAgentVMRuntime(t *testing.T) {
 	}
 	if err := rtutil.WriteInstanceState(rtutil.InstanceStatePath(stateDir, "shared-proj"), rtutil.InstanceState{
 		Instance:  "shared-proj",
-		RuntimeID: "agent-vm",
+		RuntimeID: "other-rt",
 		CPUs:      8,
 		Image:     "template://debian-12",
 	}); err != nil {
@@ -1233,18 +1233,18 @@ func TestReconcileIsolatesStateFromAgentVMRuntime(t *testing.T) {
 		t.Fatalf("Reconcile(): %v", err)
 	}
 
-	// Subsequent Reconcile must be a clean no-op without seeing agent-vm's CPUs/Image.
+	// Subsequent Reconcile must be a clean no-op without seeing other-rt's CPUs/Image.
 	if err := inst.(plugins.Reconciler).Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile(2): %v", err)
 	}
 
-	// agent-vm.json must remain intact with its original values, even after microsandbox Clean().
+	// other-rt.json must remain intact with its original values, even after microsandbox Clean().
 	if err := inst.Clean(ctx); err != nil {
 		t.Fatalf("Clean(): %v", err)
 	}
-	avmAfter, err := rtutil.ReadInstanceState(avmPath)
-	if err != nil || avmAfter == nil || avmAfter.CPUs != 8 || avmAfter.Image != "template://debian-12" {
-		t.Fatalf("agent-vm.json was modified or deleted by microsandbox: (%+v, %v)", avmAfter, err)
+	otherAfter, err := rtutil.ReadInstanceState(otherPath)
+	if err != nil || otherAfter == nil || otherAfter.CPUs != 8 || otherAfter.Image != "template://debian-12" {
+		t.Fatalf("other-rt.json was modified or deleted by microsandbox: (%+v, %v)", otherAfter, err)
 	}
 	if msbAfter, err := rtutil.ReadInstanceState(rtutil.RuntimeInstanceStatePath(stateDir, microsandbox.PluginID, "shared-proj")); err != nil || msbAfter != nil {
 		t.Fatalf("microsandbox.json should be removed by Clean(), got (%+v, %v)", msbAfter, err)

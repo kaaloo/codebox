@@ -113,30 +113,29 @@ func buildCoreLaunchContext(
 	gitName, gitEmail := codebox.GuestGitIdentity()
 
 	return core.ProjectLaunchContext{
-		RuntimeID:                    strings.TrimSpace(runtimeID),
-		AgentID:                      string(cfg.EffectiveHarness()),
-		InstanceName:                 effectiveInstance,
-		ProjectName:                  effectiveProjectName,
-		ProjectRoot:                  effectiveRoot,
-		StateDir:                     codebox.DefaultStateDir(),
-		Isolation:                    plugins.Isolation(cfg.Isolation),
-		NetworkMode:                  plugins.NetworkMode(cfg.NetworkMode.Effective()),
-		RuntimeConfigs:               runtimeConfigs,
-		Endpoints:                    endpoints,
-		ProviderCaps:                 providerCaps,
-		SelectedModel:                selectedModel,
-		MCPConnectors:                mcpConnectors,
-		BrowserMCPs:                  browserMCPs,
-		Ports:                        ports,
-		PortsConfigured:              cfg.PortsConfigured,
-		BackendPort:                  codebox.DefaultPort,
-		BackendUsername:              cfg.Username,
-		BackendPassword:              cfg.Password,
-		GitName:                      gitName,
-		GitEmail:                     gitEmail,
-		GitHubOrigin:                 strings.TrimSpace(cfg.GitHubRemote.URL),
-		StartTimeout:                 cfg.StartTimeout,
-		GuestCredentialsAcknowledged: cfg.GuestCredentialsAcknowledged,
+		RuntimeID:       strings.TrimSpace(runtimeID),
+		AgentID:         string(cfg.EffectiveHarness()),
+		InstanceName:    effectiveInstance,
+		ProjectName:     effectiveProjectName,
+		ProjectRoot:     effectiveRoot,
+		StateDir:        codebox.DefaultStateDir(),
+		Isolation:       plugins.Isolation(cfg.Isolation),
+		NetworkMode:     plugins.NetworkMode(cfg.NetworkMode.Effective()),
+		RuntimeConfigs:  runtimeConfigs,
+		Endpoints:       endpoints,
+		ProviderCaps:    providerCaps,
+		SelectedModel:   selectedModel,
+		MCPConnectors:   mcpConnectors,
+		BrowserMCPs:     browserMCPs,
+		Ports:           ports,
+		PortsConfigured: cfg.PortsConfigured,
+		BackendPort:     codebox.DefaultPort,
+		BackendUsername: cfg.Username,
+		BackendPassword: cfg.Password,
+		GitName:         gitName,
+		GitEmail:        gitEmail,
+		GitHubOrigin:    strings.TrimSpace(cfg.GitHubRemote.URL),
+		StartTimeout:    cfg.StartTimeout,
 	}, nil
 }
 
@@ -371,38 +370,6 @@ func buildCoreRuntimeConfigs(reg *plugins.Registry, cfg codebox.Config, instance
 		}
 	}
 
-	// Built-in agent-vm config from host-validated cfg.
-	// Project-scoped instances derive their VM name from instance (ManagedVMName);
-	// only singleton runs outside a project pass vmName explicitly.
-	avmCfg := map[string]any{}
-	if t := strings.TrimSpace(cfg.AgentVMTemplate); t != "" {
-		avmCfg["template"] = t
-	}
-	if img := strings.TrimSpace(cfg.AgentVMImage); img != "" {
-		avmCfg["image"] = img
-	}
-	if cfg.AgentVMDiskGB > 0 {
-		avmCfg["diskGB"] = cfg.AgentVMDiskGB
-	}
-	if cfg.AgentVMMemoryGB > 0 {
-		avmCfg["memoryGB"] = cfg.AgentVMMemoryGB
-	}
-	if cfg.AgentVMCPUs > 0 {
-		avmCfg["cpus"] = cfg.AgentVMCPUs
-	}
-	if strings.TrimSpace(instance) == "" {
-		vmName := strings.TrimSpace(cfg.AgentVMVM)
-		if vmName == "" {
-			vmName = codebox.DefaultAgentVMVM
-		}
-		avmCfg["vmName"] = vmName
-	}
-	if len(avmCfg) > 0 {
-		if raw, err := json.Marshal(avmCfg); err == nil {
-			out[string(codebox.RuntimeAgentVM)] = raw
-		}
-	}
-
 	// Resolve host-filtered config for any additional compiled/registered runtime plugins.
 	if reg != nil {
 		if resolver, err := core.NewConfigResolver(reg); err == nil {
@@ -420,7 +387,7 @@ func buildCoreRuntimeConfigs(reg *plugins.Registry, cfg codebox.Config, instance
 			}
 			for _, rt := range reg.Runtimes() {
 				id := rt.Meta().ID
-				if id == string(codebox.RuntimeMicrosandbox) || id == string(codebox.RuntimeAgentVM) {
+				if id == string(codebox.RuntimeMicrosandbox) {
 					continue
 				}
 				resolved, rerr := resolver.Resolve(core.ResolveInput{
@@ -505,14 +472,6 @@ func validateLaunchDeferredConfig(cfg codebox.Config, rtPlugin plugins.RuntimePl
 			return cfg.NetworkModeErr
 		}
 	}
-	if id == string(codebox.RuntimeAgentVM) {
-		tpl := strings.TrimSpace(cfg.AgentVMTemplate)
-		if tpl == "" || tpl == codebox.DefaultAgentVMTemplate {
-			if cfg.AgentVMResourcesErr != nil {
-				return cfg.AgentVMResourcesErr
-			}
-		}
-	}
 	return nil
 }
 
@@ -568,36 +527,27 @@ func buildCoreLaunchDispatcher(
 		}
 	}
 
-	// Resolve credentials by runtime secret transport capability. Destructive
-	// or stop-then-start operations (restart, recreate) fail closed immediately
-	// if credentials cannot be resolved so an existing sandbox is never taken
-	// down or destroyed before knowing credentials are available.
-	switch caps.SecretTransport {
-	case plugins.SecretTransportProxy:
-		bindings, credGen, transientErr, fatalErr := guestHost.ResolveProxyBindings(ctx)
-		if fatalErr != nil {
-			return nil, nil, fatalErr
+	// Resolve proxy secret bindings. The registry only accepts the proxy
+	// transport; anything else fails closed here before any secret value is
+	// resolved. Destructive or stop-then-start operations (restart, recreate)
+	// fail closed immediately if credentials cannot be resolved so an existing
+	// sandbox is never taken down or destroyed before knowing credentials are
+	// available.
+	if caps.SecretTransport != plugins.SecretTransportProxy {
+		return nil, nil, fmt.Errorf("runtime %s declares unsupported secret transport %q: only %q is accepted", rtPlugin.Meta().ID, caps.SecretTransport, plugins.SecretTransportProxy)
+	}
+	bindings, credGen, transientErr, fatalErr := guestHost.ResolveProxyBindings(ctx)
+	if fatalErr != nil {
+		return nil, nil, fatalErr
+	}
+	if transientErr != nil {
+		if action == "restart" || action == "recreate" {
+			return nil, nil, transientErr
 		}
-		if transientErr != nil {
-			if action == "restart" || action == "recreate" {
-				return nil, nil, transientErr
-			}
-			launchCtx.BindingsUnresolvedError = transientErr
-		} else {
-			launchCtx.ResolvedBindings = bindings
-			launchCtx.CredentialGeneration = credGen
-		}
-	case plugins.SecretTransportPlaintext:
-		bindings, credGen, bindErr := guestHost.ResolvePlaintextProviderBindings(ctx)
-		if bindErr != nil {
-			if action == "restart" || action == "recreate" {
-				return nil, nil, bindErr
-			}
-			launchCtx.BindingsUnresolvedError = bindErr
-		} else {
-			launchCtx.ResolvedBindings = bindings
-			launchCtx.CredentialGeneration = credGen
-		}
+		launchCtx.BindingsUnresolvedError = transientErr
+	} else {
+		launchCtx.ResolvedBindings = bindings
+		launchCtx.CredentialGeneration = credGen
 	}
 
 	opts := []core.DispatcherOption{

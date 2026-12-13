@@ -22,24 +22,22 @@ type RevokeReport struct {
 }
 
 // Revoker coordinates two-phase fail-closed credential revocation across every
-// registered RuntimePlugin:
+// registered RuntimePlugin. The registry only accepts SecretTransportProxy
+// runtimes, so no guest ever holds a raw credential and revocation never has
+// to be refused:
 //
-//  1. Phase 1a (Proxy dry-run): queries every SecretTransportProxy runtime with
-//     DryRun=true (zero mutations) to discover all guest environment variables
-//     the removed entry feeds (including custom credentialRef mappings).
-//  2. Phase 1b (Plaintext fail-closed guard): queries every
-//     SecretTransportPlaintext runtime with the escalated AffectsInference
-//     verdict. If ANY plaintext runtime blocks (returning *ErrRevocationBlocked
-//     or non-empty BlockedInstances), Revoke aborts immediately BEFORE mutating
-//     any proxy runtime.
-//  3. Phase 2 (Proxy mutation): executes live/stopped revocation across every
-//     SecretTransportProxy runtime and aggregates the sorted report.
+//  1. Phase 1 (dry-run): queries every runtime with DryRun=true (zero
+//     mutations) to discover all guest environment variables the removed
+//     entry feeds (including custom credentialRef mappings) and escalate the
+//     AffectsInference verdict.
+//  2. Phase 2 (mutation): executes live/stopped revocation across every
+//     runtime and aggregates the sorted report.
 type Revoker struct {
 	Registry *plugins.Registry
 	StateDir string
 	// ActiveCredentialRef names the active project's explicit provider
-	// credentialRef when known, ensuring removing it triggers the plaintext
-	// inference guard even before any sandbox state exists.
+	// credentialRef when known, ensuring removing it is treated as affecting
+	// inference even before any sandbox state exists.
 	ActiveCredentialRef string
 	// ProviderGuestEnvs supplements provider env vars discovered from Registry.
 	ProviderGuestEnvs []string
@@ -69,23 +67,14 @@ func (r Revoker) Revoke(ctx context.Context, req plugins.RevokeRequest) (RevokeR
 	affectsInference := req.AffectsInference ||
 		r.entryInherentlyAffectsInference(entry)
 
-	var proxyRuntimes []plugins.RuntimePlugin
-	var plaintextRuntimes []plugins.RuntimePlugin
-	for _, rt := range r.Registry.Runtimes() {
-		switch rt.Capabilities().SecretTransport {
-		case plugins.SecretTransportPlaintext:
-			plaintextRuntimes = append(plaintextRuntimes, rt)
-		default:
-			proxyRuntimes = append(proxyRuntimes, rt)
-		}
-	}
+	runtimes := r.Registry.Runtimes()
 
-	// Phase 1a: dry-run proxy runtimes to discover whether entry fed any
+	// Phase 1: dry-run every runtime to discover whether entry fed any
 	// inference guest variable via persisted credentialRef state.
 	dryReq := req
 	dryReq.DryRun = true
 	dryReq.AffectsInference = affectsInference
-	for _, rt := range proxyRuntimes {
+	for _, rt := range runtimes {
 		res, err := rt.RevokeCredential(ctx, dryReq)
 		if err != nil {
 			return RevokeReport{}, err
@@ -97,46 +86,16 @@ func (r Revoker) Revoke(ctx context.Context, req plugins.RevokeRequest) (RevokeR
 		}
 	}
 
-	// Phase 1b: fail-closed check across every plaintext-transport runtime
-	// BEFORE any proxy runtime is mutated.
-	plainReq := req
-	plainReq.DryRun = true
-	plainReq.AffectsInference = affectsInference
-	for _, rt := range plaintextRuntimes {
-		res, err := rt.RevokeCredential(ctx, plainReq)
-		if err != nil {
-			return RevokeReport{}, err
-		}
-		if len(res.BlockedInstances) > 0 {
-			instances := append([]string(nil), res.BlockedInstances...)
-			sort.Strings(instances)
-			return RevokeReport{}, &plugins.ErrRevocationBlocked{
-				RuntimeID: rt.Meta().ID,
-				Kind:      plugins.CredentialKind(entry),
-				Instances: instances,
-			}
-		}
-	}
-
-	// Phase 2: apply revocation across all proxy-transport runtimes.
+	// Phase 2: apply revocation across every runtime.
 	liveReq := req
 	liveReq.DryRun = false
 	liveReq.AffectsInference = affectsInference
 
 	var report RevokeReport
-	for _, rt := range proxyRuntimes {
+	for _, rt := range runtimes {
 		res, err := rt.RevokeCredential(ctx, liveReq)
 		if err != nil {
 			return report, err
-		}
-		if len(res.BlockedInstances) > 0 {
-			instances := append([]string(nil), res.BlockedInstances...)
-			sort.Strings(instances)
-			return report, &plugins.ErrRevocationBlocked{
-				RuntimeID: rt.Meta().ID,
-				Kind:      plugins.CredentialKind(entry),
-				Instances: instances,
-			}
 		}
 		report.LiveRevoked = mergeUniqueSorted(report.LiveRevoked, res.LiveRevoked)
 		report.StoppedCleared = mergeUniqueSorted(report.StoppedCleared, res.StoppedCleared)

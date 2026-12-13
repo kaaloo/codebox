@@ -23,7 +23,6 @@ require (
 	github.com/etalab-ia/codebox/plugins/provider/local v0.0.0
 	github.com/etalab-ia/codebox/plugins/provider/mistral v0.0.0
 	github.com/etalab-ia/codebox/plugins/provider/openaicompat v0.0.0
-	github.com/etalab-ia/codebox/plugins/runtime/agentvm v0.0.0
 	github.com/etalab-ia/codebox/plugins/runtime/microsandbox v0.0.0
 	github.com/etalab-ia/codebox/plugins/secret-source/gateway v0.0.0
 	github.com/etalab-ia/codebox/plugins/secret-source/local v0.0.0
@@ -75,7 +74,6 @@ replace (
 	github.com/etalab-ia/codebox/plugins/provider/local => ../../plugins/provider/local
 	github.com/etalab-ia/codebox/plugins/provider/mistral => ../../plugins/provider/mistral
 	github.com/etalab-ia/codebox/plugins/provider/openaicompat => ../../plugins/provider/openaicompat
-	github.com/etalab-ia/codebox/plugins/runtime/agentvm => ../../plugins/runtime/agentvm
 	github.com/etalab-ia/codebox/plugins/runtime/microsandbox => ../../plugins/runtime/microsandbox
 	github.com/etalab-ia/codebox/plugins/secret-source/gateway => ../../plugins/secret-source/gateway
 	github.com/etalab-ia/codebox/plugins/secret-source/local => ../../plugins/secret-source/local

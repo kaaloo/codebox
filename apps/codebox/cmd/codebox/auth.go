@@ -540,10 +540,9 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	if err != nil {
 		return 1, err
 	}
-	// P09: revoke the access before deleting the credential. Proxy-transport
-	// runtimes (such as microsandbox) revoke in place (live when running,
-	// persisted when stopped); plaintext-transport runtimes (such as agent-vm)
-	// refuse removal while running before any proxy runtime is mutated.
+	// P09: revoke the access before deleting the credential. Every runtime
+	// uses the proxy transport and revokes in place (live when running,
+	// persisted when stopped).
 	// Revocation is scoped to the store being edited: the native and
 	// fallback stores can both hold the kind, and removing one must not
 	// revoke sandboxes bound to the other.
@@ -551,7 +550,7 @@ func authRemoveCmdWithInvocation(inv InvocationContext, args []string) (int, err
 	// OpenAI-compatible binding here. auth runs before project/config resolution
 	// in main, so it is read explicitly: without it, removing a
 	// differently-named entry that feeds OpenAI-compatible would look harmless
-	// while a plaintext guest still holds the readable credential.
+	// while a sandbox still holds a live binding to the credential.
 	report, err := authRevokeCredentialFn(context.Background(), inv, string(kind), storeName, resolveCredentialRefForAuth())
 	if err != nil {
 		return 1, err
