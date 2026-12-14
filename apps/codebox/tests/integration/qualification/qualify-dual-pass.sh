@@ -10,7 +10,7 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
-REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../../../.." && pwd -P)
+REPO_ROOT="${CODEBOX_QUAL_REPO_ROOT:-$(CDPATH='' cd "$SCRIPT_DIR/../../../../.." && pwd -P)}"
 QUAL_DIR="$REPO_ROOT/apps/codebox/tests/integration/qualification"
 
 PASS_MODE="both"
@@ -107,36 +107,8 @@ DARWIN_BIN=""
 DARWIN_HOME=""
 DARWIN_MSB_LIVE=""
 DARWIN_SEALED_BIN=""
-
-cleanup() {
-  rc=$?
-  if [ -n "$DARWIN_BIN" ] && [ -x "$DARWIN_BIN" ] && [ -n "$DARWIN_MSB_LIVE" ]; then
-    for proj in "$DARWIN_PROJ1" "$DARWIN_TEAM"; do
-      if [ -n "$proj" ] && [ -d "$proj" ]; then
-        (
-          cd "$proj"
-          env -i HOME="$DARWIN_HOME" USER="codebox-qual" LOGNAME="codebox-qual" \
-            PATH="$DARWIN_SEALED_BIN:/usr/local/bin:/usr/bin:/bin" \
-            XDG_CONFIG_HOME="$DARWIN_HOME/.config" XDG_DATA_HOME="$DARWIN_HOME/.local/share" \
-            XDG_STATE_HOME="$DARWIN_HOME/.local/state" XDG_CACHE_HOME="$DARWIN_HOME/.cache" \
-            MSB_HOME="$DARWIN_MSB_LIVE" MSB_BACKEND="local" \
-            "$DARWIN_BIN" clean --runtime microsandbox >/dev/null 2>&1 || true
-        )
-      fi
-    done
-  fi
-  if [ -d "$OUTER_MSB_HOME" ] && command -v msb >/dev/null 2>&1; then
-    MSB_HOME="$OUTER_MSB_HOME" msb stop "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 || true
-    MSB_HOME="$OUTER_MSB_HOME" msb rm "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 \
-      || MSB_HOME="$OUTER_MSB_HOME" msb remove "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 || true
-  fi
-  if [ -d "$WORK_ROOT" ]; then
-    chmod -R u+w "$WORK_ROOT" 2>/dev/null || true
-    rm -rf "$WORK_ROOT"
-  fi
-  exit "$rc"
-}
-trap cleanup EXIT
+PASS_A_DONE=0
+PASS_B_DONE=0
 
 redact_stream() {
   local extra_tmp="${1:-}"
@@ -201,6 +173,66 @@ audit_redacted_dir() {
     fi
   done
 }
+
+emit_failure_diagnostics() {
+  local spec plat raw_dir extra_tmp fail_dir f latest done_flag
+  for spec in "darwin-arm64:$WORK_ROOT/ev-a::$PASS_A_DONE" "linux-arm64:$WORK_ROOT/ev-b:/tmp/q:$PASS_B_DONE"; do
+    IFS=':' read -r plat raw_dir extra_tmp done_flag <<< "$spec"
+    [ "$done_flag" -eq 0 ] || continue
+    [ -d "$raw_dir" ] || continue
+    latest=""
+    for f in "$raw_dir"/*.txt; do
+      [ -s "$f" ] || continue
+      latest="$f"
+    done
+    [ -n "$latest" ] || continue
+    fail_dir="$WORK_ROOT/fail-redacted/$plat"
+    mkdir -p "$fail_dir"
+    redact_stream "$extra_tmp" < "$latest" > "$fail_dir/$(basename "$latest")" || continue
+    if audit_redacted_dir "$fail_dir" >/dev/null 2>&1; then
+      printf '\n=== Redacted failure diagnostics (%s: %s) ===\n' "$plat" "$(basename "$latest")" >&2
+      tail -n 60 "$fail_dir/$(basename "$latest")" >&2
+      printf '=== End redacted failure diagnostics ===\n' >&2
+    else
+      printf '\nwarning: withheld failure diagnostics for %s (%s) because redaction audit failed\n' \
+        "$plat" "$(basename "$latest")" >&2
+    fi
+  done
+}
+
+cleanup() {
+  rc=$?
+  set +e
+  if [ "$rc" -ne 0 ] && [ -d "$WORK_ROOT" ]; then
+    emit_failure_diagnostics
+  fi
+  if [ -n "$DARWIN_BIN" ] && [ -x "$DARWIN_BIN" ] && [ -n "$DARWIN_MSB_LIVE" ]; then
+    for proj in "$DARWIN_PROJ1" "$DARWIN_TEAM"; do
+      if [ -n "$proj" ] && [ -d "$proj" ]; then
+        (
+          cd "$proj"
+          env -i HOME="$DARWIN_HOME" USER="codebox-qual" LOGNAME="codebox-qual" \
+            PATH="$DARWIN_SEALED_BIN:/usr/local/bin:/usr/bin:/bin" \
+            XDG_CONFIG_HOME="$DARWIN_HOME/.config" XDG_DATA_HOME="$DARWIN_HOME/.local/share" \
+            XDG_STATE_HOME="$DARWIN_HOME/.local/state" XDG_CACHE_HOME="$DARWIN_HOME/.cache" \
+            MSB_HOME="$DARWIN_MSB_LIVE" MSB_BACKEND="local" \
+            "$DARWIN_BIN" clean --runtime microsandbox >/dev/null 2>&1 || true
+        )
+      fi
+    done
+  fi
+  if [ -d "$OUTER_MSB_HOME" ] && command -v msb >/dev/null 2>&1; then
+    MSB_HOME="$OUTER_MSB_HOME" msb stop "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 || true
+    MSB_HOME="$OUTER_MSB_HOME" msb rm "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 \
+      || MSB_HOME="$OUTER_MSB_HOME" msb remove "$OUTER_SANDBOX_NAME" >/dev/null 2>&1 || true
+  fi
+  if [ -d "$WORK_ROOT" ]; then
+    chmod -R u+w "$WORK_ROOT" 2>/dev/null || true
+    rm -rf "$WORK_ROOT"
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 
 if [ "$DRY_RUN" -eq 1 ]; then
   printf 'DRY RUN — Microsandbox dual-pass qualification\n'
@@ -431,7 +463,8 @@ PY
   set -e
   echo "DOCTOR_EMPTY_EXIT=$RC"
   echo "AFTER_EXISTS=$(test -e "$MSB_EMPTY" && echo yes || echo no)"
-  [ "$RC" -ne 0 ] && [ ! -e "$MSB_EMPTY" ]
+  [ "$RC" -ne 0 ]
+  [ ! -e "$MSB_EMPTY" ]
 } > "$EV/02-doctor-readonly.txt" 2>&1
 
 # 03: Auth fallback + init + setup doctor + JSON + leak check
@@ -470,7 +503,8 @@ mkdir -p "$PROJ1"
   LEAK_CANARY=$(grep -Fc "$CANARY_VAL" "$EV/03-setup-doctor.txt" || true)
   echo "LEAK_SYNTHETIC_KEY=$LEAK_KEY"
   echo "LEAK_DOTENV_CANARY=$LEAK_CANARY"
-  [ "$LEAK_KEY" -eq 0 ] && [ "$LEAK_CANARY" -eq 0 ]
+  [ "$LEAK_KEY" -eq 0 ]
+  [ "$LEAK_CANARY" -eq 0 ]
 } >> "$EV/03-setup-doctor.txt" 2>&1
 
 # 04: MicroVM lifecycle
@@ -677,7 +711,11 @@ SETTINGS_SHA_BEFORE=$(sha256_file "$SETTINGS_FILE")
   echo "EXIT_7_5=$E5"
 
   set -e
-  [ "$E1" -eq 2 ] && [ "$E2" -eq 2 ] && [ "$E3" -eq 2 ] && [ "$E4" -eq 2 ] && [ "$E5" -eq 2 ]
+  [ "$E1" -eq 2 ]
+  [ "$E2" -eq 2 ]
+  [ "$E3" -eq 2 ]
+  [ "$E4" -eq 2 ]
+  [ "$E5" -eq 2 ]
   [ "$MANIFEST_SHA_BEFORE" = "$MANIFEST_SHA_AFTER" ]
   [ "$SETTINGS_SHA_BEFORE" = "$SETTINGS_SHA_AFTER" ]
 } > "$EV/07-retired-agent-vm.txt" 2>&1
@@ -702,6 +740,16 @@ save_redacted_evidence() {
   printf '  redacted evidence verified: %s\n' "$dest"
 }
 
+# Require a clean working tree for live qualification so commit-scoped evidence
+# identifies the exact tested source across both passes.
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
+  printf 'error: working tree has uncommitted changes; commit or stash them before running commit-scoped qualification\n' >&2
+  exit 2
+fi
+
+git -C "$REPO_ROOT" bundle create "$WORK_ROOT/repo.bundle" HEAD >/dev/null 2>&1
+write_harness_script "$WORK_ROOT/harness.sh"
+
 if [ "$PASS_MODE" = "darwin" ] || [ "$PASS_MODE" = "both" ]; then
   if [ "$HOST_OS" != "Darwin" ] || [ "$HOST_ARCH" != "arm64" ]; then
     printf 'error: Pass A requires macOS Apple Silicon (Darwin/arm64); detected %s/%s\n' "$HOST_OS" "$HOST_ARCH" >&2
@@ -710,6 +758,7 @@ if [ "$PASS_MODE" = "darwin" ] || [ "$PASS_MODE" = "both" ]; then
   printf '=== Pass A: darwin-arm64 (native Hypervisor.framework) ===\n'
   DARWIN_WORK="$WORK_ROOT/a"
   DARWIN_EV="$WORK_ROOT/ev-a"
+  DARWIN_SRC="$WORK_ROOT/src-a"
   DARWIN_BIN="$DARWIN_WORK/codebox"
   DARWIN_HOME="$DARWIN_WORK/h"
   DARWIN_MSB_LIVE="$DARWIN_WORK/m1"
@@ -717,10 +766,11 @@ if [ "$PASS_MODE" = "darwin" ] || [ "$PASS_MODE" = "both" ]; then
   DARWIN_PROJ1="$DARWIN_WORK/proj1"
   DARWIN_TEAM="$DARWIN_WORK/team-clone"
   mkdir -p "$DARWIN_WORK" "$DARWIN_EV"
-  (cd "$REPO_ROOT/apps/codebox" && CGO_ENABLED=1 go build -o "$DARWIN_BIN" ./cmd/codebox)
-  write_harness_script "$WORK_ROOT/harness.sh"
+  git clone -q "$WORK_ROOT/repo.bundle" "$DARWIN_SRC"
+  (cd "$DARWIN_SRC/apps/codebox" && CGO_ENABLED=1 go build -o "$DARWIN_BIN" ./cmd/codebox)
   bash "$WORK_ROOT/harness.sh" "$DARWIN_BIN" "$DARWIN_WORK" "$DARWIN_EV" "$FULL_SHA" "$SHORT_SHA" "native-macos-apple-silicon"
   save_redacted_evidence "darwin-arm64" "$DARWIN_EV" ""
+  PASS_A_DONE=1
   printf 'Pass A (darwin-arm64): PASS\n'
 fi
 
@@ -731,8 +781,6 @@ if [ "$PASS_MODE" = "linux" ] || [ "$PASS_MODE" = "both" ]; then
     exit 1
   fi
   mkdir -p "$OUTER_MSB_HOME" "$WORK_ROOT/ev-b"
-  git -C "$REPO_ROOT" bundle create "$WORK_ROOT/repo.bundle" HEAD >/dev/null 2>&1
-  write_harness_script "$WORK_ROOT/harness.sh"
 
   if ! MSB_HOME="$OUTER_MSB_HOME" msb create \
     --name "$OUTER_SANDBOX_NAME" \
@@ -761,5 +809,6 @@ if [ "$PASS_MODE" = "linux" ] || [ "$PASS_MODE" = "both" ]; then
     bash /work/harness.sh /tmp/q/codebox /tmp/q /work/ev-b '$FULL_SHA' '$SHORT_SHA' 'msb-nested-virt-on-macos-apple-silicon'
   "
   save_redacted_evidence "linux-arm64" "$WORK_ROOT/ev-b" "/tmp/q"
+  PASS_B_DONE=1
   printf 'Pass B (linux-arm64): PASS\n'
 fi
