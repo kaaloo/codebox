@@ -521,11 +521,15 @@ mkdir -p "$MSB_LIVE"
   (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" doctor --runtime microsandbox)
   echo "DOCTOR_POST_EXIT=$?"
   echo "--- codebox workspace status ---"
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" workspace status)
-  echo "WS_STATUS_EXIT=$?"
+  ws_out=$(cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" workspace status)
+  WS_STATUS_RC=$?
+  printf '%s\n' "$ws_out"
+  echo "WS_STATUS_EXIT=$WS_STATUS_RC"
+  [ "$WS_STATUS_RC" -eq 0 ]
+  printf '%s\n' "$ws_out" | grep -Fq ".env"
   echo "--- PTY 1: stty, mount check, .env exclusion, guest edits (2 files), opencode check ---"
   run_pty "$MSB_LIVE" "$PROJ1" \
-    "stty size && echo MOUNT_INFO: && (findmnt -n -o SOURCE,FSTYPE,TARGET /workspace 2>/dev/null || mount | grep ' /workspace ' || df -T /workspace) && echo ENV_CHECK: && (test ! -e /workspace/.env && echo ENV_ABSENT_OK) && printf 'guest edit one %s\n' '$GUEST_MARKER' >> /workspace/README.md && printf 'guest edit two %s\n' '$GUEST_MARKER' > /workspace/unselected.txt && echo PERSIST_FILE > /workspace/persist-check.txt && (command -v opencode && opencode --version || echo OPENCODE_NOT_IN_PATH) && echo PTY1_OK" \
+    "stty size && echo MOUNT_INFO: && (findmnt -n -o SOURCE,FSTYPE,TARGET /workspace 2>/dev/null || mount | grep ' /workspace ' || df -T /workspace) && echo ENV_CHECK: && test ! -e /workspace/.env && echo ENV_ABSENT_OK && printf 'guest edit one %s\n' '$GUEST_MARKER' >> /workspace/README.md && printf 'guest edit two %s\n' '$GUEST_MARKER' > /workspace/unselected.txt && echo PERSIST_FILE > /workspace/persist-check.txt && command -v opencode && opencode --version && echo PTY1_OK" \
     "PTY1_OK"
   echo "PTY1_EXIT=$?"
 
@@ -533,6 +537,10 @@ mkdir -p "$MSB_LIVE"
   echo "HOST_README=$(cat "$PROJ1/README.md")"
   echo "HOST_UNSELECTED_EXISTS=$(test -e "$PROJ1/unselected.txt" && echo yes || echo no)"
   echo "HOST_PERSIST_EXISTS=$(test -e "$PROJ1/persist-check.txt" && echo yes || echo no)"
+  if grep -Fq "$GUEST_MARKER" "$PROJ1/README.md"; then
+    echo "ERROR: host README.md was modified before explicit apply"
+    exit 1
+  fi
   test ! -e "$PROJ1/unselected.txt"
   test ! -e "$PROJ1/persist-check.txt"
 
@@ -547,6 +555,7 @@ mkdir -p "$MSB_LIVE"
   echo "APPLY_EXIT=$?"
   echo "HOST_README_AFTER_APPLY=$(cat "$PROJ1/README.md")"
   echo "HOST_UNSELECTED_AFTER_APPLY=$(test -e "$PROJ1/unselected.txt" && echo yes || echo no)"
+  grep -Fq "$GUEST_MARKER" "$PROJ1/README.md"
   test ! -e "$PROJ1/unselected.txt"
 
   echo "--- codebox stop ---"
@@ -559,7 +568,7 @@ mkdir -p "$MSB_LIVE"
 
   echo "--- PTY 2: persistence & reconnect verification ---"
   run_pty "$MSB_LIVE" "$PROJ1" \
-    "cat /workspace/persist-check.txt && test ! -e /workspace/.env && echo PTY2_PERSIST_OK" \
+    "grep -Fxq PERSIST_FILE /workspace/persist-check.txt && cat /workspace/persist-check.txt && test ! -e /workspace/.env && echo PTY2_PERSIST_OK" \
     "PTY2_PERSIST_OK"
   echo "PTY2_EXIT=$?"
 

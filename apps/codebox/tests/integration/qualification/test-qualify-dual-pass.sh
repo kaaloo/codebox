@@ -134,4 +134,12 @@ if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && command -v go 
   assert_ok
 fi
 
+# 7. Regression (Round 2): guest opencode check must be fatal (no fallback masking failure)
+if grep -Fq "OPENCODE_NOT_IN_PATH" "$SCRIPT"; then
+  printf 'FAIL: guest opencode check still contains non-fatal fallback\n' >&2
+  exit 1
+fi
+grep -Fq "command -v opencode && opencode --version && echo PTY1_OK" "$SCRIPT"
+assert_ok
+
 printf 'ok - %d checks passed for qualify-dual-pass.sh\n' "$PASS_COUNT"
