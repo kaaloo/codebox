@@ -100,6 +100,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "plugins" {
+		fmt.Println(`{"runtimes":[{"id":"microsandbox"}]}`)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		// Force step 02 failure by succeeding on empty MSB_HOME and emitting temp path, canary, and DNS
 		fmt.Printf("simulated failure home=%s canary=host-canary-not-a-secret\n", os.Getenv("HOME"))
@@ -141,5 +145,53 @@ if grep -Fq "OPENCODE_NOT_IN_PATH" "$SCRIPT"; then
 fi
 grep -Fq "command -v opencode && opencode --version && echo PTY1_OK" "$SCRIPT"
 assert_ok
+
+# 8. Regression (Round 3): setup doctor crash (exit 139 + empty JSON) must fail step 03
+CRASH_REPO="$TMP_ROOT/crash-repo"
+mkdir -p "$CRASH_REPO/apps/codebox/cmd/codebox"
+(
+  cd "$CRASH_REPO"
+  git init -q
+  git config user.name "Test"
+  git config user.email "test@example.test"
+  printf 'module example.com/fake\n\ngo 1.26\n' > apps/codebox/go.mod
+  cat > apps/codebox/cmd/codebox/main.go <<'GOEOF'
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "plugins":
+			fmt.Println(`{"runtimes":[{"id":"microsandbox"}]}`)
+			os.Exit(0)
+		case "doctor":
+			fmt.Fprintln(os.Stderr, "runtime missing")
+			os.Exit(1)
+		case "setup":
+			// Simulate crash (exit 139) with empty JSON output
+			os.Exit(139)
+		}
+	}
+	fmt.Println("fake-codebox")
+}
+GOEOF
+  git add -A
+  git commit -q -m "init crash repo"
+)
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && command -v go >/dev/null 2>&1; then
+  set +e
+  crash_out=$(CODEBOX_QUAL_REPO_ROOT="$CRASH_REPO" bash "$SCRIPT" --pass darwin 2>&1)
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ]
+  printf '%s' "$crash_out" | grep -Fq "=== Redacted failure diagnostics (darwin-arm64: 03-setup-doctor.txt) ==="
+  printf '%s' "$crash_out" | grep -Fq "unexpected setup doctor exit status: 139"
+  assert_ok
+fi
 
 printf 'ok - %d checks passed for qualify-dual-pass.sh\n' "$PASS_COUNT"

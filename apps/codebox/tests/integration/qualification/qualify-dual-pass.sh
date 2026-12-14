@@ -450,7 +450,15 @@ PY
   echo "--- codebox -print-msb-sdk-version ---"
   run_iso "$MSB_EMPTY" "$BIN" -print-msb-sdk-version
   echo "--- codebox plugins --json ---"
-  run_iso "$MSB_EMPTY" "$BIN" plugins --json
+  run_iso "$MSB_EMPTY" "$BIN" plugins --json > "$WORK/plugins.json"
+  cat "$WORK/plugins.json"
+  python3 - "$WORK/plugins.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+runtimes = [r.get("id") for r in data.get("runtimes", [])]
+if runtimes != ["microsandbox"]:
+    raise SystemExit(f"expected only ['microsandbox'] runtime, got {runtimes!r}")
+PY
 } > "$EV/01-inventory.txt" 2>&1
 
 # 02: Read-only doctor on nonexistent MSB_HOME
@@ -490,12 +498,59 @@ mkdir -p "$PROJ1"
   echo "INIT_EXIT=$?"
   echo "--- codebox setup doctor ---"
   set +e
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" setup doctor)
-  echo "SETUP_DOCTOR_TEXT_EXIT=$?"
+  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" setup doctor) > "$WORK/setup-doctor.txt" 2>&1
+  SETUP_TEXT_RC=$?
+  cat "$WORK/setup-doctor.txt"
+  echo "SETUP_DOCTOR_TEXT_EXIT=$SETUP_TEXT_RC"
   echo "--- codebox setup doctor --json ---"
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" setup doctor --json)
-  echo "SETUP_DOCTOR_JSON_EXIT=$?"
+  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" setup doctor --json) > "$WORK/setup-doctor.json" 2> "$WORK/setup-doctor.json.err"
+  SETUP_JSON_RC=$?
+  cat "$WORK/setup-doctor.json"
+  if [ -s "$WORK/setup-doctor.json.err" ]; then
+    cat "$WORK/setup-doctor.json.err"
+  fi
+  echo "SETUP_DOCTOR_JSON_EXIT=$SETUP_JSON_RC"
   set -e
+  if [ "$SETUP_TEXT_RC" -ne 0 ] && [ "$SETUP_TEXT_RC" -ne 1 ]; then
+    echo "ERROR: unexpected setup doctor exit status: $SETUP_TEXT_RC"
+    exit 1
+  fi
+  if [ "$SETUP_JSON_RC" -ne 0 ] && [ "$SETUP_JSON_RC" -ne 1 ]; then
+    echo "ERROR: unexpected setup doctor --json exit status: $SETUP_JSON_RC"
+    exit 1
+  fi
+  [ "$SETUP_TEXT_RC" -eq "$SETUP_JSON_RC" ]
+  python3 - "$WORK/setup-doctor.txt" "$WORK/setup-doctor.json" "$SETUP_JSON_RC" <<'PY'
+import json, sys
+text_path, json_path, rc = sys.argv[1], sys.argv[2], int(sys.argv[3])
+text = open(text_path, encoding="utf-8").read()
+report = json.load(open(json_path, encoding="utf-8"))
+if not isinstance(report, dict) or not report.get("platform"):
+    raise SystemExit("setup doctor --json missing platform")
+sections = report.get("sections")
+if not isinstance(sections, list) or not sections:
+    raise SystemExit("setup doctor --json missing sections")
+if f"Platform: {report['platform']}" not in text:
+    raise SystemExit(f"platform {report['platform']!r} missing from text report")
+has_failed = False
+for sec in sections:
+    title = sec.get("title", "")
+    items = sec.get("items", [])
+    if not title or not isinstance(items, list) or not items:
+        raise SystemExit(f"invalid section in setup doctor --json: {sec!r}")
+    if f"{title}:" not in text:
+        raise SystemExit(f"section {title!r} missing from text report")
+    for item in items:
+        name, val, status = item.get("name", ""), item.get("value", ""), item.get("status", "")
+        if status == "failed":
+            has_failed = True
+        needle = f"{name}: {val} ({status})"
+        if needle not in text:
+            raise SystemExit(f"item {needle!r} missing from text report")
+expected_rc = 1 if (has_failed or report.get("fatal")) else 0
+if rc != expected_rc:
+    raise SystemExit(f"setup doctor exit={rc} disagrees with parsed report status (expected {expected_rc})")
+PY
 } > "$EV/03-setup-doctor.txt" 2>&1
 {
   echo "--- secret leak check ---"
@@ -691,32 +746,37 @@ SETTINGS_SHA_BEFORE=$(sha256_file "$SETTINGS_FILE")
   set +e
 
   echo "--- 7.1 codebox start --runtime agent-vm ---"
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" start --runtime agent-vm)
+  OUT1=$(cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" start --runtime agent-vm 2>&1)
   E1=$?
+  printf '%s\n' "$OUT1"
   echo "EXIT_7_1=$E1"
 
   echo "--- 7.2 CODEBOX_RUNTIME=agent-vm codebox start ---"
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" env CODEBOX_RUNTIME=agent-vm "$BIN" start)
+  OUT2=$(cd "$PROJ1" && run_iso "$MSB_LIVE" env CODEBOX_RUNTIME=agent-vm "$BIN" start 2>&1)
   E2=$?
+  printf '%s\n' "$OUT2"
   echo "EXIT_7_2=$E2"
 
   echo "--- 7.3 .codebox/project.json runtime.id=agent-vm ---"
-  (cd "$PROJ_RETIRED" && run_iso "$MSB_LIVE" "$BIN" start)
+  OUT3=$(cd "$PROJ_RETIRED" && run_iso "$MSB_LIVE" "$BIN" start 2>&1)
   E3=$?
+  printf '%s\n' "$OUT3"
   echo "EXIT_7_3=$E3"
   MANIFEST_SHA_AFTER=$(sha256_file "$PROJ_RETIRED/.codebox/project.json")
   echo "MANIFEST_UNCHANGED=$(test "$MANIFEST_SHA_BEFORE" = "$MANIFEST_SHA_AFTER" && echo yes || echo no)"
 
   echo "--- 7.4 settings.json defaults.runtime.id=agent-vm via codebox doctor ---"
-  (cd "$PROJ_NO_MANIFEST" && env -i HOME="$HOME_RETIRED" USER="codebox-qual" LOGNAME="codebox-qual" PATH="$ISO_PATH" XDG_CONFIG_HOME="$HOME_RETIRED/.config" MSB_HOME="$MSB_LIVE" "$BIN" doctor) </dev/null
+  OUT4=$(cd "$PROJ_NO_MANIFEST" && env -i HOME="$HOME_RETIRED" USER="codebox-qual" LOGNAME="codebox-qual" PATH="$ISO_PATH" XDG_CONFIG_HOME="$HOME_RETIRED/.config" MSB_HOME="$MSB_LIVE" "$BIN" doctor </dev/null 2>&1)
   E4=$?
+  printf '%s\n' "$OUT4"
   echo "EXIT_7_4=$E4"
   SETTINGS_SHA_AFTER=$(sha256_file "$SETTINGS_FILE")
   echo "SETTINGS_UNCHANGED=$(test "$SETTINGS_SHA_BEFORE" = "$SETTINGS_SHA_AFTER" && echo yes || echo no)"
 
   echo "--- 7.5 codebox start --acknowledge-guest-credentials ---"
-  (cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" start --acknowledge-guest-credentials)
+  OUT5=$(cd "$PROJ1" && run_iso "$MSB_LIVE" "$BIN" start --acknowledge-guest-credentials 2>&1)
   E5=$?
+  printf '%s\n' "$OUT5"
   echo "EXIT_7_5=$E5"
 
   set -e
@@ -725,6 +785,11 @@ SETTINGS_SHA_BEFORE=$(sha256_file "$SETTINGS_FILE")
   [ "$E3" -eq 2 ]
   [ "$E4" -eq 2 ]
   [ "$E5" -eq 2 ]
+  printf '%s\n' "$OUT1" | grep -Fq "microsandbox"
+  printf '%s\n' "$OUT2" | grep -Fq "microsandbox"
+  printf '%s\n' "$OUT3" | grep -Fq "microsandbox"
+  printf '%s\n' "$OUT4" | grep -Fq "microsandbox"
+  printf '%s\n' "$OUT5" | grep -Fq -- "--acknowledge-guest-credentials"
   [ "$MANIFEST_SHA_BEFORE" = "$MANIFEST_SHA_AFTER" ]
   [ "$SETTINGS_SHA_BEFORE" = "$SETTINGS_SHA_AFTER" ]
 } > "$EV/07-retired-agent-vm.txt" 2>&1
