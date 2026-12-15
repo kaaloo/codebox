@@ -11,8 +11,8 @@ import (
 )
 
 func TestPiRuntimeUsesReviewedRelease(t *testing.T) {
-	if PiPackage != "@earendil-works/pi-coding-agent" || PiVersion != "1.6.0" {
-		t.Fatalf("Pi pin = %s@%s, want @earendil-works/pi-coding-agent@1.6.0", PiPackage, PiVersion)
+	if PiPackage != "@earendil-works/pi-coding-agent" || PiVersion != "1.8.0" {
+		t.Fatalf("Pi pin = %s@%s, want @earendil-works/pi-coding-agent@1.8.0", PiPackage, PiVersion)
 	}
 }
 

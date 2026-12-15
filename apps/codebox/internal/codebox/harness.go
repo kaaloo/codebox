@@ -37,7 +37,7 @@ const (
 	// PiPackage is the npm package that provides the `pi` CLI.
 	PiPackage = "@earendil-works/pi-coding-agent"
 	// PiVersion is the reviewed Pi CLI release.
-	PiVersion = "1.6.0"
+	PiVersion = "1.8.0"
 	// PiVersionEnv carries the pin into the Microsandbox guest, where the prep
 	// script installs it. The guest never invents a version.
 	PiVersionEnv = "CODEBOX_PI_VERSION"
