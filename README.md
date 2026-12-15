@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1
 
 L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare le hash avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
 
-Prérequis : au moins une **plateforme d'inférence** — plateforme compatible OpenAI par défaut (OpenAI, Scaleway, OpenRouter ou tout endpoint `/v1`), Mistral AI, ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
+Prérequis : au moins une **plateforme d'inférence** — plateforme compatible OpenAI par défaut (OpenAI, Scaleway, OpenRouter ou tout endpoint `/v1`), Mistral AI, ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.5`).
 
 Binaires par plateforme, installation manuelle, vérification, compilation depuis les sources : [docs/installation.md](docs/installation.md).
 
