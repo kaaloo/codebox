@@ -1,0 +1,5 @@
+META date=2026-12-13T19:07:11Z source=5de6e89f97862543801a1298e5308659c92a85ba
+BEFORE_EXISTS=no
+codebox: managed Microsandbox runtime is missing or failed integrity checks; run 'codebox start --runtime microsandbox' to install or repair it
+DOCTOR_EMPTY_EXIT=1
+AFTER_EXISTS=no

@@ -1,0 +1,58 @@
+META date=2026-12-13T19:04:07Z source=5de6e89f97862543801a1298e5308659c92a85ba
+--- 7.1 codebox start --runtime agent-vm ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_1=2
+--- 7.2 CODEBOX_RUNTIME=agent-vm codebox start ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_2=2
+--- 7.3 .codebox/project.json runtime.id=agent-vm ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_3=2
+MANIFEST_UNCHANGED=yes
+--- 7.4a settings.json defaults.runtime.id=agent-vm via codebox doctor ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_4A=2
+--- 7.4b settings.json defaults.runtime.id=agent-vm via codebox init --yes ---
+Project configuration summary:
+  project      <QUAL_TMP>/proj-no-manifest
+  sandbox      microsandbox runtime, full isolation
+               the agent, its TUI, and its credentials run inside the sandbox
+  model        default
+  resources    2 CPUs, 4G (fixed at sandbox creation)
+  credential   global OpenAI-compatible API key
+               (the manifest records the reference, never the value)
+  GitHub       no authorization for this project; any authorization already recorded on this host remains unchanged
+  MCP          none selected
+  skills       no project skills selected
+  state        versioned in .codebox/ (shared with repository clones)
+  manifest     <QUAL_TMP>/proj-no-manifest/.codebox/project.json
+  lockfile     <QUAL_TMP>/proj-no-manifest/.codebox/lock.json
+
+Downloads and activation:
+  No project skill archives are selected.
+  Initialization does not start or restart any sandbox.
+  Managed MCP changes take effect on next launch, which may restart the sandbox without erasing its contents.
+
+The sandbox receives a filtered copy of the project: .env files, ignored files,
+symbolic links, and files flagged by secret detection are excluded by default ('codebox workspace status').
+
+Diff of the managed AGENTS.md section (all text outside this block is preserved byte-for-byte):
+If the copy filter marks AGENTS.md as ignored or secret-like, it will reach the sandbox only after per-file approval.
+  current: no managed skills section
++++ proposed +++
+<!-- BEGIN CODEBOX MANAGED SKILLS -->
+## Managed codebox instructions
+
+Web preview: preview ports are published on demand with `codebox ports add <port>` (none are published by default). A dev server must listen on 0.0.0.0 inside this workspace; binding 127.0.0.1 makes it unreachable through the host port forward. Only the host's 127.0.0.1 can reach the forwarded port, so a 0.0.0.0 bind here does not expose anything on the network. A request from inside this workspace proves nothing about host reachability; run `codebox check` to verify a published port from the host.
+<!-- END CODEBOX MANAGED SKILLS -->
+Wrote <QUAL_TMP>/proj-no-manifest/.codebox/project.json
+Wrote <QUAL_TMP>/proj-no-manifest/.codebox/lock.json
+Updated <QUAL_TMP>/proj-no-manifest/AGENTS.md
+
+Project configured.
+Start the agent: codebox
+EXIT_7_4B=0
+SETTINGS_UNCHANGED=yes
+--- 7.5 codebox start --acknowledge-guest-credentials ---
+codebox: Unknown argument: --acknowledge-guest-credentials
+EXIT_7_5=2

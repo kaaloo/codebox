@@ -46,6 +46,20 @@ a été rejouée dans `51b-*` (le premier essai n'avait pas produit de
 preuve, `script(1)` absent de la Fedora minimale — paquet
 `util-linux-script`).
 
+## Requalification post-retrait `agent-vm` (`2026-12-13`, commit `5de6e89`)
+
+Exécutée le 2026-12-13 dans un **bac à sable Linux `arm64` à virtualisation imbriquée** (`msb create --nested-virt=true --cpus 4 --memory 8G --root-disk 16G golang:1.26-bookworm` lancé depuis un hôte macOS Apple Silicon M5 Pro / `Hypervisor.framework`), avec noyau Linux `6.12.118 aarch64` natif (`uname -m = aarch64`) et accès réel à `/dev/kvm` vérifié (`test -r /dev/kvm -a -w /dev/kvm`, sortie `0`). Binaire `codebox` compilé nativement (`CGO_ENABLED=1`, Go `1.26.12 linux/arm64`) en environnement isolé (`HOME`, `XDG_*`, `MSB_HOME` temporaires, magasin fichier de repli avec marqueurs synthétiques uniquement). Source qualifiée : `5de6e89f97862543801a1298e5308659c92a85ba` (SDK Microsandbox `0.8.4`).
+
+| Fichier (`2026-12-13-5de6e89/`) | Étape du protocole | Résultat |
+|---|---|---|
+| `01-inventory.txt` | Inventaire hôte (`uname -a`/`-m`, `/dev/kvm` rw exit `0`), `codebox version`, `-print-msb-sdk-version`, `plugins --json` | **PASS** — `aarch64` natif, `/dev/kvm` rw (`KVM_RW_EXIT=0`), `microsandbox` seul runtime listé, SDK `0.8.4` |
+| `02-doctor-readonly.txt` | `doctor --runtime microsandbox` sur `MSB_HOME` inexistant | **PASS** — sortie `1`, zéro fichier créé |
+| `03-setup-doctor.txt` | `setup doctor` texte + `--json` + contrôle de fuite | **PASS** — rapports cohérents, `LEAK_SYNTHETIC_KEY=0`, `LEAK_DOTENV_CANARY=0` |
+| `04-microvm-lifecycle.txt` | MicroVM imbriquée sur `/dev/kvm` : `start`, `check --isolation full`, `doctor` post-install, `workspace status`, PTY `codebox shell`, `.env` exclu, `workspace export` + application sélective, `stop`/`restart`/persistance, `clean` | **PASS** — microVM `libkrun` v0.8.4 sur `/dev/kvm` (`libkrunfw.so.5.6.1`), `/workspace` sur volume virtiofs isolé (`workspace_c52ddf65`), `opencode v2.4.1` dans l'invité, zéro écriture hôte avant `git apply` sélectif |
+| `05-init-replace.txt` | `codebox init --replace --yes` | **PASS** — `.codebox/custom-unmanaged.json` et le texte utilisateur hors bloc géré `AGENTS.md` sont préservés |
+| `06-team-repo.txt` | Clone d'un dépôt d'équipe versionné (`update` no-op, `start`, `check`, `clean`) | **PASS** — `update` sans changement, démarrage et `check` OK |
+| `07-retired-agent-vm.txt` | Contrôles fail-closed `agent-vm` (`--runtime`, `CODEBOX_RUNTIME`, `project.json`, `settings.json`, `--acknowledge-guest-credentials`) | **PASS** — sortie `2`, mention explicite de `microsandbox`, zéro migration silencieuse |
+
 ## Points notables
 
 - **Noyau 16 K pages** : la compatibilité libkrunfw/microsandbox avec les

@@ -1,0 +1,97 @@
+META date=2026-12-13T19:01:31Z source=5de6e89f97862543801a1298e5308659c92a85ba
+--- auth add openai-compatible --stdin --fallback ---
+Credential "openai-compatible" stored in the file store. It is referenced by name (credentialRef) and never written to a project file.
+AUTH_ADD_EXIT=0
+--- codebox init --yes ---
+Project configuration summary:
+  project      <QUAL_TMP>/proj1
+  sandbox      microsandbox runtime, full isolation
+               the agent, its TUI, and its credentials run inside the sandbox
+  model        default
+  resources    2 CPUs, 4G (fixed at sandbox creation)
+  credential   global OpenAI-compatible API key
+               (the manifest records the reference, never the value)
+  GitHub       no authorization for this project; any authorization already recorded on this host remains unchanged
+  MCP          none selected
+  skills       no project skills selected
+  state        versioned in .codebox/ (shared with repository clones)
+  manifest     <QUAL_TMP>/proj1/.codebox/project.json
+  lockfile     <QUAL_TMP>/proj1/.codebox/lock.json
+
+Downloads and activation:
+  No project skill archives are selected.
+  Initialization does not start or restart any sandbox.
+  Managed MCP changes take effect on next launch, which may restart the sandbox without erasing its contents.
+
+The sandbox receives a filtered copy of the project: .env files, ignored files,
+symbolic links, and files flagged by secret detection are excluded by default ('codebox workspace status').
+
+Diff of the managed AGENTS.md section (all text outside this block is preserved byte-for-byte):
+If the copy filter marks AGENTS.md as ignored or secret-like, it will reach the sandbox only after per-file approval.
+  current: no managed skills section
++++ proposed +++
+<!-- BEGIN CODEBOX MANAGED SKILLS -->
+## Managed codebox instructions
+
+Web preview: preview ports are published on demand with `codebox ports add <port>` (none are published by default). A dev server must listen on 0.0.0.0 inside this workspace; binding 127.0.0.1 makes it unreachable through the host port forward. Only the host's 127.0.0.1 can reach the forwarded port, so a 0.0.0.0 bind here does not expose anything on the network. A request from inside this workspace proves nothing about host reachability; run `codebox check` to verify a published port from the host.
+<!-- END CODEBOX MANAGED SKILLS -->
+Wrote <QUAL_TMP>/proj1/.codebox/project.json
+Wrote <QUAL_TMP>/proj1/.codebox/lock.json
+Updated <QUAL_TMP>/proj1/AGENTS.md
+
+Project configured.
+Start the agent: codebox
+INIT_EXIT=0
+--- codebox setup doctor ---
+Platform: darwin/arm64
+Host capability:
+  Platform: darwin/arm64 (info)
+  Virtualization: ok (ok)
+    Hypervisor.framework present
+  Free disk space: unknown (ok)
+  Host DNS: <REDACTED_HOST_DNS> (ok)
+Runtime and project instance state:
+  Managed Microsandbox runtime: failed (info)
+    not installed; downloaded automatically on first launch ('codebox')
+  Selected runtime: not installed (info)
+    doctor did not install or repair anything
+  Project instance: cb-proj1-9b46a (info)
+  Saved sandbox state: none (info)
+    no managed instance has been created for this project
+Host toolchain:
+  git: 2.54.0 (ok)
+  go: not found (info)
+    optional on a host running a prebuilt codebox binary
+  node: not found (failed)
+    install it or add it to PATH
+  opencode: not found (failed)
+    install it or add it to PATH
+  Microsandbox SDK: 0.8.4 (info)
+    embedded SDK version; managed runtime must match
+OpenAI-compatible check:
+  OpenAI-compatible key: present (ok)
+    keyring; key value is never printed
+  OpenAI-compatible endpoint: rejected (failed)
+    HTTP 401: key was not accepted
+Project skills and MCP:
+  Project: proj1 (info)
+    current project
+  Declared runtime: microsandbox (info)
+  Declared isolation: full (info)
+  Skills: none selected (info)
+  MCPs: none selected (info)
+Credential storage:
+  Keyring availability: keychain (ok)
+    read-only probe succeeded; a locked collection may still refuse writes
+  Stored keys: openai-compatible (ok)
+    read from file keyring; only types are shown, values are never printed
+  Setup journal: absent (info)
+    no setup resume point is present; the journal is not an inventory of stored keys
+Result: one or more checks failed. Fix the failures above and run again.
+SETUP_DOCTOR_TEXT_EXIT=1
+--- codebox setup doctor --json ---
+{"platform":"darwin/arm64","fatal":false,"sections":[{"title":"Host capability","items":[{"name":"Platform","value":"darwin/arm64","status":"info"},{"name":"Virtualization","value":"ok","detail":"Hypervisor.framework present","status":"ok"},{"name":"Free disk space","value":"unknown","status":"ok"},{"name":"Host DNS","value":"<REDACTED_HOST_DNS>","status":"ok"}]},{"title":"Runtime and project instance state","items":[{"name":"Managed Microsandbox runtime","value":"failed","detail":"not installed; downloaded automatically on first launch ('codebox')","status":"info"},{"name":"Selected runtime","value":"not installed","detail":"doctor did not install or repair anything","status":"info"},{"name":"Project instance","value":"cb-proj1-9b46a","status":"info"},{"name":"Saved sandbox state","value":"none","detail":"no managed instance has been created for this project","status":"info"}]},{"title":"Host toolchain","items":[{"name":"git","value":"2.54.0","status":"ok"},{"name":"go","value":"not found","detail":"optional on a host running a prebuilt codebox binary","status":"info"},{"name":"node","value":"not found","detail":"install it or add it to PATH","status":"failed"},{"name":"opencode","value":"not found","detail":"install it or add it to PATH","status":"failed"},{"name":"Microsandbox SDK","value":"0.8.4","detail":"embedded SDK version; managed runtime must match","status":"info"}]},{"title":"OpenAI-compatible check","items":[{"name":"OpenAI-compatible key","value":"present","detail":"keyring; key value is never printed","status":"ok"},{"name":"OpenAI-compatible endpoint","value":"rejected","detail":"HTTP 401: key was not accepted","status":"failed"}]},{"title":"Project skills and MCP","items":[{"name":"Project","value":"proj1","detail":"current project","status":"info"},{"name":"Declared runtime","value":"microsandbox","status":"info"},{"name":"Declared isolation","value":"full","status":"info"},{"name":"Skills","value":"none selected","status":"info"},{"name":"MCPs","value":"none selected","status":"info"}]},{"title":"Credential storage","items":[{"name":"Keyring availability","value":"keychain","detail":"read-only probe succeeded; a locked collection may still refuse writes","status":"ok"},{"name":"Stored keys","value":"openai-compatible","detail":"read from file keyring; only types are shown, values are never printed","status":"ok"},{"name":"Setup journal","value":"absent","detail":"no setup resume point is present; the journal is not an inventory of stored keys","status":"info"}]}]}
+SETUP_DOCTOR_JSON_EXIT=1
+--- secret leak check ---
+LEAK_SYNTHETIC_KEY=0
+LEAK_DOTENV_CANARY=0

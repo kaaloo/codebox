@@ -1,0 +1,19 @@
+META date=2026-12-13T19:11:54Z source=5de6e89f97862543801a1298e5308659c92a85ba
+--- codebox update (no-op) ---
+No versioned project skills are selected; nothing to update.
+TEAM_UPDATE_EXIT=0
+--- codebox start --runtime microsandbox ---
+Creating microVM cb-team-clone-7b7bc...
+Transfer to sandbox: 4 files, 1.0 KiB
+Source set: Git working tree (tracked, untracked, and ignored files; .git metadata is not transferred).
+Copying project into sandbox from <QUAL_TMP>/team-clone: writing 944 B to the sandbox...
+Sandbox workspace ready: 4 files in /workspace.
+TEAM_START_EXIT=0
+--- codebox check ---
+cb-team-clone-7b7bc: running
+full isolation: the OpenCode session runs interactively in the sandbox (no health endpoint).
+TEAM_CHECK_EXIT=0
+--- codebox clean --runtime microsandbox ---
+Removing cb-team-clone-7b7bc (sandbox and local state)...
+cb-team-clone-7b7bc removed.
+TEAM_CLEAN_EXIT=0

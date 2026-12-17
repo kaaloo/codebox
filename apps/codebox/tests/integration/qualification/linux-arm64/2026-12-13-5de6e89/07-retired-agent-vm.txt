@@ -1,0 +1,18 @@
+META date=2026-12-13T19:13:45Z source=5de6e89f97862543801a1298e5308659c92a85ba
+--- 7.1 codebox start --runtime agent-vm ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_1=2
+--- 7.2 CODEBOX_RUNTIME=agent-vm codebox start ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_2=2
+--- 7.3 .codebox/project.json runtime.id=agent-vm ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_3=2
+MANIFEST_UNCHANGED=yes
+--- 7.4 settings.json defaults.runtime.id=agent-vm via codebox doctor ---
+codebox: unknown runtime "agent-vm" (available: microsandbox)
+EXIT_7_4=2
+SETTINGS_UNCHANGED=yes
+--- 7.5 codebox start --acknowledge-guest-credentials ---
+codebox: Unknown argument: --acknowledge-guest-credentials
+EXIT_7_5=2

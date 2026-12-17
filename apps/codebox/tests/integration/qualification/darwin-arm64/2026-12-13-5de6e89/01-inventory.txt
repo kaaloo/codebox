@@ -1,0 +1,156 @@
+META date=2026-12-13T19:01:30Z source=5de6e89f97862543801a1298e5308659c92a85ba short=5de6e89
+--- uname -a ---
+Darwin <HOST_NAME> 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:58 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6050 arm64
+--- sw_vers ---
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+--- cpu ---
+Apple M5 Pro
+--- codebox version ---
+codebox (Go)
+  version:  dev
+  commit:   5de6e89f9786
+  built:    2026-12-13T09:45:01Z
+  go:       go1.26.10
+  platform: darwin/arm64
+--- codebox -print-msb-sdk-version ---
+0.8.4
+--- codebox plugins --json ---
+{
+  "goos": "darwin",
+  "runtimes": [
+    {
+      "id": "microsandbox",
+      "displayName": "Microsandbox",
+      "description": "Isolated microVM with sealed workspace, network secret proxy, and egress control.",
+      "supported": true,
+      "default": true,
+      "capabilities": [
+        "workspace=sealed",
+        "transport=proxy",
+        "backend",
+        "ACP",
+        "loopback",
+        "ports",
+        "network",
+        "browser",
+        "reconcile"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "opencode",
+      "displayName": "OpenCode",
+      "description": "OpenCode v2 coding agent (full and backend modes, ACP, remote and browser MCP).",
+      "supported": true,
+      "default": true,
+      "capabilities": [
+        "protocols=openai-completions",
+        "isolation=full+backend",
+        "ACP",
+        "remote MCP",
+        "browser MCP",
+        "status bar"
+      ]
+    },
+    {
+      "id": "pi",
+      "displayName": "Pi",
+      "description": "Pi coding agent in standalone TUI mode (full isolation only, remote MCP).",
+      "supported": true,
+      "capabilities": [
+        "protocols=openai-completions",
+        "isolation=full",
+        "remote MCP",
+        "status bar"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "id": "openai-compatible",
+      "displayName": "OpenAI-compatible platform",
+      "description": "OpenAI-compatible HTTPS endpoint (OpenRouter, vLLM, LiteLLM, internal gateway…)",
+      "supported": true,
+      "default": true,
+      "capabilities": [
+        "multi-instance",
+        "API key"
+      ],
+      "trustNotice": "Inference requests are sent only to the HTTPS host configured for this instance."
+    },
+    {
+      "id": "mistral",
+      "displayName": "Mistral AI",
+      "description": "Hosted Mistral AI API (api.mistral.ai)",
+      "supported": true,
+      "capabilities": [
+        "fixed endpoint",
+        "API key"
+      ],
+      "trustNotice": "Mistral AI is an external platform; verify that your project permits sending code to api.mistral.ai."
+    },
+    {
+      "id": "local",
+      "displayName": "Local server",
+      "description": "Host-local OpenAI-compatible server (Ollama, LM Studio, llama.cpp), no API key required",
+      "supported": true,
+      "capabilities": [
+        "multi-instance",
+        "no key",
+        "host loopback"
+      ]
+    }
+  ],
+  "credentialStores": [
+    {
+      "id": "keychain",
+      "displayName": "macOS Keychain",
+      "description": "Native encrypted storage in macOS Keychain via the `security` command.",
+      "platforms": [
+        "darwin"
+      ],
+      "supported": true,
+      "default": true,
+      "capabilities": [
+        "priority=100",
+        "native store"
+      ]
+    },
+    {
+      "id": "file",
+      "displayName": "Credentials file (fallback)",
+      "description": "Local storage in an owner-only JSON file (0600 permissions), created only with explicit consent.",
+      "supported": true,
+      "capabilities": [
+        "priority=10",
+        "consent required"
+      ],
+      "trustNotice": "This fallback store saves credentials in plaintext in an owner-only file (0600); it is never created without explicit consent."
+    }
+  ],
+  "secretSources": [
+    {
+      "id": "local",
+      "displayName": "Local project secrets",
+      "description": "Resolves project secrets imported locally into the host credential store for the project root.",
+      "supported": true,
+      "default": true,
+      "capabilities": [
+        "local"
+      ]
+    },
+    {
+      "id": "gateway",
+      "displayName": "codebox-server gateway",
+      "description": "Resolves development secrets in memory from an HTTPS codebox-server gateway.",
+      "supported": true,
+      "capabilities": [
+        "remote"
+      ],
+      "trustNotice": "Secret values are retrieved in memory over HTTPS from the configured gateway using your host session."
+    }
+  ]
+}
