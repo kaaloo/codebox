@@ -86,6 +86,14 @@ class ReplacementRule:
 
 
 @dataclass(frozen=True)
+class NativeBinaryPin:
+    npm_package: str
+    relative_path: str
+    arg_name: str
+    binary_member: str = "package/bin/opencode"
+
+
+@dataclass(frozen=True)
 class AgentSpec:
     key: str
     display_name: str
@@ -99,6 +107,8 @@ class AgentSpec:
     pin_file: str
     pin_regex: str
     replacements: tuple[ReplacementRule, ...]
+    native_binary_pins: tuple[NativeBinaryPin, ...] = ()
+    lockfile_dir: str = ""
 
 
 AGENT_SPECS: dict[str, AgentSpec] = {
@@ -124,6 +134,16 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "plugins/agent/opencode/opencode.go",
                 'Version = "{old}"',
                 'Version = "{new}"',
+            ),
+            ReplacementRule(
+                "deploy/guest-images/standard/Dockerfile",
+                "ARG OPENCODE_VERSION={old}",
+                "ARG OPENCODE_VERSION={new}",
+            ),
+            ReplacementRule(
+                "deploy/guest-images/browser/Dockerfile",
+                "ARG OPENCODE_VERSION={old}",
+                "ARG OPENCODE_VERSION={new}",
             ),
             ReplacementRule(
                 "apps/codebox/tests/integration/opencode/pin.json",
@@ -171,6 +191,28 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "@opencode/cli@{new}",
             ),
         ),
+        native_binary_pins=(
+            NativeBinaryPin(
+                "@opencode/cli-linux-x64-musl",
+                "deploy/guest-images/standard/Dockerfile",
+                "OPENCODE_MUSL_AMD64_SHA512",
+            ),
+            NativeBinaryPin(
+                "@opencode/cli-linux-arm64-musl",
+                "deploy/guest-images/standard/Dockerfile",
+                "OPENCODE_MUSL_ARM64_SHA512",
+            ),
+            NativeBinaryPin(
+                "@opencode/cli-linux-x64",
+                "deploy/guest-images/browser/Dockerfile",
+                "OPENCODE_GLIBC_AMD64_SHA512",
+            ),
+            NativeBinaryPin(
+                "@opencode/cli-linux-arm64",
+                "deploy/guest-images/browser/Dockerfile",
+                "OPENCODE_GLIBC_ARM64_SHA512",
+            ),
+        ),
     ),
     "pi": AgentSpec(
         key="pi",
@@ -196,6 +238,16 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 'Version = "{new}"',
             ),
             ReplacementRule(
+                "deploy/guest-images/standard/Dockerfile",
+                "ARG PI_VERSION={old}",
+                "ARG PI_VERSION={new}",
+            ),
+            ReplacementRule(
+                "deploy/guest-images/standard/package.json",
+                '"@earendil-works/pi-coding-agent": "{old}"',
+                '"@earendil-works/pi-coding-agent": "{new}"',
+            ),
+            ReplacementRule(
                 "apps/codebox/internal/codebox/pi_runtime_test.go",
                 'PiVersion != "{old}"',
                 'PiVersion != "{new}"',
@@ -206,6 +258,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "@earendil-works/pi-coding-agent@{new}",
             ),
         ),
+        lockfile_dir="deploy/guest-images/standard",
     ),
 }
 
@@ -387,8 +440,12 @@ def sri_sha512_to_hex(integrity: str) -> str:
     return raw.hex()
 
 
+def expected_npm_purl_for_package(npm_package: str, version: str) -> str:
+    return f"pkg:npm/{urllib.parse.quote(npm_package, safe='/')}@{version}"
+
+
 def expected_npm_purl(spec: AgentSpec, version: str) -> str:
-    return f"pkg:npm/{urllib.parse.quote(spec.npm_package, safe='/')}@{version}"
+    return expected_npm_purl_for_package(spec.npm_package, version)
 
 
 def statement_matches_subject(statement: dict, expected_purl: str, expected_sha512_hex: str) -> bool:
@@ -417,9 +474,13 @@ def download_and_verify_tarball(
     destination: Path | None = None,
     max_attempts: int = REGISTRY_MAX_ATTEMPTS,
     sleep_fn: Callable[[float], None] = time.sleep,
+    *,
+    expected_package: str | None = None,
+    required_member: str | None = None,
 ) -> str:
     require_registry_url(tarball_url, "tarball URL")
     expected_hex = sri_sha512_to_hex(integrity)
+    package_name = expected_package or spec.npm_package
     if max_attempts < 1:
         raise WatchError("max_attempts must be positive")
     with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-tarball-") as temporary:
@@ -452,8 +513,9 @@ def download_and_verify_tarball(
 
         try:
             with tarfile.open(archive_path, mode="r:gz") as archive:
+                members = archive.getmembers()
                 pkg_members = [
-                    member for member in archive.getmembers() if member.name == "package/package.json" and member.isfile()
+                    member for member in members if member.name == "package/package.json" and member.isfile()
                 ]
                 if len(pkg_members) != 1:
                     raise WatchError(f"tarball must contain exactly one package/package.json, found {len(pkg_members)}")
@@ -461,23 +523,32 @@ def download_and_verify_tarball(
                 if extracted is None:
                     raise WatchError("cannot read package/package.json from tarball")
                 package_json = json.loads(extracted.read().decode("utf-8"))
+                if required_member is not None:
+                    matching_binaries = [
+                        member for member in members if member.name == required_member and member.isfile()
+                    ]
+                    if len(matching_binaries) != 1:
+                        raise WatchError(
+                            f"tarball must contain exactly one {required_member}, found {len(matching_binaries)}"
+                        )
         except WatchError:
             raise
         except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError) as error:
             raise WatchError(f"inspect tarball: {error}") from error
 
-        if package_json.get("name") != spec.npm_package:
+        if package_json.get("name") != package_name:
             raise WatchError(
-                f"tarball package.json name = {package_json.get('name')!r}, expected {spec.npm_package!r}"
+                f"tarball package.json name = {package_json.get('name')!r}, expected {package_name!r}"
             )
         if package_json.get("version") != version:
             raise WatchError(f"tarball package.json version = {package_json.get('version')!r}, expected {version!r}")
-        bin_field = package_json.get("bin")
-        has_bin = (isinstance(bin_field, dict) and spec.bin_name in bin_field) or (
-            isinstance(bin_field, str) and spec.bin_name == spec.npm_package.split("/")[-1]
-        )
-        if not has_bin:
-            raise WatchError(f"tarball package.json is missing expected bin entry {spec.bin_name!r}")
+        if required_member is None:
+            bin_field = package_json.get("bin")
+            has_bin = (isinstance(bin_field, dict) and spec.bin_name in bin_field) or (
+                isinstance(bin_field, str) and spec.bin_name == package_name.split("/")[-1]
+            )
+            if not has_bin:
+                raise WatchError(f"tarball package.json is missing expected bin entry {spec.bin_name!r}")
         if destination is not None:
             shutil.copyfile(archive_path, destination)
     return actual_hex
@@ -488,13 +559,16 @@ def extract_provenance_bundle(
     version: str,
     attestations_url: str,
     expected_sha512_hex: str,
+    *,
+    expected_package: str | None = None,
 ) -> tuple[dict[str, str], dict]:
     document = fetch_json(attestations_url)
     entries = document.get("attestations")
     if not isinstance(entries, list):
         raise WatchError("npm attestations payload is missing attestations list")
 
-    expected_purl = expected_npm_purl(spec, version)
+    package_name = expected_package or spec.npm_package
+    expected_purl = expected_npm_purl_for_package(package_name, version)
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("predicateType") != SLSA_PROVENANCE_V1:
             continue
@@ -544,7 +618,7 @@ def extract_provenance_bundle(
             bundle,
         )
 
-    raise WatchError(f"no {SLSA_PROVENANCE_V1} attestation found for {spec.npm_package}@{version}")
+    raise WatchError(f"no {SLSA_PROVENANCE_V1} attestation found for {package_name}@{version}")
 
 
 def verify_provenance_attestation(
@@ -564,6 +638,8 @@ def verify_sigstore_attestation(
     bundle: dict,
     expected_sha512_hex: str,
     expected_workflow_ref: str = "",
+    *,
+    expected_package: str | None = None,
 ) -> None:
     """Cryptographically verify the downloaded npm tarball against its SLSA v1 Sigstore bundle via gh."""
     with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-bundle-") as temporary:
@@ -601,7 +677,8 @@ def verify_sigstore_attestation(
     if not isinstance(verified_entries, list) or not verified_entries:
         raise WatchError("gh attestation verify returned no verified attestations")
 
-    expected_purl = expected_npm_purl(spec, version)
+    package_name = expected_package or spec.npm_package
+    expected_purl = expected_npm_purl_for_package(package_name, version)
     for item in verified_entries:
         if not isinstance(item, dict):
             continue
@@ -639,7 +716,52 @@ def verify_sigstore_attestation(
     raise WatchError(f"verified Sigstore attestation subject does not match {expected_purl} and expected SHA-512")
 
 
-def verify_release(spec: AgentSpec, metadata: dict) -> dict[str, str]:
+def verify_native_binary_package(spec: AgentSpec, pin: NativeBinaryPin, version: str) -> str:
+    encoded = urllib.parse.quote(pin.npm_package, safe="")
+    meta = fetch_json(f"{NPM_REGISTRY_ORIGIN}/{encoded}/{version}")
+    dist = meta.get("dist")
+    if not isinstance(dist, dict):
+        raise WatchError(f"{pin.npm_package}@{version}: missing dist metadata")
+    tarball_url = require_registry_url(dist.get("tarball", ""), f"{pin.npm_package} tarball URL")
+    integrity = dist.get("integrity", "")
+    if not isinstance(integrity, str) or not SRI_SHA512_RE.fullmatch(integrity):
+        raise WatchError(f"{pin.npm_package}@{version}: dist.integrity must be a sha512 SRI string")
+    attestations = dist.get("attestations")
+    if not isinstance(attestations, dict):
+        raise WatchError(f"{pin.npm_package}@{version}: dist.attestations is missing")
+    attestations_url = require_registry_url(attestations.get("url", ""), f"{pin.npm_package} attestations URL")
+
+    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-native-") as temporary:
+        archive_path = Path(temporary) / f"{pin.arg_name}-{version}.tgz"
+        sha512_hex = download_and_verify_tarball(
+            spec,
+            version,
+            tarball_url,
+            integrity,
+            destination=archive_path,
+            expected_package=pin.npm_package,
+            required_member=pin.binary_member,
+        )
+        provenance, bundle = extract_provenance_bundle(
+            spec,
+            version,
+            attestations_url,
+            sha512_hex,
+            expected_package=pin.npm_package,
+        )
+        verify_sigstore_attestation(
+            spec,
+            version,
+            archive_path,
+            bundle,
+            sha512_hex,
+            expected_workflow_ref=provenance["workflow_ref"],
+            expected_package=pin.npm_package,
+        )
+    return integrity[len("sha512-") :]
+
+
+def verify_release(spec: AgentSpec, metadata: dict) -> dict:
     version = metadata.get("candidate_version", "")
     parse_semver(version)
     with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-verify-") as temporary:
@@ -660,10 +782,15 @@ def verify_release(spec: AgentSpec, metadata: dict) -> dict[str, str]:
             sha512_hex,
             expected_workflow_ref=provenance["workflow_ref"],
         )
-    return {
+    result: dict = {
         "sha512_hex": sha512_hex,
         **provenance,
     }
+    if spec.native_binary_pins:
+        result["native_binary_sha512"] = {
+            pin.arg_name: verify_native_binary_package(spec, pin, version) for pin in spec.native_binary_pins
+        }
+    return result
 
 
 def issue_title_for(spec: AgentSpec, version: str) -> str:
@@ -772,11 +899,75 @@ def replace_exact(
     contents[path] = text.replace(old, new)
 
 
+def replace_dockerfile_arg(
+    contents: dict[Path, str],
+    root: Path,
+    relative: str,
+    arg_name: str,
+    new_value: str,
+) -> None:
+    sri_sha512_to_hex(f"sha512-{new_value}")
+    path = root / relative
+    text = contents.get(path)
+    if text is None:
+        try:
+            text = path.read_text()
+        except OSError as error:
+            raise WatchError(f"read {relative}: {error}") from error
+    pattern = re.compile(rf'^ARG {re.escape(arg_name)}="[A-Za-z0-9+/=]+"$', re.MULTILINE)
+    matches = pattern.findall(text)
+    if len(matches) != 1:
+        raise WatchError(f"{relative}: expected 1 ARG {arg_name} definition, found {len(matches)}")
+    contents[path] = pattern.sub(f'ARG {arg_name}="{new_value}"', text, count=1)
+
+
+def refresh_npm_lockfile(
+    package_json_text: str,
+    existing_lockfile_text: str | None,
+    npm_package: str,
+    expected_version: str,
+) -> str:
+    with tempfile.TemporaryDirectory(prefix="codebox-lockfile-") as temporary:
+        work_dir = Path(temporary)
+        (work_dir / "package.json").write_text(package_json_text)
+        if existing_lockfile_text is not None:
+            (work_dir / "package-lock.json").write_text(existing_lockfile_text)
+        cmd = [
+            "npm",
+            "install",
+            "--package-lock-only",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+        ]
+        try:
+            subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"refresh package-lock.json for {npm_package}@{expected_version}: {error} {stderr}".strip()) from error
+        lockfile_path = work_dir / "package-lock.json"
+        if not lockfile_path.is_file():
+            raise WatchError("npm install --package-lock-only did not produce package-lock.json")
+        updated = lockfile_path.read_text()
+    try:
+        parsed = json.loads(updated)
+    except json.JSONDecodeError as error:
+        raise WatchError(f"refreshed package-lock.json is invalid JSON: {error}") from error
+    packages = parsed.get("packages")
+    entry = packages.get(f"node_modules/{npm_package}") if isinstance(packages, dict) else None
+    resolved_version = entry.get("version") if isinstance(entry, dict) else None
+    if resolved_version != expected_version:
+        raise WatchError(
+            f"refreshed package-lock.json resolved {npm_package} to {resolved_version!r}, expected {expected_version!r}"
+        )
+    return updated
+
+
 def write_pr_body(
     path: Path,
     spec: AgentSpec,
     metadata: dict,
-    verified: dict[str, str],
+    verified: dict,
     issue_number: int,
 ) -> None:
     old = metadata["pinned_version"]
@@ -789,7 +980,17 @@ def write_pr_body(
             f"(`{metadata.get('latest_published_at', 'unknown')}`) but remains within the "
             f"{metadata['min_age_days']}-day release cooldown.\n"
         )
-    updated_files = "\n".join(f"- `{file_path}`" for file_path in dict.fromkeys(r.relative_path for r in spec.replacements))
+    rel_paths = list(dict.fromkeys(r.relative_path for r in spec.replacements))
+    if spec.lockfile_dir:
+        lockfile_rel = f"{spec.lockfile_dir}/package-lock.json"
+        if lockfile_rel not in rel_paths:
+            rel_paths.append(lockfile_rel)
+    updated_files = "\n".join(f"- `{file_path}`" for file_path in rel_paths)
+    native_section = ""
+    native_digests = verified.get("native_binary_sha512")
+    if isinstance(native_digests, dict) and native_digests:
+        native_lines = "\n".join(f"  - `{arg_name}`: `sha512-{digest}`" for arg_name, digest in native_digests.items())
+        native_section = f"- Verified native binary SHA-512 digests:\n{native_lines}\n"
     path.write_text(
         f"Prepare the coordinated {spec.display_name} (`{spec.npm_package}`) update from v{old} to v{new}. "
         "The npm tarball was downloaded, checked against `dist.integrity` and the SLSA v1 provenance subject, "
@@ -803,12 +1004,15 @@ def write_pr_body(
         f"- Package: `{spec.npm_package}@{new}` (published `{metadata['published_at']}`)\n"
         f"- Verified SRI integrity: `{metadata['integrity']}`\n"
         f"- Verified SHA-512: `{verified['sha512_hex']}`\n"
-        f"- SLSA v1 provenance: `{verified['repository']}` (`{verified['workflow_path']}` @ `{verified['workflow_ref']}`)\n\n"
+        f"- SLSA v1 provenance: `{verified['repository']}` (`{verified['workflow_path']}` @ `{verified['workflow_ref']}`)\n"
+        f"{native_section}\n"
         "Updated files:\n"
         f"{updated_files}\n\n"
         "</details>\n\n"
         "## Qualification boundary\n\n"
-        "Hosted tests cover the Go unit suite and host-side agent checks; live microVM startup and interactive TUI qualification remain a separate manual step on native hardware. "
+        "Hosted tests cover the Go unit suite, guest-image manifest checks, and host-side agent checks; "
+        "prebaked GHCR guest images must be published from `deploy/guest-images/` and pinned in `microsandbox.go` and `plugins/runtime/microsandbox/client.go` for offline `integration-guest-prep`, "
+        "and live microVM startup and interactive TUI qualification remain a separate manual step on native hardware. "
         "Historical ADRs and changelogs are left untouched.\n"
     )
 
@@ -817,9 +1021,11 @@ def apply_update(
     repo_root: Path,
     spec: AgentSpec,
     metadata: dict,
-    verified: dict[str, str],
+    verified: dict,
     issue_number: int,
     body_path: Path,
+    *,
+    refresh_lockfile_fn: Callable[[str, str | None, str, str], str] = refresh_npm_lockfile,
 ) -> None:
     if issue_number <= 0:
         raise WatchError("a positive tracking issue number is required")
@@ -842,6 +1048,28 @@ def apply_update(
             rule.new_template.format(old=old, new=new),
             expected_count=rule.expected_count,
         )
+
+    if spec.native_binary_pins:
+        native_digests = verified.get("native_binary_sha512")
+        if not isinstance(native_digests, dict):
+            raise WatchError(f"{spec.display_name}: verified metadata is missing native_binary_sha512")
+        for pin in spec.native_binary_pins:
+            digest = native_digests.get(pin.arg_name)
+            if not isinstance(digest, str) or not digest:
+                raise WatchError(f"{spec.display_name}: missing verified SHA-512 for {pin.arg_name}")
+            replace_dockerfile_arg(contents, repo_root, pin.relative_path, pin.arg_name, digest)
+
+    if spec.lockfile_dir:
+        pkg_path = repo_root / spec.lockfile_dir / "package.json"
+        lock_path = repo_root / spec.lockfile_dir / "package-lock.json"
+        pkg_text = contents.get(pkg_path)
+        if pkg_text is None:
+            try:
+                pkg_text = pkg_path.read_text()
+            except OSError as error:
+                raise WatchError(f"read {spec.lockfile_dir}/package.json: {error}") from error
+        existing_lock = lock_path.read_text() if lock_path.is_file() else None
+        contents[lock_path] = refresh_lockfile_fn(pkg_text, existing_lock, spec.npm_package, new)
 
     for path, text in contents.items():
         path.write_text(text)

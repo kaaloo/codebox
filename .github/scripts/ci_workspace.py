@@ -304,11 +304,13 @@ def test_upstream_update(
             run_checked(["go", "-C", rel_dir, "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
     elif target == "opencode":
         run_checked(["go", "-C", "plugins/agent/opencode", "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+        run_checked([sys.executable, ".github/scripts/test_guest_images.py"], cwd=repo_root, run_cmd=run_cmd, env=env_root)
         run_checked(["apps/codebox/tests/integration/opencode/run.sh"], cwd=repo_root, run_cmd=run_cmd, env=env_root)
     elif target == "pi":
         if not npm_package or not candidate_version:
             raise WorkspaceError("pi target requires both --npm-package and --candidate-version")
         run_checked(["go", "-C", "plugins/agent/pi", "test", "./..."], cwd=repo_root, run_cmd=run_cmd, env=standalone_env)
+        run_checked([sys.executable, ".github/scripts/test_guest_images.py"], cwd=repo_root, run_cmd=run_cmd, env=env_root)
         with tempfile.TemporaryDirectory(prefix="codebox-pi-smoke-") as smoke_dir:
             run_checked(
                 ["npm", "install", "--prefix", smoke_dir, "--no-audit", "--no-fund", f"{npm_package}@{candidate_version}"],

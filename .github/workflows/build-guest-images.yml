@@ -30,10 +30,10 @@ jobs:
       matrix:
         include:
           - variant: standard
-            image: ghcr.io/etalab-ia/codebox-guest
+            image: ghcr.io/shangrila-labs/codebox-guest
             dockerfile: deploy/guest-images/standard/Dockerfile
           - variant: browser
-            image: ghcr.io/etalab-ia/codebox-guest-browser
+            image: ghcr.io/shangrila-labs/codebox-guest-browser
             dockerfile: deploy/guest-images/browser/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
