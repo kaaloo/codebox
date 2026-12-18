@@ -16,8 +16,8 @@ const (
 
 	// DefaultGuestImage and DefaultBrowserImage are the digest-pinned prebaked
 	// Codebox guest OCI images.
-	DefaultGuestImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:1b79b6170187c21f5fa7120a7b53beeb00bc4544ef87b60b81fd237132a88cdb"
-	DefaultBrowserImage      = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:8b44b094ff05135c4078fa1ca862135c084d6c076404a3e416ea1c3a7556ca35"
+	DefaultGuestImage        = "ghcr.io/shangrila-labs/codebox-guest@sha256:4c20e24b2ad3baa780683b3c8e0948160502f31a0b025b5b48c5db99a5ffabe5"
+	DefaultBrowserImage      = "ghcr.io/shangrila-labs/codebox-guest-browser@sha256:0581320eca707b6249bb83da148cf52d885f4f885eadf36c23b6dc3580934c17"
 	UpstreamBaseImage        = "ghcr.io/anomalyco/opencode@sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631"
 	UpstreamBrowserBaseImage = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
 

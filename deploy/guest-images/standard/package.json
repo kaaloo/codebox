@@ -2,9 +2,10 @@
   "name": "codebox-guest-standard-pi",
   "private": true,
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.0"
+    "@earendil-works/pi-coding-agent": "1.9.0"
   },
   "overrides": {
-    "cross-spawn": "^7.1.0"
+    "cross-spawn": "^7.1.0",
+    "minimatch": "^11.0.10"
   }
 }

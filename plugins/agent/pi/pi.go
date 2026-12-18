@@ -31,7 +31,7 @@ const (
 	// Package is the pinned npm package providing the `pi` CLI.
 	Package = "@earendil-works/pi-coding-agent"
 	// Version is the pinned Pi CLI release.
-	Version = "1.6.0"
+	Version = "1.9.0"
 
 	// Managed guest environment variables consumed by pi-guest-prep.sh.
 	VersionEnv           = "CODEBOX_PI_VERSION"

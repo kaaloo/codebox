@@ -53,11 +53,11 @@ func TestDefaultGuestImagesArePrebakedAndDigestPinned(t *testing.T) {
 			t.Fatalf("%s (%q) failed ValidatePinnedImageRef: %v", name, ref, err)
 		}
 	}
-	if !strings.HasPrefix(msbImage, "ghcr.io/etalab-ia/codebox-guest@sha256:") {
-		t.Fatalf("msbImage = %q, want prebaked ghcr.io/etalab-ia/codebox-guest@sha256:...", msbImage)
+	if !strings.HasPrefix(msbImage, "ghcr.io/shangrila-labs/codebox-guest@sha256:") {
+		t.Fatalf("msbImage = %q, want prebaked ghcr.io/shangrila-labs/codebox-guest@sha256:...", msbImage)
 	}
-	if !strings.HasPrefix(msbBrowserImage, "ghcr.io/etalab-ia/codebox-guest-browser@sha256:") {
-		t.Fatalf("msbBrowserImage = %q, want prebaked ghcr.io/etalab-ia/codebox-guest-browser@sha256:...", msbBrowserImage)
+	if !strings.HasPrefix(msbBrowserImage, "ghcr.io/shangrila-labs/codebox-guest-browser@sha256:") {
+		t.Fatalf("msbBrowserImage = %q, want prebaked ghcr.io/shangrila-labs/codebox-guest-browser@sha256:...", msbBrowserImage)
 	}
 }
 

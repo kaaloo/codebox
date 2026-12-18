@@ -311,12 +311,14 @@ class UpstreamUpdateTest(unittest.TestCase):
                 [
                     ["go", "-C", "apps/codebox", "test", "./..."],
                     ["go", "-C", "plugins/agent/opencode", "test", "./..."],
+                    [CI_WS.sys.executable, ".github/scripts/test_guest_images.py"],
                     ["apps/codebox/tests/integration/opencode/run.sh"],
                 ],
                 [call[0] for call in runner.calls],
             )
             self.assertEqual("off", runner.calls[1][2]["GOWORK"])
             self.assertNotIn("GOWORK", runner.calls[2][2])
+            self.assertNotIn("GOWORK", runner.calls[3][2])
 
     def test_pi_target_runs_plugin_and_checks_npm_cli_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -339,10 +341,11 @@ class UpstreamUpdateTest(unittest.TestCase):
             self.assertEqual(["go", "-C", "apps/codebox", "test", "./..."], runner.calls[0][0])
             self.assertEqual(["go", "-C", "plugins/agent/pi", "test", "./..."], runner.calls[1][0])
             self.assertEqual("off", runner.calls[1][2]["GOWORK"])
-            self.assertEqual("npm", runner.calls[2][0][0])
-            self.assertEqual("@earendil-works/pi-coding-agent@1.7.0", runner.calls[2][0][-1])
-            self.assertEqual("--version", runner.calls[3][0][-1])
-            self.assertEqual("--help", runner.calls[4][0][-1])
+            self.assertEqual([CI_WS.sys.executable, ".github/scripts/test_guest_images.py"], runner.calls[2][0])
+            self.assertEqual("npm", runner.calls[3][0][0])
+            self.assertEqual("@earendil-works/pi-coding-agent@1.7.0", runner.calls[3][0][-1])
+            self.assertEqual("--version", runner.calls[4][0][-1])
+            self.assertEqual("--help", runner.calls[5][0][-1])
 
     def test_pi_target_rejects_version_mismatch_and_missing_args(self):
         with tempfile.TemporaryDirectory() as tmp:

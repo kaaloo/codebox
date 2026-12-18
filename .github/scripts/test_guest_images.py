@@ -40,7 +40,7 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         gh_arm64 = extract_go_const(GITHUB_GO, "githubCLIARM64SHA")
 
         self.assertIn(f"FROM {msb_base_image}", dockerfile)
-        self.assertRegex(msb_image, r"^ghcr\.io/etalab-ia/codebox-guest@sha256:[0-9a-f]{64}$")
+        self.assertRegex(msb_image, r"^ghcr\.io/shangrila-labs/codebox-guest@sha256:[0-9a-f]{64}$")
         self.assertIn(f"ARG OPENCODE_VERSION={opencode_ver}", dockerfile)
         self.assertIn(f"ARG PI_VERSION={pi_ver}", dockerfile)
         self.assertIn(f"ARG GH_VERSION={gh_ver}", dockerfile)
@@ -77,7 +77,7 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         chrome_mcp_ver = mcp_ver.group(1)
 
         self.assertIn(f"FROM {browser_base_image}", dockerfile)
-        self.assertRegex(browser_image, r"^ghcr\.io/etalab-ia/codebox-guest-browser@sha256:[0-9a-f]{64}$")
+        self.assertRegex(browser_image, r"^ghcr\.io/shangrila-labs/codebox-guest-browser@sha256:[0-9a-f]{64}$")
         self.assertLess(
             dockerfile.index("install -y --no-install-recommends ca-certificates"),
             dockerfile.index("https://snapshot.debian.org"),
@@ -103,8 +103,8 @@ class PrebakedGuestImagesTest(unittest.TestCase):
     def test_guest_image_workflow_publishes_multiarch_with_minimal_permissions(self):
         wf = WORKFLOW.read_text()
         self.assertIn("platforms: linux/amd64,linux/arm64", wf)
-        self.assertIn("ghcr.io/etalab-ia/codebox-guest", wf)
-        self.assertIn("ghcr.io/etalab-ia/codebox-guest-browser", wf)
+        self.assertIn("ghcr.io/shangrila-labs/codebox-guest", wf)
+        self.assertIn("ghcr.io/shangrila-labs/codebox-guest-browser", wf)
         self.assertIn("packages: write", wf)
 
 

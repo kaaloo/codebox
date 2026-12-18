@@ -32,7 +32,7 @@ const (
 	// NPMPackage is the managed npm package providing the `opencode` CLI.
 	NPMPackage = "@opencode/cli"
 	// Version is the pinned OpenCode v2 CLI release.
-	Version = "2.4.1"
+	Version = "2.5.1"
 	// DefaultPort is the TCP port used by `opencode serve` in backend isolation.
 	DefaultPort = 4096
 

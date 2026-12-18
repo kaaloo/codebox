@@ -361,10 +361,12 @@ class IssueAndUpdateTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp)
         root = tmp / "repo"
         root.mkdir()
+        extra = [f"{spec.lockfile_dir}/package-lock.json"] if spec.lockfile_dir else []
         relatives = sorted(
             set(
                 [spec.pin_file, "apps/codebox/CHANGELOG.md", "docs/decisions/2026-11-09-pi-harness.md"]
                 + [rule.relative_path for rule in spec.replacements]
+                + extra
             )
         )
         for rel in relatives:
@@ -395,24 +397,55 @@ class IssueAndUpdateTest(unittest.TestCase):
                     "min_age_days": 7,
                     "integrity": "sha512-" + base64.b64encode(b"\x22" * 64).decode("ascii"),
                 }
-                verified = {
+                verified: dict = {
                     "sha512_hex": "22" * 64,
                     "repository": spec.provenance_repo_url,
                     "workflow_path": ".github/workflows/release.yml",
                     "workflow_ref": f"refs/tags/v{new}",
                     "builder_id": "https://github.com/actions/runner/github-hosted",
                 }
-                WATCH.apply_update(root, spec, metadata, verified, issue_number=567, body_path=body_path)
+                if spec.native_binary_pins:
+                    verified["native_binary_sha512"] = {
+                        pin.arg_name: base64.b64encode(bytes([0x30 + idx]) * 64).decode("ascii")
+                        for idx, pin in enumerate(spec.native_binary_pins)
+                    }
+
+                def fake_lockfile(pkg_text: str, existing_lock: str | None, npm_pkg: str, expected_ver: str) -> str:
+                    self.assertIn(f'"{npm_pkg}": "{expected_ver}"', pkg_text)
+                    self.assertIsNotNone(existing_lock)
+                    return json.dumps(
+                        {"lockfileVersion": 3, "packages": {f"node_modules/{npm_pkg}": {"version": expected_ver}}},
+                        indent=2,
+                    ) + "\n"
+
+                WATCH.apply_update(
+                    root,
+                    spec,
+                    metadata,
+                    verified,
+                    issue_number=567,
+                    body_path=body_path,
+                    refresh_lockfile_fn=fake_lockfile,
+                )
                 self.assertEqual(WATCH.read_pinned_version(root, spec), new)
                 for rule in spec.replacements:
                     updated_text = (root / rule.relative_path).read_text()
                     self.assertIn(rule.new_template.format(old=old, new=new), updated_text)
+                for pin in spec.native_binary_pins:
+                    updated_df = (root / pin.relative_path).read_text()
+                    expected_digest = verified["native_binary_sha512"][pin.arg_name]
+                    self.assertIn(f'ARG {pin.arg_name}="{expected_digest}"', updated_df)
+                if spec.lockfile_dir:
+                    lock_doc = json.loads((root / spec.lockfile_dir / "package-lock.json").read_text())
+                    self.assertEqual(lock_doc["packages"][f"node_modules/{spec.npm_package}"]["version"], new)
                 self.assertEqual((root / "apps/codebox/CHANGELOG.md").read_bytes(), changelog_before)
                 self.assertEqual((root / "docs/decisions/2026-11-09-pi-harness.md").read_bytes(), adr_before)
                 body = body_path.read_text()
                 self.assertIn("Closes #567", body)
                 self.assertIn(f"compare/v{old}...v{new}", body)
                 self.assertIn("7-day release cooldown", body)
+                if spec.lockfile_dir:
+                    self.assertIn(f"{spec.lockfile_dir}/package-lock.json", body)
 
     def test_failed_replacement_leaves_tree_byte_identical(self):
         spec = WATCH.AGENT_SPECS["pi"]
@@ -428,6 +461,131 @@ class IssueAndUpdateTest(unittest.TestCase):
             WATCH.apply_update(root, spec, metadata, {}, issue_number=12, body_path=root.parent / "pr.md")
         after = {rel: (root / rel).read_bytes() for rel in relatives}
         self.assertEqual(after, before)
+
+    def test_guest_image_pin_and_lockfile_failures_leave_tree_byte_identical(self):
+        oc_spec = WATCH.AGENT_SPECS["opencode"]
+        oc_root, oc_relatives = self.copy_repo_subset(oc_spec)
+        oc_old = WATCH.read_pinned_version(oc_root, oc_spec)
+        oc_new = self.bump_minor(oc_old)
+        oc_before = {rel: (oc_root / rel).read_bytes() for rel in oc_relatives}
+        with self.assertRaisesRegex(WATCH.WatchError, "missing native_binary_sha512"):
+            WATCH.apply_update(
+                oc_root,
+                oc_spec,
+                {"pinned_version": oc_old, "candidate_version": oc_new},
+                {},
+                issue_number=12,
+                body_path=oc_root.parent / "oc-pr.md",
+            )
+        self.assertEqual({rel: (oc_root / rel).read_bytes() for rel in oc_relatives}, oc_before)
+
+        pi_spec = WATCH.AGENT_SPECS["pi"]
+        pi_root, pi_relatives = self.copy_repo_subset(pi_spec)
+        pi_old = WATCH.read_pinned_version(pi_root, pi_spec)
+        pi_new = self.bump_minor(pi_old)
+        pi_before = {rel: (pi_root / rel).read_bytes() for rel in pi_relatives}
+
+        def failing_lockfile(*_args):
+            raise WATCH.WatchError("npm lockfile refresh failed")
+
+        with self.assertRaisesRegex(WATCH.WatchError, "npm lockfile refresh failed"):
+            WATCH.apply_update(
+                pi_root,
+                pi_spec,
+                {"pinned_version": pi_old, "candidate_version": pi_new},
+                {},
+                issue_number=12,
+                body_path=pi_root.parent / "pi-pr.md",
+                refresh_lockfile_fn=failing_lockfile,
+            )
+        self.assertEqual({rel: (pi_root / rel).read_bytes() for rel in pi_relatives}, pi_before)
+
+    def test_verify_native_binary_package_checks_binary_member_and_provenance(self):
+        spec = WATCH.AGENT_SPECS["opencode"]
+        pin = spec.native_binary_pins[0]
+        version = "2.5.1"
+
+        def make_native_tarball(include_binary: bool) -> bytes:
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode="w:gz") as archive:
+                payload = json.dumps({"name": pin.npm_package, "version": version}).encode("utf-8")
+                pkg_member = tarfile.TarInfo("package/package.json")
+                pkg_member.size = len(payload)
+                pkg_member.mode = 0o644
+                archive.addfile(pkg_member, io.BytesIO(payload))
+                if include_binary:
+                    bin_bytes = b"\x7fELF"
+                    bin_member = tarfile.TarInfo(pin.binary_member)
+                    bin_member.size = len(bin_bytes)
+                    bin_member.mode = 0o755
+                    archive.addfile(bin_member, io.BytesIO(bin_bytes))
+            return output.getvalue()
+
+        bad_tarball = make_native_tarball(include_binary=False)
+        bad_sri, _ = sri_for(bad_tarball)
+        bad_meta = {
+            "dist": {
+                "tarball": f"https://registry.npmjs.org/{pin.npm_package}/-/bin-{version}.tgz",
+                "integrity": bad_sri,
+                "attestations": {"url": "https://registry.npmjs.org/-/npm/v1/attestations/pkg"},
+            }
+        }
+        with (
+            mock.patch.object(WATCH, "fetch_json", return_value=bad_meta),
+            mock.patch.object(WATCH.urllib.request, "urlopen", return_value=io.BytesIO(bad_tarball)),
+        ):
+            with self.assertRaisesRegex(WATCH.WatchError, "package/bin/opencode"):
+                WATCH.verify_native_binary_package(spec, pin, version)
+
+        good_tarball = make_native_tarball(include_binary=True)
+        good_sri, good_sha = sri_for(good_tarball)
+        good_meta = {
+            "dist": {
+                "tarball": f"https://registry.npmjs.org/{pin.npm_package}/-/bin-{version}.tgz",
+                "integrity": good_sri,
+                "attestations": {"url": "https://registry.npmjs.org/-/npm/v1/attestations/pkg"},
+            }
+        }
+        att_doc = make_attestation_doc(
+            pin.npm_package,
+            version,
+            good_sha,
+            spec.provenance_repo_url,
+            workflow_ref="refs/heads/dev",
+        )
+        purl = WATCH.expected_npm_purl_for_package(pin.npm_package, version)
+        gh_out = json.dumps(
+            [
+                {
+                    "verificationResult": {
+                        "signature": {
+                            "certificate": {
+                                "issuer": WATCH.GITHUB_OIDC_ISSUER,
+                                "sourceRepositoryURI": spec.provenance_repo_url,
+                                "runnerEnvironment": "github-hosted",
+                                "sourceRepositoryRef": "refs/heads/dev",
+                            }
+                        },
+                        "verifiedTimestamps": [{"timestamp": "2026-12-09T20:35:20Z"}],
+                        "statement": {
+                            "predicateType": WATCH.SLSA_PROVENANCE_V1,
+                            "subject": [{"name": purl, "digest": {"sha512": good_sha}}],
+                        },
+                    }
+                }
+            ]
+        )
+        with (
+            mock.patch.object(WATCH, "fetch_json", side_effect=[good_meta, att_doc]),
+            mock.patch.object(WATCH.urllib.request, "urlopen", return_value=io.BytesIO(good_tarball)),
+            mock.patch.object(
+                WATCH.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["gh"], 0, stdout=gh_out, stderr=""),
+            ),
+        ):
+            digest_b64 = WATCH.verify_native_binary_package(spec, pin, version)
+        self.assertEqual(f"sha512-{digest_b64}", good_sri)
 
     def test_open_or_find_issue_is_idempotent(self):
         spec = WATCH.AGENT_SPECS["opencode"]
